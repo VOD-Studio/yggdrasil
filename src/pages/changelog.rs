@@ -18,6 +18,7 @@ use leptos_meta::Title;
 use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::changelog::{get_changelog, ChangeGroup, ChangelogData, VersionEntry};
+use crate::components::enhance_assets::MarkdownStyles;
 use crate::components::skeletons::changelog_skeleton::ChangelogSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::ui::{Icon, IconName, StatusBadge};
@@ -33,7 +34,39 @@ pub struct ChangelogRoute {
 
 #[leptos::lazy]
 async fn fetch_changelog() -> PageJson<ChangelogData> {
-    PageJson::new(get_changelog().await)
+    PageJson::with_hydration(get_changelog().await, hydration_form)
+}
+
+/// 正文已由 SSR 写入 `inner_html`。水合只需区分导语有无，并保留高亮和公式样式。
+fn hydration_form(data: &ChangelogData) -> ChangelogData {
+    fn fragment(html: &str) -> String {
+        let mut placeholder = String::new();
+        if !html.is_empty() {
+            placeholder.push(' ');
+            MarkdownStyles::for_html(html).append_markers(&mut placeholder);
+        }
+        placeholder
+    }
+
+    let versions = data
+        .versions
+        .iter()
+        .map(|v| VersionEntry {
+            version: v.version.clone(),
+            date: v.date.clone(),
+            is_latest: v.is_latest,
+            intro_html: fragment(&v.intro_html),
+            groups: v
+                .groups
+                .iter()
+                .map(|group| ChangeGroup {
+                    category: group.category,
+                    items_html: fragment(&group.items_html),
+                })
+                .collect(),
+        })
+        .collect();
+    ChangelogData { versions }
 }
 
 #[lazy_route]
@@ -78,8 +111,6 @@ impl ChangelogRoute {
 
 #[component]
 fn Changelog(versions: Vec<VersionEntry>) -> impl IntoView {
-    use crate::components::enhance_assets::MarkdownStyles;
-
     let styles = versions
         .iter()
         .flat_map(|version| {
@@ -87,9 +118,7 @@ fn Changelog(versions: Vec<VersionEntry>) -> impl IntoView {
                 .chain(version.groups.iter().map(|group| &group.items_html))
         })
         .fold(MarkdownStyles::default(), |mut styles, html| {
-            let needed = MarkdownStyles::for_html(html);
-            styles.highlight |= needed.highlight;
-            styles.katex |= needed.katex;
+            styles.include(MarkdownStyles::for_html(html));
             styles
         })
         .links();
@@ -295,6 +324,41 @@ fn ChangeGroupView(group: ChangeGroup) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hydration_keeps_intro_branches_and_markdown_styles() {
+        use crate::api::changelog::ChangeCategory;
+
+        let data = ChangelogData {
+            versions: ["", "普通导语", r#"<span class="katex">公式</span>"#]
+                .into_iter()
+                .enumerate()
+                .map(|(i, intro)| VersionEntry {
+                    version: i.to_string(),
+                    date: None,
+                    is_latest: i == 0,
+                    intro_html: intro.into(),
+                    groups: vec![ChangeGroup {
+                        category: ChangeCategory::Added,
+                        items_html: "<pre><code>代码</code></pre>".into(),
+                    }],
+                })
+                .collect(),
+        };
+        let slim = hydration_form(&data);
+        assert_eq!(slim.versions.len(), data.versions.len());
+        for (before, after) in data.versions.iter().zip(slim.versions) {
+            assert_eq!(after.intro_html.is_empty(), before.intro_html.is_empty());
+            assert!(!after.intro_html.contains("导语") && !after.intro_html.contains("公式"));
+            assert_eq!(
+                MarkdownStyles::for_html(&after.intro_html).katex,
+                MarkdownStyles::for_html(&before.intro_html).katex
+            );
+            let items = &after.groups[0].items_html;
+            assert!(!items.contains("代码"));
+            assert!(MarkdownStyles::for_html(items).highlight);
+        }
+    }
 
     #[test]
     fn dates_use_dots() {

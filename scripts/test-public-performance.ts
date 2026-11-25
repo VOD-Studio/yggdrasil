@@ -148,6 +148,46 @@ async function verifyHome(page: Page, base: string) {
   }
 }
 
+async function verifyChangelogHydration(page: Page, base: string) {
+  const route = base + '/changelog';
+  const response = await page.goto(route);
+  assert(response);
+  assert(response.ok());
+  const source = await response.text();
+  const fragments = '.changelog-intro-html, .changelog-items';
+  const expected = await page.evaluate(
+    ({ source, fragments }) => {
+      const doc = new DOMParser().parseFromString(source, 'text/html');
+      return Array.from(doc.querySelectorAll(fragments), (el) => el.textContent);
+    },
+    { source, fragments },
+  );
+  assert(expected.some((text) => text.trim().length > 0));
+  const resources = [...source.matchAll(/__RESOLVED_RESOURCES\[\d+\] = ("(?:[^"\\]|\\.)*")/g)];
+  const changelog = resources.map((m) => JSON.parse(JSON.parse(m[1])).Ok).find((v) => v?.versions);
+  assert(changelog, '缺少更新日志水合数据');
+  for (const version of changelog.versions) {
+    for (const html of [
+      version.intro_html,
+      ...version.groups.map((g: { items_html: string }) => g.items_html),
+    ]) {
+      assert.equal(html.replace(/<!--.*?-->/g, '').trim(), '', '水合数据重复携带正文');
+    }
+  }
+  await hydrated(page);
+  assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
+
+  await page.goto(base + '/about');
+  await hydrated(page);
+  await page.locator('footer a[href="/changelog"]').click();
+  await page.locator('.changelog-items').first().waitFor({ state: 'attached' });
+  assert.equal(
+    await page.evaluate(() => performance.getEntriesByType('navigation')[0].name),
+    base + '/about',
+  );
+  assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
+}
+
 async function verifyNoteHydration(page: Page, base: string, mobile: boolean) {
   const route = '/notes/recent-test-01';
   const marker = 'HOME_NOTE_BODY_FIXTURE';
@@ -764,6 +804,7 @@ async function main() {
       );
       if (theme === 'light') {
         await verifyHome(page, bases[0]);
+        await verifyChangelogHydration(page, bases[0]);
         await verifyNoteHydration(page, bases[0], mobile);
         await verifyCopyNavigation(page, bases[0], mobile);
       }
