@@ -341,12 +341,12 @@ a.admin-notes-row:focus-visible .admin-notes-edit {
 
 .note-editor .write-editor-wrap {
   margin-top: 1.5rem;
+  min-height: 40vh;
 }
 
-.note-editor-loading {
-  margin: 0;
-  color: var(--color-fg-3);
-  font-size: 0.875rem;
+.note-editor-skeleton {
+  display: grid;
+  gap: 0.875rem;
 }
 
 .note-trashed {

@@ -397,8 +397,30 @@ async function main() {
     assert.equal(note().published_version, null);
     assert.equal(note().knowledge_version, null);
     pass('autosave creates a private working draft');
-    await page.goto(`${base}/admin/notes/edit/${id}`);
-    await page.locator('#note-tiptap .ProseMirror').waitFor();
+    // 暂停首次加载，观察笔记标题与正文骨架，再验证失败后的重试。
+    const failEditorLoad = Promise.withResolvers<void>();
+    await page.route(
+      '**/tiptap/editor.js*',
+      async (route) => {
+        await failEditorLoad.promise;
+        await route.abort();
+      },
+      { times: 1 },
+    );
+    await page.goto(`${base}/admin/notes/edit/${id}`, { waitUntil: 'domcontentloaded' });
+    const loading = page.getByRole('status', { name: '正在加载正文编辑器' });
+    await loading.locator('.skeleton').first().waitFor();
+    assert.equal(await page.getByLabel('笔记标题').inputValue(), '第一版');
+    failEditorLoad.resolve();
+    const retryEditor = page.getByRole('button', { name: '重新加载', exact: true });
+    await retryEditor.waitFor();
+    await loading.waitFor({ state: 'detached' });
+    await retryEditor.click();
+    const body = page.locator('#note-tiptap .ProseMirror');
+    await body.waitFor();
+    await loading.waitFor({ state: 'detached' });
+    assert.equal(await body.innerText(), '正文保持私密');
+    pass('笔记正文加载时显示骨架，加载失败后可重试并恢复正文');
 
     delaySave = true;
     const started = page.waitForRequest((r) => endpoint(r.url()).startsWith('savenote'));

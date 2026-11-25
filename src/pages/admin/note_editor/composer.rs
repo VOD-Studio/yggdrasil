@@ -3,6 +3,7 @@ use crate::bridges::library::{
 };
 use crate::bridges::tiptap::{UploadErrorEntry, UploadsInFlight};
 use crate::components::assets::{AssetPickerModal, AssetSelection};
+use crate::components::skeletons::{atoms::SkeletonBox, delayed_skeleton::DelayedSkeleton};
 use leptos::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
@@ -44,6 +45,11 @@ pub(super) fn NoteComposer(
     let editor = StoredValue::new_local(None::<Handle>);
     let ready = RwSignal::new(false);
     let error = RwSignal::new(String::new());
+    let loading = move || {
+        !ready.get()
+            && error.with(String::is_empty)
+            && library.read_state().is_none_or(|result| result.is_ok())
+    };
     let counts = RwSignal::new(UploadsInFlight::default());
     let errors = RwSignal::new(Vec::<UploadErrorEntry>::new());
     let pick = RwSignal::new(false);
@@ -119,16 +125,15 @@ pub(super) fn NoteComposer(
                 })
                 .collect_view()
         }}
-        {move || {
-            (!ready.get())
-                .then(|| {
-                    view! {
-                        <p class="note-editor-loading" role="status">
-                            "正在加载编辑器…"
-                        </p>
-                    }
-                })
-        }}
+        <Show when=loading>
+            <DelayedSkeleton>
+                <div class="note-editor-skeleton" role="status" aria-label="正在加载正文编辑器">
+                    <SkeletonBox height="1rem" width="100%" radius="0.25rem"/>
+                    <SkeletonBox height="1rem" width="92%" radius="0.25rem"/>
+                    <SkeletonBox height="1rem" width="75%" radius="0.25rem"/>
+                </div>
+            </DelayedSkeleton>
+        </Show>
         <div id="note-tiptap" class="write-editor" node_ref=container></div>
         {move || {
             pick.get()
