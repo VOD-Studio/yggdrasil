@@ -15,11 +15,16 @@ fn behind(work: i32, snapshot: i32) -> Option<i32> {
 }
 
 /// 设置抽屉：版本面板、笔记本、标签、历史版本与移入回收站。
+///
+/// - `on_trashed`：移入回收站成功后的去向，缺省回到后台笔记列表。
+/// - `hide_tags`：标签已在正文旁就地编辑（前台就地编辑）时不重复显示。
 #[component]
 pub(crate) fn MetadataPanel(
     state: EditorState,
     open: RwSignal<bool>,
     #[prop(into)] locked: Signal<bool>,
+    #[prop(optional)] on_trashed: Option<Callback<()>>,
+    #[prop(optional)] hide_tags: bool,
 ) -> impl IntoView {
     // 位于路由的 `<Suspense>` 内：不用 Resource，Effect 取一次写镜像信号。
     let books = RwSignal::new(None::<Result<Vec<Notebook>, ()>>);
@@ -299,21 +304,26 @@ pub(crate) fn MetadataPanel(
                 }}
             </section>
 
-            <section class="note-side-section">
-                <label class="note-side-title" for="note-tags">
-                    "标签"
-                </label>
-                <FormInput
-                    id="note-tags"
-                    placeholder="Rust, 排错, 读书"
-                    disabled=locked
-                    value=tags
-                    oninput=Callback::new(move |value: String| {
-                        state.draft.update(|d| d.tags = parse_tags(&value));
-                        tags.set(value);
-                    })
-                />
-            </section>
+            {(!hide_tags)
+                .then(|| {
+                    view! {
+                        <section class="note-side-section">
+                            <label class="note-side-title" for="note-tags">
+                                "标签"
+                            </label>
+                            <FormInput
+                                id="note-tags"
+                                placeholder="Rust, 排错, 读书"
+                                disabled=locked
+                                value=tags
+                                oninput=Callback::new(move |value: String| {
+                                    state.draft.update(|d| d.tags = parse_tags(&value));
+                                    tags.set(value);
+                                })
+                            />
+                        </section>
+                    }
+                })}
 
             <HistoryPanel state locked/>
 
@@ -343,7 +353,12 @@ pub(crate) fn MetadataPanel(
                                 on_confirm=Callback::new(move |()| {
                                     spawn_local(async move {
                                         if persist(state, Some(NoteAction::Trash)).await {
-                                            crate::navigation::push(&Route::AdminNotes.to_string());
+                                            match on_trashed {
+                                                Some(on_trashed) => on_trashed.run(()),
+                                                None => {
+                                                    crate::navigation::push(&Route::AdminNotes.to_string())
+                                                }
+                                            }
                                         }
                                     });
                                 })

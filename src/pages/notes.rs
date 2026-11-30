@@ -13,10 +13,11 @@ use std::future::Future;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_meta::Title;
+use leptos_meta::{Stylesheet, Title};
 use leptos_router::hooks::{use_params_map, use_query_map};
 use leptos_router::{lazy_route, LazyRoute};
 
+use crate::api::auth::get_current_user;
 use crate::api::error::ApiError;
 use crate::api::notes::{
     get_note, get_note_context, list_notebook_entries, list_notebooks, list_notes, note_stats,
@@ -32,14 +33,20 @@ use crate::components::skeletons::notes_route_skeleton::{
     NoteReaderSkeleton, NotebookSkeleton, NotesPageSkeleton,
 };
 use crate::components::ui::{
-    use_sheet_close, BottomSheet, Button, ButtonVariant, Icon, IconName, LoadError,
+    use_sheet_close, use_toast, BottomSheet, Button, ButtonSize, ButtonVariant, Icon, IconName,
+    LoadError, StatusDot,
 };
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::models::note::*;
 use crate::models::public_note::PublicNote;
+use crate::models::user::UserRole;
 use crate::pages::not_found::{NotFound, PageLoadFailed};
+use crate::pages::note_editor::inline::{
+    inline_note_editor, load_owned_note, InlineEditorProps, InlineVariant,
+};
 use crate::routes::Route;
-use crate::utils::error::is_not_found;
+use crate::static_assets::{self, ADMIN_CSS};
+use crate::utils::error::{failure_message, is_not_found};
 use crate::utils::time::{hm, md, sleep_ms, ymd};
 
 /// 列表一页的条数，与服务端 `store::list` 一致。
@@ -132,6 +139,28 @@ fn first_filter() -> NoteFilter {
         page: 1,
         ..Default::default()
     }
+}
+
+/// 当前访客是站长（管理员）时返回其用户 id，用来显示前台编辑入口。
+///
+/// SSR 读会话写进页面，水合直接复用，入口不会闪现。`/notes*` 因此按访客输出不同的 HTML：
+/// 这些路由始终 `no-store`，也不在 SSR HTML 缓存白名单里（`middleware::cache_control_for_path`、
+/// `ssr_cache`），放进任何共享缓存之前必须先去掉这些分支。依赖会话，不做悬停预取。
+#[leptos::lazy]
+async fn fetch_viewer() -> PageJson<Option<i32>> {
+    PageJson::new(get_current_user().await.map(|response| {
+        response
+            .user
+            .filter(|user| user.role == UserRole::Admin)
+            .map(|user| user.id)
+    }))
+}
+
+/// 站长打开笔记页时声明后台样式：编辑入口随 SSR 输出，样式须在首帧就位。
+/// 后台样式的类名都限定在后台与编辑器容器内，不影响公开页面的其他部分。
+#[component]
+fn EditorStyles() -> impl IntoView {
+    view! { <Stylesheet href=static_assets::url(ADMIN_CSS)/> }
 }
 
 // ======================= 列表页 =======================
@@ -1313,6 +1342,7 @@ fn NotebookEntry(note: NotebookNote, number: usize, book: i32) -> impl IntoView 
 pub struct NoteRoute {
     note: RouteData<PublicNote>,
     context: RouteData<Option<NoteContext>>,
+    viewer: RouteData<Option<i32>>,
 }
 
 #[leptos::lazy]
@@ -1361,11 +1391,16 @@ impl LazyRoute for NoteRoute {
         Self {
             note: route_data(move || slug.get(), fetch_note),
             context: route_data(move || (slug.get(), book.get()), note_context),
+            viewer: route_data(|| (), unit(fetch_viewer)),
         }
     }
 
     fn view(this: Self) -> AnyView {
-        let NoteRoute { note, context } = this;
+        let NoteRoute {
+            note,
+            context,
+            viewer,
+        } = this;
         view! {
             <Suspense fallback=|| {
                 view! {
@@ -1380,18 +1415,10 @@ impl LazyRoute for NoteRoute {
                     let note = note.await;
                     // 上下文只影响左栏，失败时按不在任何笔记本中处理。
                     let context = context.await.ok().flatten();
+                    // 会话校验失败按访客处理：只是不显示编辑入口。
+                    let viewer = viewer.await.ok().flatten();
                     match note {
-                        Ok(note) => {
-                            view! {
-                                <div class="notes">
-                                    <div class="notes-layout note-reader">
-                                        <NoteRail slug=note.slug.clone() toc_html=note.toc_html.clone() context=context.clone()/>
-                                        <NoteDocument note context/>
-                                    </div>
-                                </div>
-                            }
-                                .into_any()
-                        }
+                        Ok(note) => view! { <NoteReader note context viewer/> }.into_any(),
                         Err(err) if is_not_found(&err) => view! { <NotFound/> }.into_any(),
                         Err(_) => view! { <PageLoadFailed/> }.into_any(),
                     }
@@ -1407,6 +1434,172 @@ impl NoteRoute {
     pub fn prefetch_data(slug: String, book: Option<&str>) {
         prefetch_route_data(slug.clone(), fetch_note);
         prefetch_route_data((slug, book_param(book)), note_context);
+    }
+}
+
+/// 阅读页上站长看到的状态：未公开，或工作稿有尚未发布的修改。读者看到的始终是公开版。
+fn reader_status(note: &Note) -> Option<(&'static str, &'static str)> {
+    match note.published_version {
+        None => Some(("muted", "未公开 · 访客看不到")),
+        Some(published) if note.version > published => Some(("clay", "有未发布的修改")),
+        Some(_) => None,
+    }
+}
+
+/// 发布后把笔记本目录、上一篇 / 下一篇里本篇的标题换成新标题。
+fn retitle(context: &mut NoteContext, slug: &str, title: &str) {
+    let links = context
+        .siblings
+        .iter_mut()
+        .chain(context.prev.iter_mut())
+        .chain(context.next.iter_mut());
+    for link in links.filter(|link| link.slug == slug) {
+        link.title = title.to_string();
+    }
+}
+
+/// 阅读页：左栏加正文。站长（`viewer` 为其用户 id）可在原处编辑：点「编辑」后读取完整
+/// 工作稿与编辑器分包（`pages::note_editor::inline`），编辑器挂好后才收起阅读视图；
+/// 退出编辑时若公开版已更新，用返回的笔记原地重绘。阅读视图收起而不卸载，正文增强、
+/// 目录与灯箱都不用重新初始化。
+#[component]
+fn NoteReader(
+    note: PublicNote,
+    context: Option<NoteContext>,
+    viewer: Option<i32>,
+) -> impl IntoView {
+    let id = note.id;
+    let shown = RwSignal::new(note);
+    let context = RwSignal::new(context);
+    // 站长视角：完整工作稿（版本状态）、正在打开、编辑会话与编辑器是否已挂好。
+    let owned = RwSignal::new(None::<Note>);
+    let opening = RwSignal::new(false);
+    let session = RwSignal::new(None::<Note>);
+    let mounted = RwSignal::new(false);
+    let status = Memo::new(move |_| owned.with(|note| note.as_ref().and_then(reader_status)));
+    let toast = use_toast();
+
+    if viewer.is_some() {
+        // 水合后读一次工作稿，显示未发布修改等状态；同时预热编辑分包。
+        Effect::new(move |_| {
+            spawn_local(async move {
+                if let Ok(note) = load_owned_note(id).await {
+                    let _ = owned.try_set(Some(note));
+                }
+            });
+        });
+    }
+
+    let start_edit = move || {
+        if opening.get_untracked() || session.with_untracked(Option::is_some) {
+            return;
+        }
+        opening.set(true);
+        crate::bridges::library::preload_browser_library(
+            crate::bridges::library::BrowserLibrary::Tiptap,
+        );
+        #[cfg(feature = "hydrate")]
+        spawn_local(crate::pages::note_editor::inline::preload_inline_editor());
+        spawn_local(async move {
+            let result = load_owned_note(id).await;
+            #[cfg(feature = "hydrate")]
+            crate::pages::note_editor::inline::preload_inline_editor().await;
+            if opening.try_set(false).is_some() {
+                return;
+            }
+            match result {
+                Ok(note) => {
+                    owned.set(Some(note.clone()));
+                    session.set(Some(note));
+                }
+                Err(error) => toast.error(failure_message("没能打开编辑器", &error)),
+            }
+        });
+    };
+
+    let on_close = Callback::new(move |note: Note| {
+        if note.published_version == Some(note.version)
+            && shown.with_untracked(|shown| shown.version != note.version)
+        {
+            let title = note.display_title();
+            context.update(|context| {
+                if let Some(context) = context {
+                    retitle(context, &note.slug, &title);
+                }
+            });
+            shown.set(PublicNote::from(note.clone()));
+        }
+        owned.set(Some(note));
+        mounted.set(false);
+        session.set(None);
+    });
+    let on_trashed = Callback::new(move |()| crate::navigation::replace(&Route::Notes.to_string()));
+
+    let actions = move || {
+        viewer.map(|_| {
+            view! {
+                <div class="note-document-actions">
+                    {move || {
+                        status
+                            .get()
+                            .map(|(tone, label)| {
+                                view! { <StatusDot label=label tone=tone.to_string()/> }
+                            })
+                    }}
+                    <Button
+                        variant=ButtonVariant::Ghost
+                        size=ButtonSize::Sm
+                        icon=IconName::Pencil
+                        loading=opening
+                        onclick=Callback::new(move |_| start_edit())
+                    >
+                        "编辑"
+                    </Button>
+                </div>
+            }
+            .into_any()
+        })
+    };
+
+    let editor = move || {
+        let owner = viewer?;
+        let note = session.get()?;
+        let props = InlineEditorProps {
+            variant: InlineVariant::Document,
+            owner,
+            note,
+            on_mount: Callback::new(move |()| mounted.set(true)),
+            on_close,
+            on_trashed,
+        };
+        Some(view! {
+            <Suspense fallback=|| ()>
+                {Suspend::new(async move { inline_note_editor(props).await })}
+            </Suspense>
+        })
+    };
+
+    view! {
+        {viewer.is_some().then(|| view! { <EditorStyles/> })}
+        <div class="notes">
+            <div class="notes-layout note-reader">
+                <div class="note-reader-view" hidden=move || mounted.get()>
+                    {move || {
+                        let note = shown.get();
+                        let context = context.get();
+                        view! {
+                            <NoteRail
+                                slug=note.slug.clone()
+                                toc_html=note.toc_html.clone()
+                                context=context.clone()
+                            />
+                            <NoteDocument note context actions=actions()/>
+                        }
+                    }}
+                </div>
+                {editor}
+            </div>
+        </div>
     }
 }
 
@@ -1531,6 +1724,9 @@ pub fn NoteDocument(
     note: PublicNote,
     #[prop(optional)] preview: bool,
     #[prop(optional, into)] context: MaybeProp<NoteContext>,
+    /// 类型行右侧的操作，只有站长有（状态与「编辑」）。
+    #[prop(default = None)]
+    actions: Option<AnyView>,
 ) -> impl IntoView {
     let context = context.get_untracked();
     let title = note.display_title();
@@ -1684,6 +1880,7 @@ pub fn NoteDocument(
             {mobile_entry} <div class="note-document-kicker">
                 <span class="badge">{note.kind.label()}</span>
                 {position}
+                {actions}
             </div> <h1 class="note-document-title">{title.clone()}</h1>
             <p class="note-document-meta tabular-nums">
                 <span>{format!("记录于 {created}")}</span>
@@ -1794,6 +1991,73 @@ mod tests {
         assert_eq!(note_route("a", Some(3)).to_string(), "/notes/a?book=3");
         // 查询值为空时整个 `?book=` 省略；阅读页把缺省视为「未指明笔记本」。
         assert_eq!(note_route("a", None).to_string(), "/notes/a");
+    }
+
+    #[test]
+    fn reader_status_flags_private_notes_and_unpublished_work() {
+        let mut current = note(1, 15, 9);
+        current.version = 3;
+        current.published_version = None;
+        assert_eq!(
+            reader_status(&current),
+            Some(("muted", "未公开 · 访客看不到"))
+        );
+        current.published_version = Some(2);
+        assert_eq!(reader_status(&current), Some(("clay", "有未发布的修改")));
+        current.published_version = Some(3);
+        assert_eq!(reader_status(&current), None);
+    }
+
+    #[test]
+    fn retitle_renames_the_note_everywhere_in_its_notebook() {
+        let link = |slug: &str, title: &str| NoteLink {
+            slug: slug.into(),
+            title: title.into(),
+        };
+        let mut context = NoteContext {
+            notebook: Notebook {
+                id: 1,
+                title: "笔记本".into(),
+                description: String::new(),
+                is_public: true,
+                archived_at: None,
+                note_count: 3,
+                updated_at: note(1, 15, 9).updated_at,
+            },
+            position: 2,
+            total: 3,
+            prev: Some(link("a", "甲")),
+            next: Some(link("b", "乙")),
+            siblings: vec![link("a", "甲"), link("me", "旧标题"), link("b", "乙")],
+        };
+        retitle(&mut context, "me", "新标题");
+        assert_eq!(context.siblings[1].title, "新标题");
+        retitle(&mut context, "b", "乙二");
+        assert_eq!(
+            context.next.as_ref().map(|n| n.title.as_str()),
+            Some("乙二")
+        );
+        assert_eq!(context.siblings[2].title, "乙二");
+        assert_eq!(context.prev.as_ref().map(|n| n.title.as_str()), Some("甲"));
+    }
+
+    #[test]
+    fn reader_shows_edit_controls_only_to_the_owner() {
+        let public = PublicNote::from(note(7, 15, 9));
+        let render = |viewer: Option<i32>| {
+            let public = public.clone();
+            Owner::new().with(|| {
+                leptos_meta::provide_meta_context();
+                crate::components::ui::provide_toaster();
+                view! { <NoteReader note=public context=None viewer/> }.to_html()
+            })
+        };
+        let visitor = render(None);
+        assert!(!visitor.contains("note-document-actions"));
+        assert!(visitor.contains("note-reader-view"));
+        let owner = render(Some(1));
+        assert!(owner.contains("note-document-actions"));
+        assert!(owner.contains("编辑"));
     }
 
     #[test]

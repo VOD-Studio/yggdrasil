@@ -333,6 +333,9 @@ fn cacheable_request(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
 pub(crate) const CACHEABLE_PAGES: [&str; 5] =
     [HOME_PATH, "/archives", "/friends", "/about", "/changelog"];
 /// 白名单内的前缀：只匹配其下一级路径（`/post/<slug>`）。
+///
+/// `/notes*` 不能加入：笔记页按访客输出不同的 HTML（站长看到就地编辑入口，见
+/// `pages::notes::fetch_viewer`），且可撤回的笔记一律 `no-store`。
 pub(crate) const CACHEABLE_PREFIXES: [&str; 3] = ["/post/", "/page/", "/tags/"];
 
 /// 白名单匿名页的 `Cache-Control`。浏览器缓存清不掉，所以浏览器一律每次校验（`max-age=0`）；

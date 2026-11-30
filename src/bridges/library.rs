@@ -113,6 +113,17 @@ pub fn use_browser_library(
     LibraryResource { reload, state }
 }
 
+/// 提前开始加载浏览器库，不等结果：打开编辑器前与分包下载、取数并行。加载器按库名
+/// 去重，之后组件里的 [`use_browser_library`] 直接拿到同一个结果。
+pub fn preload_browser_library(library: BrowserLibrary) {
+    #[cfg(target_arch = "wasm32")]
+    leptos::task::spawn_local(async move {
+        let _ = load_browser_library(library.name()).await;
+    });
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = library;
+}
+
 /// 库是否已加载就绪（响应式读取）。
 pub fn library_ready(library: LibraryResource) -> bool {
     library.state.with(|state| matches!(state, Some(Ok(true))))

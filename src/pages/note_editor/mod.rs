@@ -8,10 +8,12 @@
 //! - [`composer`]：Tiptap 正文与笔记专用的受保护图片上传。
 //! - [`metadata`]、[`history`]：设置抽屉（版本、笔记本、标签、历史版本、回收站）。
 //! - [`drafts`]：同一标签页的本地恢复副本与离开保护，写文章页也用。
+//! - [`inline`]：前台就地编辑（分包），阅读页与笔记流使用。
 
 pub(crate) mod composer;
 pub(crate) mod drafts;
 pub(crate) mod history;
+pub(crate) mod inline;
 pub(crate) mod metadata;
 pub(crate) mod save;
 pub(crate) mod state;
