@@ -148,7 +148,10 @@ fn first_filter() -> NoteFilter {
 ///
 /// SSR 读会话写进页面，水合直接复用，入口不会闪现。`/notes*` 因此按访客输出不同的 HTML：
 /// 这些路由始终 `no-store`，也不在 SSR HTML 缓存白名单里（`middleware::cache_control_for_path`、
-/// `ssr_cache`），放进任何共享缓存之前必须先去掉这些分支。依赖会话，不做悬停预取。
+/// `ssr_cache`），放进任何共享缓存之前必须先去掉这些分支。
+///
+/// 悬停预取也带上它：预取缓存只在当前标签页、命中即取走、10 秒过期，结果属于同一个
+/// 会话；不预取的话，已预取公开数据的导航还要多等这一个往返。
 #[leptos::lazy]
 async fn fetch_viewer() -> PageJson<Option<i32>> {
     PageJson::new(get_current_user().await.map(|response| {
@@ -269,6 +272,7 @@ impl NotesRoute {
         prefetch_route_data((), unit(fetch_notebooks));
         prefetch_route_data((), unit(fetch_note_stats));
         prefetch_route_data((), unit(first_note_page));
+        prefetch_route_data((), unit(fetch_viewer));
     }
 }
 
@@ -1958,6 +1962,7 @@ impl NoteRoute {
     pub fn prefetch_data(slug: String, book: Option<&str>) {
         prefetch_route_data(slug.clone(), fetch_note);
         prefetch_route_data((slug, book_param(book)), note_context);
+        prefetch_route_data((), unit(fetch_viewer));
     }
 }
 
