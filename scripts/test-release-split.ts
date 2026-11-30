@@ -276,6 +276,12 @@ async function main() {
       VALUES(4,1,'运行器验收','split-runner','${code}',
         '<pre data-runnable="true" data-lang="python" data-source="print(1)"><code>print(1)</code></pre>',
         'published',NOW() - INTERVAL '4 hours');
+    INSERT INTO posts(id,author_id,title,slug,content_md,content_html,toc_html,status,published_at)
+      VALUES(5,1,'目录验收','split-toc','目录验收正文',
+        '<h2 id="toc-one">第一节</h2>' || repeat('<p>目录验收正文。</p>', 40) ||
+        '<h2 id="toc-two">第二节</h2>' || repeat('<p>目录验收正文。</p>', 40),
+        '<ul><li><a href="#toc-one">第一节</a></li><li><a href="#toc-two">第二节</a></li></ul>',
+        'published',NOW() - INTERVAL '5 hours');
     BEGIN;
     INSERT INTO notes(id,owner_id,slug,version,published_version,published_at)
       SELECT n,1,'split-moment-' || n,1,1,NOW() FROM generate_series(1,2) n;
@@ -284,7 +290,7 @@ async function main() {
         '<p>随记水合正文 ' || n || '</p>','随记水合正文 ' || n FROM generate_series(1,2) n;
     SELECT setval('notes_id_seq',2);
     COMMIT;
-    SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',4); SELECT setval('tags_id_seq',1);`;
+    SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval('tags_id_seq',1);`;
   const fixture = path.join(runtime, 'fixture.sql');
   fs.writeFileSync(fixture, sql);
   await run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_release_split', '-f', fixture], {
@@ -411,6 +417,85 @@ async function main() {
       );
     } finally {
       runner.resolve();
+      await ctx.close();
+    }
+  }
+
+  // 文章目录不等水合：增强脚本接管 scroll-spy、阅读进度与悬浮条开合，水合不打断已打开的浮层。
+  {
+    const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    const log = instrument(page);
+    const wasm = Promise.withResolvers<void>();
+    const notHydrated = async () => (await page.locator('html[data-hydrated]').count()) === 0;
+    try {
+      await page.route('**/*.wasm', async (route) => {
+        await wasm.promise;
+        await route.continue();
+      });
+      await page.goto(`${base}/post/split-toc`, { waitUntil: 'domcontentloaded' });
+      const pill = page.locator('#post-toc-pill');
+      const current = page.locator('.toc-pill-current');
+      await page
+        .locator('.toc-pill-percent')
+        .filter({ hasText: /^\d+%$/ })
+        .waitFor();
+      // 把第二节放进探测带（视口顶下 80px ~ 30vh）。
+      await page.evaluate(() => {
+        const heading = document.getElementById('toc-two')!;
+        window.scrollTo(0, heading.getBoundingClientRect().top + window.scrollY - 120);
+      });
+      await page.waitForFunction(
+        () => document.querySelector('.toc-pill-current')?.textContent === '第二节',
+      );
+      check(
+        '水合前目录跟随阅读位置',
+        (await notHydrated()) &&
+          (await page.locator('.toc-pill-percent').textContent()) !== '0%' &&
+          (await page.locator('.toc-sidebar a.active').getAttribute('href')) === '#toc-two',
+      );
+
+      await pill.click();
+      await page.locator('.post-toc.is-open').waitFor();
+      await page.waitForFunction(() => document.activeElement?.id === 'post-toc');
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(
+        () =>
+          !document.querySelector('.post-toc.is-open') &&
+          document.activeElement?.id === 'post-toc-pill',
+      );
+      await pill.click();
+      await page.locator('.toc-sidebar a[href="#toc-one"]').click();
+      await page.waitForFunction(() => !document.querySelector('.post-toc.is-open'));
+      await page.waitForFunction(() => location.hash === '#toc-one');
+      await page.waitForFunction(
+        () => document.querySelector('.toc-pill-current')?.textContent === '第一节',
+      );
+      check('水合前悬浮条可开合，选中小节后收起并跳转', await notHydrated());
+
+      await pill.click();
+      await page.locator('.post-toc.is-open').waitFor();
+      wasm.resolve();
+      await hydrated(page);
+      check(
+        '水合不收起已打开的目录',
+        (await page.locator('.post-toc.is-open').count()) === 1 &&
+          (await pill.getAttribute('aria-expanded')) === 'true' &&
+          (await current.textContent()) === '第一节',
+      );
+      await page.locator('.toc-scrim').click({ position: { x: 20, y: 200 } });
+      await page.waitForFunction(() => !document.querySelector('.post-toc.is-open'));
+      await pill.click();
+      await page.locator('.post-toc.is-open').waitFor();
+      await page.locator('.toc-sidebar-close').click();
+      await page.waitForFunction(() => !document.querySelector('.post-toc.is-open'));
+      check(
+        '水合后目录照常开合，无脚本错误',
+        (await pill.getAttribute('aria-expanded')) === 'false' && scriptErrors(log).length === 0,
+        scriptErrors(log).join(' | '),
+      );
+    } finally {
+      wasm.resolve();
       await ctx.close();
     }
   }

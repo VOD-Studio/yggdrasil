@@ -60,3 +60,30 @@ describe('enhance entry registrations', () => {
     expect(masonry).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('SSR 直达', () => {
+  it('增强脚本加载即接管页面目录，不等组件挂载后的调用', async () => {
+    document.body.innerHTML = `
+      <div class="post-toc" data-toc-root="true">
+        <button class="toc-pill" type="button" aria-expanded="false"></button>
+        <nav id="post-toc" class="toc-sidebar" tabindex="-1">
+          <div class="toc-sidebar-body"><ul><li><a href="#a">章节 A</a></li></ul></div>
+        </nav>
+      </div>
+      <article class="post-single"><div class="post-content"><h2 id="a">章节 A</h2></div></article>`;
+    // 重新执行一遍 IIFE，模拟 SSR HTML 解析完后 defer 脚本首次运行。
+    vi.resetModules();
+    delete (window as unknown as Record<string, unknown>).__initPostContent;
+    await import('./enhance');
+
+    const pill = document.querySelector<HTMLButtonElement>('.toc-pill')!;
+    pill.click();
+    expect(document.querySelector('.post-toc')!.classList.contains('is-open')).toBe(true);
+    expect(pill.getAttribute('aria-expanded')).toBe('true');
+    expect(document.querySelector('[data-toc-root]')!.getAttribute('style')).toContain(
+      '--toc-progress',
+    );
+    window.__disposeTocSidebar();
+    document.body.innerHTML = '';
+  });
+});

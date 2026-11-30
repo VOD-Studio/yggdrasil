@@ -1,23 +1,27 @@
 /**
- * 侧边目录 scroll-spy：IntersectionObserver「探测带」追踪当前阅读节。
+ * 文章目录的浏览器端行为：scroll-spy、阅读进度与窄屏悬浮条的开合。
  *
- * 同时维护阅读进度：目录根（`[data-toc-root]`，没有时为 nav）上写 `--toc-progress`
- * （0–1），并把百分比与当前小节名写进根内的 `[data-toc-percent]` / `[data-toc-current]`。
- * 这两类元素在 Rust 端不渲染子节点，由这里独占文本。
+ * scroll-spy 用 IntersectionObserver「探测带」追踪当前阅读节。阅读进度写在目录根
+ * （`[data-toc-root]`，没有时为 nav）的 `--toc-progress`（0–1）上，百分比与当前小节名
+ * 写进根内的 `[data-toc-percent]` / `[data-toc-current]`；这两类元素在 Rust 端不渲染
+ * 子节点，由这里独占文本。悬浮条开合的状态只放在 DOM 上（根的 `is-open`、悬浮条的
+ * `aria-expanded`），Rust 端只输出静态初值，水合不改写。
  *
- * 幂等重入：调用方用以 slug 为 key 的单元素列表强制 remount PostToc，
- * PostToc 的 use_effect 每次挂载重调本函数——入口先 dispose 上一次的
- * observer 与激活态，再重新扫描。
+ * 文章页 SSR 直达时，增强脚本一加载就接管页面目录，不等 WASM 水合；PostToc 挂载后的
+ * 同一调用遇到已接管的同一个 nav 直接返回，水合前的激活项、进度与打开的浮层原样保留。
+ * 换文章时 PostToc 随文章重建，nav 是新节点：先 dispose 上一次的 observer、监听与
+ * 激活态，再重新扫描。
  */
 
 const BAND_ROOT_MARGIN = '-80px 0px -70% 0px'; // 带：视口顶 80px（避开 64px sticky header）~ 30vh
 
 const DEFAULT_NAV = 'nav.toc-sidebar:not([id^="showcase-"])';
-const disposers = new Map<string, () => void>();
+const instances = new Map<string, { nav: HTMLElement; dispose: () => void }>();
 
 export function disposeTocSidebar(navSelector = DEFAULT_NAV): void {
-  disposers.get(navSelector)?.();
-  disposers.delete(navSelector);
+  const instance = instances.get(navSelector);
+  instances.delete(navSelector);
+  instance?.dispose();
 }
 
 export function initTocSidebar(
@@ -25,19 +29,31 @@ export function initTocSidebar(
   contentSelector?: string,
   scrollSelector?: string,
 ): void {
+  const nav = document.querySelector<HTMLElement>(navSelector);
+  // 同一个 nav 已接管（SSR 直达时增强脚本先初始化，水合后组件再调一次）：保留现有状态。
+  if (nav && instances.get(navSelector)?.nav === nav) return;
   disposeTocSidebar(navSelector);
 
-  const nav = document.querySelector<HTMLElement>(navSelector);
   if (!nav) return;
   const body = nav.querySelector<HTMLElement>('.toc-sidebar-body');
   if (!body) return;
   const content = contentSelector ? document.querySelector<HTMLElement>(contentSelector) : null;
   const scrollRoot = scrollSelector ? document.querySelector<HTMLElement>(scrollSelector) : null;
   const root = nav.closest<HTMLElement>('[data-toc-root]') ?? nav;
-  const stopProgress = trackProgress(
-    root,
-    content ?? document.querySelector<HTMLElement>('.post-content'),
-    scrollRoot,
+  const cleanups: Array<() => void> = [];
+  instances.set(navSelector, {
+    nav,
+    dispose: () => {
+      for (const cleanup of cleanups) cleanup();
+    },
+  });
+  cleanups.push(
+    bindToggle(root, nav),
+    trackProgress(
+      root,
+      content ?? document.querySelector<HTMLElement>('.post-content'),
+      scrollRoot,
+    ),
   );
 
   // 局部目录只在指定正文中匹配标题，重复 ID 取文档序中的第一个。
@@ -55,10 +71,7 @@ export function initTocSidebar(
       : (document.getElementById(id) ?? document.getElementById(raw));
     if (el) items.push({ el, link });
   }
-  if (items.length === 0) {
-    disposers.set(navSelector, stopProgress);
-    return;
-  }
+  if (items.length === 0) return;
 
   let activeLink: HTMLAnchorElement | null = null;
 
@@ -96,14 +109,9 @@ export function initTocSidebar(
     return last;
   };
   setActive(pickAboveLine());
+  cleanups.push(() => setActive(null));
 
-  if (typeof IntersectionObserver === 'undefined') {
-    disposers.set(navSelector, () => {
-      stopProgress();
-      setActive(null);
-    });
-    return; // 旧环境：只留初始态
-  }
+  if (typeof IntersectionObserver === 'undefined') return; // 旧环境：只留初始态
 
   const visible = new Set<string>();
   const io = new IntersectionObserver(
@@ -129,12 +137,63 @@ export function initTocSidebar(
     },
   );
   for (const it of items) io.observe(it.el);
+  cleanups.push(() => io.disconnect());
+}
 
-  disposers.set(navSelector, () => {
-    io.disconnect();
-    stopProgress();
-    setActive(null);
-  });
+/**
+ * 窄屏悬浮条的开合：悬浮条打开浮层并把焦点移进目录；Esc、遮罩与关闭键收起浮层并把
+ * 焦点还给悬浮条；选中小节后直接收起。没有悬浮条的目录（如笔记的小节导航）不绑定。
+ * 返回清理函数，清理时一并收起浮层。
+ */
+function bindToggle(root: HTMLElement, nav: HTMLElement): () => void {
+  const pill = root.querySelector<HTMLElement>('.toc-pill');
+  if (!pill) return () => {};
+  let frame = 0;
+  const setOpen = (open: boolean, focus: HTMLElement | null): void => {
+    if (root.classList.contains('is-open') === open) return;
+    root.classList.toggle('is-open', open);
+    pill.setAttribute('aria-expanded', String(open));
+    if (!focus) return;
+    // 等一帧再聚焦：浮层的 visibility 切换生效后才能获得焦点。
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      focus.focus({ preventScroll: true });
+    });
+  };
+  // 锚点点击在捕获阶段被全局处理（anchor-click）拦下并停止传播，这里收不到链接的 click，
+  // 所以选中小节改听 pointerup 与 Enter；浮层的 visibility 延迟 150ms 才隐藏，随后的
+  // click 仍落在链接上。
+  const isTocLink = (target: EventTarget | null): boolean =>
+    target instanceof Element && target.closest('.toc-sidebar-body a[href]') !== null;
+  const onClick = (event: MouseEvent): void => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (pill.contains(target)) setOpen(true, nav);
+    else if (target.closest('.toc-scrim, .toc-sidebar-close')) setOpen(false, pill);
+  };
+  const onPointerUp = (event: PointerEvent): void => {
+    if (isTocLink(event.target)) setOpen(false, null);
+  };
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (!root.classList.contains('is-open')) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      setOpen(false, pill);
+    } else if (event.key === 'Enter' && isTocLink(event.target)) {
+      setOpen(false, null);
+    }
+  };
+  root.addEventListener('click', onClick);
+  root.addEventListener('pointerup', onPointerUp);
+  root.addEventListener('keydown', onKeyDown);
+  return () => {
+    cancelAnimationFrame(frame);
+    root.removeEventListener('click', onClick);
+    root.removeEventListener('pointerup', onPointerUp);
+    root.removeEventListener('keydown', onKeyDown);
+    setOpen(false, null);
+  };
 }
 
 /** 阅读进度：正文顶部到达视口顶线记 0，正文底部进入视口底部记 1。 */

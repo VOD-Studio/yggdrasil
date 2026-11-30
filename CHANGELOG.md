@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **文章目录**：直接打开文章时，目录不再等页面脚本加载完才能用：手机上可以立即展开目录，当前小节和阅读进度也会随滚动更新。
+
 ## [1.3.8] - 2026-11-24
 
 后台可从笔记本目录批量加入已有笔记。加快笔记搜索、文章归档和复杂 Markdown 渲染，并修复站内切换后代码块复制按钮消失的问题。

@@ -30,6 +30,9 @@ declare global {
 if (!window.__initPostContent) {
   window.__initPostContent = initPostContent;
   initPostContent('article.post-single .post-content');
+  // SSR 直达：页面目录已在 HTML 里，增强脚本一加载就接管 scroll-spy、阅读进度与悬浮条
+  // 开合，不等 WASM 水合；PostToc 挂载后的同一调用遇到同一个 nav 直接返回。
+  initTocSidebar();
   window.__initTocSidebar = initTocSidebar;
   window.__disposeTocSidebar = disposeTocSidebar;
   window.__initChangelogNav = initChangelogNav;

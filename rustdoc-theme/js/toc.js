@@ -63,32 +63,8 @@ export function initToc() {
   const entries = collectEntries();
   if (entries.length < 2) return;
 
-  const root = buildToc(entries);
-  limiter.append(root);
+  limiter.append(buildToc(entries));
   limiter.classList.add('post-layout');
-
-  const pill = root.querySelector('#doc-toc-pill');
-  const nav = root.querySelector('#doc-toc');
-
-  const setOpen = (open, restoreFocus) => {
-    root.classList.toggle('is-open', open);
-    pill.setAttribute('aria-expanded', String(open));
-    if (open) nav.focus({ preventScroll: true });
-    else if (restoreFocus) pill.focus({ preventScroll: true });
-  };
-
-  pill.addEventListener('click', () => setOpen(!root.classList.contains('is-open'), false));
-  root.querySelector('.toc-scrim').addEventListener('click', () => setOpen(false, true));
-  root.querySelector('.toc-sidebar-close').addEventListener('click', () => setOpen(false, true));
-  for (const a of nav.querySelectorAll('.toc-sidebar-body a')) {
-    a.addEventListener('click', () => setOpen(false, false));
-  }
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && root.classList.contains('is-open')) {
-      e.preventDefault();
-      setOpen(false, true);
-    }
-  });
-
+  // scroll-spy、阅读进度与悬浮条开合都由文章页共用的 initTocSidebar 接管。
   initTocSidebar('#doc-toc', '#main-content');
 }

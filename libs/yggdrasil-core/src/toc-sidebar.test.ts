@@ -1,5 +1,5 @@
 /**
- * toc-sidebar 测试：钉住 scroll-spy 的配对、激活切换、回退与幂等重入。
+ * toc-sidebar 测试：钉住 scroll-spy 的配对、激活切换、回退、幂等重入与悬浮条开合。
  * happy-dom 无 IntersectionObserver，vi.stubGlobal 捕获回调手动注入。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -147,17 +147,40 @@ describe('initTocSidebar', () => {
     expect(linkB.classList.contains('active')).toBe(false);
   });
 
-  it('幂等重入：连续两次 init 先 dispose 上一次', () => {
-    const { h2a, h2b } = setupDom();
+  it('同一个 nav 重复 init 直接返回，保留激活态', () => {
+    const { h2a, h2b, linkB } = setupDom();
     mockTop(h2a, 500);
     mockTop(h2b, 900);
 
     initTocSidebar();
+    intersectCallback!([{ target: h2b, isIntersecting: true }]);
+    // SSR 直达时增强脚本先接管，水合后组件再调一次：不重建，不清掉激活项。
+    initTocSidebar();
+
+    expect(disconnect).not.toHaveBeenCalled();
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(linkB.classList.contains('active')).toBe(true);
+  });
+
+  it('nav 换成新节点时先 dispose 上一次再重新扫描', () => {
+    const first = setupDom();
+    mockTop(first.h2a, 500);
+    mockTop(first.h2b, 900);
+    initTocSidebar();
+
+    // 换文章：PostToc 随文章重建，同一选择器匹配到新的 nav。
+    const second = setupDom();
+    mockTop(second.h2a, 500);
+    mockTop(second.h2b, 900);
     initTocSidebar();
 
     expect(disconnect).toHaveBeenCalledTimes(1);
-    // 第二次 init 重建 observer，只观察当前 DOM 的 2 个标题（第一次的 observe 记录已含 2 次）。
+    // 第二次 init 只观察新 DOM 的 2 个标题（第一次的 observe 记录已含 2 次）。
     expect(observe).toHaveBeenCalledTimes(4);
+    expect(observe.mock.calls.slice(2).map(([element]) => element)).toEqual([
+      second.h2a,
+      second.h2b,
+    ]);
   });
 
   it('局部目录初始化和清理不接管页面目录', () => {
@@ -175,7 +198,7 @@ describe('initTocSidebar', () => {
 
     disposeTocSidebar('#sample-toc');
     expect(disconnect).toHaveBeenCalledTimes(1);
-    initTocSidebar();
+    disposeTocSidebar();
     expect(disconnect).toHaveBeenCalledTimes(2);
   });
 
@@ -265,5 +288,133 @@ describe('当前小节与阅读进度', () => {
     // 正文比视口还短：顶线越过正文顶部即读完。
     expect(readingProgress(100, 300, 800)).toBe(0);
     expect(readingProgress(60, 300, 800)).toBe(1);
+  });
+});
+
+describe('悬浮条开合', () => {
+  function setupPostToc(): {
+    root: HTMLElement;
+    pill: HTMLButtonElement;
+    nav: HTMLElement;
+    link: HTMLAnchorElement;
+  } {
+    document.body.innerHTML = `
+      <div class="post-toc" data-toc-root="true">
+        <button id="post-toc-pill" class="toc-pill" type="button" aria-expanded="false">
+          <span class="toc-pill-title">目录</span><span data-toc-current></span>
+        </button>
+        <div class="toc-scrim" aria-hidden="true"></div>
+        <nav id="post-toc" class="toc-sidebar" tabindex="-1">
+          <div class="toc-sidebar-head">
+            <button class="toc-sidebar-close" type="button"><svg><path d="M0 0"></path></svg></button>
+          </div>
+          <div class="toc-sidebar-body"><ul><li><a href="#a">章节 A</a></li></ul></div>
+        </nav>
+      </div>
+      <article class="post-content"><h2 id="a">章节 A</h2></article>`;
+    return {
+      root: document.querySelector<HTMLElement>('[data-toc-root]')!,
+      pill: document.querySelector<HTMLButtonElement>('.toc-pill')!,
+      nav: document.querySelector<HTMLElement>('nav.toc-sidebar')!,
+      link: document.querySelector<HTMLAnchorElement>('.toc-sidebar-body a')!,
+    };
+  }
+
+  const isOpen = (root: HTMLElement, pill: HTMLElement): boolean => {
+    const open = root.classList.contains('is-open');
+    expect(pill.getAttribute('aria-expanded')).toBe(String(open));
+    return open;
+  };
+
+  const key = (target: Element, name: string): void => {
+    target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true }));
+  };
+
+  beforeEach(() => {
+    stubIo();
+    vi.stubGlobal('requestAnimationFrame', (cb: () => void) => {
+      cb();
+      return 1;
+    });
+  });
+  afterEach(() => {
+    document.body.innerHTML = '';
+    initTocSidebar();
+    vi.unstubAllGlobals();
+  });
+
+  it('点悬浮条打开并把焦点移进目录，Esc 收起并还给悬浮条', () => {
+    const { root, pill, nav } = setupPostToc();
+    initTocSidebar();
+    expect(isOpen(root, pill)).toBe(false);
+
+    pill
+      .querySelector('.toc-pill-title')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(isOpen(root, pill)).toBe(true);
+    expect(document.activeElement).toBe(nav);
+
+    key(nav, 'Escape');
+    expect(isOpen(root, pill)).toBe(false);
+    expect(document.activeElement).toBe(pill);
+  });
+
+  it('遮罩与关闭键收起浮层', () => {
+    const { root, pill } = setupPostToc();
+    initTocSidebar();
+
+    pill.click();
+    root.querySelector<HTMLElement>('.toc-scrim')!.click();
+    expect(isOpen(root, pill)).toBe(false);
+
+    pill.click();
+    // 点在关闭键的图标上也算。
+    root
+      .querySelector('.toc-sidebar-close path')!
+      .dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(isOpen(root, pill)).toBe(false);
+    expect(document.activeElement).toBe(pill);
+  });
+
+  it('选中小节后收起，焦点留给链接', () => {
+    const { root, pill, nav, link } = setupPostToc();
+    initTocSidebar();
+
+    pill.click();
+    nav
+      .querySelector('.toc-sidebar-head')!
+      .dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    expect(isOpen(root, pill), '点在小节之外不收起').toBe(true);
+    link.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    expect(isOpen(root, pill)).toBe(false);
+    expect(document.activeElement).toBe(nav);
+
+    pill.click();
+    link.focus();
+    key(link, 'Enter');
+    expect(isOpen(root, pill)).toBe(false);
+    expect(document.activeElement).toBe(link);
+  });
+
+  it('同一个 nav 重复 init 不打断已打开的浮层', () => {
+    const { root, pill } = setupPostToc();
+    initTocSidebar();
+    pill.click();
+
+    initTocSidebar();
+    expect(isOpen(root, pill)).toBe(true);
+    key(pill, 'Escape');
+    expect(isOpen(root, pill)).toBe(false);
+  });
+
+  it('dispose 收起浮层并解除监听', () => {
+    const { root, pill } = setupPostToc();
+    initTocSidebar();
+    pill.click();
+
+    disposeTocSidebar();
+    expect(isOpen(root, pill)).toBe(false);
+    pill.click();
+    expect(isOpen(root, pill)).toBe(false);
   });
 });

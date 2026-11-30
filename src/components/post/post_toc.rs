@@ -7,10 +7,12 @@
 //!   （767px 以下为底部抽屉），选中小节后收起。手机上页头下方另有 2px 阅读进度线。
 //!
 //! 两形态共用服务端生成的 `toc_html`（嵌套 `<ul><li><a href="#id">`），只保留一份
-//! 列表，scroll-spy 只需维护一处激活态。scroll-spy、当前小节名与阅读进度由
-//! yggdrasil-core 的 `__initTocSidebar` 维护；锚点点击由 `initAnchorClick` 平滑滚动。
+//! 列表，scroll-spy 只需维护一处激活态。交互全部由 yggdrasil-enhance 的
+//! `__initTocSidebar` 接管：scroll-spy、当前小节名、阅读进度，以及悬浮条开合（根上的
+//! `is-open`、悬浮条的 `aria-expanded`、焦点移入与归还）。本组件只输出静态结构，水合
+//! 不改写这些属性，所以 SSR 直达时增强脚本在水合前就能接管，水合前后状态一致。
+//! 锚点点击由 `initAnchorClick` 平滑滚动。
 
-use leptos::ev::{KeyboardEvent, PointerEvent};
 use leptos::prelude::*;
 
 #[cfg(target_arch = "wasm32")]
@@ -29,8 +31,9 @@ const DEFAULT_NAV_ID: &str = "post-toc";
 /// - `nav_id`、`content_id`、`scroll_id`：可选的图鉴局部作用域（省略即不传，
 ///   不要传 `Some(..)`）；正式文章使用默认的页面目录和窗口滚动。
 ///
-/// 组件函数体只运行一次：切文章时由调用方按 slug 重建本组件，
-/// 重建会重跑初始化（`__initTocSidebar` 幂等，先 dispose 上一次的 observer 与激活态）。
+/// 组件函数体只运行一次：切文章时由调用方按 slug 重建本组件。重建后 nav 是新节点，
+/// `__initTocSidebar` 先 dispose 上一次的 observer、监听与激活态再重新接管；
+/// 同一个 nav 的重复调用直接返回。
 #[component]
 pub fn PostToc(
     #[prop(into)] toc_html: String,
@@ -39,11 +42,11 @@ pub fn PostToc(
     #[prop(optional)] content_id: Option<&'static str>,
     #[prop(optional)] scroll_id: Option<&'static str>,
 ) -> impl IntoView {
-    let open = RwSignal::new(false);
     let id = nav_id.unwrap_or(DEFAULT_NAV_ID);
     let pill_id = format!("{id}-pill");
 
-    // 挂载后初始化 scroll-spy（yggdrasil-core.js 由 shell 全局注入）。
+    // 挂载后接管目录（yggdrasil-enhance.js）。SSR 直达时增强脚本已先接管同一个 nav，
+    // 这次调用直接返回；SPA 进入时由这里初始化。
     #[cfg(target_arch = "wasm32")]
     Effect::new(move |_| {
         if let (Some(nav_id), Some(content_id), Some(scroll_id)) = (nav_id, content_id, scroll_id) {
@@ -64,49 +67,15 @@ pub fn PostToc(
         globals::dispose_toc_sidebar(nav_id.map(|nav_id| format!("#{nav_id}")).as_deref());
     });
 
-    // 浮层渲染出来后把焦点移进目录（等一帧：class 变更落到 DOM 后再聚焦）。
-    Effect::new(move |_| {
-        if open.get() {
-            request_animation_frame(move || focus_by_id(id));
-        }
-    });
-    let pill_focus_id = pill_id.clone();
-    // 主动关闭（Esc、遮罩、关闭键）时还给悬浮条（restore = true）。
-    let close = Callback::new(move |restore: bool| {
-        if !open.get_untracked() {
-            return;
-        }
-        open.set(false);
-        if restore {
-            let pill_id = pill_focus_id.clone();
-            request_animation_frame(move || focus_by_id(&pill_id));
-        }
-    });
-
+    // `class` 与 `aria-expanded` 只写静态初值：打开后由增强脚本改写，Leptos 不再接管。
     view! {
-        // P5 §8.2：toc scroll-spy 增强在 yggdrasil-enhance.js，按需注入。SSR 直达烤进
-        // head 带 defer，先于 hydration；SPA 首跳由增强调用队列兜底。
+        // P5 §8.2：目录增强在 yggdrasil-enhance.js，按需注入。SSR 直达烤进 head 带 defer，
+        // 先于 hydration；SPA 首跳由增强调用队列兜底。
         <EnhanceScript/>
 
-        <div
-            class=move || if open.get() { "post-toc is-open" } else { "post-toc" }
-            data-toc-root="true"
-            on:keydown=move |event: KeyboardEvent| {
-                if open.get_untracked() && event.key() == "Escape" {
-                    event.prevent_default();
-                    close.run(true);
-                }
-            }
-        >
+        <div class="post-toc" data-toc-root="true">
             <div class="toc-progress-line" aria-hidden="true"></div>
-            <button
-                id=pill_id
-                class="toc-pill"
-                type="button"
-                aria-expanded=move || open.get().to_string()
-                aria-controls=id
-                on:click=move |_| open.set(true)
-            >
+            <button id=pill_id class="toc-pill" type="button" aria-expanded="false" aria-controls=id>
                 <svg class="toc-pill-ring" viewBox="0 0 22 22" aria-hidden="true">
                     <circle cx="11" cy="11" r="8.5"></circle>
                     <circle class="toc-pill-ring-value" cx="11" cy="11" r="8.5" pathLength="100"></circle>
@@ -117,7 +86,7 @@ pub fn PostToc(
                 </span>
                 <span class="toc-pill-percent tabular-nums" data-toc-percent="true"></span>
             </button>
-            <div class="toc-scrim" aria-hidden="true" on:click=move |_| close.run(true)></div>
+            <div class="toc-scrim" aria-hidden="true"></div>
             <nav id=id class="toc-sidebar" aria-label=title tabindex="-1">
                 <div class="toc-sidebar-head">
                     <span class="toc-sidebar-title">{title}</span>
@@ -125,24 +94,11 @@ pub fn PostToc(
                         class="toc-sidebar-close btn btn-xs btn-icon btn-ghost"
                         type="button"
                         aria-label="关闭目录"
-                        on:click=move |_| close.run(true)
                     >
                         <Icon name=IconName::X size=16/>
                     </button>
                 </div>
-                // 选中小节后收起浮层。锚点点击在捕获阶段被全局处理拦下并停止传播，
-                // 收不到 click，这里改听 pointerup 与 Enter；浮层的 visibility 延迟 150ms 才隐藏，
-                // 随后的 click 仍落在链接上。
-                <div
-                    class="toc-sidebar-body scroll-fade-y"
-                    on:pointerup=move |_: PointerEvent| close.run(false)
-                    on:keydown=move |event: KeyboardEvent| {
-                        if event.key() == "Enter" {
-                            close.run(false);
-                        }
-                    }
-                    inner_html=toc_html
-                ></div>
+                <div class="toc-sidebar-body scroll-fade-y" inner_html=toc_html></div>
                 <div class="toc-sidebar-progress">
                     <div class="toc-sidebar-progress-text">
                         <span>"已读"</span>
@@ -156,18 +112,3 @@ pub fn PostToc(
         </div>
     }
 }
-
-#[cfg(target_arch = "wasm32")]
-fn focus_by_id(id: &str) {
-    use wasm_bindgen::JsCast;
-    if let Some(el) = web_sys::window()
-        .and_then(|w| w.document())
-        .and_then(|d| d.get_element_by_id(id))
-        .and_then(|el| el.dyn_into::<web_sys::HtmlElement>().ok())
-    {
-        let _ = el.focus();
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn focus_by_id(_id: &str) {}
