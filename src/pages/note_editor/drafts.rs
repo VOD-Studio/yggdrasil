@@ -2,20 +2,31 @@
 use leptos::prelude::*;
 use serde::{de::DeserializeOwned, Serialize};
 
+use crate::context::UserContext;
+
+/// 后台页面的副本归属：当前会话用户 id。后台外壳校验会话后才渲染子页面，
+/// 此时 `UserContext` 已写入；取不到时记为 0。
+pub(crate) fn session_owner() -> i32 {
+    use_context::<UserContext>()
+        .and_then(|ctx| ctx.user.with_untracked(|u| u.as_ref().map(|u| u.id)))
+        .unwrap_or_default()
+}
+
 /// 返回（待恢复的本地副本，副本写入失败标记）。
 ///
-/// 恢复副本在水合之后的首个 Effect 里读取：服务端与水合首帧一律没有副本，
-/// 两端 DOM 一致；`beforeunload` 与导航协调器的离开保护只在浏览器注册。
-pub(super) fn use_draft_protection<
+/// 副本按 `owner`（用户 id）与 `slot` 存进 sessionStorage：后台与前台就地编辑同一条笔记
+/// 时共用同一份副本。恢复副本在水合之后的首个 Effect 里读取：服务端与水合首帧一律没有
+/// 副本，两端 DOM 一致；`beforeunload` 与导航协调器的离开保护只在浏览器注册。
+pub(crate) fn use_draft_protection<
     T: Clone + PartialEq + Serialize + DeserializeOwned + Send + Sync + 'static,
 >(
+    owner: i32,
     slot: String,
     current: RwSignal<T>,
     dirty: impl Fn() -> bool + Copy + Send + Sync + 'static,
 ) -> (RwSignal<Option<T>>, RwSignal<bool>) {
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::context::UserContext;
         use std::rc::Rc;
         use wasm_bindgen::closure::Closure;
 
@@ -23,14 +34,7 @@ pub(super) fn use_draft_protection<
             web_sys::window()?.session_storage().ok()?
         }
 
-        let user = expect_context::<UserContext>();
-        let key = StoredValue::new(format!(
-            "ygg.note-draft.{}.{}",
-            user.user
-                .with_untracked(|u| u.as_ref().map(|u| u.id))
-                .unwrap_or_default(),
-            slot
-        ));
+        let key = StoredValue::new(format!("ygg.note-draft.{owner}.{slot}"));
         let recovery = RwSignal::new(None::<T>);
         let failed = RwSignal::new(false);
 
@@ -114,13 +118,13 @@ pub(super) fn use_draft_protection<
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let _ = (slot, current, dirty);
+        let _ = (owner, slot, current, dirty);
         (RwSignal::new(None), RwSignal::new(false))
     }
 }
 
 /// A completed request must never clear text entered after its snapshot was submitted.
-pub(super) fn clear_submitted(current: &mut String, submitted: &str) -> bool {
+pub(crate) fn clear_submitted(current: &mut String, submitted: &str) -> bool {
     if current != submitted {
         return false;
     }

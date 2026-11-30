@@ -1,11 +1,10 @@
-use super::{history::HistoryPanel, save::persist, state::EditorState};
+use super::{history::HistoryPanel, parse_tags, save::persist, state::EditorState};
 use crate::api::notes::owned_notebooks;
 use crate::components::forms::FormInput;
 use crate::components::ui::{
     button_class, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton, IconName, StatusDot,
 };
 use crate::models::note::*;
-use crate::pages::admin::notes::parse_tags;
 use crate::routes::Route;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -17,7 +16,7 @@ fn behind(work: i32, snapshot: i32) -> Option<i32> {
 
 /// 设置抽屉：版本面板、笔记本、标签、历史版本与移入回收站。
 #[component]
-pub(super) fn MetadataPanel(
+pub(crate) fn MetadataPanel(
     state: EditorState,
     open: RwSignal<bool>,
     #[prop(into)] locked: Signal<bool>,

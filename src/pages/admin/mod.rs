@@ -14,7 +14,6 @@ pub mod dashboard;
 pub mod friends;
 pub mod logs;
 pub mod mcp;
-mod note_drafts;
 pub mod note_editor;
 pub mod notes;
 pub mod posts;

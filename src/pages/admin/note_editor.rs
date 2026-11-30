@@ -5,13 +5,6 @@
 //! （工作稿、公开版、AI 知识库）、笔记本、标签与历史版本。工作稿停止输入后自动保存，
 //! 公开与知识库快照只由明确操作更新。样式沿用 styles/pages/admin-write.css，
 //! 笔记专属部分在 admin-notes.css。数据只在浏览器鉴权后读取。
-mod composer;
-mod history;
-mod metadata;
-mod save;
-mod state;
-
-use super::note_drafts::use_draft_protection;
 use crate::api::notes::get_owned_note;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
 use crate::components::skeletons::write_skeleton::WriteSkeleton;
@@ -20,17 +13,18 @@ use crate::components::ui::{
     SegmentedControl, SegmentedItem,
 };
 use crate::models::note::*;
+use crate::pages::note_editor::composer::{self, NoteComposer};
+use crate::pages::note_editor::drafts::{session_owner, use_draft_protection};
+use crate::pages::note_editor::metadata::MetadataPanel;
+use crate::pages::note_editor::save::{self, persist};
+use crate::pages::note_editor::state::{self, SaveStatus};
 use crate::routes::Route;
 use crate::utils::error::is_not_found;
-use composer::NoteComposer;
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::use_params_map;
 use leptos_router::{lazy_route, LazyRoute};
-use metadata::MetadataPanel;
-use save::persist;
-use state::SaveStatus;
 
 /// `/admin/notes/new`。
 pub struct NewNoteRoute;
@@ -154,9 +148,10 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
         .with_untracked(|d| d.id)
         .map(|id| id.to_string())
         .unwrap_or_else(|| "new".into());
-    let (recovery, cache_failed) = use_draft_protection(slot, state.draft, move || {
-        state.dirty() || state.busy() || state.uploading.get()
-    });
+    let (recovery, cache_failed) =
+        use_draft_protection(session_owner(), slot, state.draft, move || {
+            state.dirty() || state.busy() || state.uploading.get()
+        });
     let preview = RwSignal::new(false);
     let drawer_open = RwSignal::new(true);
     // 只有点「设置」打开时才播滑入动画；首屏、换页与编辑器挂载时直接出现。

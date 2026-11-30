@@ -12,7 +12,7 @@ type Handle = crate::bridges::tiptap::EditorHandle;
 type Handle = ();
 
 /// 把焦点放进正文编辑区。
-pub(super) fn focus_editor() {
+pub(crate) fn focus_editor() {
     #[cfg(target_arch = "wasm32")]
     {
         use wasm_bindgen::JsCast;
@@ -36,7 +36,7 @@ pub(super) fn focus_editor() {
 /// 视图在服务端与浏览器一致（编辑器实例只在 Effect 里创建）；`initial` 只在创建时读取，
 /// 之后内容由编辑器自己持有，父级通过更换组件（`editor_epoch`）重建。
 #[component]
-pub(super) fn NoteComposer(
+pub(crate) fn NoteComposer(
     initial: String,
     on_change: Callback<String>,
     uploading: RwSignal<bool>,

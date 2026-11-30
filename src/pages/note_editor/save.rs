@@ -60,7 +60,7 @@ fn finish(
 }
 
 /// False also means busy/uploading: callers must not continue to preview or restore.
-pub(super) async fn persist(state: EditorState, action: Option<NoteAction>) -> bool {
+pub(crate) async fn persist(state: EditorState, action: Option<NoteAction>) -> bool {
     if !state.begin() {
         return false;
     }
@@ -102,7 +102,7 @@ pub(super) async fn persist(state: EditorState, action: Option<NoteAction>) -> b
     )
 }
 
-pub(super) async fn restore_revision(state: EditorState, version: i32) {
+pub(crate) async fn restore_revision(state: EditorState, version: i32) {
     if !state.begin() {
         return;
     }
@@ -135,7 +135,7 @@ pub(super) async fn restore_revision(state: EditorState, version: i32) {
 
 /// 工作稿停止输入后自动保存。每次状态变化都会让之前排队的保存失效（世代号），
 /// 已经发出的请求不受影响。
-pub(super) fn use_autosave(
+pub(crate) fn use_autosave(
     state: EditorState,
     recovery: RwSignal<Option<crate::models::note::NoteDraft>>,
 ) {

@@ -13,7 +13,6 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::{lazy_route, LazyRoute};
 
-use super::note_drafts::{clear_submitted, use_draft_protection};
 use crate::api::notes::*;
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
@@ -25,6 +24,8 @@ use crate::components::ui::{
     TablePager,
 };
 use crate::models::note::*;
+use crate::pages::note_editor::drafts::{clear_submitted, session_owner, use_draft_protection};
+use crate::pages::note_editor::parse_tags;
 use crate::routes::Route;
 use crate::utils::error::failure_message;
 use crate::utils::time::{hm, md, to_local, ymd};
@@ -52,16 +53,6 @@ impl LazyRoute for AdminNotesRoute {
 struct NotesHistoryState {
     filter: NoteFilter,
     search_input: String,
-}
-
-/// 「标签：Rust, 排错」→ 去空白、去空项；中英文逗号都算分隔。
-pub(super) fn parse_tags(input: &str) -> Vec<String> {
-    input
-        .split([',', '，'])
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .collect()
 }
 
 /// 列表里的修改时间：当天只写时刻，今年写月日，更早写完整日期。
@@ -672,9 +663,10 @@ fn QuickNote(on_saved: Callback<()>) -> impl IntoView {
     let tags = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
     let last_saved = RwSignal::new(None::<i32>);
-    let (recovery, cache_failed) = use_draft_protection("quick".into(), quick, move || {
-        !quick.get().is_empty() || busy.get()
-    });
+    let (recovery, cache_failed) =
+        use_draft_protection(session_owner(), "quick".into(), quick, move || {
+            !quick.get().is_empty() || busy.get()
+        });
     let recovering = Memo::new(move |_| recovery.with(Option::is_some));
     let empty = Memo::new(move |_| quick.with(|q| q.trim().is_empty()));
 
@@ -926,11 +918,5 @@ mod tests {
         assert_eq!(short_when(at(2026, 10, 21, 9, 5), now), "09:05");
         assert_eq!(short_when(at(2026, 10, 12, 9, 5), now), "10-12");
         assert_eq!(short_when(at(2025, 12, 31, 9, 5), now), "2025-12-31");
-    }
-
-    #[test]
-    fn parse_tags_accepts_both_commas_and_drops_blanks() {
-        assert_eq!(parse_tags(" Rust，排错, ,读书 "), ["Rust", "排错", "读书"]);
-        assert!(parse_tags("  ").is_empty());
     }
 }

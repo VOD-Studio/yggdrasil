@@ -3,7 +3,7 @@ use crate::models::note::{merge_notebook_ids, Note, NoteDraft};
 use leptos::prelude::*;
 
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum SaveState {
+pub(crate) enum SaveState {
     Idle,
     Saving,
     Failed(String),
@@ -12,7 +12,7 @@ pub(super) enum SaveState {
 /// 编辑器的全部可变状态。字段是 `Copy` 的信号句柄；编辑器卸载后异步回调里的写入
 /// 一律走 `try_*`，迟到的响应因此不会落进下一个编辑器。
 #[derive(Clone, Copy)]
-pub(super) struct EditorState {
+pub(crate) struct EditorState {
     pub draft: RwSignal<NoteDraft>,
     pub saved: RwSignal<Option<Note>>,
     pub save: RwSignal<SaveState>,
@@ -23,7 +23,7 @@ pub(super) struct EditorState {
     pub editor_epoch: RwSignal<u32>,
 }
 
-pub(super) fn use_editor_state(initial: Option<Note>, toast: Toaster) -> EditorState {
+pub(crate) fn use_editor_state(initial: Option<Note>, toast: Toaster) -> EditorState {
     let draft = initial.as_ref().map(Note::draft).unwrap_or_default();
     let tags = draft.tags.join(", ");
     EditorState {
@@ -38,7 +38,7 @@ pub(super) fn use_editor_state(initial: Option<Note>, toast: Toaster) -> EditorS
 }
 
 /// 保留保存期间的新编辑，将服务器返回的笔记归属合并进当前草稿。
-pub(super) fn reconcile_save(current: &mut NoteDraft, submitted: &NoteDraft, saved: NoteDraft) {
+pub(crate) fn reconcile_save(current: &mut NoteDraft, submitted: &NoteDraft, saved: NoteDraft) {
     if current == submitted {
         *current = saved;
     } else {
@@ -136,7 +136,7 @@ impl EditorState {
 
 /// 页头保存状态：圆点 + 文字。`Failed` 整条可点重试。
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum SaveStatus {
+pub(crate) enum SaveStatus {
     /// 新笔记还没有内容。
     Empty,
     /// 等待选择是否恢复本地副本。

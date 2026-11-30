@@ -13,6 +13,7 @@ pub mod friends;
 pub mod home;
 pub mod login;
 pub mod not_found;
+pub mod note_editor;
 pub mod notes;
 pub mod post_detail;
 pub mod register;

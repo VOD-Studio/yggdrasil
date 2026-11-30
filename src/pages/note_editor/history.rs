@@ -11,7 +11,7 @@ use leptos::task::spawn_local;
 /// 位于路由的 `<Suspense>` 内且会重新读取，因此不用 `Resource`：Effect + 世代号写镜像信号，
 /// 刷新期间保留上一份列表。错误已转成中文提示文本。
 #[component]
-pub(super) fn HistoryPanel(
+pub(crate) fn HistoryPanel(
     state: EditorState,
     #[prop(into)] locked: Signal<bool>,
 ) -> impl IntoView {

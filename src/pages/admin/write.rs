@@ -17,7 +17,6 @@ mod metadata;
 mod save;
 mod state;
 
-use super::note_drafts::use_draft_protection;
 use crate::api::posts::get_post_by_id;
 use crate::bridges::library::LibraryLoadError;
 use crate::components::assets::{AssetPickerModal, AssetSelection};
@@ -29,6 +28,7 @@ use crate::components::ui::{
 };
 use crate::models::post::Post;
 use crate::pages::not_found::NotFound;
+use crate::pages::note_editor::drafts::{session_owner, use_draft_protection};
 use crate::routes::Route;
 use crate::utils::error::failure_message;
 use editor::use_write_editor;
@@ -171,8 +171,9 @@ fn WriteEditor(
     let toast = use_toast();
     let form = state.form;
     let slot = post_id.map_or_else(|| "post-new".to_string(), |id| format!("post-{id}"));
-    let (recovery, cache_failed) =
-        use_draft_protection(slot, form, move || state.dirty() || state.busy());
+    let (recovery, cache_failed) = use_draft_protection(session_owner(), slot, form, move || {
+        state.dirty() || state.busy()
+    });
     let drawer_open = RwSignal::new(true);
     // 只有点「属性」打开时才播滑入动画；首屏、换页与编辑器挂载时直接出现。
     let drawer_animate = RwSignal::new(false);
