@@ -720,25 +720,18 @@ fn ToastDemo() -> impl IntoView {
 /// 图鉴里的抽屉只放演示用的按钮，选中后关闭，不跳转。
 #[component]
 fn BottomSheetDemo() -> impl IntoView {
-    let open = RwSignal::new(false);
     view! {
         <button
             id="showcase-sheet-trigger"
             class="btn btn-secondary"
             type="button"
             aria-haspopup="dialog"
-            aria-expanded=move || open.get().to_string()
             aria-controls="showcase-bottom-sheet"
-            on:click=move |_| open.set(true)
+            popovertarget="showcase-bottom-sheet"
         >
             "打开抽屉"
         </button>
-        <BottomSheet
-            open=open
-            id="showcase-bottom-sheet"
-            trigger_id="showcase-sheet-trigger"
-            label="演示抽屉"
-        >
+        <BottomSheet id="showcase-bottom-sheet" label="演示抽屉">
             <BottomSheetDemoBody/>
         </BottomSheet>
     }

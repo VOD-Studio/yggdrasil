@@ -2,7 +2,8 @@ use super::{history::HistoryPanel, parse_tags, save::persist, state::EditorState
 use crate::api::notes::owned_notebooks;
 use crate::components::forms::FormInput;
 use crate::components::ui::{
-    button_class, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton, IconName, StatusDot,
+    button_class, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton, IconName, SheetClose,
+    StatusDot,
 };
 use crate::models::note::*;
 use crate::routes::Route;
@@ -36,6 +37,12 @@ pub(crate) fn MetadataPanel(
     });
     let tags = state.tags;
     let confirm_trash = RwSignal::new(false);
+    // 在底部抽屉里时经抽屉关闭：先滑出，动画结束后 `open` 才置回假，面板不会中途消失。
+    let sheet = use_context::<SheetClose>();
+    let close = move || match sheet {
+        Some(sheet) => sheet.close(),
+        None => open.set(false),
+    };
 
     let dirty = Memo::new(move |_| state.dirty());
     let work = Memo::new(move |_| state.saved.with(|n| n.as_ref().map(|n| n.version)));
@@ -81,7 +88,7 @@ pub(crate) fn MetadataPanel(
                     icon=IconName::X
                     label="关闭设置"
                     size=ButtonSize::Sm
-                    onclick=move |_| open.set(false)
+                    onclick=move |_| close()
                 />
             </div>
 

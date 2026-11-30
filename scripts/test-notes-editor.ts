@@ -174,7 +174,7 @@ async function frontEditing(page: Playwright.Page, browser: Playwright.Browser) 
     await page.locator('#note-edit-sheet').waitFor();
     await page.screenshot({ path: path.join(artifacts, 'notes-front-mobile-sheet.png') });
     await page.keyboard.press('Escape');
-    await page.locator('#note-edit-sheet').waitFor({ state: 'detached' });
+    await page.locator('#note-edit-sheet').waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: '完成', exact: true }).click();
     await page.locator('.note-edit').waitFor({ state: 'detached' });
     pass('mobile in-place editing opens settings in a bottom sheet');

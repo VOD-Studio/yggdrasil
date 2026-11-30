@@ -6,7 +6,7 @@ import * as fs from 'node:fs';
 import * as net from 'node:net';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { Browser, Page } from 'playwright';
+import type { Browser, Page, Route } from 'playwright';
 import { loadPlaywright } from './libs-modules.ts';
 
 const { chromium } = loadPlaywright();
@@ -186,6 +186,80 @@ async function verifyChangelogHydration(page: Page, base: string) {
     base + '/about',
   );
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
+}
+
+/**
+ * 水合前（拦住全部 .wasm）：桌面笔记左栏的本篇小节已由增强脚本接管；手机页头菜单与笔记
+ * 目录是原生 popover，可开合、选中小节后收起。放行后水合不收起已打开的抽屉。
+ */
+async function verifyBeforeHydration(page: Page, base: string, mobile: boolean) {
+  const wasm = Promise.withResolvers<void>();
+  const hold = async (route: Route) => {
+    await wasm.promise;
+    await route.continue();
+  };
+  const notHydrated = () =>
+    page.evaluate(() => document.documentElement.dataset.hydrated !== 'true');
+  await page.route('**/*.wasm', hold);
+  try {
+    await page.goto(base + '/notes/recent-test-01?book=1', { waitUntil: 'domcontentloaded' });
+    if (!mobile) {
+      const rail = page.locator('#note-rail-toc');
+      await page.waitForFunction(() =>
+        document.getElementById('note-rail-toc')?.style.getPropertyValue('--toc-progress'),
+      );
+      const active = () =>
+        rail
+          .locator('a.active')
+          .evaluateAll((links) => links.map((a) => a.id || a.getAttribute('href')));
+      const before = await active();
+      assert(await notHydrated(), 'rail spy must start before hydration');
+      wasm.resolve();
+      await hydrated(page);
+      assert.deepEqual(await active(), before, 'hydration keeps the rail state');
+      return;
+    }
+
+    const menu = page.locator('#mobile-nav-menu');
+    await page.getByRole('button', { name: '打开导航' }).click();
+    await menu.waitFor({ state: 'visible' });
+    await page.waitForFunction(() => document.activeElement?.closest('#mobile-nav-menu'));
+    // 等进场弹簧落定再截图。
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(artifacts, 'mobile-menu-before-hydration.png') });
+    assert.equal(
+      await page.evaluate(() => getComputedStyle(document.documentElement).overflowY),
+      'hidden',
+      'an open sheet locks page scroll',
+    );
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'hidden' });
+
+    const trigger = page.locator('#note-directory-trigger');
+    const sheet = page.locator('#note-directory-sheet');
+    await trigger.click();
+    await sheet.waitFor({ state: 'visible' });
+    await sheet.locator('a[href="#note-fixture-section"]').click();
+    await sheet.waitFor({ state: 'hidden' });
+    await trigger.click();
+    await sheet.waitFor({ state: 'visible' });
+    await sheet.locator('.sheet-handle').click();
+    await sheet.waitFor({ state: 'hidden' });
+
+    await trigger.click();
+    await sheet.waitFor({ state: 'visible' });
+    await page.waitForTimeout(500);
+    await page.screenshot({ path: path.join(artifacts, 'mobile-note-sheet-before-hydration.png') });
+    assert(await notHydrated(), 'sheet checks must run before hydration');
+    wasm.resolve();
+    await hydrated(page);
+    assert(await sheet.isVisible(), 'hydration keeps the open sheet');
+    await page.keyboard.press('Escape');
+    await sheet.waitFor({ state: 'hidden' });
+  } finally {
+    wasm.resolve();
+    await page.unroute('**/*.wasm', hold);
+  }
 }
 
 async function verifyNoteHydration(page: Page, base: string, mobile: boolean) {
@@ -805,6 +879,7 @@ async function main() {
       if (theme === 'light') {
         await verifyHome(page, bases[0]);
         await verifyChangelogHydration(page, bases[0]);
+        await verifyBeforeHydration(page, bases[0], mobile);
         await verifyNoteHydration(page, bases[0], mobile);
         await verifyCopyNavigation(page, bases[0], mobile);
       }

@@ -34,8 +34,8 @@ use crate::components::skeletons::notes_route_skeleton::{
     NoteReaderSkeleton, NotebookSkeleton, NotesPageSkeleton,
 };
 use crate::components::ui::{
-    button_class, use_sheet_close, use_toast, BottomSheet, Button, ButtonSize, ButtonVariant,
-    Composer, ComposerInput, Icon, IconButton, IconName, LoadError, StatusDot, ToastTone,
+    button_class, use_toast, BottomSheet, Button, ButtonSize, ButtonVariant, Composer,
+    ComposerInput, Icon, IconButton, IconName, LoadError, StatusDot, ToastTone,
 };
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::models::note::*;
@@ -2269,12 +2269,11 @@ pub fn NoteDocument(
     let created = ymd(&note.created_at, '.');
     let updated = md(&note.updated_at, '.');
     let book = context.as_ref().map(|c| c.notebook.id);
-    let sheet_open = RwSignal::new(false);
 
     let page_title = (!preview).then(|| view! { <Title text=format!("{title} · 笔记")/> });
     let mobile_entry = (!preview)
         .then(|| {
-            let aria_expanded = move || sheet_open.get().to_string();
+            // 原生 popovertarget：水合前也能打开目录抽屉，展开状态由浏览器提供给读屏。
             if let Some(context) = context.as_ref() {
                 Some(
                     view! {
@@ -2283,9 +2282,8 @@ pub fn NoteDocument(
                             class="note-mobile-entry"
                             type="button"
                             aria-haspopup="dialog"
-                            aria-expanded=aria_expanded
                             aria-controls="note-directory-sheet"
-                            on:click=move |_| sheet_open.set(true)
+                            popovertarget="note-directory-sheet"
                         >
                             <Icon name=IconName::BookOpen size=15/>
                             <span class="tabular-nums">
@@ -2309,9 +2307,8 @@ pub fn NoteDocument(
                             class="note-mobile-entry"
                             type="button"
                             aria-haspopup="dialog"
-                            aria-expanded=aria_expanded
                             aria-controls="note-directory-sheet"
-                            on:click=move |_| sheet_open.set(true)
+                            popovertarget="note-directory-sheet"
                         >
                             <Icon name=IconName::List size=15/>
                             <span>"本篇小节"</span>
@@ -2395,12 +2392,7 @@ pub fn NoteDocument(
         let current = note.slug.clone();
         let toc_html = note.toc_html.clone();
         view! {
-            <BottomSheet
-                open=sheet_open
-                id="note-directory-sheet"
-                trigger_id="note-directory-trigger"
-                label="笔记本目录"
-            >
+            <BottomSheet id="note-directory-sheet" label="笔记本目录">
                 <NoteSheetBody
                     context=context.clone()
                     current=current.clone()
@@ -2431,11 +2423,10 @@ pub fn NoteDocument(
     }
 }
 
-/// 手机抽屉里的目录：选中一篇或一个小节后收起。锚点点击会被全局处理拦下，收不到
-/// click，所以改听 pointerup 与 Enter。
+/// 手机抽屉里的目录：随页面 SSR，选中一篇或一个小节后收起（yggdrasil-core 的
+/// `sheet.ts`，水合前同样生效）。
 #[component]
 fn NoteSheetBody(context: Option<NoteContext>, current: String, toc_html: String) -> impl IntoView {
-    let sheet = use_sheet_close();
     let body = match context {
         Some(context) => view! {
             <p class="note-sheet-title">{context.notebook.title.clone()}</p>
@@ -2448,19 +2439,7 @@ fn NoteSheetBody(context: Option<NoteContext>, current: String, toc_html: String
         }
         .into_any(),
     };
-    view! {
-        <div
-            class="note-sheet"
-            on:pointerup=move |_| sheet.close()
-            on:keydown=move |event| {
-                if event.key() == "Enter" {
-                    sheet.close();
-                }
-            }
-        >
-            {body}
-        </div>
-    }
+    view! { <div class="note-sheet">{body}</div> }
 }
 
 #[cfg(test)]

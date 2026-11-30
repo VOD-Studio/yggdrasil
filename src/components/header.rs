@@ -12,7 +12,7 @@ use leptos::children::ViewFn;
 use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 
-use crate::components::ui::{use_sheet_close, BottomSheet, Icon, IconName};
+use crate::components::ui::{BottomSheet, Icon, IconName};
 use crate::routes::Route;
 use crate::theme::ThemeToggle;
 
@@ -61,8 +61,6 @@ pub fn Header(
     #[prop(into)] right_content: ViewFn,
     #[prop(default = "site-width-compact")] max_width: &'static str,
 ) -> impl IntoView {
-    let sheet_open = RwSignal::new(false);
-    let menu_button_id = format!("{MENU_ID}-trigger");
     let palette = crate::components::palette::use_search_palette();
 
     view! {
@@ -112,22 +110,21 @@ pub fn Header(
                                 .into_any()
                         }
                     }}
+                    // 原生 popovertarget：水合前也能打开抽屉，展开状态由浏览器提供给读屏。
                     <button
-                        id=menu_button_id.clone()
                         class="touch-icon"
                         type="button"
                         aria-label="打开导航"
                         aria-haspopup="dialog"
-                        aria-expanded=move || sheet_open.get().to_string()
                         aria-controls=MENU_ID
-                        on:click=move |_| sheet_open.set(true)
+                        popovertarget=MENU_ID
                     >
                         <Icon name=IconName::Menu size=19/>
                     </button>
                 </div>
             </div>
         </header>
-        <NavSheet open=sheet_open id=MENU_ID trigger_id=menu_button_id nav_items=nav_items/>
+        <NavSheet id=MENU_ID nav_items=nav_items/>
     }
 }
 
@@ -154,16 +151,12 @@ fn NavItem(
     }
 }
 
-/// 手机导航抽屉：底部面板，含栏目、外观分段控件与次要链接。选中栏目或链接后关闭。
+/// 手机导航抽屉：底部面板，含栏目、外观分段控件与次要链接。随页头一起 SSR，
+/// 选中栏目或链接后收起（yggdrasil-core 的 `sheet.ts`）。
 #[component]
-fn NavSheet(
-    open: RwSignal<bool>,
-    id: &'static str,
-    #[prop(into)] trigger_id: String,
-    nav_items: Signal<Vec<NavItemConfig>>,
-) -> impl IntoView {
+fn NavSheet(id: &'static str, nav_items: Signal<Vec<NavItemConfig>>) -> impl IntoView {
     view! {
-        <BottomSheet open=open id=id trigger_id=trigger_id label="导航">
+        <BottomSheet id=id label="导航">
             <NavSheetBody nav_items=nav_items/>
         </BottomSheet>
     }
@@ -171,7 +164,6 @@ fn NavSheet(
 
 #[component]
 fn NavSheetBody(nav_items: Signal<Vec<NavItemConfig>>) -> impl IntoView {
-    let sheet = use_sheet_close();
     view! {
         <nav aria-label="栏目">
             <ul class="mobile-nav-list">
@@ -182,12 +174,7 @@ fn NavSheetBody(nav_items: Signal<Vec<NavItemConfig>>) -> impl IntoView {
                         let is_active = item_active(nav_items, item.label);
                         view! {
                             <li>
-                                <SheetNavItem
-                                    route=item.route
-                                    label=item.label
-                                    is_active=is_active
-                                    on_navigate=move |_: ()| sheet.close()
-                                />
+                                <SheetNavItem route=item.route label=item.label is_active=is_active/>
                             </li>
                         }
                     }
@@ -204,30 +191,24 @@ fn NavSheetBody(nav_items: Signal<Vec<NavItemConfig>>) -> impl IntoView {
             <a href="/feed.xml" rel="external">
                 "RSS"
             </a>
-            <a href=Route::Changelog.to_string() on:click=move |_| sheet.close()>
-                "更新日志"
-            </a>
-            <a href=Route::WritingGuide.to_string() on:click=move |_| sheet.close()>
-                "写作指南"
-            </a>
+            <a href=Route::Changelog.to_string()>"更新日志"</a>
+            <a href=Route::WritingGuide.to_string()>"写作指南"</a>
         </div>
     }
 }
 
-/// 抽屉中的栏目链接（48px 触控目标），点击后关闭抽屉。
+/// 抽屉中的栏目链接（48px 触控目标）。
 #[component]
 fn SheetNavItem(
     route: Route,
     label: &'static str,
     #[prop(into)] is_active: Signal<bool>,
-    #[prop(into)] on_navigate: Callback<()>,
 ) -> impl IntoView {
     view! {
         <a
             class="sheet-nav-item"
             href=route.to_string()
             aria-current=move || is_active.get().then_some("page")
-            on:click=move |_| on_navigate.run(())
         >
             {label}
         </a>
@@ -284,6 +265,8 @@ mod tests {
 
     fn render_header(path: &'static str) -> String {
         Owner::new().with(|| {
+            // 导航抽屉随页头 SSR，里面的外观开关需要主题。
+            crate::theme::provide_theme();
             let items = build_nav_items(path);
             view! {
                 <Header
@@ -302,20 +285,23 @@ mod tests {
         assert!(html.contains("data-vt-shell=\"frontend-header\""));
         assert!(html.contains("site-header-inner site-width-default"));
         assert!(html.contains("aria-label=\"主导航\""));
-        // 只有「归档」带 aria-current 与胶囊。
-        assert_eq!(html.matches("aria-current=\"page\"").count(), 1);
+        // 抽屉随页头 SSR（原生 popover，默认隐藏），菜单按钮用 popovertarget 打开它。
+        let (bar, sheet) = html.split_at(html.find("id=\"mobile-nav-menu\"").expect("nav sheet"));
+        assert!(bar.contains("popovertarget=\"mobile-nav-menu\""));
+        assert!(bar.contains("aria-controls=\"mobile-nav-menu\""));
+        assert!(sheet.contains("popover=\"auto\""));
+        assert!(sheet.contains("class=\"sheet\""));
+        // 页头只有「归档」带 aria-current 与胶囊；抽屉里的同一项也标为当前项。
+        assert_eq!(bar.matches("aria-current=\"page\"").count(), 1);
         assert_eq!(html.matches("class=\"nav-indicator\"").count(), 1);
-        let active_start = html.find("aria-current=\"page\"").unwrap();
-        let tail = &html[active_start..];
+        assert_eq!(sheet.matches("aria-current=\"page\"").count(), 1);
+        let active_start = bar.find("aria-current=\"page\"").unwrap();
+        let tail = &bar[active_start..];
         assert!(tail.contains("nav-indicator"));
         assert!(tail.find("nav-indicator").unwrap() < tail.find("归档").unwrap());
         // 无搜索面板句柄时，搜索图标退化为指向 /search 的链接。
         assert!(html.contains("href=\"/search\""));
         assert!(html.contains("id=\"right-slot\""));
-        // 抽屉未打开：只渲染触发按钮。
-        assert!(html.contains("aria-expanded=\"false\""));
-        assert!(html.contains("aria-controls=\"mobile-nav-menu\""));
-        assert!(!html.contains("class=\"sheet\""));
     }
 
     #[test]

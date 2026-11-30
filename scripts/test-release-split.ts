@@ -473,6 +473,14 @@ async function main() {
       );
       check('水合前悬浮条可开合，选中小节后收起并跳转', await notHydrated());
 
+      // 页头菜单是原生 popover：水合前可开合。
+      const menu = page.locator('#mobile-nav-menu');
+      await page.getByRole('button', { name: '打开导航' }).click();
+      await menu.waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      check('水合前页头菜单可开合', await notHydrated());
+
       await pill.click();
       await page.locator('.post-toc.is-open').waitFor();
       wasm.resolve();
@@ -489,9 +497,14 @@ async function main() {
       await page.locator('.post-toc.is-open').waitFor();
       await page.locator('.toc-sidebar-close').click();
       await page.waitForFunction(() => !document.querySelector('.post-toc.is-open'));
+      const pillClosed = (await pill.getAttribute('aria-expanded')) === 'false';
+      await page.getByRole('button', { name: '打开导航' }).click();
+      await page.locator('#mobile-nav-menu a[href="/archives"]').click();
+      await page.waitForURL(`${base}/archives`);
+      await page.locator('#mobile-nav-menu').waitFor({ state: 'hidden' });
       check(
-        '水合后目录照常开合，无脚本错误',
-        (await pill.getAttribute('aria-expanded')) === 'false' && scriptErrors(log).length === 0,
+        '水合后目录照常开合，菜单选中栏目后跳转并收起，无脚本错误',
+        pillClosed && scriptErrors(log).length === 0,
         scriptErrors(log).join(' | '),
       );
     } finally {

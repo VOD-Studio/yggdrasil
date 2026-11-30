@@ -279,8 +279,12 @@
     }
   }
 
-  /* ======== 手机导航抽屉（底部面板） ======== */
-  html.sheet-open {
+  /* ======== 手机导航抽屉（底部面板） ========
+     底部抽屉是原生 popover（.sheet[popover]），遮罩是它的 ::backdrop，打开期间用 :has()
+     锁住页面滚动，水合前也成立。后台左侧抽屉（admin.css 的 .side-sheet）仍用
+     .sheet-scrim 元素与 html.sheet-open。 */
+  html.sheet-open,
+  html:has(.sheet:popover-open) {
     overflow: hidden;
   }
 
@@ -296,29 +300,76 @@
     background-color: rgb(0 0 0 / 0.55);
   }
 
+  /* 进场以 heavy 弹簧从底部升起，关闭 200ms 滑出：display / overlay 离散过渡让面板与遮罩
+     在关闭动画期间留在顶层。覆盖 popover 的默认样式（居中、边框、Canvas 底色）。 */
   .sheet {
     position: fixed;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    z-index: 61;
+    inset: auto 0 0;
+    width: auto;
+    height: auto;
     max-height: 85dvh;
+    margin: 0;
     overflow-y: auto;
     padding: 0.5rem 1rem max(1.75rem, env(safe-area-inset-bottom));
+    border: 0;
     border-radius: 20px 20px 0 0;
     background-color: var(--color-popover);
     box-shadow: 0 calc(-1 * var(--hairline)) 0 var(--color-hairline), 0 -12px 40px rgb(0 0 0 / 0.1);
-    animation: sheet-in var(--spring-heavy-duration) var(--ease-spring-heavy) both;
+    color: var(--color-fg);
     touch-action: pan-y;
+    transform: translateY(100%);
+    transition:
+      transform 200ms var(--ease-out-expo),
+      display 200ms allow-discrete,
+      overlay 200ms allow-discrete;
   }
 
+  .sheet:popover-open {
+    transform: none;
+    transition:
+      transform var(--spring-heavy-duration) var(--ease-spring-heavy),
+      display var(--spring-heavy-duration) allow-discrete,
+      overlay var(--spring-heavy-duration) allow-discrete;
+  }
+
+  @starting-style {
+    .sheet:popover-open {
+      transform: translateY(100%);
+    }
+  }
+
+  /* 拖动时跟手：位移由 yggdrasil-core 的 sheet.ts 写在行内样式上。 */
   .sheet[data-dragging="true"] {
-    animation: none;
     transition: none;
   }
 
-  .sheet[data-closing="true"] {
-    animation: sheet-out 200ms var(--ease-out-expo) both;
+  .sheet::backdrop {
+    background-color: transparent;
+    transition:
+      background-color 200ms var(--ease-out-expo),
+      display 200ms allow-discrete,
+      overlay 200ms allow-discrete;
+  }
+
+  .sheet:popover-open::backdrop {
+    background-color: rgb(28 26 22 / 0.24);
+  }
+
+  .dark .sheet:popover-open::backdrop {
+    background-color: rgb(0 0 0 / 0.55);
+  }
+
+  @starting-style {
+    .sheet:popover-open::backdrop {
+      background-color: transparent;
+    }
+  }
+
+  /* 不支持 popover 的浏览器不认 [popover]，面板会常驻：整个隐藏。 */
+  @supports not selector(:popover-open) {
+    .sheet {
+      display: none;
+    }
   }
 
   .sheet-scrim[data-closing="true"] {
@@ -343,18 +394,6 @@
     margin: 0 auto;
     border-radius: 999px;
     background-color: var(--color-ink-2);
-  }
-
-  @keyframes sheet-in {
-    from {
-      transform: translateY(100%);
-    }
-  }
-
-  @keyframes sheet-out {
-    to {
-      transform: translateY(100%);
-    }
   }
 
   .sheet-nav-item {
@@ -520,8 +559,23 @@
 
   @media (prefers-reduced-motion: reduce) {
     .sheet,
-    .sheet[data-closing="true"] {
-      animation: listbox-fade 150ms linear both;
+    .sheet:popover-open {
+      opacity: 0;
+      transform: none;
+      transition:
+        opacity 150ms linear,
+        display 150ms allow-discrete,
+        overlay 150ms allow-discrete;
+    }
+
+    .sheet:popover-open {
+      opacity: 1;
+    }
+
+    @starting-style {
+      .sheet:popover-open {
+        opacity: 0;
+      }
     }
 
     /* 不滑动：整条细线静止显示。 */

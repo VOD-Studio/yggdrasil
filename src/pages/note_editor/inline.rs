@@ -704,13 +704,23 @@ fn InlineNoteEditor(
                     }
                 })
         }}
-        <BottomSheet
-            open=sheet_open
-            id="note-edit-sheet"
-            trigger_id="note-edit-settings"
-            label="笔记设置"
-        >
-            <MetadataPanel state open=sheet_open locked on_trashed=trashed hide_tags=true/>
+        // 设置面板含固定 id、挂载即取数，只在抽屉打开（含滑出动画）期间渲染。
+        <BottomSheet id="note-edit-sheet" label="笔记设置" open=sheet_open>
+            {move || {
+                sheet_open
+                    .get()
+                    .then(|| {
+                        view! {
+                            <MetadataPanel
+                                state
+                                open=sheet_open
+                                locked
+                                on_trashed=trashed
+                                hide_tags=true
+                            />
+                        }
+                    })
+            }}
         </BottomSheet>
     }
 }

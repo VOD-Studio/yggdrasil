@@ -1,26 +1,15 @@
-//! 抽屉：手机上的导航与目录面板。底部抽屉样式见 shell.css 的 `.sheet`，
-//! 左侧抽屉（后台导航）见 admin.css 的 `.side-sheet`。
+//! 抽屉：手机上的导航与目录面板。底部抽屉是原生 popover，样式见 shell.css 的 `.sheet`，
+//! 浏览器端行为见 yggdrasil-core 的 `sheet.ts`；左侧抽屉（后台导航）见 admin.css 的
+//! `.side-sheet`。
 use leptos::prelude::*;
 
-/// 关闭动画时长（ms），与 shell.css 的 `sheet-out` 一致。
+/// 关闭动画时长（ms），与 shell.css 的抽屉关闭过渡、admin.css 的 `side-sheet-out` 一致。
 const SHEET_EXIT_MS: u32 = 200;
 /// 拖拽死区：手指移动超过 4px 才开始跟手，避免轻点误拖。
 const DRAG_DEAD_ZONE: f64 = 4.0;
-/// 向下拖过该距离松手即关闭。
-const DRAG_CLOSE_DISTANCE: f64 = 80.0;
 
 /// 左侧抽屉向左拖过该距离松手即关闭。
 const SIDE_CLOSE_DISTANCE: f64 = 80.0;
-
-/// 拖拽位移：死区内为 0，向上拖不跟手（抽屉已贴底）。
-fn drag_offset(start_y: f64, current_y: f64) -> f64 {
-    let dy = current_y - start_y;
-    if dy <= DRAG_DEAD_ZONE {
-        0.0
-    } else {
-        dy - DRAG_DEAD_ZONE
-    }
-}
 
 /// 抽屉内容用来关闭抽屉（带退出动画、焦点还给触发按钮）。
 #[derive(Clone, Copy)]
@@ -37,7 +26,7 @@ pub fn use_sheet_close() -> SheetClose {
     expect_context::<SheetClose>()
 }
 
-/// 两种抽屉共用的开合生命周期，返回 `(closing, close)`：
+/// 左侧抽屉的开合生命周期，返回 `(closing, close)`：
 ///
 /// - `open` 翻转时锁定 / 解除页面滚动，打开时按 `focus_targets` 顺序聚焦第一个匹配项；
 /// - 卸载时解除滚动锁（例如抽屉打开时跳到别的页面）；
@@ -88,108 +77,110 @@ fn use_sheet_lifecycle(
     (closing, close)
 }
 
-/// 底部抽屉。
+/// 底部抽屉（原生 popover）。
 ///
-/// 从底部以 heavy 弹簧升起；点遮罩、按 Esc、点按或向下拖过 80px 把手关闭。打开时聚焦
-/// 标有 `aria-current="page"` 的项，没有时聚焦第一个链接或按钮；关闭后焦点回到
-/// `trigger_id` 指向的按钮。打开期间锁住页面滚动。子组件用 [`use_sheet_close`] 关闭。
+/// 抽屉随 SSR 输出、默认隐藏；触发按钮写 `popovertarget=<id>`，水合前点按也能打开。
+/// 开合状态只在 DOM 上（`:popover-open`），Leptos 不接管：点遮罩与 Esc 由浏览器关闭，
+/// 关闭后焦点由浏览器还给触发按钮；打开时聚焦当前项（没有时第一个链接或按钮）、点按或
+/// 向下拖过 80px 把手关闭、选中抽屉里的链接后收起，由 yggdrasil-core 的 `sheet.ts` 负责；
+/// heavy 弹簧进场、200ms 滑出与页面滚动锁写在 shell.css。子组件用 [`use_sheet_close`] 关闭。
 ///
 /// Props：
-/// - `open`：开关（读写，关闭动画结束后由组件置回 `false`）
-/// - `id` / `trigger_id` / `label`：面板 id、触发按钮 id 与无障碍名称
-/// - `children`：抽屉内容（打开时才渲染，每次打开重新创建）
+/// - `id` / `label`：面板 id 与无障碍名称
+/// - `open`（可选）：开合状态的镜像，给要在代码里开合或按开合渲染内容的调用方。打开时
+///   立即为真，关闭后等滑出动画结束才置回假；写入会同步到抽屉。
+/// - `children`：抽屉内容，随抽屉一起渲染，关闭时保留。只该在打开期间存在的内容
+///   （含固定 id、挂载即取数的面板）由调用方按 `open` 切换。
 #[component]
 pub fn BottomSheet(
-    open: RwSignal<bool>,
     #[prop(into)] id: String,
-    #[prop(into)] trigger_id: String,
     #[prop(into)] label: String,
-    children: ChildrenFn,
+    #[prop(optional)] open: Option<RwSignal<bool>>,
+    children: Children,
 ) -> impl IntoView {
-    let drag_start = RwSignal::new(None::<f64>);
-    let drag_dy = RwSignal::new(0.0_f64);
+    let panel = NodeRef::<leptos::html::Div>::new();
+    provide_context(SheetClose(Callback::new(move |()| {
+        #[cfg(target_arch = "wasm32")]
+        if let Some(el) = panel.try_get_untracked().flatten() {
+            set_popover_open(&el, false);
+        }
+    })));
 
-    let (closing, close) = use_sheet_lifecycle(
-        open,
-        trigger_id,
-        vec![
-            format!("#{id} [aria-current='page']"),
-            format!("#{id} .sheet-body :is(a[href], button)"),
-        ],
-        move || drag_start.set(None),
-        move || {
-            let _ = drag_dy.try_set(0.0);
-        },
-    );
-
-    move || {
-        open.get().then(|| {
-            let id = id.clone();
-            let handle_id = format!("{id}-handle");
-            view! {
-                <div
-                    class="sheet-scrim"
-                    data-closing=move || closing.get().then_some("true")
-                    on:click=move |_| close.run(())
-                ></div>
-                <div
-                    id=id
-                    class="sheet"
-                    role="dialog"
-                    aria-modal="true"
-                    aria-label=label.clone()
-                    data-closing=move || closing.get().then_some("true")
-                    data-dragging=move || drag_start.get().is_some().then_some("true")
-                    style=move || {
-                        let dy = drag_dy.get();
-                        if dy > 0.0 { format!("transform: translateY({dy}px);") } else { String::new() }
-                    }
-                    on:keydown=move |e| {
-                        if e.key() == "Escape" {
-                            e.prevent_default();
-                            close.run(());
-                        }
-                    }
-                >
-                    <button
-                        id=handle_id.clone()
-                        class="sheet-handle"
-                        type="button"
-                        aria-label="向下拖动或点按关闭"
-                        on:pointerdown=move |e| {
-                            drag_start.set(Some(e.client_y() as f64));
-                            // 捕获指针：手指移出把手后仍能收到移动与抬起事件。
-                            #[cfg(target_arch = "wasm32")]
-                            if let Some(el) = web_sys::window()
-                                .and_then(|w| w.document())
-                                .and_then(|d| d.get_element_by_id(&handle_id))
-                            {
-                                let _ = el.set_pointer_capture(e.pointer_id());
-                            }
-                        }
-                        on:pointermove=move |e| {
-                            if let Some(start) = drag_start.get_untracked() {
-                                drag_dy.set(drag_offset(start, e.client_y() as f64));
-                            }
-                        }
-                        on:pointerup=move |_| {
-                            let moved = drag_dy.get_untracked();
-                            drag_start.set(None);
-                            if moved > DRAG_CLOSE_DISTANCE || moved == 0.0 {
-                                close.run(());
-                            } else {
-                                drag_dy.set(0.0);
-                            }
-                        }
-                        on:pointercancel=move |_| {
-                            drag_start.set(None);
-                            drag_dy.set(0.0);
-                        }
-                    ></button>
-                    <div class="sheet-body">{children()}</div>
-                </div>
+    // 镜像的写入同步到抽屉。首次以 DOM 为准：水合前可能已被 popovertarget 打开。
+    #[cfg(target_arch = "wasm32")]
+    if let Some(open) = open {
+        let adopted = StoredValue::new(false);
+        Effect::new(move |_| {
+            let want = open.get();
+            let Some(el) = panel.get() else { return };
+            let shown = popover_open(&el);
+            if !adopted.get_value() {
+                adopted.set_value(true);
+                if shown != want {
+                    open.set(shown);
+                    return;
+                }
             }
-        })
+            set_popover_open(&el, want);
+        });
+    }
+
+    // 抽屉的开合同步回镜像；关闭等滑出动画结束再置回，内容不会在动画中途消失。
+    // toggle 事件与延时都可能晚于组件卸载（例如关上设置后立刻退出编辑），一律用 try_*。
+    let on_toggle = move |_| {
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(open), Some(el)) = (open, panel.try_get_untracked().flatten()) {
+            if popover_open(&el) {
+                let _ = open.try_set(true);
+            } else {
+                leptos::task::spawn_local(async move {
+                    crate::utils::time::sleep_ms(SHEET_EXIT_MS).await;
+                    let closed = panel
+                        .try_get_untracked()
+                        .flatten()
+                        .is_some_and(|el| !popover_open(&el));
+                    if closed {
+                        let _ = open.try_set(false);
+                    }
+                });
+            }
+        }
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    let _ = open;
+
+    view! {
+        <div
+            node_ref=panel
+            id=id
+            class="sheet"
+            popover="auto"
+            role="dialog"
+            aria-modal="true"
+            aria-label=label
+            on:toggle=on_toggle
+        >
+            <button class="sheet-handle" type="button" aria-label="向下拖动或点按关闭"></button>
+            <div class="sheet-body">{children()}</div>
+        </div>
+    }
+}
+
+/// 抽屉当前是否打开。
+#[cfg(target_arch = "wasm32")]
+fn popover_open(el: &web_sys::HtmlElement) -> bool {
+    el.matches(":popover-open").unwrap_or(false)
+}
+
+/// 打开或关闭抽屉；已在目标状态时不动（不支持 popover 的浏览器调用失败，忽略）。
+#[cfg(target_arch = "wasm32")]
+fn set_popover_open(el: &web_sys::HtmlElement, open: bool) {
+    if popover_open(el) != open {
+        let _ = if open {
+            el.show_popover()
+        } else {
+            el.hide_popover()
+        };
     }
 }
 
@@ -343,7 +334,7 @@ pub fn SideSheet(
 
 #[cfg(test)]
 mod tests {
-    use super::{drag_offset, side_drag_offset};
+    use super::side_drag_offset;
 
     #[test]
     fn side_drag_offset_only_tracks_leftward_horizontal_drags() {
@@ -351,12 +342,5 @@ mod tests {
         assert_eq!(side_drag_offset((100.0, 100.0), (140.0, 100.0)), None); // 向右
         assert_eq!(side_drag_offset((100.0, 100.0), (80.0, 160.0)), None); // 竖直为主
         assert_eq!(side_drag_offset((100.0, 100.0), (50.0, 110.0)), Some(-46.0));
-    }
-
-    #[test]
-    fn drag_offset_ignores_small_moves_and_upward_drags() {
-        assert_eq!(drag_offset(100.0, 103.0), 0.0); // 死区内
-        assert_eq!(drag_offset(100.0, 90.0), 0.0); // 向上
-        assert_eq!(drag_offset(100.0, 150.0), 46.0); // 减去 4px 死区
     }
 }

@@ -190,7 +190,7 @@ async function main() {
       // 桌面在页头导航里，手机在底部抽屉里。
       await page
         .locator(
-          '[data-vt-shell="frontend-header"] a[href="/about"]:visible, #mobile-nav-menu a[href="/about"]',
+          '[data-vt-shell="frontend-header"] a[href="/about"]:visible, #mobile-nav-menu a[href="/about"]:visible',
         )
         .first()
         .click();

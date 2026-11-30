@@ -1858,25 +1858,13 @@
       "group": "overlay",
       "summary": "从屏幕底部升起，手指一拨就收回。",
       "states": "打开 · 拖拽 · 关闭",
-      "description": "手机上的导航与目录面板。以 heavy 弹簧从底部升起；点遮罩、按 Esc、点按或向下拖过 80px 把手关闭，拖拽有 4px 死区。打开时聚焦当前项，关闭后焦点回到触发按钮，期间锁住页面滚动。抽屉内的子组件用 use_sheet_close() 关闭它。",
+      "description": "手机上的导航与目录面板，基于原生 popover：随页面 SSR，触发按钮写 popovertarget，水合前也能打开。以 heavy 弹簧从底部升起；点遮罩、按 Esc、点按或向下拖过 80px 把手关闭，拖拽有 4px 死区；选中抽屉里的链接后收起。打开时聚焦当前项，关闭后焦点回到触发按钮，期间锁住页面滚动。抽屉内的子组件用 use_sheet_close() 关闭它。",
       "props": [
-        [
-          "open",
-          "RwSignal<bool>",
-          "必填",
-          "是否打开；关闭动画结束后才置为 false。"
-        ],
         [
           "id",
           "String",
           "必填",
-          "抽屉的 DOM id，供触发按钮的 aria-controls 引用。"
-        ],
-        [
-          "trigger_id",
-          "String",
-          "必填",
-          "触发按钮的 id，关闭后焦点回到这里。"
+          "抽屉的 DOM id，触发按钮用 popovertarget 与 aria-controls 引用。"
         ],
         [
           "label",
@@ -1885,10 +1873,16 @@
           "对话框的无障碍名称。"
         ],
         [
+          "open",
+          "RwSignal<bool>",
+          "可选",
+          "开合状态的镜像：写入会打开或关闭抽屉，关闭动画结束后才置为 false。"
+        ],
+        [
           "children",
-          "ChildrenFn",
+          "Children",
           "必填",
-          "抽屉内容。"
+          "抽屉内容，随抽屉一起渲染；只该在打开期间存在的内容按 open 切换。"
         ]
       ],
       "keys": [
@@ -1902,7 +1896,7 @@
         ]
       ],
       "source": "src/components/ui/sheet.rs",
-      "code": "let open = RwSignal::new(false);\n\nview! {\n    <button id=\"toc-trigger\" on:click=move |_| open.set(true)>\"\\u76EE\\u5F55\"</button>\n    <BottomSheet open=open id=\"toc-sheet\" trigger_id=\"toc-trigger\" label=\"\\u76EE\\u5F55\">\n        <TocLinks/>\n    </BottomSheet>\n}",
+      "code": "view! {\n    <button popovertarget=\"toc-sheet\" aria-controls=\"toc-sheet\">\"\\u76EE\\u5F55\"</button>\n    <BottomSheet id=\"toc-sheet\" label=\"\\u76EE\\u5F55\">\n        <TocLinks/>\n    </BottomSheet>\n}",
       "preview_mode": "interactive",
       "usage_kind": "rust"
     },
