@@ -86,4 +86,22 @@ describe('SSR 直达', () => {
     window.__disposeTocSidebar();
     document.body.innerHTML = '';
   });
+
+  it('笔记左栏的本篇小节同样在加载时接管', async () => {
+    document.body.innerHTML = `
+      <aside class="note-rail">
+        <nav id="note-rail-toc" class="note-sections">
+          <div class="toc-sidebar-body"><ul><li><a href="#s1">第一节</a></li></ul></div>
+        </nav>
+      </aside>
+      <div id="note-content"><h2 id="s1">第一节</h2></div>`;
+    vi.resetModules();
+    delete (window as unknown as Record<string, unknown>).__initPostContent;
+    await import('./enhance');
+
+    // happy-dom 不做布局，标题顶距为 0，初始扫描即把它当作已读到的小节。
+    expect(document.querySelector('#note-rail-toc a')!.classList.contains('active')).toBe(true);
+    window.__disposeTocSidebar('#note-rail-toc');
+    document.body.innerHTML = '';
+  });
 });

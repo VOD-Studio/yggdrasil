@@ -2221,6 +2221,8 @@ fn NotebookDirectory(
 }
 
 /// 本篇小节（目录 HTML 的一级）。`spy` 为真时挂上 scroll-spy；抽屉里的副本不挂。
+/// 选择器与 yggdrasil-core `toc-sidebar.ts` 的 `NOTE_RAIL` 一致：SSR 直达时增强脚本
+/// 先接管，这里的调用遇到同一个 nav 直接返回。
 #[component]
 fn NoteSections(toc_html: String, spy: bool) -> impl IntoView {
     #[cfg(target_arch = "wasm32")]

@@ -1,7 +1,7 @@
 import { disposeChangelogNav, initChangelogNav } from './changelog-nav';
 import { initPostContent } from './post-content';
 import { disposeShowcaseMasonry, initShowcaseMasonry } from './showcase-masonry';
-import { disposeTocSidebar, initTocSidebar } from './toc-sidebar';
+import { disposeTocSidebar, initPageTocs, initTocSidebar } from './toc-sidebar';
 
 /**
  * P5 §8.2 增强入口：文章、图鉴、changelog 的增强函数，与 core 启动入口分离。
@@ -30,9 +30,9 @@ declare global {
 if (!window.__initPostContent) {
   window.__initPostContent = initPostContent;
   initPostContent('article.post-single .post-content');
-  // SSR 直达：页面目录已在 HTML 里，增强脚本一加载就接管 scroll-spy、阅读进度与悬浮条
-  // 开合，不等 WASM 水合；PostToc 挂载后的同一调用遇到同一个 nav 直接返回。
-  initTocSidebar();
+  // SSR 直达：文章目录与笔记左栏的本篇小节已在 HTML 里，增强脚本一加载就接管 scroll-spy、
+  // 阅读进度与悬浮条开合，不等 WASM 水合；组件挂载后的同一调用遇到同一个 nav 直接返回。
+  initPageTocs();
   window.__initTocSidebar = initTocSidebar;
   window.__disposeTocSidebar = disposeTocSidebar;
   window.__initChangelogNav = initChangelogNav;

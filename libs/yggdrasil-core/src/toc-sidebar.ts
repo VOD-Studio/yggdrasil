@@ -24,6 +24,18 @@ export function disposeTocSidebar(navSelector = DEFAULT_NAV): void {
   instance?.dispose();
 }
 
+/** 笔记阅读页左栏的「本篇小节」，与 `pages::notes::NoteSections` 的初始化参数一致。 */
+const NOTE_RAIL: [nav: string, content: string] = ['#note-rail-toc', '#note-content'];
+
+/**
+ * SSR 直达时接管 HTML 里已有的页面级目录：文章目录与笔记左栏的本篇小节。参数与组件
+ * 挂载后的调用一致，组件再调时遇到同一个 nav 直接返回；页面上没有的直接跳过。
+ */
+export function initPageTocs(): void {
+  initTocSidebar();
+  initTocSidebar(...NOTE_RAIL);
+}
+
 export function initTocSidebar(
   navSelector = DEFAULT_NAV,
   contentSelector?: string,
