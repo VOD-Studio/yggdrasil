@@ -49,6 +49,8 @@ const title = (id: number) =>
   sql(
     `SELECT r.title FROM note_revisions r JOIN notes n ON n.id=r.note_id AND n.version=r.version WHERE n.id=${id}`,
   );
+// 下一次 act_on_note 返回 503（前台发布框的「发布失败、重试只补发布」）。
+let failAct = false;
 const pass = (name: string) => {
   report.passed.push(name);
   console.log('PASS', name);
@@ -56,6 +58,133 @@ const pass = (name: string) => {
 // 页头保存状态：已保存且没有新的修改。
 async function saved(page: Playwright.Page) {
   await page.locator('.write-status[data-state="saved"]').waitFor();
+}
+
+// 前台就地编辑：访客看不到入口；发布框、随记与阅读页的编辑都写入真实数据库。
+async function frontEditing(page: Playwright.Page, browser: Playwright.Browser) {
+  const prefix = `前台回归-${crypto.randomUUID().slice(0, 8)}`;
+  const created = (): Note[] =>
+    JSON.parse(
+      sql(`SELECT coalesce(json_agg(row_to_json(n) ORDER BY n.id), '[]') FROM notes n
+        WHERE EXISTS (SELECT 1 FROM note_revisions r WHERE r.note_id=n.id
+          AND (r.content_md LIKE '%${prefix}%' OR r.title LIKE '%${prefix}%'))`),
+    );
+  const hydrated = (target: Playwright.Page) => target.locator('html[data-hydrated]').waitFor();
+  const visitorContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
+  const visitor = await visitorContext.newPage();
+  visitor.on('pageerror', (e) => report.errors.push(`visitor: ${e.message}`));
+  try {
+    await visitor.goto(`${base}/notes`);
+    await hydrated(visitor);
+    assert.equal(await visitor.locator('.notes-compose').count(), 0);
+    assert.equal(await visitor.locator('.note-moment-edit, .note-document-actions').count(), 0);
+    assert.equal(await visitor.locator('link[href*="admin.css"]').count(), 0);
+    pass('visitors get no front-end editing controls or admin styles');
+
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    await page.goto(`${base}/notes`);
+    await hydrated(page);
+    const box = page.getByLabel('写一条随记');
+    await box.fill(`${prefix} 第一条随记`);
+    await page.getByLabel('随记标签').fill('回归, 前台');
+    await page.screenshot({ path: path.join(artifacts, 'notes-front-compose.png') });
+    failAct = true;
+    await page.getByRole('button', { name: '发布', exact: true }).click();
+    const retry = page.getByRole('button', { name: '重试发布', exact: true });
+    await retry.waitFor();
+    let rows = created();
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.published_version, null);
+    await retry.click();
+    const moment = page.locator('.note-moment').filter({ hasText: `${prefix} 第一条随记` });
+    await moment.waitFor();
+    rows = created();
+    assert.equal(rows.length, 1, '重试不得重复建草稿');
+    assert.equal(rows[0]!.published_version, rows[0]!.version);
+    assert.equal(await box.inputValue(), '');
+    pass('quick publish retries only the publish step after a failure');
+
+    await moment.hover();
+    await moment.getByRole('button', { name: '编辑', exact: true }).click();
+    const momentBody = moment.locator('.note-edit .ProseMirror');
+    await momentBody.waitFor();
+    await momentBody.click();
+    await page.keyboard.press('End');
+    await page.keyboard.type('，补充一句');
+    await saved(page);
+    const draft = created()[0]!;
+    assert(draft.version > (draft.published_version ?? 0));
+    await moment.getByRole('button', { name: '发布更新', exact: true }).click();
+    await page.locator('.note-edit').waitFor({ state: 'detached' });
+    await page.locator('.note-moment').filter({ hasText: '补充一句' }).waitFor();
+    const republished = created()[0]!;
+    assert.equal(republished.published_version, republished.version);
+    pass('moments edit in place and republish from the stream');
+
+    const slug = sql(`SELECT slug FROM notes WHERE id=${republished.id}`);
+    const retitled = `${prefix} 改过的标题`;
+    await page.goto(`${base}/notes/${slug}`);
+    await hydrated(page);
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    const title = page.getByLabel('笔记标题');
+    await title.waitFor();
+    await title.fill(retitled);
+    await saved(page);
+    await page.screenshot({ path: path.join(artifacts, 'notes-front-reading-edit.png') });
+    await page.getByRole('button', { name: '完成', exact: true }).click();
+    await page.locator('.note-edit').waitFor({ state: 'detached' });
+    await page.getByText('有未发布的修改', { exact: true }).waitFor();
+    assert.notEqual(await page.locator('.note-document-title').textContent(), retitled);
+    await visitor.goto(`${base}/notes/${slug}`);
+    await hydrated(visitor);
+    assert.notEqual(await visitor.locator('.note-document-title').textContent(), retitled);
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await page.getByRole('button', { name: '发布更新', exact: true }).click();
+    await page.locator('.note-edit').waitFor({ state: 'detached' });
+    assert.equal(await page.locator('.note-document-title').textContent(), retitled);
+    assert.equal(await page.getByText('有未发布的修改', { exact: true }).count(), 0);
+    assert.equal(await page.title(), `${retitled} · 笔记`);
+    await visitor.goto(`${base}/notes/${slug}`);
+    await visitor.getByRole('heading', { name: retitled }).waitFor();
+    pass('reading page keeps the public version until the in-place edit is published');
+
+    await page.goto(`${base}/notes`);
+    await hydrated(page);
+    await box.fill(`${prefix} 展开的正文`);
+    await page.getByRole('button', { name: '展开完整编辑器' }).click();
+    const card = page.locator('.note-edit-card');
+    await card.locator('.ProseMirror').waitFor();
+    assert.equal(await card.locator('.ProseMirror').textContent(), `${prefix} 展开的正文`);
+    await card.getByRole('radio', { name: '主题笔记', exact: true }).click();
+    await card.getByLabel('笔记标题').fill(`${prefix} 展开的主题`);
+    await saved(page);
+    await card.getByRole('button', { name: '发布', exact: true }).click();
+    await page.waitForURL(/\/notes\/[0-9a-f]{32}$/);
+    await page.getByRole('heading', { name: `${prefix} 展开的主题` }).waitFor();
+    const topic = created().find((row) => row.id !== republished.id)!;
+    assert.equal(topic.published_version, topic.version);
+    pass('expanded compose publishes a topic note and opens it');
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.getByRole('button', { name: '编辑', exact: true }).click();
+    await page.locator('.note-edit .ProseMirror').waitFor();
+    await page.locator('#note-edit-settings').click();
+    await page.locator('#note-edit-sheet').waitFor();
+    await page.screenshot({ path: path.join(artifacts, 'notes-front-mobile-sheet.png') });
+    await page.keyboard.press('Escape');
+    await page.locator('#note-edit-sheet').waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: '完成', exact: true }).click();
+    await page.locator('.note-edit').waitFor({ state: 'detached' });
+    pass('mobile in-place editing opens settings in a bottom sheet');
+  } finally {
+    await visitorContext.close();
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    const ids = created().map((row) => row.id);
+    if (ids.length) sql(`DELETE FROM notes WHERE id IN (${ids.join(',')})`);
+  }
 }
 
 async function batchNotes(page: Playwright.Page) {
@@ -380,6 +509,11 @@ async function main() {
         await new Promise((resolve) => setTimeout(resolve, 700));
       }
     }
+    if (name.startsWith('actonnote') && failAct) {
+      failAct = false;
+      await route.fulfill({ status: 503, body: 'Regression publish failure' });
+      return;
+    }
     if (name.startsWith('getownednote') && delayHistory) {
       delayHistory = false;
       await new Promise((resolve) => setTimeout(resolve, 700));
@@ -527,6 +661,7 @@ async function main() {
     assert.equal(await page.locator('#note-tiptap .ProseMirror').textContent(), '');
     pass('leaving during save cannot populate the next editor with an old response');
     await page.setViewportSize({ width: 1440, height: 1000 });
+    await frontEditing(page, browser);
     await batchNotes(page);
     await batchNotebooks(page);
     assert.deepEqual(report.errors, []);
