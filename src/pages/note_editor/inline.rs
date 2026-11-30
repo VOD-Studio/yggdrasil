@@ -57,8 +57,8 @@ pub(crate) struct InlineEditorProps {
     pub on_close: Callback<Option<Note>>,
 }
 
-/// 就地编辑视图（分包）。调用方先 [`preload_inline_editor`]，再在
-/// `<Suspense>` 里等待它。
+/// 就地编辑视图（分包）。浏览器端先调用 `preload_inline_editor` 预加载分包，
+/// 再在 `<Suspense>` 里等待视图。
 #[leptos::lazy]
 pub(crate) fn inline_note_editor(props: InlineEditorProps) -> AnyView {
     let InlineEditorProps {
