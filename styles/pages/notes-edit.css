@@ -20,6 +20,8 @@
 .note-edit {
   /* 源码切换按钮悬在正文右侧留白里，不占正文宽度。 */
   --write-gutter: 2.25rem;
+  /* 编辑器内的浮动按钮与菜单只在编辑区里叠放，不越过页头与设置面板。 */
+  isolation: isolate;
   animation: note-edit-in 160ms var(--ease-out-expo) backwards;
 }
 
@@ -179,7 +181,8 @@
 .note-edit-bar {
   position: sticky;
   bottom: max(1rem, env(safe-area-inset-bottom));
-  z-index: 5;
+  /* 高于编辑器的源码切换按钮（z-index 10），滚动时不被盖住。 */
+  z-index: 12;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -271,6 +274,248 @@
   display: none;
 }
 
+/* ---- 笔记流：发布框（与 Composer 同形，静止时只占一行） ---- */
+.notes-compose-slot {
+  margin-bottom: 1.75rem;
+}
+
+.notes-compose-box {
+  padding: 0.375rem 0.5rem 0.375rem 1.125rem;
+}
+
+.notes-compose-box .composer-input {
+  display: block;
+  width: 100%;
+  min-height: 2.75rem;
+  padding: 0.5625rem 0;
+  font-size: 0.96875rem;
+  line-height: 1.85;
+}
+
+/* 聚焦或已有内容时滑出标签与发布。 */
+.notes-compose-foot {
+  display: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+}
+
+.notes-compose:focus-within .notes-compose-foot,
+.notes-compose[data-filled] .notes-compose-foot {
+  display: flex;
+  animation: notes-compose-foot-in var(--spring-snappy-duration) var(--ease-spring-snappy)
+    backwards;
+}
+
+@keyframes notes-compose-foot-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+.notes-compose-tags {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 0.375rem;
+  min-width: 9rem;
+  height: 1.875rem;
+  padding: 0 0.625rem;
+  border-radius: 8px;
+  background-color: var(--color-ink-1);
+  color: var(--color-fg-3);
+  font-size: 0.8125rem;
+  cursor: text;
+  transition: box-shadow 150ms var(--ease-out-expo);
+}
+
+.notes-compose-tags:focus-within {
+  box-shadow: inset 0 0 0 1px var(--color-ink-3);
+}
+
+.notes-compose-tags input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-fg);
+  font: inherit;
+}
+
+.notes-compose-tags input::placeholder {
+  color: var(--color-fg-3);
+}
+
+.notes-compose-hint {
+  color: var(--color-fg-3);
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+.notes-compose-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-panel);
+  background-color: var(--color-warning-soft);
+  box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
+  color: var(--color-fg-2);
+  font-size: 0.8125rem;
+}
+
+.notes-compose-banner > svg {
+  color: var(--color-warning);
+}
+
+.notes-compose-banner p {
+  flex: 1;
+  min-width: 12rem;
+  margin: 0;
+}
+
+.notes-compose-note {
+  margin: 0.625rem 0 0;
+  color: var(--color-danger);
+  font-size: 0.8125rem;
+}
+
+/* ---- 发布框展开：同一张卡片里的完整编辑器 ---- */
+.note-edit-card {
+  margin-bottom: 1.75rem;
+  padding: 1.125rem 1.375rem 0.875rem;
+  border-radius: var(--radius-composer);
+  background-color: var(--color-surface-3);
+  box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-composer);
+}
+
+.note-edit-compose-title {
+  margin-top: 0.875rem;
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.note-edit-card .note-edit-meta {
+  margin-top: 0.5rem;
+}
+
+.note-edit-card .note-document-body {
+  margin-top: 1.25rem;
+}
+
+.note-edit-card .note-edit-body .write-editor-wrap {
+  margin-top: 1rem;
+}
+
+.note-edit-card .write-editor .tiptap-editor .ProseMirror {
+  min-height: 10rem;
+}
+
+.note-edit-card .note-edit-bar {
+  margin: 1.25rem -0.75rem 0;
+}
+
+/* ---- 随记就地编辑：时间列不动，正文栏原地变成编辑器 ---- */
+.note-moment[data-editing] .note-moment-time {
+  color: var(--color-clay-text);
+}
+
+.note-edit[data-variant="moment"] {
+  padding-bottom: 0.25rem;
+}
+
+.note-edit[data-variant="moment"] .note-edit-tags {
+  margin-top: 0.125rem;
+}
+
+.note-edit[data-variant="moment"] .note-document-body {
+  margin-top: 0.5rem;
+  padding-top: 0;
+  box-shadow: none;
+}
+
+.note-edit[data-variant="moment"] .note-edit-body .write-editor-wrap {
+  margin-top: 0;
+}
+
+.note-edit[data-variant="moment"] .write-editor .tiptap-editor {
+  font-size: 0.96875rem;
+  line-height: 1.85;
+}
+
+.note-edit[data-variant="moment"] .write-editor .tiptap-editor .ProseMirror {
+  min-height: 6rem;
+}
+
+.note-edit[data-variant="moment"] .note-edit-bar {
+  margin-top: 1rem;
+}
+
+/* 随记与卡片的正文栏右侧没有留白：源码切换按钮放到标签行右端的空位，正文紧接标签，
+   行宽与阅读态一致。偏移 = 标签行高 1.875rem + 标签行到正文顶部的距离：随记 0.5rem，
+   卡片 1.25rem + 0.25rem + 1rem（见上方各自的间距）。 */
+.note-edit:is([data-variant="moment"], [data-variant="compose"]) .note-edit-tags {
+  width: min(calc(100% - 2rem), 24rem);
+}
+
+.note-edit:is([data-variant="moment"], [data-variant="compose"]) .write-editor .tiptap-editor {
+  padding-top: 0;
+}
+
+.note-edit[data-variant="moment"] .write-editor .tiptap-toggle-btn {
+  top: calc(-0.5rem - 1.875rem);
+  right: 0;
+}
+
+.note-edit[data-variant="compose"] .write-editor .tiptap-toggle-btn {
+  top: calc(-2.5rem - 1.875rem);
+  right: 0;
+}
+
+/* 「编辑」与「链接」同样式，悬停时出现，靠右排在「链接」之前。 */
+.note-moment-foot .note-moment-edit {
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+}
+
+.note-moment-edit + .note-moment-link {
+  margin-left: 0;
+}
+
+.note-moment-edit[aria-busy] {
+  opacity: 1;
+  cursor: progress;
+}
+
+/* 刚发布或刚更新的随记出现一次。 */
+.note-moment[data-fresh] {
+  animation: note-fresh-in var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
+}
+
+.note-moment[data-fresh] .note-moment-time {
+  color: var(--color-clay-text);
+}
+
+@keyframes note-fresh-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
 /* 宽屏正文栏右侧有留白放源码切换按钮；再窄就让出一行（同 admin-write.css 的手机规则）。 */
 @media (max-width: 1023px) {
   .note-edit .write-editor .tiptap-editor {
@@ -310,6 +555,33 @@
   .note-edit-tags {
     width: calc(100% + 0.625rem);
   }
+
+  .notes-compose-foot .btn,
+  .notes-compose-tags {
+    height: 2.75rem;
+  }
+
+  .notes-compose-hint {
+    flex-basis: 100%;
+    order: 4;
+  }
+
+  .note-edit-card {
+    padding: 1rem 1rem 0.75rem;
+  }
+
+  .note-edit-card .note-edit-bar {
+    margin-inline: -0.5rem;
+  }
+
+  /* 手机上随记的时间列很窄：操作条跨过时间列，占满内容宽度。 */
+  .note-edit[data-variant="moment"] .note-edit-bar {
+    margin-left: calc(-3rem - 0.875rem);
+  }
+
+  .note-edit-compose-title {
+    font-size: 1.375rem;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -319,7 +591,10 @@
   }
 
   .note-edit-bar,
-  .note-edit-drawer {
+  .note-edit-drawer,
+  .notes-compose:focus-within .notes-compose-foot,
+  .notes-compose[data-filled] .notes-compose-foot,
+  .note-moment[data-fresh] {
     animation: listbox-fade 150ms linear both;
   }
 }

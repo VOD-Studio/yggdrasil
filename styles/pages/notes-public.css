@@ -622,7 +622,8 @@ a.notebook-entry:hover .notebook-entry-arrow {
 
 /* 阅读视图外层不占盒子：左栏与正文仍是 .notes-layout 的弹性子项。站长就地编辑时整层
    加 hidden 收起（不卸载），编辑器接在后面，见 src/pages/notes.rs 的 NoteReader。 */
-.note-reader-view { display: contents; }
+.note-reader-view,
+.note-moment-view { display: contents; }
 
 /* ---- 阅读页正文 ---- */
 .note-document-kicker {

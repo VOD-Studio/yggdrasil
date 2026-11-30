@@ -1,6 +1,7 @@
 //! 前台就地编辑（分包）。
 //!
-//! 站长在阅读页点「编辑」，正文栏原地变成编辑器：标题是同样大小的衬线输入框，正文是排版
+//! 三处入口共用一个编辑器（[`InlineVariant`]）：阅读页、笔记流里的随记，以及笔记流顶部
+//! 发布框展开的新笔记。站长在阅读页点「编辑」，正文栏原地变成编辑器：标题是同样大小的衬线输入框，正文是排版
 //! 一致的 Tiptap，左栏换成版本状态，页面顶部保持原样；保存状态与操作收进正文栏底部的
 //! 悬浮操作条。更多设置（版本、笔记本、知识库、历史版本、回收站）复用后台的
 //! [`MetadataPanel`]，桌面从右侧浮出，手机用底部抽屉。工作稿停止输入后自动保存，
@@ -20,12 +21,12 @@ use super::parse_tags;
 use super::save::{persist, use_autosave};
 use super::state::{use_editor_state, EditorState, SaveStatus};
 use crate::api::error::ApiError;
-use crate::api::notes::get_owned_note;
+use crate::api::notes::{act_on_note, get_owned_note, save_note};
 use crate::components::ui::{
     button_class, use_toast, BottomSheet, ButtonSize, ButtonVariant, Icon, IconName,
     SegmentedControl, SegmentedItem, SegmentedSize, StatusDot,
 };
-use crate::models::note::{Note, NoteAction, NoteKind};
+use crate::models::note::{Note, NoteAction, NoteDraft, NoteKind};
 use crate::routes::Route;
 use crate::utils::time::{sleep_ms, ymd};
 
@@ -34,6 +35,10 @@ use crate::utils::time::{sleep_ms, ymd};
 pub(crate) enum InlineVariant {
     /// 阅读页：左栏换成版本状态，正文栏原地变成编辑器。
     Document,
+    /// 笔记流里的随记：时间列不动，正文原地变成编辑器。
+    Moment,
+    /// 笔记流顶部发布框展开的新笔记：与发布框同形的卡片。
+    Compose,
 }
 
 /// [`inline_note_editor`] 的参数。
@@ -41,14 +46,15 @@ pub(crate) struct InlineEditorProps {
     pub variant: InlineVariant,
     /// 本地恢复副本的归属（站长的用户 id），与后台编辑同一条笔记时共用副本。
     pub owner: i32,
-    /// 要编辑的笔记：完整工作稿。
-    pub note: Note,
-    /// 编辑器挂进页面后调用：调用方这时才收起阅读视图，中间没有空白帧。
+    /// 要编辑的笔记（完整工作稿）；`None` 为新笔记。
+    pub note: Option<Note>,
+    /// 发布框带过来的内容（类型、正文、标签），写在 `note` 之上；其余入口为 `None`。
+    pub seed: Option<NoteDraft>,
+    /// 编辑器挂进页面后调用：调用方这时才收起原来的视图，中间没有空白帧。
     pub on_mount: Callback<()>,
-    /// 退出编辑，带上最后保存的笔记（发布、撤回等状态都在里面）。
-    pub on_close: Callback<Note>,
-    /// 移入回收站之后调用。
-    pub on_trashed: Callback<()>,
+    /// 退出编辑，带上最后保存的笔记：发布、撤回、移入回收站（`deleted_at`）等状态都在里面。
+    /// 新笔记什么都没保存就取消时为 `None`。
+    pub on_close: Callback<Option<Note>>,
 }
 
 /// 就地编辑视图（分包）。调用方先 [`preload_inline_editor`]，再在
@@ -59,11 +65,11 @@ pub(crate) fn inline_note_editor(props: InlineEditorProps) -> AnyView {
         variant,
         owner,
         note,
+        seed,
         on_mount,
         on_close,
-        on_trashed,
     } = props;
-    view! { <InlineNoteEditor variant owner note on_mount on_close on_trashed/> }.into_any()
+    view! { <InlineNoteEditor variant owner note seed on_mount on_close/> }.into_any()
 }
 
 /// 提前下载就地编辑视图的分包，点「编辑」时与取数并行。
@@ -76,6 +82,52 @@ pub(crate) async fn preload_inline_editor() {
 #[leptos::lazy]
 pub(crate) async fn load_owned_note(id: i32) -> Result<Note, ApiError> {
     get_owned_note(id, None).await
+}
+
+/// [`quick_publish`] 失败：`saved` 为已经存下、但没发布成功的笔记。
+pub(crate) struct QuickPublishFailure {
+    pub saved: Option<Box<Note>>,
+    pub error: ApiError,
+}
+
+impl QuickPublishFailure {
+    fn new(saved: Option<Note>, error: ApiError) -> Self {
+        Self {
+            saved: saved.map(Box::new),
+            error,
+        }
+    }
+}
+
+/// 发布框的「发布」：存成笔记并立即发布。保存成功、发布失败时把已保存的笔记交回
+/// （[`QuickPublishFailure::saved`]），重试只补发布；正文或标签改过则先更新这条笔记，
+/// 不会多出一条重复的私密草稿。
+#[leptos::lazy]
+pub(crate) async fn quick_publish(
+    saved: Option<Note>,
+    draft: NoteDraft,
+) -> Result<Note, QuickPublishFailure> {
+    let note = match saved {
+        Some(note) if note.content_md == draft.content_md && note.tags == draft.tags => note,
+        Some(note) => {
+            let update = NoteDraft {
+                id: Some(note.id),
+                expected_version: Some(note.version),
+                notebook_ids: note.notebook_ids.clone(),
+                ..draft
+            };
+            match save_note(update, Some(note.notebook_ids.clone())).await {
+                Ok(updated) => updated,
+                Err(error) => return Err(QuickPublishFailure::new(Some(note), error)),
+            }
+        }
+        None => save_note(draft, None)
+            .await
+            .map_err(|error| QuickPublishFailure::new(None, error))?,
+    };
+    act_on_note(note.id, note.version, NoteAction::Publish)
+        .await
+        .map_err(|error| QuickPublishFailure::new(Some(note), error))
 }
 
 /// 版本差几个；`None` 表示快照与工作稿一致或还没有快照。
@@ -139,21 +191,33 @@ fn narrow_viewport() -> bool {
 fn InlineNoteEditor(
     variant: InlineVariant,
     owner: i32,
-    note: Note,
+    note: Option<Note>,
+    seed: Option<NoteDraft>,
     on_mount: Callback<()>,
-    on_close: Callback<Note>,
-    on_trashed: Callback<()>,
+    on_close: Callback<Option<Note>>,
 ) -> impl IntoView {
     let toast = use_toast();
-    let id = note.id;
-    let created = ymd(&note.created_at, '.');
-    let state = use_editor_state(Some(note), toast);
-    let (recovery, cache_failed) =
-        use_draft_protection(owner, id.to_string(), state.draft, move || {
-            state.dirty() || state.busy() || state.uploading.get()
+    let created = note.as_ref().map(|n| ymd(&n.created_at, '.'));
+    // 已有笔记与后台编辑共用本地副本；发布框展开的新笔记单独一份。
+    let slot = note
+        .as_ref()
+        .map(|n| n.id.to_string())
+        .unwrap_or_else(|| "front-new".into());
+    let state = use_editor_state(note, toast);
+    if let Some(seed) = seed {
+        state.tags.set(seed.tags.join(", "));
+        state.draft.update(|draft| {
+            draft.kind = seed.kind;
+            draft.title = seed.title;
+            draft.content_md = seed.content_md;
+            draft.tags = seed.tags;
         });
+    }
+    let (recovery, cache_failed) = use_draft_protection(owner, slot, state.draft, move || {
+        state.dirty() || state.busy() || state.uploading.get()
+    });
     use_autosave(state, recovery);
-    // 挂进页面之后再让调用方收起阅读视图。
+    // 挂进页面之后再让调用方收起原来的视图。
     Effect::new(move |_| on_mount.run(()));
 
     let error = Memo::new(move |_| state.error());
@@ -200,11 +264,15 @@ fn InlineNoteEditor(
             persist(state, None).await;
         });
     };
+    // 「完成」「取消」：存下未保存的修改再退出。新笔记什么都没写时直接收起。
     let finish = move || {
         spawn_local(async move {
-            if settle(state).await {
-                if let Some(Some(note)) = state.saved.try_get_untracked() {
-                    on_close.run(note);
+            let untouched = state.saved_now() == Some(None) && state.dirty_now() == Some(false);
+            if untouched {
+                on_close.run(None);
+            } else if settle(state).await {
+                if let Some(saved) = state.saved_now() {
+                    on_close.run(saved);
                 }
             }
         });
@@ -219,12 +287,18 @@ fn InlineNoteEditor(
                 sleep_ms(100).await;
             }
             if persist(state, Some(NoteAction::Publish)).await {
-                if let Some(Some(note)) = state.saved.try_get_untracked() {
-                    on_close.run(note);
+                if let Some(saved) = state.saved_now() {
+                    on_close.run(saved);
                 }
             }
         });
     };
+    // 设置面板里移入回收站：带着已删除的笔记退出，调用方决定去向。
+    let trashed = Callback::new(move |()| {
+        if let Some(saved) = state.saved_now() {
+            on_close.run(saved);
+        }
+    });
 
     let rail = (variant == InlineVariant::Document).then(|| {
         let hint = move || match (published.get(), behind(work.get(), published.get())) {
@@ -369,38 +443,8 @@ fn InlineNoteEditor(
         })
     };
 
-    let tags = state.tags;
-    let title_class = match variant {
-        InlineVariant::Document => "note-document-title note-edit-title",
-    };
-
-    view! {
-        {rail}
-        <article
-            class="note-document note-edit"
-            data-variant="document"
-            aria-label="编辑笔记"
-            on:keydown=move |e: KeyboardEvent| {
-                if (e.meta_key() || e.ctrl_key()) && e.key() == "s" {
-                    e.prevent_default();
-                    if !locked.get_untracked() {
-                        save_now();
-                    }
-                }
-            }
-        >
-            {banner}
-            {move || {
-                cache_failed
-                    .get()
-                    .then(|| {
-                        view! {
-                            <p class="write-notice" role="alert">
-                                "浏览器无法保存本地恢复副本，请先保存到服务端再离开。"
-                            </p>
-                        }
-                    })
-            }}
+    let kind_tabs = (variant != InlineVariant::Moment).then(|| {
+        view! {
             <div class="note-document-kicker note-edit-kicker">
                 <SegmentedControl
                     class="note-edit-kind"
@@ -426,131 +470,213 @@ fn InlineNoteEditor(
                     })
                 />
             </div>
-            <label class="sr-only" for="note-edit-title">
-                "笔记标题"
-            </label>
-            <textarea
-                id="note-edit-title"
-                class=title_class
-                rows="1"
-                maxlength="200"
-                readonly=move || recovering.get()
-                placeholder=move || {
-                    if kind.get() == NoteKind::Moment {
-                        "标题可选，先记下来…"
-                    } else {
-                        "给这篇笔记一个标题"
+        }
+    });
+    let title_class = match variant {
+        InlineVariant::Document => "note-document-title note-edit-title",
+        InlineVariant::Moment => "note-moment-title note-edit-title",
+        InlineVariant::Compose => "note-edit-title note-edit-compose-title",
+    };
+    let meta = match variant {
+        InlineVariant::Document => Some(
+            view! {
+                <p class="note-document-meta note-edit-meta tabular-nums">
+                    <span>{created.map(|day| format!("记录于 {day}"))}</span>
+                    <span>{move || work.get().map(|v| format!("工作稿 v{v}"))}</span>
+                    <span>
+                        {move || match published.get() {
+                            Some(v) => format!("公开版 v{v}"),
+                            None => "未公开".to_string(),
+                        }}
+                    </span>
+                </p>
+            }
+            .into_any(),
+        ),
+        InlineVariant::Compose => Some(
+            view! {
+                <p class="note-document-meta note-edit-meta tabular-nums">
+                    {move || match work.get() {
+                        Some(v) => format!("已存为私密草稿 · 工作稿 v{v} · 发布后所有人可见"),
+                        None => "新笔记 · 发布后所有人可见".to_string(),
+                    }}
+                </p>
+            }
+            .into_any(),
+        ),
+        InlineVariant::Moment => None,
+    };
+    let close_label = if variant == InlineVariant::Compose {
+        "取消"
+    } else {
+        "完成"
+    };
+    let tags = state.tags;
+
+    let content = view! {
+        {banner}
+        {move || {
+            cache_failed
+                .get()
+                .then(|| {
+                    view! {
+                        <p class="write-notice" role="alert">
+                            "浏览器无法保存本地恢复副本，请先保存到服务端再离开。"
+                        </p>
                     }
+                })
+        }}
+        {kind_tabs}
+        <label class="sr-only" for="note-edit-title">
+            "笔记标题"
+        </label>
+        <textarea
+            id="note-edit-title"
+            class=title_class
+            rows="1"
+            maxlength="200"
+            readonly=move || recovering.get()
+            placeholder=move || {
+                if kind.get() == NoteKind::Moment {
+                    "标题可选，先记下来…"
+                } else {
+                    "给这篇笔记一个标题"
                 }
-                prop:value=move || state.draft.with(|d| d.title.clone())
+            }
+            prop:value=move || state.draft.with(|d| d.title.clone())
+            on:input=move |ev| {
+                let value = event_target_value(&ev).replace(['\n', '\r'], "");
+                state.draft.update(|d| d.title = value);
+            }
+            on:keydown=move |e: KeyboardEvent| {
+                if e.key() == "Enter" && !e.is_composing() {
+                    e.prevent_default();
+                    focus_editor();
+                }
+            }
+        >
+            {state.draft.with_untracked(|d| d.title.clone())}
+        </textarea>
+        {meta}
+        <label class="note-edit-tags">
+            <Icon name=IconName::Tag size=13/>
+            <span class="sr-only">"标签"</span>
+            <input
+                placeholder="添加标签，用逗号分隔"
+                autocomplete="off"
+                disabled=move || locked.get()
+                prop:value=move || tags.get()
                 on:input=move |ev| {
-                    let value = event_target_value(&ev).replace(['\n', '\r'], "");
-                    state.draft.update(|d| d.title = value);
+                    let value = event_target_value(&ev);
+                    state.draft.update(|d| d.tags = parse_tags(&value));
+                    tags.set(value);
                 }
-                on:keydown=move |e: KeyboardEvent| {
-                    if e.key() == "Enter" && !e.is_composing() {
-                        e.prevent_default();
-                        focus_editor();
+            />
+        </label>
+        <div class="note-document-body note-edit-body">
+            <div class="write-editor-wrap" inert=move || recovering.get().then_some("true")>
+                {move || {
+                    let _ = state.editor_epoch.get();
+                    let initial = state.draft.with_untracked(|d| d.content_md.clone());
+                    view! {
+                        <NoteComposer
+                            initial=initial
+                            on_change=Callback::new(move |md: String| {
+                                state.draft.update(|d| d.content_md = md)
+                            })
+                            uploading=state.uploading
+                        />
                     }
-                }
-            >
-                {state.draft.with_untracked(|d| d.title.clone())}
-            </textarea>
-            <p class="note-document-meta note-edit-meta tabular-nums">
-                <span>{format!("记录于 {created}")}</span>
-                <span>{move || work.get().map(|v| format!("工作稿 v{v}"))}</span>
-                <span>
-                    {move || match published.get() {
-                        Some(v) => format!("公开版 v{v}"),
-                        None => "未公开".to_string(),
-                    }}
-                </span>
-            </p>
-            <label class="note-edit-tags">
-                <Icon name=IconName::Tag size=13/>
-                <span class="sr-only">"标签"</span>
-                <input
-                    placeholder="添加标签，用逗号分隔"
-                    autocomplete="off"
-                    disabled=move || locked.get()
-                    prop:value=move || tags.get()
-                    on:input=move |ev| {
-                        let value = event_target_value(&ev);
-                        state.draft.update(|d| d.tags = parse_tags(&value));
-                        tags.set(value);
-                    }
-                />
-            </label>
-            <div class="note-document-body note-edit-body">
-                <div
-                    class="write-editor-wrap"
-                    inert=move || recovering.get().then_some("true")
+                }}
+            </div>
+        </div>
+        <div class="note-edit-bar" role="toolbar" aria-label="编辑操作">
+            {indicator}
+            <div class="note-edit-bar-actions">
+                <button
+                    id="note-edit-settings"
+                    class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
+                    type="button"
+                    aria-label="设置"
+                    aria-controls="note-edit-drawer"
+                    aria-expanded=move || (drawer_open.get() || sheet_open.get()).to_string()
+                    on:click=move |_| open_settings()
                 >
-                    {move || {
-                        let _ = state.editor_epoch.get();
-                        let initial = state.draft.with_untracked(|d| d.content_md.clone());
+                    <Icon name=IconName::SlidersHorizontal size=15/>
+                    <span class="note-edit-bar-label">"设置"</span>
+                </button>
+                <button
+                    class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
+                    type="button"
+                    disabled=move || state.busy()
+                    on:click=move |_| finish()
+                >
+                    {close_label}
+                </button>
+                {move || {
+                    if up_to_date.get() {
+                        // 公开版已是最新：安静的状态文字，不放一个褪色的主按钮。
                         view! {
-                            <NoteComposer
-                                initial=initial
-                                on_change=Callback::new(move |md: String| {
-                                    state.draft.update(|d| d.content_md = md)
-                                })
-                                uploading=state.uploading
-                            />
+                            <span class="note-edit-published">
+                                <Icon name=IconName::Check size=14/>
+                                {publish_label(true, true)}
+                            </span>
                         }
-                    }}
-                </div>
-            </div>
-            <div class="note-edit-bar" role="toolbar" aria-label="编辑操作">
-                {indicator}
-                <div class="note-edit-bar-actions">
-                    <button
-                        id="note-edit-settings"
-                        class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                        type="button"
-                        aria-label="设置"
-                        aria-controls="note-edit-drawer"
-                        aria-expanded=move || (drawer_open.get() || sheet_open.get()).to_string()
-                        on:click=move |_| open_settings()
-                    >
-                        <Icon name=IconName::SlidersHorizontal size=15/>
-                        <span class="note-edit-bar-label">"设置"</span>
-                    </button>
-                    <button
-                        class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                        type="button"
-                        disabled=move || state.busy()
-                        on:click=move |_| finish()
-                    >
-                        "完成"
-                    </button>
-                    {move || {
-                        if up_to_date.get() {
-                            // 公开版已是最新：安静的状态文字，不放一个褪色的主按钮。
-                            view! {
-                                <span class="note-edit-published">
-                                    <Icon name=IconName::Check size=14/>
-                                    {publish_label(true, true)}
-                                </span>
-                            }
-                                .into_any()
-                        } else {
-                            view! {
-                                <button
-                                    class=button_class(ButtonVariant::Primary, ButtonSize::Sm)
-                                    type="button"
-                                    disabled=move || locked.get()
-                                    on:click=move |_| publish()
-                                >
-                                    {move || publish_label(false, published.get().is_some())}
-                                </button>
-                            }
-                                .into_any()
+                            .into_any()
+                    } else {
+                        view! {
+                            <button
+                                class=button_class(ButtonVariant::Primary, ButtonSize::Sm)
+                                type="button"
+                                disabled=move || locked.get()
+                                on:click=move |_| publish()
+                            >
+                                {move || publish_label(false, published.get().is_some())}
+                            </button>
                         }
-                    }}
-                </div>
+                            .into_any()
+                    }
+                }}
             </div>
-        </article>
+        </div>
+    };
+    let on_keydown = move |e: KeyboardEvent| {
+        if (e.meta_key() || e.ctrl_key()) && e.key() == "s" {
+            e.prevent_default();
+            if !locked.get_untracked() {
+                save_now();
+            }
+        }
+    };
+    let frame = match variant {
+        InlineVariant::Document => view! {
+            <article
+                class="note-document note-edit"
+                data-variant="document"
+                aria-label="编辑笔记"
+                on:keydown=on_keydown
+            >
+                {content}
+            </article>
+        }
+        .into_any(),
+        InlineVariant::Moment => view! {
+            <div class="note-edit" data-variant="moment" role="group" aria-label="编辑随记" on:keydown=on_keydown>
+                {content}
+            </div>
+        }
+        .into_any(),
+        InlineVariant::Compose => view! {
+            <section class="note-edit note-edit-card" data-variant="compose" aria-label="写笔记" on:keydown=on_keydown>
+                {content}
+            </section>
+        }
+        .into_any(),
+    };
+
+    view! {
+        {rail}
+        {frame}
         {move || {
             drawer_open
                 .get()
@@ -566,7 +692,13 @@ fn InlineNoteEditor(
                                 }
                             }
                         >
-                            <MetadataPanel state open=drawer_open locked on_trashed hide_tags=true/>
+                            <MetadataPanel
+                                state
+                                open=drawer_open
+                                locked
+                                on_trashed=trashed
+                                hide_tags=true
+                            />
                         </div>
                     }
                 })
@@ -577,7 +709,7 @@ fn InlineNoteEditor(
             trigger_id="note-edit-settings"
             label="笔记设置"
         >
-            <MetadataPanel state open=sheet_open locked on_trashed hide_tags=true/>
+            <MetadataPanel state open=sheet_open locked on_trashed=trashed hide_tags=true/>
         </BottomSheet>
     }
 }

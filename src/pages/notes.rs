@@ -11,6 +11,7 @@
 use std::future::Future;
 
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
+use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_meta::{Stylesheet, Title};
@@ -33,17 +34,19 @@ use crate::components::skeletons::notes_route_skeleton::{
     NoteReaderSkeleton, NotebookSkeleton, NotesPageSkeleton,
 };
 use crate::components::ui::{
-    use_sheet_close, use_toast, BottomSheet, Button, ButtonSize, ButtonVariant, Icon, IconName,
-    LoadError, StatusDot,
+    button_class, use_sheet_close, use_toast, BottomSheet, Button, ButtonSize, ButtonVariant,
+    Composer, ComposerInput, Icon, IconButton, IconName, LoadError, StatusDot, ToastTone,
 };
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::models::note::*;
 use crate::models::public_note::PublicNote;
 use crate::models::user::UserRole;
 use crate::pages::not_found::{NotFound, PageLoadFailed};
+use crate::pages::note_editor::drafts::{clear_submitted, use_draft_protection};
 use crate::pages::note_editor::inline::{
-    inline_note_editor, load_owned_note, InlineEditorProps, InlineVariant,
+    inline_note_editor, load_owned_note, quick_publish, InlineEditorProps, InlineVariant,
 };
+use crate::pages::note_editor::parse_tags;
 use crate::routes::Route;
 use crate::static_assets::{self, ADMIN_CSS};
 use crate::utils::error::{failure_message, is_not_found};
@@ -170,6 +173,7 @@ pub struct NotesRoute {
     books: RouteData<Vec<Notebook>>,
     stats: RouteData<NoteStats>,
     first: RouteData<NotePage>,
+    viewer: RouteData<Option<i32>>,
 }
 
 // 取数函数随分包加载，见 `hooks::ssr_resource`。
@@ -222,6 +226,7 @@ impl LazyRoute for NotesRoute {
             books: route_data(|| (), unit(fetch_notebooks)),
             stats: route_data(|| (), unit(fetch_note_stats)),
             first: route_data(|| (), unit(first_note_page)),
+            viewer: route_data(|| (), unit(fetch_viewer)),
         }
     }
 
@@ -230,6 +235,7 @@ impl LazyRoute for NotesRoute {
             books,
             stats,
             first,
+            viewer,
         } = this;
         view! {
             <Title text="笔记 · Yggdrasil"/>
@@ -246,7 +252,9 @@ impl LazyRoute for NotesRoute {
                         let books = books.await.unwrap_or_default();
                         let stats = stats.await.ok();
                         let first = first.await;
-                        view! { <NotesBody books stats first/> }
+                        // 会话校验失败按访客处理：只是不显示发布框与编辑入口。
+                        let viewer = viewer.await.ok().flatten();
+                        view! { <NotesBody books stats first viewer/> }
                     })}
                 </Suspense>
             </div>
@@ -271,15 +279,76 @@ struct ShownNotes {
     result: Result<NotePage, ApiError>,
 }
 
+/// [`place_note`] 对列表做了什么；调用方据此调整总数。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Placement {
+    /// 公开版就是这一版：原地替换。
+    Replaced,
+    /// 新公开的笔记：插到最前。
+    Inserted,
+    /// 不再公开或已移入回收站：移除。
+    Removed,
+    /// 读者看到的没变（公开版仍是旧版本），或不该出现在这份列表里。
+    Unchanged,
+}
+
+/// 站长在笔记流里发布、修改、撤回笔记后，把结果直接放进已显示的列表，不重新请求。
+///
+/// 公开版就是这一版时原地替换，并沿用列表里原来的时间：位置不跳，正在看的地方不变，
+/// 下次加载再按新的发布时间排到前面。不在列表里且 `insert` 时插到最前（列表按发布时间
+/// 倒序）。撤回或移入回收站则移除；公开版仍是旧版本时读者看到的没变，不动。
+fn place_note(notes: &mut Vec<Note>, note: &Note, insert: bool) -> Placement {
+    let index = notes.iter().position(|item| item.id == note.id);
+    let public = note.deleted_at.is_none() && note.published_version.is_some();
+    let current = public && note.published_version == Some(note.version);
+    match index {
+        Some(index) if !public => {
+            notes.remove(index);
+            Placement::Removed
+        }
+        Some(index) if current => {
+            let mut next = note.clone();
+            next.updated_at = notes[index].updated_at;
+            notes[index] = next;
+            Placement::Replaced
+        }
+        None if current && insert => {
+            notes.insert(0, note.clone());
+            Placement::Inserted
+        }
+        _ => Placement::Unchanged,
+    }
+}
+
+/// 新公开的笔记能否直接插进按 `filter` 显示的列表：类型与标签筛选可以本地判断；
+/// 搜索词与笔记本筛选由服务端匹配，这时不插入，下次加载自然出现。
+fn fits_filter(filter: &NoteFilter, note: &Note) -> bool {
+    filter.query.trim().is_empty()
+        && filter.notebook_id.is_none()
+        && filter.kind.is_none_or(|kind| kind == note.kind)
+        && (filter.tag.is_empty() || note.tags.contains(&filter.tag))
+}
+
+/// [`use_note_page`] 的返回值。
+#[derive(Clone, Copy)]
+struct NotePageHandle {
+    /// 当前显示的列表。
+    shown: RwSignal<ShownNotes>,
+    on_retry: Callback<()>,
+    /// 「重试中」标志。
+    retrying: RwSignal<bool>,
+    /// 把站长刚改过的笔记放进列表（`(笔记, 可否插入)`，见 [`place_note`]），
+    /// 同时更新缓存的默认筛选页。
+    place: Callback<(Note, bool)>,
+}
+
 /// 首屏随 SSR 预取挂载；之后的筛选切换在后台请求，结果返回前继续显示当前列表。
 /// 不能重新触发 `Resource`：外层 `Suspense` 会再次挂起回骨架屏，页面高度坍缩并带动
 /// 滚动位置跳动。回到默认筛选时复用完整预取结果，只有水合骨架时重新取数。
-///
-/// 返回当前显示的列表、重试回调与「重试中」标志。
 fn use_note_page(
     filter: RwSignal<NoteFilter>,
     first: Result<NotePage, ApiError>,
-) -> (RwSignal<ShownNotes>, Callback<()>, RwSignal<bool>) {
+) -> NotePageHandle {
     let first_filter = first_filter();
     let first_complete = first.as_ref().is_ok_and(|page| {
         !page
@@ -345,7 +414,50 @@ fn use_note_page(
     });
 
     let on_retry = Callback::new(move |()| retry.update(|n| *n += 1));
-    (shown, on_retry, retrying)
+    let place = Callback::new(move |(note, insertable): (Note, bool)| {
+        // 首屏列表的正文在水合数据里只是占位（`fetch_note_page`）：插入或移除会改变当天
+        // 分组的键，整组条目按占位重建后正文变空。这时改为重新取当前筛选（服务端已更新），
+        // 结果返回前继续显示原列表。原地替换只重建被替换的那一条，可以直接放。
+        let reshapes_skeleton = shown.with_untracked(|shown| {
+            let insert = insertable && fits_filter(&shown.filter, &note);
+            shown.result.as_ref().is_ok_and(|page| {
+                page.notes
+                    .iter()
+                    .any(|item| item.content_html.contains(HYDRATION_PLACEHOLDER))
+                    && matches!(
+                        place_note(&mut page.notes.clone(), &note, insert),
+                        Placement::Inserted | Placement::Removed
+                    )
+            })
+        });
+        if reshapes_skeleton {
+            on_retry.run(());
+            return;
+        }
+        let adjust =
+            |page: &mut NotePage, insert: bool| match place_note(&mut page.notes, &note, insert) {
+                Placement::Inserted => page.total += 1,
+                Placement::Removed => page.total = (page.total - 1).max(0),
+                Placement::Replaced | Placement::Unchanged => {}
+            };
+        shown.update(|shown| {
+            let insert = insertable && fits_filter(&shown.filter, &note);
+            if let Ok(page) = &mut shown.result {
+                adjust(page, insert);
+            }
+        });
+        default_page.update_value(|page| {
+            if let Some(page) = page {
+                adjust(page, insertable);
+            }
+        });
+    });
+    NotePageHandle {
+        shown,
+        on_retry,
+        retrying,
+        place,
+    }
 }
 
 /// 「更早的记录」追加的页：属于哪个筛选、已加载到第几页。筛选变化后自然作废。
@@ -361,6 +473,7 @@ fn NotesBody(
     books: Vec<Notebook>,
     stats: Option<NoteStats>,
     first: Result<NotePage, ApiError>,
+    viewer: Option<i32>,
 ) -> impl IntoView {
     let entry_id = crate::bridges::navigation::entry_id();
     // 首帧与服务端一致用默认筛选；历史记录里保存的筛选在挂载后恢复。
@@ -381,13 +494,19 @@ fn NotesBody(
             crate::bridges::navigation::write_state(&entry_id, "notes", &filter.get());
         }
     });
-    let (shown, on_retry, retrying) = use_note_page(filter, first);
+    let NotePageHandle {
+        shown,
+        on_retry,
+        retrying,
+        place,
+    } = use_note_page(filter, first);
 
     let total_text = stats
         .as_ref()
         .map(|stats| format!("{} 条 · {} 个笔记本", stats.total(), books.len()));
 
     view! {
+        {viewer.is_some().then(|| view! { <EditorStyles/> })}
         <header class="notes-header page-enter">
             <div>
                 <h1 class="notes-title page-title">"笔记"</h1>
@@ -397,7 +516,7 @@ fn NotesBody(
         </header>
         <div class="notes-layout">
             <NotesSide filter books=books.clone() stats/>
-            <NoteStream filter shown books on_retry retrying/>
+            <NoteStream filter shown books on_retry retrying owner=viewer place/>
         </div>
     }
 }
@@ -579,7 +698,50 @@ fn NotesSide(
     }
 }
 
-/// 按天分组的笔记流，底部「更早的记录」按页追加。
+/// 站长在笔记流里编辑：同一时间只开一个编辑器（发布框展开的新笔记记为 0），
+/// 编辑结果直接放进已显示的列表（[`place_note`]）。只有站长的页面提供这个上下文。
+#[derive(Clone, Copy)]
+struct StreamEditing {
+    owner: i32,
+    active: RwSignal<Option<i32>>,
+    /// 刚发布或刚更新的笔记，播一次出现动画。
+    fresh: RwSignal<Option<i32>>,
+    place: Callback<Note>,
+}
+
+impl StreamEditing {
+    /// 占用编辑器；已有别的编辑器打开时提示并返回 false。
+    fn claim(self, id: i32, toast: crate::components::ui::Toaster) -> bool {
+        if self
+            .active
+            .get_untracked()
+            .is_some_and(|active| active != id)
+        {
+            toast.show(ToastTone::Info, "先完成正在编辑的笔记");
+            return false;
+        }
+        self.active.set(Some(id));
+        true
+    }
+
+    fn release(self, id: i32) {
+        if self.active.try_get_untracked() == Some(Some(id)) {
+            let _ = self.active.try_set(None);
+        }
+    }
+}
+
+/// 打开编辑器前并行预热：正文编辑器脚本与就地编辑分包。
+fn warm_editor() {
+    crate::bridges::library::preload_browser_library(
+        crate::bridges::library::BrowserLibrary::Tiptap,
+    );
+    #[cfg(feature = "hydrate")]
+    spawn_local(crate::pages::note_editor::inline::preload_inline_editor());
+}
+
+/// 按天分组的笔记流，底部「更早的记录」按页追加。站长（`owner`）在顶部有发布框，
+/// 随记可原地编辑。
 #[component]
 fn NoteStream(
     filter: RwSignal<NoteFilter>,
@@ -587,9 +749,46 @@ fn NoteStream(
     books: Vec<Notebook>,
     on_retry: Callback<()>,
     retrying: RwSignal<bool>,
+    owner: Option<i32>,
+    place: Callback<(Note, bool)>,
 ) -> impl IntoView {
     let today = use_today();
     let older = RwSignal::new(OlderPages::default());
+    let editing = owner.map(|owner| {
+        let fresh = RwSignal::new(None::<i32>);
+        let ctx = StreamEditing {
+            owner,
+            active: RwSignal::new(None),
+            fresh,
+            place: Callback::new(move |note: Note| {
+                // 追加页里已有这条时只在那里替换，不再插到第一页。
+                let mut in_older = false;
+                older.update(|older| {
+                    in_older = older.notes.iter().any(|item| item.id == note.id);
+                    place_note(&mut older.notes, &note, false);
+                });
+                let id = note.id;
+                let visible =
+                    note.published_version == Some(note.version) && note.deleted_at.is_none();
+                place.run((note, !in_older));
+                if visible {
+                    fresh.set(Some(id));
+                    // 可能要等列表重新取回才出现，留足时间再清掉标记。
+                    set_timeout(
+                        move || {
+                            if fresh.try_get_untracked() == Some(Some(id)) {
+                                let _ = fresh.try_set(None);
+                            }
+                        },
+                        std::time::Duration::from_millis(2500),
+                    );
+                }
+            }),
+        };
+        provide_context(ctx);
+        ctx
+    });
+    let compose = editing.map(|ctx| view! { <NoteCompose ctx/> });
     let loading_more = RwSignal::new(false);
     let more_failed = RwSignal::new(false);
     let loading = move || shown.with(|s| s.filter != filter.get());
@@ -810,6 +1009,7 @@ fn NoteStream(
             aria-label="笔记列表"
             aria-busy=move || loading().to_string()
         >
+            {compose}
             {body}
         </section>
     }
@@ -862,12 +1062,16 @@ fn DaySection(
 }
 
 /// 随记：无卡片，「时间 + 正文」两列；正文直接渲染，悬停时出现「链接」。
+/// 站长还有「编辑」：时间列不动，正文原地变成编辑器（阅读内容收起而不卸载，正文增强不用
+/// 重新初始化）；发布后用返回的笔记替换这一条。
 #[component]
 fn MomentEntry(
     note: Note,
     #[prop(into)] active_tag: Signal<String>,
     #[prop(into)] on_tag: Callback<String>,
 ) -> impl IntoView {
+    let editing = use_context::<StreamEditing>();
+    let id = note.id;
     let time = hm(&note_time(&note));
     let book = note.notebook_ids.first().copied();
     let href = note_route(&note.slug, book).to_string();
@@ -905,23 +1109,343 @@ fn MomentEntry(
             }
         })
         .collect_view();
+
+    let opening = RwSignal::new(false);
+    let session = RwSignal::new(None::<Note>);
+    let mounted = RwSignal::new(false);
+    if let Some(ctx) = editing {
+        on_cleanup(move || ctx.release(id));
+    }
+    let edit_button = editing.map(|ctx| {
+        let toast = use_toast();
+        let start = move |_| {
+            if opening.get_untracked() || session.with_untracked(Option::is_some) {
+                return;
+            }
+            if !ctx.claim(id, toast) {
+                return;
+            }
+            opening.set(true);
+            warm_editor();
+            spawn_local(async move {
+                let result = load_owned_note(id).await;
+                #[cfg(feature = "hydrate")]
+                crate::pages::note_editor::inline::preload_inline_editor().await;
+                if opening.try_set(false).is_some() {
+                    return;
+                }
+                match result {
+                    Ok(note) => session.set(Some(note)),
+                    Err(error) => {
+                        ctx.release(id);
+                        toast.error(failure_message("没能打开编辑器", &error));
+                    }
+                }
+            });
+        };
+        view! {
+            <button
+                type="button"
+                class="note-moment-link note-moment-edit"
+                aria-busy=move || opening.get().then_some("true")
+                on:click=start
+            >
+                <Icon name=IconName::Pencil size=14/>
+                "编辑"
+            </button>
+        }
+    });
+    let editor = move || {
+        let ctx = editing?;
+        let note = session.get()?;
+        let props = InlineEditorProps {
+            variant: InlineVariant::Moment,
+            owner: ctx.owner,
+            note: Some(note),
+            seed: None,
+            on_mount: Callback::new(move |()| {
+                let _ = mounted.try_set(true);
+            }),
+            on_close: Callback::new(move |latest: Option<Note>| {
+                let _ = mounted.try_set(false);
+                let _ = session.try_set(None);
+                ctx.release(id);
+                if let Some(note) = latest {
+                    ctx.place.run(note);
+                }
+            }),
+        };
+        Some(view! {
+            <Suspense fallback=|| ()>
+                {Suspend::new(async move { inline_note_editor(props).await })}
+            </Suspense>
+        })
+    };
+    let fresh = editing.map(|ctx| ctx.fresh);
+
     view! {
-        <article class="note-moment">
+        <article
+            class="note-moment"
+            data-editing=move || mounted.get().then_some("true")
+            data-fresh=move || fresh.is_some_and(|fresh| fresh.get() == Some(id)).then_some("true")
+        >
             <time class="note-moment-time tabular-nums" datetime=note_time(&note).to_rfc3339()>
                 {time}
             </time>
             <div class="note-moment-main">
-                {(!note.title.trim().is_empty())
-                    .then(|| view! { <h2 class="note-moment-title">{note.title.clone()}</h2> })}
-                {body} <div class="note-moment-foot">
-                    {tags}
-                    <a class="note-moment-link" href=href aria-label="打开这条随记">
-                        <Icon name=IconName::Link size=14/>
-                        "链接"
-                    </a>
+                <div class="note-moment-view" hidden=move || mounted.get()>
+                    {(!note.title.trim().is_empty())
+                        .then(|| view! { <h2 class="note-moment-title">{note.title.clone()}</h2> })}
+                    {body} <div class="note-moment-foot">
+                        {tags} {edit_button}
+                        <a class="note-moment-link" href=href aria-label="打开这条随记">
+                            <Icon name=IconName::Link size=14/>
+                            "链接"
+                        </a>
+                    </div>
                 </div>
+                {editor}
             </div>
         </article>
+    }
+}
+
+/// 笔记流顶部的发布框（只有站长）：写一句随记、加标签，直接发布，发布后插到列表最前。
+/// 「展开完整编辑器」把内容带进同一张卡片里的完整编辑器，可以改成主题笔记、加标题和
+/// 图片。存下了但发布失败的笔记留在 \`pending\`，重试只补发布，不会重复建草稿。
+#[component]
+fn NoteCompose(ctx: StreamEditing) -> impl IntoView {
+    let toast = use_toast();
+    let text = RwSignal::new(String::new());
+    let tags = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let pending = RwSignal::new(None::<Note>);
+    let (recovery, cache_failed) =
+        use_draft_protection(ctx.owner, "front-quick".into(), text, move || {
+            !text.get().is_empty() || busy.get()
+        });
+    let recovering = Memo::new(move |_| recovery.with(Option::is_some));
+    let empty = Memo::new(move |_| text.with(|t| t.trim().is_empty()));
+    let filled = Memo::new(move |_| {
+        !empty.get() || tags.with(|t| !t.trim().is_empty()) || pending.with(Option::is_some)
+    });
+    let opening = RwSignal::new(false);
+    let session = RwSignal::new(None::<(Option<Note>, NoteDraft)>);
+    let mounted = RwSignal::new(false);
+    on_cleanup(move || ctx.release(0));
+
+    let publish = move || {
+        if busy.get_untracked() || recovering.get_untracked() || empty.get_untracked() {
+            return;
+        }
+        busy.set(true);
+        let content_md = text.get_untracked();
+        let draft = NoteDraft {
+            kind: NoteKind::Moment,
+            content_md: content_md.clone(),
+            tags: parse_tags(&tags.get_untracked()),
+            ..Default::default()
+        };
+        let saved = pending.get_untracked();
+        spawn_local(async move {
+            let result = quick_publish(saved, draft).await;
+            if busy.try_set(false).is_some() {
+                return;
+            }
+            match result {
+                Ok(note) => {
+                    pending.set(None);
+                    tags.set(String::new());
+                    // 发布期间继续输入的内容保留在发布框里。
+                    text.update(|current| {
+                        clear_submitted(current, &content_md);
+                    });
+                    ctx.place.run(note);
+                    toast.success("已发布");
+                }
+                Err(failure) => {
+                    let message = if failure.saved.is_some() {
+                        "已存为私密草稿，发布失败"
+                    } else {
+                        "发布失败"
+                    };
+                    pending.set(failure.saved.map(|note| *note));
+                    toast.error(failure_message(message, &failure.error));
+                }
+            }
+        });
+    };
+    let expand = move || {
+        if opening.get_untracked() || !ctx.claim(0, toast) {
+            return;
+        }
+        opening.set(true);
+        warm_editor();
+        let seed = NoteDraft {
+            kind: NoteKind::Moment,
+            content_md: text.get_untracked(),
+            tags: parse_tags(&tags.get_untracked()),
+            ..Default::default()
+        };
+        let saved = pending.get_untracked();
+        spawn_local(async move {
+            #[cfg(feature = "hydrate")]
+            crate::pages::note_editor::inline::preload_inline_editor().await;
+            if opening.try_set(false).is_some() {
+                return;
+            }
+            session.set(Some((saved, seed)));
+        });
+    };
+    let editor = move || {
+        let (note, seed) = session.get()?;
+        let props = InlineEditorProps {
+            variant: InlineVariant::Compose,
+            owner: ctx.owner,
+            note,
+            seed: Some(seed),
+            on_mount: Callback::new(move |()| {
+                let _ = mounted.try_set(true);
+                // 内容已交给编辑器：清空发布框，它的本地副本随之移除。
+                text.set(String::new());
+                tags.set(String::new());
+                pending.set(None);
+            }),
+            on_close: Callback::new(move |latest: Option<Note>| {
+                let _ = mounted.try_set(false);
+                let _ = session.try_set(None);
+                ctx.release(0);
+                let Some(note) = latest.filter(|note| note.deleted_at.is_none()) else {
+                    return;
+                };
+                if note.published_version != Some(note.version) {
+                    toast.show(
+                        ToastTone::Info,
+                        "已存为私密草稿，访客看不到；可以在后台「笔记」里继续编辑。",
+                    );
+                } else if note.kind == NoteKind::Topic {
+                    crate::navigation::push(&note_route(&note.slug, None).to_string());
+                } else {
+                    ctx.place.run(note);
+                }
+            }),
+        };
+        Some(view! {
+            <Suspense fallback=|| ()>
+                {Suspend::new(async move { inline_note_editor(props).await })}
+            </Suspense>
+        })
+    };
+    let locked = Signal::derive(move || busy.get() || recovering.get());
+
+    view! {
+        <div class="notes-compose-slot" hidden=move || mounted.get()>
+            {move || {
+                recovery
+                    .get()
+                    .map(|local| {
+                        view! {
+                            <div class="notes-compose-banner" role="alert">
+                                <Icon name=IconName::RotateCcwClock size=16/>
+                                <p>"这个标签页有一条还没发布的随记。"</p>
+                                <button
+                                    class=button_class(ButtonVariant::Secondary, ButtonSize::Sm)
+                                    type="button"
+                                    on:click=move |_| {
+                                        text.set(local.clone());
+                                        recovery.set(None);
+                                    }
+                                >
+                                    "恢复"
+                                </button>
+                                <button
+                                    class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
+                                    type="button"
+                                    on:click=move |_| recovery.set(None)
+                                >
+                                    "放弃"
+                                </button>
+                            </div>
+                        }
+                    })
+            }}
+            <form
+                class="notes-compose"
+                data-filled=move || filled.get().then_some("true")
+                on:submit=move |ev: SubmitEvent| {
+                    ev.prevent_default();
+                    publish();
+                }
+            >
+                <Composer stacked=true class="notes-compose-box">
+                    <ComposerInput
+                        multiline=true
+                        aria_label="写一条随记"
+                        placeholder="此刻有什么发现？"
+                        disabled=locked
+                        value=text
+                        oninput=Callback::new(move |value: String| text.set(value))
+                        on_submit=Callback::new(move |()| publish())
+                    />
+                    <div class="notes-compose-foot">
+                        <label class="notes-compose-tags">
+                            <Icon name=IconName::Tag size=13/>
+                            <span class="sr-only">"随记标签"</span>
+                            <input
+                                placeholder="标签，用逗号分隔"
+                                autocomplete="off"
+                                disabled=move || locked.get()
+                                prop:value=move || tags.get()
+                                on:input=move |ev| tags.set(event_target_value(&ev))
+                            />
+                        </label>
+                        <span class="notes-compose-hint">
+                            {move || {
+                                if pending.with(Option::is_some) {
+                                    "已存为私密草稿，还没发布"
+                                } else {
+                                    "发布后所有人可见"
+                                }
+                            }}
+                        </span>
+                        <IconButton
+                            icon=IconName::NotebookPen
+                            label="展开完整编辑器"
+                            size=ButtonSize::Sm
+                            disabled=Signal::derive(move || locked.get() || opening.get())
+                            onclick=Callback::new(move |_| expand())
+                        />
+                        <button
+                            class=button_class(ButtonVariant::Primary, ButtonSize::Sm)
+                            type="submit"
+                            disabled=move || locked.get() || empty.get()
+                        >
+                            {move || {
+                                if busy.get() {
+                                    "发布中…"
+                                } else if pending.with(Option::is_some) {
+                                    "重试发布"
+                                } else {
+                                    "发布"
+                                }
+                            }}
+                        </button>
+                    </div>
+                </Composer>
+            </form>
+            {move || {
+                cache_failed
+                    .get()
+                    .then(|| {
+                        view! {
+                            <p class="notes-compose-note" role="alert">
+                                "浏览器无法保存本地恢复副本，请先发布再离开。"
+                            </p>
+                        }
+                    })
+            }}
+        </div>
+        {editor}
     }
 }
 
@@ -1495,11 +2019,7 @@ fn NoteReader(
             return;
         }
         opening.set(true);
-        crate::bridges::library::preload_browser_library(
-            crate::bridges::library::BrowserLibrary::Tiptap,
-        );
-        #[cfg(feature = "hydrate")]
-        spawn_local(crate::pages::note_editor::inline::preload_inline_editor());
+        warm_editor();
         spawn_local(async move {
             let result = load_owned_note(id).await;
             #[cfg(feature = "hydrate")]
@@ -1517,7 +2037,17 @@ fn NoteReader(
         });
     };
 
-    let on_close = Callback::new(move |note: Note| {
+    let on_close = Callback::new(move |note: Option<Note>| {
+        let Some(note) = note else {
+            mounted.set(false);
+            session.set(None);
+            return;
+        };
+        if note.deleted_at.is_some() {
+            // 移入回收站：读者已看不到这一页，回到笔记列表。
+            crate::navigation::replace(&Route::Notes.to_string());
+            return;
+        }
         if note.published_version == Some(note.version)
             && shown.with_untracked(|shown| shown.version != note.version)
         {
@@ -1533,7 +2063,6 @@ fn NoteReader(
         mounted.set(false);
         session.set(None);
     });
-    let on_trashed = Callback::new(move |()| crate::navigation::replace(&Route::Notes.to_string()));
 
     let actions = move || {
         viewer.map(|_| {
@@ -1567,10 +2096,10 @@ fn NoteReader(
         let props = InlineEditorProps {
             variant: InlineVariant::Document,
             owner,
-            note,
+            note: Some(note),
+            seed: None,
             on_mount: Callback::new(move |()| mounted.set(true)),
             on_close,
-            on_trashed,
         };
         Some(view! {
             <Suspense fallback=|| ()>
@@ -2058,6 +2587,105 @@ mod tests {
         let owner = render(Some(1));
         assert!(owner.contains("note-document-actions"));
         assert!(owner.contains("编辑"));
+    }
+
+    #[test]
+    fn place_note_replaces_in_place_inserts_new_and_removes_retracted() {
+        let item = |id: i32, version: i32, published: Option<i32>| {
+            let mut n = note(id, 15, 9);
+            n.version = version;
+            n.published_version = published;
+            n
+        };
+        let mut list = vec![item(1, 1, Some(1)), item(2, 1, Some(1))];
+        // 原地替换并沿用列表里的时间：位置与分组不跳。
+        let mut edited = item(2, 3, Some(3));
+        edited.updated_at = note(2, 20, 9).updated_at;
+        edited.content_html = "<p>新</p>".into();
+        assert_eq!(place_note(&mut list, &edited, true), Placement::Replaced);
+        assert_eq!((list[1].version, list.len()), (3, 2));
+        assert_eq!(list[1].updated_at, note(2, 15, 9).updated_at);
+        assert_eq!(list[1].content_html, "<p>新</p>");
+        // 公开版仍是旧版本：读者看到的没变。
+        assert_eq!(
+            place_note(&mut list, &item(1, 2, Some(1)), true),
+            Placement::Unchanged
+        );
+        // 新公开的笔记只在允许时插到最前。
+        assert_eq!(
+            place_note(&mut list, &item(3, 1, Some(1)), false),
+            Placement::Unchanged
+        );
+        assert_eq!(
+            place_note(&mut list, &item(3, 1, Some(1)), true),
+            Placement::Inserted
+        );
+        assert_eq!(list[0].id, 3);
+        // 撤回与移入回收站：移除。
+        assert_eq!(
+            place_note(&mut list, &item(1, 2, None), true),
+            Placement::Removed
+        );
+        let mut trashed = item(3, 2, Some(2));
+        trashed.deleted_at = Some(trashed.updated_at);
+        assert_eq!(place_note(&mut list, &trashed, true), Placement::Removed);
+        assert_eq!(list.iter().map(|n| n.id).collect::<Vec<_>>(), [2]);
+        // 还没公开的新草稿不进列表。
+        assert_eq!(
+            place_note(&mut list, &item(4, 1, None), true),
+            Placement::Unchanged
+        );
+    }
+
+    #[test]
+    fn only_locally_checkable_filters_accept_new_notes() {
+        let mut moment = note(1, 15, 9);
+        moment.tags = vec!["Rust".into()];
+        let with = |filter: NoteFilter| fits_filter(&filter, &moment);
+        assert!(with(first_filter()));
+        assert!(with(NoteFilter {
+            kind: Some(NoteKind::Moment),
+            tag: "Rust".into(),
+            ..first_filter()
+        }));
+        assert!(!with(NoteFilter {
+            kind: Some(NoteKind::Topic),
+            ..first_filter()
+        }));
+        assert!(!with(NoteFilter {
+            tag: "Go".into(),
+            ..first_filter()
+        }));
+        assert!(!with(NoteFilter {
+            query: "rust".into(),
+            ..first_filter()
+        }));
+    }
+
+    #[test]
+    fn moments_offer_editing_only_in_the_owner_stream() {
+        let mut moment = note(5, 15, 9);
+        moment.summary = "一句随记".into();
+        let render = |owner: bool| {
+            let moment = moment.clone();
+            Owner::new().with(|| {
+                leptos_meta::provide_meta_context();
+                crate::components::ui::provide_toaster();
+                if owner {
+                    provide_context(StreamEditing {
+                        owner: 1,
+                        active: RwSignal::new(None),
+                        fresh: RwSignal::new(None),
+                        place: Callback::new(|_| {}),
+                    });
+                }
+                view! { <MomentEntry note=moment active_tag="" on_tag=|_: String| {}/> }.to_html()
+            })
+        };
+        let visitor = render(false);
+        assert!(!visitor.contains("note-moment-edit"));
+        assert!(visitor.contains("note-moment-view"));
+        assert!(render(true).contains("note-moment-edit"));
     }
 
     #[test]
