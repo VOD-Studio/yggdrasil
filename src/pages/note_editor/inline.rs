@@ -24,7 +24,7 @@ use crate::api::error::ApiError;
 use crate::api::notes::{act_on_note, get_owned_note, save_note};
 use crate::components::ui::{
     button_class, use_toast, BottomSheet, ButtonSize, ButtonVariant, Icon, IconName,
-    SegmentedControl, SegmentedItem, SegmentedSize, StatusDot,
+    SegmentedControl, SegmentedItem, SegmentedKind, SegmentedSize, StatusDot,
 };
 use crate::models::note::{Note, NoteAction, NoteDraft, NoteKind};
 use crate::routes::Route;
@@ -449,6 +449,7 @@ fn InlineNoteEditor(
                 <SegmentedControl
                     class="note-edit-kind"
                     aria_label="笔记类型"
+                    kind=SegmentedKind::Radio
                     size=SegmentedSize::Sm
                     items=vec![
                         SegmentedItem::new("moment".to_string(), "随记"),

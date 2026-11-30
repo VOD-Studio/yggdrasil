@@ -262,16 +262,13 @@
   box-shadow: none;
 }
 
-/* 底部抽屉自带把手与关闭方式，面板去掉自己的表面与标题行。 */
+/* 底部抽屉里面板去掉自己的表面；标题行与关闭按钮保留：抽屉打开时焦点落在它上面，
+   Esc 与读屏都从这里开始。 */
 .sheet .note-drawer {
   padding: 0.25rem 1.25rem 1.5rem;
   overflow: visible;
   background: transparent;
   box-shadow: none;
-}
-
-.sheet .note-drawer > .write-drawer-head {
-  display: none;
 }
 
 /* ---- 笔记流：发布框（与 Composer 同形，静止时只占一行） ---- */
