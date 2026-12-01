@@ -1207,19 +1207,6 @@
   }
 }
 
-/* 滚动渐隐的两端长度可被滚动时间线驱动，需注册为可插值的长度。 */
-@property --fade-start {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
-@property --fade-end {
-  syntax: "<length>";
-  inherits: false;
-  initial-value: 0px;
-}
-
 @layer components {
   /* ---- 菜单：「⋯」等触发的操作列表 ---- */
   .menu-wrap {
@@ -1408,61 +1395,47 @@
   }
 
   /* ---- 滚动渐隐：可滚动区域的两端渐隐，提示还有内容 ----
-     默认两端固定渐隐；支持滚动时间线的浏览器只在还能滚动的一侧渐隐。 */
+     不能用 animation-timeline: scroll() 驱动 mask-image：Chromium 下滚动时间线
+     触发非合成遮罩重绘，会在主线程忙帧提交时回滚合成器平滑滚动位置。
+     改为脚本按 scroll / ResizeObserver 切换 data-overflow-{start,end}；默认不渐隐，
+     短列表或脚本未接管时不裁切边缘。 */
   .scroll-fade-y,
   .scroll-fade-x {
     --fade-size: 1.25rem;
-    --fade-start: var(--fade-size);
-    --fade-end: var(--fade-size);
+    --fade-start: #000;
+    --fade-end: #000;
+  }
+
+  .scroll-fade-y[data-overflow-start],
+  .scroll-fade-x[data-overflow-start] {
+    --fade-start: transparent;
+  }
+
+  .scroll-fade-y[data-overflow-end],
+  .scroll-fade-x[data-overflow-end] {
+    --fade-end: transparent;
   }
 
   .scroll-fade-y {
     overflow-y: auto;
-    mask-image: linear-gradient(to bottom, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
+    mask-image: linear-gradient(
+      to bottom,
+      var(--fade-start),
+      #000 var(--fade-size),
+      #000 calc(100% - var(--fade-size)),
+      var(--fade-end)
+    );
   }
 
   .scroll-fade-x {
     overflow-x: auto;
-    mask-image: linear-gradient(to right, transparent, #000 var(--fade-start), #000 calc(100% - var(--fade-end)), transparent);
-  }
-
-  /* 支持时默认不渐隐：内容不够滚动时时间线不生效，两端保持完整。 */
-  @supports (animation-timeline: scroll()) {
-    .scroll-fade-y,
-    .scroll-fade-x {
-      --fade-start: 0px;
-      --fade-end: 0px;
-    }
-
-    .scroll-fade-y {
-      animation: scroll-fade linear both;
-      animation-timeline: scroll(self block);
-    }
-
-    .scroll-fade-x {
-      animation: scroll-fade linear both;
-      animation-timeline: scroll(self inline);
-    }
-  }
-
-  @keyframes scroll-fade {
-    0% {
-      --fade-start: 0px;
-      --fade-end: var(--fade-size);
-    }
-
-    8% {
-      --fade-start: var(--fade-size);
-    }
-
-    92% {
-      --fade-end: var(--fade-size);
-    }
-
-    100% {
-      --fade-start: var(--fade-size);
-      --fade-end: 0px;
-    }
+    mask-image: linear-gradient(
+      to right,
+      var(--fade-start),
+      #000 var(--fade-size),
+      #000 calc(100% - var(--fade-size)),
+      var(--fade-end)
+    );
   }
 
   @media (prefers-reduced-motion: reduce) {

@@ -418,3 +418,240 @@ describe('悬浮条开合', () => {
     expect(isOpen(root, pill)).toBe(false);
   });
 });
+
+function setupScrollableToc(
+  count: number,
+  clientHeight: number,
+  scrollHeight: number,
+): {
+  nav: HTMLElement;
+  body: HTMLElement;
+  headings: HTMLElement[];
+  links: HTMLAnchorElement[];
+} {
+  const tocItems = Array.from(
+    { length: count },
+    (_, i) => `<li><a href="#s-${i}">第 ${i} 节</a></li>`,
+  ).join('');
+  const bodyHeadings = Array.from(
+    { length: count },
+    (_, i) => `<h2 id="s-${i}">第 ${i} 节</h2>`,
+  ).join('');
+  document.body.innerHTML = `
+    <div data-toc-root="true">
+      <nav class="toc-sidebar">
+        <div class="toc-sidebar-body"><ul>${tocItems}</ul></div>
+      </nav>
+    </div>
+    <article class="post-content">${bodyHeadings}</article>`;
+  const nav = document.querySelector<HTMLElement>('nav.toc-sidebar')!;
+  const body = nav.querySelector<HTMLElement>('.toc-sidebar-body')!;
+  const headings = Array.from(document.querySelectorAll<HTMLElement>('article h2'));
+  const links = Array.from(body.querySelectorAll<HTMLAnchorElement>('a'));
+
+  let currentScrollTop = 0;
+  Object.defineProperty(body, 'clientHeight', { configurable: true, value: clientHeight });
+  Object.defineProperty(body, 'scrollHeight', { configurable: true, value: scrollHeight });
+  Object.defineProperty(body, 'scrollTop', {
+    configurable: true,
+    get: () => currentScrollTop,
+    set: (v: number) => {
+      const max = Math.max(0, scrollHeight - clientHeight);
+      currentScrollTop = Math.max(0, Math.min(max, v));
+    },
+  });
+  body.getBoundingClientRect = () =>
+    ({
+      top: 0,
+      bottom: clientHeight,
+      left: 0,
+      right: 200,
+      width: 200,
+      height: clientHeight,
+    }) as DOMRect;
+  links.forEach((link, i) => {
+    link.getBoundingClientRect = () => {
+      const top = i * 40 - currentScrollTop;
+      return { top, bottom: top + 32, left: 0, right: 200, width: 200, height: 32 } as DOMRect;
+    };
+  });
+  for (const [i, h] of headings.entries()) {
+    mockTop(h, 500 + i * 300);
+  }
+  return { nav, body, headings, links };
+}
+
+describe('溢出渐隐属性', () => {
+  beforeEach(() => {
+    stubIo();
+  });
+  afterEach(() => {
+    disposeTocSidebar();
+    document.body.innerHTML = '';
+    vi.unstubAllGlobals();
+  });
+
+  it('按 scrollTop 切换 data-overflow-start / data-overflow-end，无溢出与清理时移除', () => {
+    const { body } = setupScrollableToc(25, 200, 1000);
+    initTocSidebar();
+
+    expect(body.hasAttribute('data-overflow-start')).toBe(false);
+    expect(body.hasAttribute('data-overflow-end')).toBe(true);
+
+    body.scrollTop = 200;
+    body.dispatchEvent(new Event('scroll'));
+    expect(body.hasAttribute('data-overflow-start')).toBe(true);
+    expect(body.hasAttribute('data-overflow-end')).toBe(true);
+
+    body.scrollTop = 800;
+    body.dispatchEvent(new Event('scroll'));
+    expect(body.hasAttribute('data-overflow-start')).toBe(true);
+    expect(body.hasAttribute('data-overflow-end')).toBe(false);
+
+    disposeTocSidebar();
+    expect(body.hasAttribute('data-overflow-start')).toBe(false);
+    expect(body.hasAttribute('data-overflow-end')).toBe(false);
+
+    const short = setupScrollableToc(3, 200, 150);
+    initTocSidebar();
+    expect(short.body.hasAttribute('data-overflow-start')).toBe(false);
+    expect(short.body.hasAttribute('data-overflow-end')).toBe(false);
+  });
+});
+
+describe('目录自动跟随', () => {
+  let now = 0;
+  let nextId = 1;
+  let pending = new Map<number, FrameRequestCallback>();
+
+  const flushFrame = (dt = 16): number => {
+    const entries = [...pending.entries()];
+    pending.clear();
+    now += dt;
+    for (const [, cb] of entries) cb(now);
+    return entries.length;
+  };
+
+  const setReducedMotion = (matches: boolean): void => {
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      matches: query === '(prefers-reduced-motion: reduce)' ? matches : false,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  };
+
+  beforeEach(() => {
+    now = 0;
+    nextId = 1;
+    pending = new Map();
+    stubIo();
+    setReducedMotion(false);
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      const id = nextId++;
+      pending.set(id, cb);
+      return id;
+    });
+    vi.stubGlobal('cancelAnimationFrame', (id: number) => {
+      pending.delete(id);
+    });
+  });
+
+  afterEach(() => {
+    disposeTocSidebar();
+    document.body.innerHTML = '';
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('激活项在安全可视区内时不滚动列表', () => {
+    const { body, headings } = setupScrollableToc(25, 200, 1000);
+    initTocSidebar();
+
+    // 第 2 项位置 [80, 112]，位于 [32, 168] 安全区内。
+    intersectCallback!([{ target: headings[2], isIntersecting: true }]);
+    expect(pending.size).toBe(0);
+    expect(body.scrollTop).toBe(0);
+  });
+
+  it('超出安全区时经 rAF 指数逼近居中位置并精确落位', () => {
+    const { body, headings } = setupScrollableToc(25, 200, 1000);
+    initTocSidebar();
+
+    // 第 10 项：linkTop = 400, height = 32 -> 居中 target = 400 + 16 - 100 = 316
+    intersectCallback!([{ target: headings[10], isIntersecting: true }]);
+    expect(pending.size).toBe(1);
+
+    let prev = body.scrollTop;
+    for (let i = 0; i < 40 && pending.size > 0; i++) {
+      flushFrame(16);
+      expect(body.scrollTop).toBeGreaterThanOrEqual(prev);
+      prev = body.scrollTop;
+    }
+    expect(pending.size).toBe(0);
+    expect(body.scrollTop).toBe(316);
+  });
+
+  it('连续快速切换激活项时单调追踪最新目标不反转', () => {
+    const { body, headings } = setupScrollableToc(25, 200, 1000);
+    initTocSidebar();
+
+    const targets = [6, 9, 12, 16, 20];
+    let prev = body.scrollTop;
+    let prevIdx: number | null = null;
+    for (const idx of targets) {
+      const entries =
+        prevIdx === null
+          ? [{ target: headings[idx], isIntersecting: true }]
+          : [
+              { target: headings[prevIdx], isIntersecting: false },
+              { target: headings[idx], isIntersecting: true },
+            ];
+      prevIdx = idx;
+      intersectCallback!(entries);
+      flushFrame(16);
+      expect(body.scrollTop).toBeGreaterThan(prev);
+      prev = body.scrollTop;
+    }
+    for (let i = 0; i < 40 && pending.size > 0; i++) {
+      flushFrame(16);
+      expect(body.scrollTop).toBeGreaterThanOrEqual(prev);
+      prev = body.scrollTop;
+    }
+    // 第 20 项：linkTop = 800, height = 32 -> 800 + 16 - 100 = 716
+    expect(body.scrollTop).toBe(716);
+  });
+
+  it('prefers-reduced-motion 时不启动 rAF，一步到位', () => {
+    setReducedMotion(true);
+    const { body, headings } = setupScrollableToc(25, 200, 1000);
+    initTocSidebar();
+
+    intersectCallback!([{ target: headings[10], isIntersecting: true }]);
+    expect(pending.size).toBe(0);
+    expect(body.scrollTop).toBe(316);
+  });
+
+  it('用户滚轮或 dispose 时立即中止跟随动画', () => {
+    const { body, headings } = setupScrollableToc(25, 200, 1000);
+    initTocSidebar();
+
+    intersectCallback!([{ target: headings[10], isIntersecting: true }]);
+    flushFrame(16);
+    const stoppedTop = body.scrollTop;
+    expect(pending.size).toBe(1);
+
+    body.dispatchEvent(new Event('wheel'));
+    expect(pending.size).toBe(0);
+    expect(body.scrollTop).toBe(stoppedTop);
+
+    intersectCallback!([
+      { target: headings[10], isIntersecting: false },
+      { target: headings[15], isIntersecting: true },
+    ]);
+    expect(pending.size).toBe(1);
+    disposeTocSidebar();
+    expect(pending.size).toBe(0);
+  });
+});

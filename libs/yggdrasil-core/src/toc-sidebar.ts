@@ -61,6 +61,7 @@ export function initTocSidebar(
   });
   cleanups.push(
     bindToggle(root, nav),
+    bindScrollFade(body),
     trackProgress(
       root,
       content ?? document.querySelector<HTMLElement>('.post-content'),
@@ -85,6 +86,9 @@ export function initTocSidebar(
   }
   if (items.length === 0) return;
 
+  const autoScroll = createAutoScroll(nav, body);
+  cleanups.push(autoScroll.dispose);
+
   let activeLink: HTMLAnchorElement | null = null;
 
   const setActive = (link: HTMLAnchorElement | null): void => {
@@ -98,15 +102,9 @@ export function initTocSidebar(
     if (link) {
       link.classList.add('active');
       link.setAttribute('aria-current', 'true');
-      // 目录列表自身滚动，让激活项保持可见；用户正悬浮浏览列表时不抢滚动。
-      if (!nav.matches(':hover') && body.scrollHeight > body.clientHeight) {
-        const top =
-          link.getBoundingClientRect().top -
-          body.getBoundingClientRect().top +
-          body.scrollTop -
-          body.clientHeight / 2;
-        body.scrollTo({ top, behavior: 'smooth' });
-      }
+      autoScroll.follow(link);
+    } else {
+      autoScroll.stop();
     }
   };
 
@@ -150,6 +148,130 @@ export function initTocSidebar(
   );
   for (const it of items) io.observe(it.el);
   cleanups.push(() => io.disconnect());
+}
+
+/**
+ * 同步 `.scroll-fade-y` 的上下溢出标记（`data-overflow-start` / `data-overflow-end`），
+ * 让 CSS 仅在还能继续滚动的一侧显示边缘渐隐，避免使用触发回滚 Bug 的 `animation-timeline: scroll()`。
+ */
+function bindScrollFade(body: HTMLElement): () => void {
+  const setAttr = (name: string, active: boolean): void => {
+    if (body.hasAttribute(name) !== active) body.toggleAttribute(name, active);
+  };
+  const update = (): void => {
+    setAttr('data-overflow-start', body.scrollTop > 2);
+    setAttr('data-overflow-end', body.scrollTop + body.clientHeight < body.scrollHeight - 2);
+  };
+  update();
+  body.addEventListener('scroll', update, { passive: true });
+  let resize: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined') {
+    resize = new ResizeObserver(update);
+    resize.observe(body);
+    if (body.firstElementChild) resize.observe(body.firstElementChild);
+  }
+  return () => {
+    body.removeEventListener('scroll', update);
+    resize?.disconnect();
+    body.removeAttribute('data-overflow-start');
+    body.removeAttribute('data-overflow-end');
+  };
+}
+
+/**
+ * 目录列表自动跟随激活项：
+ * - 激活项已在安全可视区内时不动，减少细碎晃动；
+ * - 改用单 rAF 指数逼近 `scrollTop` 替代连续重启 `scrollTo({ behavior: 'smooth' })`，
+ *   高频切换激活项时单调追赶最新目标、不顿挫也不严重滞后；
+ * - 用户悬停、滚轮/指针/触摸接管或清理时立即停止。
+ */
+function createAutoScroll(
+  nav: HTMLElement,
+  body: HTMLElement,
+): { follow: (link: HTMLAnchorElement) => void; stop: () => void; dispose: () => void } {
+  let targetTop: number | null = null;
+  let frame = 0;
+  let lastTime = 0;
+
+  const stop = (): void => {
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    targetTop = null;
+  };
+
+  const tick = (now: number): void => {
+    frame = 0;
+    if (targetTop === null || nav.matches(':hover')) {
+      targetTop = null;
+      return;
+    }
+    const current = Number.isFinite(now) ? now : performance.now();
+    const dt = Math.min(64, Math.max(0, current - lastTime));
+    lastTime = current;
+    const diff = targetTop - body.scrollTop;
+    if (Math.abs(diff) <= 1) {
+      body.scrollTop = targetTop;
+      targetTop = null;
+      return;
+    }
+    const step =
+      Math.sign(diff) *
+      Math.min(Math.abs(diff), Math.max(1, Math.abs(diff) * (1 - Math.exp(-dt / 80))));
+    const before = body.scrollTop;
+    body.scrollTop = before + step;
+    if (body.scrollTop === before) {
+      targetTop = null;
+      return;
+    }
+    frame = requestAnimationFrame(tick);
+  };
+
+  const follow = (link: HTMLAnchorElement): void => {
+    if (nav.matches(':hover') || body.scrollHeight <= body.clientHeight) {
+      stop();
+      return;
+    }
+    const bodyRect = body.getBoundingClientRect();
+    const linkRect = link.getBoundingClientRect();
+    const linkTop = linkRect.top - bodyRect.top + body.scrollTop;
+    const maxScroll = body.scrollHeight - body.clientHeight;
+    const refTop = targetTop ?? body.scrollTop;
+    const pad = Math.min(32, body.clientHeight * 0.2);
+    if (linkTop >= refTop + pad && linkTop + linkRect.height <= refTop + body.clientHeight - pad) {
+      return;
+    }
+    const nextTop = Math.max(
+      0,
+      Math.min(maxScroll, linkTop + linkRect.height / 2 - body.clientHeight / 2),
+    );
+    if (window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      stop();
+      body.scrollTop = nextTop;
+      return;
+    }
+    targetTop = nextTop;
+    if (frame === 0) {
+      lastTime = performance.now();
+      frame = requestAnimationFrame(tick);
+    }
+  };
+
+  body.addEventListener('wheel', stop, { passive: true });
+  body.addEventListener('pointerdown', stop, { passive: true });
+  body.addEventListener('touchstart', stop, { passive: true });
+
+  return {
+    follow,
+    stop,
+    dispose: () => {
+      stop();
+      body.removeEventListener('wheel', stop);
+      body.removeEventListener('pointerdown', stop);
+      body.removeEventListener('touchstart', stop);
+    },
+  };
 }
 
 /**
