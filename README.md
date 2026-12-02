@@ -24,7 +24,7 @@ Leptos 0.8 · cargo-leptos · Axum · PostgreSQL · Bun workspace（Tiptap / Cod
 
 ## 快速开始
 
-准备 Rust、`wasm32-unknown-unknown` 目标、cargo-leptos 0.3.12（`make install-cargo-leptos`）和 Bun。复制 `.env.example` 为 `.env`，将 `DATABASE_URL` 指向开发用 PostgreSQL，再运行以下命令。
+准备 Rust、`wasm32-unknown-unknown` 目标、cargo-leptos 0.3.13（`make install-cargo-leptos`）和 Bun。复制 `.env.example` 为 `.env`，将 `DATABASE_URL` 指向开发用 PostgreSQL，再运行以下命令。
 
 ```sh
 make dev     # 增量构建前端资源并启动开发服务

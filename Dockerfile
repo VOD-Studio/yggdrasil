@@ -53,7 +53,7 @@ RUN apt-get update \
 # --- Bun ---
 # 官方 npm 包 @oven/bun-linux-<arch> 的 tgz 内只有单文件二进制，无需 Node.js 和 unzip。
 # CN_MIRROR=true: 走 npmmirror；CN_MIRROR=false: 走 registry.npmjs.org。
-ARG BUN_VERSION=1.4.4
+ARG BUN_VERSION=1.4.5
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "$ARCH" in \
         amd64)  BUN_ARCH=x64     ;; \
@@ -91,7 +91,7 @@ FROM doc-toolchain AS toolchain
 
 # Release WASM is compiled with a pinned nightly (-Zbuild-std, panic=immediate-abort;
 # see WASM_NIGHTLY in the Makefile). Keep this ARG in sync with that variable.
-ARG WASM_NIGHTLY=nightly-2026-11-19
+ARG WASM_NIGHTLY=nightly-2026-12-02
 
 # 服务端按构建器架构使用对应的 musl 标准库，WASM 使用固定 nightly。
 RUN ARCH="$(dpkg --print-architecture)" \
@@ -109,7 +109,7 @@ RUN ARCH="$(dpkg --print-architecture)" \
         --component rust-src --target wasm32-unknown-unknown
 
 # --- cargo-leptos: 前端构建（wasm-bindgen、分包、CSS）。版本与 Makefile 同步。 ---
-RUN cargo install cargo-leptos --version 0.3.12 --locked
+RUN cargo install cargo-leptos --version 0.3.13 --locked
 
 # --- cargo-chef: 用于把 Rust 依赖编译与源码编译分离成独立的 Docker 层。
 # 改一行 .rs 不再触发 576 个依赖的全量重编。CI 端用 GHA cache (type=gha)

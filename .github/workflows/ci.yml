@@ -272,9 +272,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: taiki-e/install-action@75a7c0f87bd666af3cdb75c5b9e9d03ab6044e6f # v2.90.6
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
-          tool: cargo-deny@0.21.0
+          tool: cargo-deny@0.22.2
       - name: cargo deny (advisories, sources)
         run: cargo deny check advisories sources
 
@@ -315,7 +315,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-leptos
-          key: cargo-leptos-0.3.12-${{ runner.os }}-${{ runner.arch }}
+          key: cargo-leptos-0.3.13-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-leptos
         if: steps.cargo-leptos-cache.outputs.cache-hit != 'true'
         run: make install-cargo-leptos
@@ -380,7 +380,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-leptos
-          key: cargo-leptos-0.3.12-${{ runner.os }}-${{ runner.arch }}
+          key: cargo-leptos-0.3.13-${{ runner.os }}-${{ runner.arch }}
       - name: Install cargo-leptos
         if: steps.cargo-leptos-cache.outputs.cache-hit != 'true'
         run: make install-cargo-leptos

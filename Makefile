@@ -23,7 +23,7 @@ include mk/assets.mk mk/docker.mk
 #   --lib-cargo-args 只把 build-std 传给 wasm 的 lib 构建。
 # dev、test、lint 与 CI 仍用 stable。升级 nightly 时同步两个 Dockerfile 的
 # ARG WASM_NIGHTLY。
-WASM_NIGHTLY := nightly-2026-11-19
+WASM_NIGHTLY := nightly-2026-12-02
 # CI 与发布镜像默认用 2 个 rustc 前端线程，本机可通过 Makefile.local 覆盖。
 ifeq ($(CI),)
 -include Makefile.local
@@ -36,7 +36,7 @@ LEPTOS_WASM_ARGS := --lib-cargo-args=-Zbuild-std=std,panic_abort --lib-cargo-arg
 
 # cargo-leptos 通过 wasm_split_cli_support 0.2.5 为 Web 构建默认合并共享分包。
 # 升级时同步 Dockerfile、Dockerfile.cross、Dockerfile.tools 和 CI 的二进制缓存键。
-CARGO_LEPTOS_VERSION := 0.3.12
+CARGO_LEPTOS_VERSION := 0.3.13
 
 # 裸 `make` 只列出 target，不触发任何构建。
 .DEFAULT_GOAL := help

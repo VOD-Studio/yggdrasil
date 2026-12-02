@@ -119,7 +119,7 @@ if (command === 'bun' && args[0] === 'install') {
       JSON.stringify({ python: { file: chunk } }, null, 2));
   }
 } else if (command === 'cargo-leptos' || (command === 'cargo' && args[0] === 'leptos')) {
-  console.log('cargo-leptos 0.3.12');
+  console.log('cargo-leptos 0.3.13');
 } else if (command === 'rustup') console.log('llvm-tools-aarch64-apple-darwin');
 `;
   for (const tool of ['bun', 'cargo', 'rustup', 'cargo-leptos']) {
