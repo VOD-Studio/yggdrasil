@@ -889,7 +889,13 @@ mod tests {
         // socket 在但 daemon 挂了的情况靠这一步轻量只读调用兜住。
         docker.version().await.ok()?;
         // 镜像不在本地 → 视为环境不可用，跳过而非 panic。
-        docker.inspect_image(image).await.ok()?;
+        docker
+            .inspect_image(
+                image,
+                None::<bollard::query_parameters::InspectImageOptions>,
+            )
+            .await
+            .ok()?;
         Some(docker)
     }
 

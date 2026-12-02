@@ -17,7 +17,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use merman::svg::SvgRenderOptions;
 use merman::{
-    Engine, MermaidConfig, OperationControl, RenderOutput, RenderRequest, Renderer, SvgRequest,
+    MermaidEngine, OperationControl, RenderOutput, RenderRequest, Renderer,
+    SourcePresentationConfig, SvgRequest,
 };
 use sha2::{Digest, Sha256};
 
@@ -60,7 +61,8 @@ fn render_one(
     source: &str,
     id: &str,
 ) -> Result<String, String> {
-    let config = MermaidConfig::from_value(config::site_config(dark, node_spacing, source));
+    let config =
+        SourcePresentationConfig::from_value(config::site_config(dark, node_spacing, source));
     let request = SvgRequest {
         environment: metrics::environment(),
         options: SvgRenderOptions {
@@ -72,7 +74,7 @@ fn render_one(
     // 第三方解析器面对作者输入若 panic，不能让文章保存失败。
     let result = catch_unwind(AssertUnwindSafe(|| {
         Renderer::new()
-            .with_engine(Engine::new().with_site_config(config))
+            .with_presentation_engine(MermaidEngine::new().with_site_config(config))
             .render(RenderRequest::svg(source, OperationControl::new(), request))
     }));
     match result {

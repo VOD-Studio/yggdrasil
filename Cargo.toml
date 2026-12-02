@@ -68,7 +68,7 @@ pinyin = { version = "0.11", optional = true, default-features = false, features
 md-5 = { version = "0.11", optional = true }
 futures = { version = "0.3", optional = true }
 bytes = { version = "1", optional = true }
-bollard = { version = "0.21", optional = true, default-features = false, features = ["pipe"] }
+bollard = { version = "0.22", optional = true, default-features = false, features = ["pipe"] }
 # 把 mpsc::Receiver 包成 Stream,供 axum SSE handler 使用。
 # axum::response::sse::{Sse,KeepAlive,Event} 随 axum 0.8 自带,无需额外 dep。
 tokio-stream = { version = "0.1", features = ["sync"], optional = true }
@@ -80,10 +80,10 @@ mimalloc = { version = "0.1", optional = true }
 # 为 HTML span。库名是 katex（crate 名 katex-rs），代码用 `use katex::...`。
 # 默认 features 为空即原生服务端编译；wasm feature 仅前端构建才需，这里不开。
 # 配套前端需引入 katex.min.css + 字体（见 public/katex/、Makefile katex-css）。
-katex-rs = { version = "0.3", optional = true }
+katex-rs = { version = "0.4", optional = true }
 # Mermaid 服务端渲染（src/api/markdown/mermaid/）：Mermaid 12.1 的纯 Rust 实现。
 # 不开 ELK（EPL 许可）与 math；版本锁死，升级须重跑溢出与重叠验证。
-merman = { version = "=0.9.4", optional = true, default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
+merman = { version = "=0.11.0", optional = true, default-features = false, features = ["all-diagrams", "svg", "layout-cytoscape"] }
 # MCP（Model Context Protocol）服务器：官方 Rust SDK rmcp。
 # 稳定版 3.x 提供 Origin/Host 校验、请求体上限与无状态传输。
 # 使用兼容版本范围，实际构建版本由 Cargo.lock 固定；HTTP server feature 已包含 worker。
