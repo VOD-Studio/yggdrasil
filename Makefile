@@ -92,7 +92,7 @@ wasm-toolchain: ## 安装 release 构建所需的固定 nightly 工具链
 		--component rust-src --target wasm32-unknown-unknown
 
 install-cargo-leptos: ## 安装项目固定版本的 cargo-leptos
-	cargo install cargo-leptos --version $(CARGO_LEPTOS_VERSION) --locked
+	cargo install cargo-leptos --version $(CARGO_LEPTOS_VERSION) --locked --force
 
 # ── release 构建 ───────────────────────────────────────────────
 # 流水线：工具检查 → 共享资源 → 分包前端 → 服务端 → 装配 → 文档 → Brotli → 校验。

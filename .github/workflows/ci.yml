@@ -303,9 +303,11 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
           targets: wasm32-unknown-unknown
+      # cargo-leptos 单独按版本缓存，禁止 rust-cache 缓存 ~/.cargo/bin，避免恢复旧版二进制。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: browser
+          cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -368,9 +370,11 @@ jobs:
           targets: wasm32-unknown-unknown
       - name: Install pinned nightly for the release WASM build
         run: make wasm-toolchain
+      # cargo-leptos 单独按版本缓存，禁止 rust-cache 缓存 ~/.cargo/bin，避免恢复旧版二进制。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: release-split
+          cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
