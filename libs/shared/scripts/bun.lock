@@ -5,11 +5,11 @@
     "": {
       "name": "yggdrasil-icon-tool",
       "dependencies": {
-        "lucide-static": "1.85.0",
+        "lucide-static": "1.86.0",
       },
     },
   },
   "packages": {
-    "lucide-static": ["lucide-static@1.85.0", "", {}, "sha512-xDHdPDFEPWlgdMyA0molkUwcqZQMo5mTO0TTAMa1gymr3VeGs7LMZjwrsIDwP4yUAqYuImaOyN0t1Ek54+HusQ=="],
+    "lucide-static": ["lucide-static@1.86.0", "", {}, "sha512-JYsgWSH7cMVc55/EsKp3RmWBU1zPjnAqWDGnBsNbxD2KlZYb1AwbIuYQSxe3Aqy0R8bYSJlZSXkezKWySE6nVQ=="],
   }
 }

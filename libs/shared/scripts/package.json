@@ -3,6 +3,6 @@
   "private": true,
   "type": "module",
   "dependencies": {
-    "lucide-static": "1.85.0"
+    "lucide-static": "1.86.0"
   }
 }
