@@ -1,8 +1,8 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index 6f3600b..734f8b0 100644
+index 362597153e1c8de46ca9016652d8997135fc43bb..30323972f796abaceb9571d0224f688073991c26 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -361,6 +361,9 @@ function htmlContainsUnrecognizedTag(html, schemaTags) {
+@@ -410,6 +410,9 @@ function htmlContainsUnrecognizedTag(html, schemaTags) {
  }
  //#endregion
  //#region src/MarkdownManager.ts
@@ -12,7 +12,7 @@ index 6f3600b..734f8b0 100644
  var MarkdownManager = class {
  	/**
  	* Create a MarkdownManager.
-@@ -1086,19 +1089,46 @@ var MarkdownManager = class {
+@@ -1135,19 +1138,46 @@ var MarkdownManager = class {
  	*/
  	encodeTextForMarkdown(text, node, parentNode) {
  		if ((parentNode === null || parentNode === void 0 ? void 0 : parentNode.type) != null && this.codeTypes.has(parentNode.type) || (node.marks || []).some((m) => this.codeTypes.has(typeof m === "string" ? m : m.type))) return text;
@@ -63,7 +63,7 @@ index 6f3600b..734f8b0 100644
  	renderNodeToMarkdown(node, parentNode, index = 0, level = 0, meta = {}) {
  		var _handler$renderMarkdo;
 diff --git a/dist/index.js b/dist/index.js
-index 8ba62a7..bfb061d 100644
+index 1e896b96ba0e4be96aca8218eec0e275ceccb42f..62335eac81928ea0634eb9e8fec0d256e6bd08c7 100644
 --- a/dist/index.js
 +++ b/dist/index.js
 @@ -1,4 +1,4 @@
@@ -72,7 +72,7 @@ index 8ba62a7..bfb061d 100644
  import { marked } from "marked";
  //#region src/utils.ts
  /**
-@@ -360,6 +360,9 @@ function htmlContainsUnrecognizedTag(html, schemaTags) {
+@@ -409,6 +409,9 @@ function htmlContainsUnrecognizedTag(html, schemaTags) {
  }
  //#endregion
  //#region src/MarkdownManager.ts
@@ -82,7 +82,7 @@ index 8ba62a7..bfb061d 100644
  var MarkdownManager = class {
  	/**
  	* Create a MarkdownManager.
-@@ -1085,19 +1088,46 @@ var MarkdownManager = class {
+@@ -1134,19 +1137,46 @@ var MarkdownManager = class {
  	*/
  	encodeTextForMarkdown(text, node, parentNode) {
  		if ((parentNode === null || parentNode === void 0 ? void 0 : parentNode.type) != null && this.codeTypes.has(parentNode.type) || (node.marks || []).some((m) => this.codeTypes.has(typeof m === "string" ? m : m.type))) return text;
@@ -133,7 +133,7 @@ index 8ba62a7..bfb061d 100644
  	renderNodeToMarkdown(node, parentNode, index = 0, level = 0, meta = {}) {
  		var _handler$renderMarkdo;
 diff --git a/src/MarkdownManager.ts b/src/MarkdownManager.ts
-index 1cdc8fe..c6284ae 100644
+index fbf6944fd41cb784020a06fc7ac8276f3f0a7a26..2663800682ece5785c899627c965a2531773a885 100644
 --- a/src/MarkdownManager.ts
 +++ b/src/MarkdownManager.ts
 @@ -13,7 +13,6 @@ import {
@@ -144,8 +144,8 @@ index 1cdc8fe..c6284ae 100644
    flattenExtensions,
    generateJSON,
    getExtensionField,
-@@ -36,6 +35,19 @@ import {
- import { collectMarkSpanTexts } from './utils/collectMarkSpanTexts.js'
+@@ -37,6 +36,19 @@ import { collectMarkSpanTexts } from './utils/collectMarkSpanTexts.js'
+ import { expelMarkWhitespace } from './utils/expelMarkWhitespace.js'
  import { htmlContainsUnrecognizedTag } from './utils/htmlTagDetection.js'
  
 +/**
@@ -164,7 +164,7 @@ index 1cdc8fe..c6284ae 100644
  export class MarkdownManager {
    private markedInstance: typeof marked
    private activeParseLexer: Lexer | null = null
-@@ -1186,6 +1198,12 @@ export class MarkdownManager {
+@@ -1187,6 +1199,12 @@ export class MarkdownManager {
     * (code mark or code-block parent) where literal characters should be preserved.
     * Also backslash-escape markdown-significant characters in non-code text to
     * prevent them from being misinterpreted as formatting delimiters.
@@ -177,7 +177,7 @@ index 1cdc8fe..c6284ae 100644
     */
    private encodeTextForMarkdown(text: string, node: JSONContent, parentNode?: JSONContent): string {
      const isInsideCode =
-@@ -1196,7 +1214,7 @@ export class MarkdownManager {
+@@ -1197,7 +1215,7 @@ export class MarkdownManager {
        return text
      }
  
@@ -186,7 +186,7 @@ index 1cdc8fe..c6284ae 100644
    }
  
    /**
-@@ -1204,12 +1222,43 @@ export class MarkdownManager {
+@@ -1205,12 +1223,43 @@ export class MarkdownManager {
     * syntax. This prevents literal characters in text nodes from being
     * misinterpreted as formatting delimiters when the output is parsed again.
     *

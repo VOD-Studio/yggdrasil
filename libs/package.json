@@ -13,12 +13,12 @@
     "build:release": "tsc --project tsconfig.build.json && bun run --filter '*' bundle"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.8",
-    "@types/bun": "^1.4.4",
+    "@biomejs/biome": "^2.6.9",
+    "@types/bun": "^1.4.5",
     "happy-dom": "^21.0.4",
     "harfbuzzjs": "1.6.4",
     "playwright": "1.65.1",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.2"
   },
   "workspaces": [
     "shared",
@@ -28,13 +28,13 @@
     "lightbox",
     "xterm-terminal"
   ],
-  "patchedDependencies": {
-    "@tiptap/markdown@3.34.0": "patches/@tiptap__markdown@3.34.0.patch"
-  },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "dependencies": {
     "katex": "^0.19.1",
     "typescript": "^7.0.2",
-    "vite": "^8.3.8"
+    "vite": "^8.4.0"
+  },
+  "patchedDependencies": {
+    "@tiptap/markdown@3.35.1": "patches/@tiptap__markdown@3.35.1.patch"
   }
 }
