@@ -2,9 +2,9 @@ use futures::StreamExt;
 use std::collections::HashMap;
 #[cfg(test)]
 use std::future::Future;
-use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::sync::oneshot;
+use tokio::sync::{oneshot, OnceCell};
 use tokio::time::timeout;
 
 use crate::infra::runner_config::{ResourceLimits, RUNNER_CONFIG};
@@ -38,47 +38,60 @@ fn wait_exit_code(item: Result<ContainerWaitResponse, bollard::errors::Error>) -
     }
 }
 
-/// 共享的 Docker 客户端。
+/// 共享的 Docker 客户端（延迟连接并与 daemon 协商 API 版本）。
 ///
-/// `connect_with_unix` 会立即探测 socket 是否存在：缺失（未安装 / 未运行 Docker，
-/// 或 `DOCKER_SOCKET_PATH` 指错）时返回 `SocketNotFoundError`。
+/// bollard 0.22 的 `API_DEFAULT_VERSION` 为 1.57；直接 `connect_with_unix` 会把请求路径
+/// 固定到 `/v1.57`，在支持上限更低的 Docker / Podman daemon 上会被 400 拒绝。因此在首次
+/// 获取客户端时通过无版本前缀的 `/version` 探测并降级到 daemon 支持的最高版本，再缓存到
+/// `OnceCell`。
 ///
-/// 连接失败不 panic：`LazyLock` 初始化 panic 后会中毒，之后每次访问都再 panic，
-/// 而博客本身并不依赖 Docker。改为记 error 日志后返回 `None`，代码运行器把
-/// `None` 转成普通 bollard 错误向上冒泡，最终在 execute.rs 的错误脱敏层统一映射为
-/// 「系统暂时不可用」，其余功能不受影响。
-pub static DOCKER_CLIENT: LazyLock<Option<Docker>> = LazyLock::new(|| {
-    match Docker::connect_with_unix(
-        &RUNNER_CONFIG.docker_socket_path,
-        120,
-        bollard::API_DEFAULT_VERSION,
-    ) {
-        Ok(d) => Some(d),
-        Err(e) => {
-            tracing::error!(
-                error = ?e,
-                socket = %RUNNER_CONFIG.docker_socket_path,
-                "无法连接 Docker daemon，代码运行功能将不可用。\
-                 请确认 Docker 已安装并运行，或设置正确的 DOCKER_SOCKET_PATH",
-            );
-            None
-        }
-    }
-});
+/// 连接或协商失败不 panic 且不写入 `OnceCell`（daemon 稍后就绪时可自动重连），其余功能
+/// 不受影响；socket 缺失等连接失败转成 `IOError(NotFound)` 向上冒泡，由 `execute.rs` 与
+/// MCP 脱敏层统一识别为 daemon 不可用。
+static DOCKER_CLIENT: OnceCell<Docker> = OnceCell::const_new();
+static DOCKER_CONNECT_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
 
-/// 取共享 Docker 客户端；daemon 不可用时返回 IOError（NotFound）。
+fn daemon_unavailable_error() -> bollard::errors::Error {
+    bollard::errors::Error::IOError {
+        err: std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Docker daemon 不可用（未安装或未运行）",
+        ),
+    }
+}
+
+/// 连接 Unix socket 并与 daemon 协商兼容的 API 版本。
+async fn connect_docker(socket_path: &str) -> Result<Docker, bollard::errors::Error> {
+    let docker = Docker::connect_with_unix(socket_path, 120, bollard::API_DEFAULT_VERSION)
+        .map_err(|e| {
+            if !DOCKER_CONNECT_ERROR_LOGGED.swap(true, Ordering::Relaxed) {
+                tracing::error!(
+                    error = ?e,
+                    socket = %socket_path,
+                    "无法连接 Docker daemon，代码运行功能将不可用。\
+                     请确认 Docker 已安装并运行，或设置正确的 DOCKER_SOCKET_PATH",
+                );
+            }
+            daemon_unavailable_error()
+        })?;
+
+    let negotiated = docker.negotiate_version().await?;
+    tracing::debug!(
+        api_version = %negotiated.client_version(),
+        socket = %socket_path,
+        "Docker daemon API 版本协商完成",
+    );
+    Ok(negotiated)
+}
+
+/// 取共享且已协商 API 版本的 Docker 客户端；socket 缺失时返回 IOError（NotFound）。
 ///
 /// `NotFound` 既不命中 `TimedOut` 也不命中超时判断，会走 execute.rs 的通用失败路径
-/// （`ExecStatus::Failed` + 「系统暂时不可用」），不会误报成超时。
-fn get_docker() -> Result<&'static Docker, bollard::errors::Error> {
+/// （`ExecStatus::Failed` + daemon 不可用提示），不会误报成超时。
+pub async fn get_docker() -> Result<&'static Docker, bollard::errors::Error> {
     DOCKER_CLIENT
-        .as_ref()
-        .ok_or_else(|| bollard::errors::Error::IOError {
-            err: std::io::Error::new(
-                std::io::ErrorKind::NotFound,
-                "Docker daemon 不可用（未安装或未运行）",
-            ),
-        })
+        .get_or_try_init(|| connect_docker(&RUNNER_CONFIG.docker_socket_path))
+        .await
 }
 
 /// 跨运行持久化的编译缓存（Docker named volume）。
@@ -221,7 +234,7 @@ async fn run_in_container_inner(
     cache_volume: Option<&CacheVolume>,
     cleanup_signal: Option<CleanupSignal>,
 ) -> ContainerResult {
-    let docker = get_docker()?;
+    let docker = get_docker().await?;
     let host_config = build_host_config(&limits, cache_volume);
 
     // Source injection script: use sh -c to first receive stdin and write to file, then exec the actual command
@@ -464,7 +477,7 @@ pub async fn run_in_container_stream(
     cache_volume: Option<&CacheVolume>,
     tx: tokio::sync::mpsc::Sender<OutputChunk>,
 ) -> Result<(Option<i64>, String, String, bool), bollard::errors::Error> {
-    let docker = get_docker()?;
+    let docker = get_docker().await?;
     let host_config = build_host_config(&limits, cache_volume);
 
     // 与 run_in_container 相同的 stdin 注入脚本。
@@ -872,8 +885,8 @@ mod tests {
         assert_eq!(host_config.memory_swap, Some(512 * 1024 * 1024));
     }
 
-    /// 探测 Docker daemon 是否可用：socket 缺失（`DOCKER_CLIENT == None`）、
-    /// daemon 无响应、或所需镜像不在本地时返回 `None`。集成测试用它做动态
+    /// 探测 Docker daemon 是否可用：socket 缺失、daemon 无响应、
+    /// 或所需镜像不在本地时返回 `None`。集成测试用它做动态
     /// 守卫——daemon 与镜像都在则跑，否则显式跳过（eprintln + 提前 return），
     /// 而非 panic 失败。
     ///
@@ -885,7 +898,7 @@ mod tests {
     /// 时会 404。这里用 inspect_image 只读检查本地是否已有镜像，缺失即跳过，
     /// 不在此 pull（CI 不应依赖外网拉镜像——慢且脆弱）。
     async fn require_docker_with_image(image: &str) -> Option<&'static Docker> {
-        let docker = DOCKER_CLIENT.as_ref()?;
+        let docker = get_docker().await.ok()?;
         // socket 在但 daemon 挂了的情况靠这一步轻量只读调用兜住。
         docker.version().await.ok()?;
         // 镜像不在本地 → 视为环境不可用，跳过而非 panic。
@@ -897,6 +910,96 @@ mod tests {
             .await
             .ok()?;
         Some(docker)
+    }
+
+    async fn spawn_mock_docker_socket(
+        api_version: &'static str,
+    ) -> (
+        std::path::PathBuf,
+        tokio::sync::mpsc::Receiver<String>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let dir =
+            std::env::temp_dir().join(format!("ygg-docker-negotiate-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let socket_path = dir.join("docker.sock");
+        let listener = tokio::net::UnixListener::bind(&socket_path).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let body = format!(r#"{{"ApiVersion":"{api_version}"}}"#);
+
+        let handle = tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 1024];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]);
+                let path = req
+                    .lines()
+                    .next()
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .unwrap_or("")
+                    .to_string();
+                let _ = tx.send(path).await;
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+
+        (socket_path, rx, handle)
+    }
+
+    #[tokio::test]
+    async fn connect_docker_downgrades_to_daemon_api_version() {
+        let (socket_path, mut rx, handle) = spawn_mock_docker_socket("1.44").await;
+        let docker = connect_docker(socket_path.to_str().unwrap()).await.unwrap();
+
+        assert_eq!(rx.recv().await.as_deref(), Some("/version"));
+        assert_eq!(
+            docker.client_version(),
+            bollard::ClientVersion {
+                major_version: 1,
+                minor_version: 44,
+            }
+        );
+
+        let _ = docker.version().await.unwrap();
+        assert_eq!(rx.recv().await.as_deref(), Some("/v1.44/version"));
+
+        handle.abort();
+        let _ = std::fs::remove_dir_all(socket_path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn connect_docker_keeps_client_version_when_daemon_is_newer() {
+        let (socket_path, mut rx, handle) = spawn_mock_docker_socket("1.99").await;
+        let docker = connect_docker(socket_path.to_str().unwrap()).await.unwrap();
+
+        assert_eq!(rx.recv().await.as_deref(), Some("/version"));
+        assert_eq!(docker.client_version(), *bollard::API_DEFAULT_VERSION);
+
+        handle.abort();
+        let _ = std::fs::remove_dir_all(socket_path.parent().unwrap());
+    }
+
+    #[tokio::test]
+    async fn connect_docker_missing_socket_reports_daemon_unavailable() {
+        let missing =
+            std::env::temp_dir().join(format!("ygg-missing-docker-{}.sock", uuid::Uuid::new_v4()));
+        let err = connect_docker(missing.to_str().unwrap()).await.unwrap_err();
+        match &err {
+            bollard::errors::Error::IOError { err: io_err } => {
+                assert_eq!(io_err.kind(), std::io::ErrorKind::NotFound);
+                assert!(io_err.to_string().contains("Docker daemon 不可用"));
+            }
+            other => panic!("Expected IOError(NotFound), got {other:?}"),
+        }
     }
 
     #[tokio::test]

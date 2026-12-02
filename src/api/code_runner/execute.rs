@@ -261,7 +261,7 @@ fn spawn_exec_task(
 ///   out"），不含 kind 名——故靠字符串 `contains("TimedOut")` 永远命中不了真实超时路径。
 ///   这里按**变体 + kind** 判定，是最可靠的信号。
 /// - 镜像缺失：Docker Engine API 稳定文本 "No such image"，走 Display 字符串匹配。
-/// - daemon 不可达：来自 `get_docker()` 构造的 io::Error 消息（`docker.rs:54`），走字符串匹配。
+/// - daemon 不可达：来自 `get_docker()` 构造的 io::Error 消息（`docker.rs`），走字符串匹配。
 /// - 其余：兜底「系统暂时不可用」。
 #[cfg(feature = "server")]
 fn classify_runner_error(e: &bollard::errors::Error, image: &str) -> (ExecStatus, String) {
@@ -471,7 +471,7 @@ mod tests {
 
     #[test]
     fn classify_runner_error_daemon_unavailable() {
-        // get_docker() 在 DOCKER_CLIENT 为 None 时构造的 IOError（NotFound）。
+        // get_docker() 在 socket 缺失时构造的 IOError（NotFound）。
         let e = bollard::errors::Error::IOError {
             err: std::io::Error::new(
                 std::io::ErrorKind::NotFound,

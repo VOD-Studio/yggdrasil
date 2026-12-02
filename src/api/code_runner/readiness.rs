@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use bollard::query_parameters::ListImagesOptions;
 
 use crate::api::code_runner::languages::{is_supported_lang, LANGUAGES};
-use crate::infra::docker::DOCKER_CLIENT;
+use crate::infra::docker::get_docker;
 
 /// 启动后台调用：探测 Docker daemon 与已启用运行器镜像的就绪度，缺失时打日志。
 ///
@@ -22,13 +22,19 @@ use crate::infra::docker::DOCKER_CLIENT;
 /// 尊重 `CODE_RUNNER_LANGUAGES` 白名单——只探测 [`is_supported_lang`] 为真的语言，
 /// 不为运维收窄掉的镜像报「缺失」。
 pub async fn log_runner_readiness() {
-    let docker = match DOCKER_CLIENT.as_ref() {
-        Some(d) => d,
-        None => {
+    let docker = match get_docker().await {
+        Ok(d) => d,
+        Err(bollard::errors::Error::IOError { err })
+            if err.kind() == std::io::ErrorKind::NotFound =>
+        {
             tracing::warn!(
                 "代码运行器已禁用：Docker daemon 未连接。请启动 Docker 并检查 socket 的访问权限，\
                  自定义路径可通过 DOCKER_SOCKET_PATH 设置"
             );
+            return;
+        }
+        Err(e) => {
+            tracing::warn!("Docker daemon 可达性检查失败：{e}，代码运行可能不可用");
             return;
         }
     };
