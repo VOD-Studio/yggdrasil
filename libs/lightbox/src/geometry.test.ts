@@ -37,40 +37,22 @@ describe('fitCentered', () => {
     expect(fitCentered(400, 300, 1440, 900, { x: 80, y: 150 }).w).toBe(400);
   });
 
-  // 大图受 maxW=vw*0.92 / maxH=vh*0.88 约束,scale 取较小者
-  it('宽图被视口宽度卡住(横向受限)', () => {
-    // 2000x1000 in 1000x800: maxW=920, maxH=704
-    // scale = min(920/2000, 704/1000, 1) = min(0.46, 0.704, 1) = 0.46
-    const r = fitCentered(2000, 1000, 1000, 800);
-    expect(r.w).toBeCloseTo(920, 5);
-    expect(r.h).toBeCloseTo(460, 5);
-    expect(r.x).toBeCloseTo((1000 - 920) / 2, 5); // 40
-    expect(r.y).toBeCloseTo((800 - 460) / 2, 5); // 170
+  // 1000×800 视口的默认限宽与限高为 920×704。
+  it.each([
+    ['宽图受宽度限制', 2000, 1000, { w: 920, h: 460, x: 40, y: 170 }],
+    ['高图受高度限制', 1000, 2000, { w: 352, h: 704, x: 324, y: 48 }],
+    ['正方形图受较短边限制', 1000, 1000, { w: 704, h: 704, x: 148, y: 48 }],
+  ])('%s', (_name, width, height, expected) => {
+    expect(fitCentered(width, height, 1000, 800)).toEqual({
+      w: expect.closeTo(expected.w, 5),
+      h: expect.closeTo(expected.h, 5),
+      x: expect.closeTo(expected.x, 5),
+      y: expect.closeTo(expected.y, 5),
+    });
   });
 
-  it('高图被视口高度卡住(纵向受限)', () => {
-    // 1000x2000 in 1000x800: maxW=920, maxH=704
-    // scale = min(920/1000, 704/2000, 1) = min(0.92, 0.352, 1) = 0.352
-    const r = fitCentered(1000, 2000, 1000, 800);
-    expect(r.w).toBeCloseTo(352, 5);
-    expect(r.h).toBeCloseTo(704, 5);
-  });
-
-  it('小图不被放大(scale 钳到 1)', () => {
-    // 300x200 in 1000x800: scale = min(920/300, 704/200, 1) = 1
-    const r = fitCentered(300, 200, 1000, 800);
-    expect(r.w).toBe(300);
-    expect(r.h).toBe(200);
-    expect(r.x).toBeCloseTo((1000 - 300) / 2, 5); // 350
-    expect(r.y).toBeCloseTo((800 - 200) / 2, 5); // 300
-  });
-
-  it('正方形图按 maxW/maxH 中较小者缩放', () => {
-    // 1000x1000 in 1000x800: maxW=920, maxH=704
-    // scale = min(0.92, 0.704, 1) = 0.704
-    const r = fitCentered(1000, 1000, 1000, 800);
-    expect(r.w).toBeCloseTo(704, 5);
-    expect(r.h).toBeCloseTo(704, 5);
+  it('小图保持原尺寸', () => {
+    expect(fitCentered(300, 200, 1000, 800)).toEqual({ w: 300, h: 200, x: 350, y: 300 });
   });
 });
 
@@ -125,30 +107,16 @@ describe('matchesAspect', () => {
 });
 
 describe('originalUrl', () => {
-  it('本地 /uploads/ 去 query string', () => {
-    expect(originalUrl('/uploads/x.webp?w=800')).toBe('/uploads/x.webp');
-    expect(originalUrl('uploads/x.webp?w=800')).toBe('uploads/x.webp');
-  });
-
-  it('外链 URL 完整保留 query string', () => {
-    expect(originalUrl('https://example.com/img.png?token=abc')).toBe(
-      'https://example.com/img.png?token=abc',
-    );
-    expect(originalUrl('http://example.com/img.png?w=800&sign=123')).toBe(
-      'http://example.com/img.png?w=800&sign=123',
-    );
-  });
-
-  it('无 query 原样返回', () => {
-    expect(originalUrl('/uploads/x.webp')).toBe('/uploads/x.webp');
-  });
-
-  it('null 输入返回空串', () => {
-    expect(originalUrl(null)).toBe('');
-  });
-
-  it('空串输入返回空串', () => {
-    expect(originalUrl('')).toBe('');
+  it.each([
+    ['/uploads/x.webp?w=800', '/uploads/x.webp'],
+    ['uploads/x.webp?w=800', 'uploads/x.webp'],
+    ['https://example.com/img.png?token=abc', 'https://example.com/img.png?token=abc'],
+    ['http://example.com/img.png?w=800&sign=123', 'http://example.com/img.png?w=800&sign=123'],
+    ['/uploads/x.webp', '/uploads/x.webp'],
+    [null, ''],
+    ['', ''],
+  ] as const)('把 %j 解析为 %j', (url, expected) => {
+    expect(originalUrl(url)).toBe(expected);
   });
 });
 
