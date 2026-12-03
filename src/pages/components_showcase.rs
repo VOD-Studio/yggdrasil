@@ -839,9 +839,11 @@ fn ShowcaseDetail(component: String) -> impl IntoView {
     let active_section = RwSignal::new("preview");
 
     #[cfg(target_arch = "wasm32")]
-    crate::hooks::event_listener::use_event_listener(web_sys::window, "scroll", move || {
-        update_active_section(active_section)
-    });
+    crate::hooks::event_listener::use_window_listener(
+        leptos::ev::scroll,
+        || true,
+        move |_| update_active_section(active_section),
+    );
 
     let Some((index, spec)) = showcase()
         .components

@@ -2,6 +2,8 @@
 use leptos::ev;
 use leptos::prelude::*;
 
+use crate::hooks::event_listener::use_window_listener;
+
 /// Popover 遮罩与面板的层级(z-40 遮罩 < z-50 面板),与 Tooltip/lightbox 同 z-50。
 const POPOVER_OVERLAY_CLASS: &str = "floating-scrim";
 
@@ -51,29 +53,15 @@ pub fn Popover(
     #[prop(default = "top".to_string(), into)] placement: String,
     #[prop(default = "center".to_string(), into)] align: String,
 ) -> impl IntoView {
-    // Escape 关闭:组件 open 时注册全局 keydown 监听,关闭/卸载时移除。
-    // 监听句柄是 Send + Sync 的普通值,可直接放进 StoredValue。
-    let listener = StoredValue::new(None::<WindowListenerHandle>);
-    Effect::new(move |_| {
-        let is_open = open.get();
-        if let Some(previous) = listener.try_update_value(|l| l.take()).flatten() {
-            previous.remove();
-        }
-        if !is_open {
-            return;
-        }
-        let handle = window_event_listener(ev::keydown, move |event| {
+    use_window_listener(
+        ev::keydown,
+        move || open.get(),
+        move |event| {
             if event.key() == "Escape" {
                 on_close.run(());
             }
-        });
-        listener.set_value(Some(handle));
-    });
-    on_cleanup(move || {
-        if let Some(Some(handle)) = listener.try_update_value(|l| l.take()) {
-            handle.remove();
-        }
-    });
+        },
+    );
 
     // 面板定位:placement 决定垂直方向;align 决定水平。end 用 right 锚定
     // (右缘 = 点击点),与面板宽度解耦。
@@ -254,54 +242,42 @@ pub fn ModalShell(
     #[prop(optional, into)] dismiss_disabled: Signal<bool>,
     children: ChildrenFn,
 ) -> impl IntoView {
-    // 公共弹窗在打开时接管焦点，Escape 关闭后还给触发器；监听随显隐同步清理。
-    let listener = StoredValue::new(None::<WindowListenerHandle>);
     // 打开前获得焦点的元素（JS 句柄，非 Send），关闭后归还焦点。
     #[cfg(target_arch = "wasm32")]
     let previous_focus: StoredValue<Option<web_sys::Element>, LocalStorage> =
         StoredValue::new_local(None);
-    Effect::new(move |_| {
-        let is_visible = visible.get();
-        if let Some(old) = listener.try_update_value(|l| l.take()).flatten() {
-            old.remove();
-        }
-        if is_visible {
+    use_window_listener(
+        ev::keydown,
+        move || {
+            let is_visible = visible.get();
             #[cfg(target_arch = "wasm32")]
-            if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-                previous_focus.set_value(document.active_element());
-                title.with_untracked(|title| focus_modal_panel(&document, title));
-            }
-            let handle = window_event_listener(ev::keydown, move |event| {
-                let key = event.key();
-                if key == "Escape"
-                    && !dismiss_disabled.get_untracked()
-                    && !super::composer::ime_composing(false, &event)
-                {
-                    closing.set(true);
-                    visible.set(false);
-                } else if key == "Tab" {
-                    #[cfg(target_arch = "wasm32")]
-                    title.with_untracked(|title| trap_tab(&event, title));
-                    #[cfg(not(target_arch = "wasm32"))]
-                    let _ = &title;
+            if is_visible {
+                if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+                    previous_focus.set_value(document.active_element());
+                    title.with_untracked(|title| focus_modal_panel(&document, title));
                 }
-            });
-            listener.set_value(Some(handle));
-        } else {
-            #[cfg(target_arch = "wasm32")]
-            if let Some(element) = previous_focus.try_update_value(|p| p.take()).flatten() {
+            } else if let Some(element) = previous_focus.try_update_value(Option::take).flatten() {
                 use wasm_bindgen::JsCast;
                 if let Some(element) = element.dyn_ref::<web_sys::HtmlElement>() {
                     let _ = element.focus();
                 }
             }
-        }
-    });
-    on_cleanup(move || {
-        if let Some(Some(old)) = listener.try_update_value(|l| l.take()) {
-            old.remove();
-        }
-    });
+            is_visible
+        },
+        move |event| {
+            let key = event.key();
+            if key == "Escape"
+                && !dismiss_disabled.get_untracked()
+                && !super::composer::ime_composing(false, &event)
+            {
+                closing.set(true);
+                visible.set(false);
+            } else if key == "Tab" {
+                #[cfg(target_arch = "wasm32")]
+                title.with_untracked(|title| trap_tab(&event, title));
+            }
+        },
+    );
 
     // 是否曾开过弹窗：mount 时 visible=false 也会跑一次 Effect，不加此守卫会
     // 在页面加载后 EXIT_ANIM_MS 内渲染一层透明遮罩（opacity:0 仍拦截点击）吞掉首次点击。

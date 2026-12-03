@@ -68,35 +68,24 @@ pub fn AssetUploadModal(
     // window 粘贴监听：组件始终挂载，故只在 mount 注册一次，on_cleanup 移除；
     // handler 内 get_untracked 守卫——modal 关闭后粘贴不响应。
     #[cfg(target_arch = "wasm32")]
-    {
-        let paste_handle = StoredValue::new(None::<WindowListenerHandle>);
-        Effect::new(move |_| {
-            if paste_handle.with_value(Option::is_some) {
+    crate::hooks::event_listener::use_window_listener(
+        leptos::ev::paste,
+        || true,
+        move |ev| {
+            if !visible.try_get_untracked().unwrap_or(false) {
                 return;
             }
-            let handle = window_event_listener(leptos::ev::paste, move |ev| {
-                if !visible.try_get_untracked().unwrap_or(false) {
-                    return;
-                }
-                let Some(dt) = ev.clipboard_data() else {
-                    return;
-                };
-                let collected = collect_files(dt.files());
-                // 文本粘贴（无文件）不拦截：不 prevent_default，搜索框正常粘贴。
-                if collected.is_empty() {
-                    return;
-                }
-                ev.prevent_default();
-                enqueue_files(items, pool.get_value(), concurrency, on_uploaded, collected);
-            });
-            paste_handle.set_value(Some(handle));
-        });
-        on_cleanup(move || {
-            if let Some(Some(handle)) = paste_handle.try_update_value(Option::take) {
-                handle.remove();
+            let Some(dt) = ev.clipboard_data() else {
+                return;
+            };
+            let collected = collect_files(dt.files());
+            if collected.is_empty() {
+                return;
             }
-        });
-    }
+            ev.prevent_default();
+            enqueue_files(items, pool.get_value(), concurrency, on_uploaded, collected);
+        },
+    );
     // 卸载：释放文件句柄、清空队列并让在跑的 worker 退出。
     #[cfg(target_arch = "wasm32")]
     on_cleanup(move || {
