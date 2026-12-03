@@ -20,7 +20,7 @@ pub async fn render_mermaid_preview(source: String) -> Result<String, ApiError> 
         return Err(AppError::BadRequest("图表源码过长".into()).into());
     }
     let rendered = tokio::task::spawn_blocking(move || {
-        crate::api::markdown::mermaid::render_diagram(&source, 0)
+        crate::api::markdown::mermaid::render_diagram(&source, 0).map(|html| html.to_string())
     })
     .await
     .map_err(|_| AppError::Internal("图表渲染任务失败"))?;

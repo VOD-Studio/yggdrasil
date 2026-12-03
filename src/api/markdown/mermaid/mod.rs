@@ -14,22 +14,46 @@ mod svg;
 
 use std::borrow::Cow;
 use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use merman::svg::SvgRenderOptions;
 use merman::{
     MermaidEngine, OperationControl, RenderOutput, RenderRequest, Renderer,
     SourcePresentationConfig, SvgRequest,
 };
+use moka::sync::Cache;
 use sha2::{Digest, Sha256};
 
 /// 子图框重叠时 `nodeSpacing` 的最大加宽档数（每档 10px，起点 50）。
 const MAX_SPACING_STEPS: u32 = 8;
 
+type DiagramCache = Cache<(String, usize), Arc<str>>;
+
+// 同一张图在编辑器预览、正文保存和往返校验中反复出现。按源码、成品字节计入容量。
+static DIAGRAM_CACHE: LazyLock<DiagramCache> = LazyLock::new(|| {
+    Cache::builder()
+        .max_capacity(8 * 1024 * 1024)
+        .time_to_idle(Duration::from_secs(15 * 60))
+        .weigher(|(source, _): &(String, usize), svg: &Arc<str>| {
+            u32::try_from(source.len().saturating_add(svg.len())).unwrap_or(u32::MAX)
+        })
+        .build()
+});
+
 /// 渲染一张图的浅色与深色两份 SVG，返回两个 `div`。
 ///
 /// `ordinal` 为该图在文档中的序号，与源码摘要一起构成 SVG id，保证同页多图 id 不冲突、
 /// 同一输入结果完全确定（往返守卫依赖这一点）。
-pub(crate) fn render_diagram(source: &str, ordinal: usize) -> Result<String, String> {
+pub(crate) fn render_diagram(source: &str, ordinal: usize) -> Result<Arc<str>, String> {
+    DIAGRAM_CACHE
+        .try_get_with((source.to_owned(), ordinal), || {
+            render_uncached(source, ordinal).map(Arc::from)
+        })
+        .map_err(|error| (*error).clone())
+}
+
+fn render_uncached(source: &str, ordinal: usize) -> Result<String, String> {
     let hash = hex::encode(&Sha256::digest(source.as_bytes())[..4]);
     let svg_id = |variant: &str| {
         merman::svg::sanitize_svg_id(&format!("mermaid-{hash}-{ordinal}-{variant}"))
@@ -91,7 +115,7 @@ fn render_one(
 pub(super) struct Diagrams {
     nonce: String,
     seen: usize,
-    rendered: Vec<String>,
+    rendered: Vec<Arc<str>>,
 }
 
 impl Diagrams {
@@ -134,7 +158,7 @@ impl Diagrams {
         }
 
         let prefix = format!("ygg-mermaid-{}-", self.nonce);
-        let svg_bytes: usize = self.rendered.iter().map(String::len).sum();
+        let svg_bytes: usize = self.rendered.iter().map(|svg| svg.len()).sum();
         let mut output = String::with_capacity(html.len() + svg_bytes);
         let mut pending: Vec<_> = self.rendered.into_iter().map(Some).collect();
         let mut copied = 0;
@@ -264,6 +288,21 @@ mod tests {
             diagrams.substitute(html),
             format!("前<svg>乙</svg>中{malformed}<svg>甲</svg>后{first}")
         );
+    }
+
+    #[test]
+    fn diagram_cache_uses_the_source_and_document_ordinal() {
+        for source in [OVERLAP_FIXTURE, "flowchart LR\n  A[开始] --> B[结束]"] {
+            for ordinal in [0, 1] {
+                let expected = render_uncached(source, ordinal).unwrap();
+                let first = render_diagram(source, ordinal).unwrap();
+                assert_eq!(&*first, expected);
+                assert!(Arc::ptr_eq(
+                    &first,
+                    &render_diagram(source, ordinal).unwrap()
+                ));
+            }
+        }
     }
 
     #[test]
