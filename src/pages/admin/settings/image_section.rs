@@ -4,13 +4,12 @@
 
 use leptos::prelude::*;
 
-use super::kit::{use_section, SettingRow, SettingsCard};
+use super::kit::{use_section, NumberRow, SettingRow, SettingsCard};
 use super::SettingsSection;
 use crate::api::error::ApiError;
 use crate::api::settings::{
     get_image_limit_settings, get_webp_settings, update_image_limit_settings, update_webp_settings,
 };
-use crate::components::forms::NumberInput;
 use crate::components::ui::{SegmentedControl, SegmentedItem, SegmentedKind, SegmentedSize};
 use crate::models::settings::{ImageLimitSettings, WebpSettings};
 
@@ -52,11 +51,8 @@ pub fn ImageSection() -> impl IntoView {
     );
     view! {
         <SettingsCard
-            section=SettingsSection::Image
+            state=st.card()
             description="上传图片转码为 WebP 的质量与速度，以及解码尺寸上限。"
-            ready=st.ready()
-            load_failed=st.load_failed()
-            failed=st.failed()
         >
             <SettingRow label="质量系数" html_for="webp-quality" hint="0 体积最小，100 质量最好。默认 85。">
                 <div class="settings-range">
@@ -87,40 +83,37 @@ pub fn ImageSection() -> impl IntoView {
                     class="settings-segmented-square"
                 />
             </SettingRow>
-            <SettingRow label="单边最大尺寸" html_for="img-dim">
-                <NumberInput
-                    id="img-dim"
-                    value=st.field(|d| i64::from(d.limit.max_dimension))
-                    min=512
-                    max=65_535
-                    step=512
-                    unit="像素"
-                    hint="上传与动态缩放的宽、高上限。默认 8192。"
-                    onchange=move |v: i64| st.edit(|d| d.limit.max_dimension = v as u32)
-                />
-            </SettingRow>
-            <SettingRow label="总像素上限" html_for="img-px">
-                <NumberInput
-                    id="img-px"
-                    value=st.field(|d| (d.limit.max_pixels / 1_000_000) as i64)
-                    min=1
-                    max=1_000
-                    unit="百万"
-                    hint="决定单图解码内存（像素 × 4 + 1 MB）。默认 50 百万，约 7000 × 7000。"
-                    onchange=move |v: i64| st.edit(|d| d.limit.max_pixels = v as u64 * 1_000_000)
-                />
-            </SettingRow>
-            <SettingRow label="尺寸缓存" html_for="img-ttl">
-                <NumberInput
-                    id="img-ttl"
-                    value=st.field(|d| (d.limit.dimensions_cache_ttl_secs / 3600) as i64)
-                    min=1
-                    max=8_760
-                    unit="小时"
-                    hint="图片宽高的缓存时长，用于预留图片位置。默认 24 小时。"
-                    onchange=move |v: i64| st.edit(|d| d.limit.dimensions_cache_ttl_secs = v as u64 * 3600)
-                />
-            </SettingRow>
+            <NumberRow
+                label="单边最大尺寸"
+                id="img-dim"
+                value=st.field(|d| i64::from(d.limit.max_dimension))
+                min=512
+                max=65_535
+                step=512
+                unit="像素"
+                hint="上传与动态缩放的宽、高上限。默认 8192。"
+                onchange=move |v: i64| st.edit(|d| d.limit.max_dimension = v as u32)
+            />
+            <NumberRow
+                label="总像素上限"
+                id="img-px"
+                value=st.field(|d| (d.limit.max_pixels / 1_000_000) as i64)
+                min=1
+                max=1_000
+                unit="百万"
+                hint="决定单图解码内存（像素 × 4 + 1 MB）。默认 50 百万，约 7000 × 7000。"
+                onchange=move |v: i64| st.edit(|d| d.limit.max_pixels = v as u64 * 1_000_000)
+            />
+            <NumberRow
+                label="尺寸缓存"
+                id="img-ttl"
+                value=st.field(|d| (d.limit.dimensions_cache_ttl_secs / 3600) as i64)
+                min=1
+                max=8_760
+                unit="小时"
+                hint="图片宽高的缓存时长，用于预留图片位置。默认 24 小时。"
+                onchange=move |v: i64| st.edit(|d| d.limit.dimensions_cache_ttl_secs = v as u64 * 3600)
+            />
         </SettingsCard>
     }
 }

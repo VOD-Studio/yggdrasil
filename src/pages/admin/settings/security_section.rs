@@ -42,11 +42,8 @@ pub fn SecuritySection() -> impl IntoView {
     ]);
     view! {
         <SettingsCard
-            section=SettingsSection::Security
+            state=st.card()
             description="CSRF 可信来源、Cookie 与真实 IP 提取。保存后即时生效。"
-            ready=st.ready()
-            load_failed=st.load_failed()
-            failed=st.failed()
         >
             <SettingRow
                 label="可信来源"

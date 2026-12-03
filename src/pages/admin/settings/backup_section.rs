@@ -5,11 +5,11 @@
 
 use leptos::prelude::*;
 
-use super::kit::{use_section, SettingRow, SettingsCard, SwitchRow};
+use super::kit::{use_section, NumberRow, SettingRow, SettingsCard, SwitchRow};
 use super::SettingsSection;
 use crate::api::error::ApiError;
 use crate::api::settings::{get_backup_settings, update_backup_settings};
-use crate::components::forms::{NumberInput, TimePicker};
+use crate::components::forms::TimePicker;
 use crate::models::settings::BackupSettings;
 use crate::utils::time::{local_hhmm_to_utc, utc_hhmm_to_local};
 
@@ -40,11 +40,8 @@ pub fn BackupSection() -> impl IntoView {
     let st = use_section(SettingsSection::Backup, load, save);
     view! {
         <SettingsCard
-            section=SettingsSection::Backup
+            state=st.card()
             description="每天定时备份数据库。创建、恢复与删除备份在「系统」页。"
-            ready=st.ready()
-            load_failed=st.load_failed()
-            failed=st.failed()
         >
             <SwitchRow
                 label="启用定时备份"
@@ -59,17 +56,16 @@ pub fn BackupSection() -> impl IntoView {
                     onchange=move |v: String| st.edit(|d| d.time_utc = v)
                 />
             </SettingRow>
-            <SettingRow label="保留份数" html_for="backup-retention">
-                <NumberInput
-                    id="backup-retention"
-                    value=st.field(|d| i64::from(d.retention_count))
-                    min=1
-                    max=365
-                    unit="份"
-                    hint="仅通过完整导出检查的自动备份计入份数；超出时从最旧的备份及配对素材包开始删除。"
-                    onchange=move |v: i64| st.edit(|d| d.retention_count = v as i32)
-                />
-            </SettingRow>
+            <NumberRow
+                label="保留份数"
+                id="backup-retention"
+                value=st.field(|d| i64::from(d.retention_count))
+                min=1
+                max=365
+                unit="份"
+                hint="仅通过完整导出检查的自动备份计入份数；超出时从最旧的备份及配对素材包开始删除。"
+                onchange=move |v: i64| st.edit(|d| d.retention_count = v as i32)
+            />
             <SwitchRow
                 label="包含 uploads"
                 hint="同时打包上传的素材（tar.gz，跳过可重建的缓存）。"

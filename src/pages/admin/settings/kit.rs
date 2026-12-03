@@ -12,6 +12,7 @@ use leptos::task::spawn_local;
 
 use super::SettingsSection;
 use crate::api::error::ApiError;
+use crate::components::forms::NumberInput;
 use crate::components::ui::use_toast;
 use crate::utils::error::failure_message;
 
@@ -135,21 +136,14 @@ impl<T: Send + Sync + 'static> Clone for SectionState<T> {
 impl<T: Send + Sync + 'static> Copy for SectionState<T> {}
 
 impl<T: Clone + PartialEq + Send + Sync + 'static> SectionState<T> {
-    /// 已读到服务端的值，可以编辑。
-    pub fn ready(&self) -> Signal<bool> {
-        let saved = self.saved;
-        Signal::derive(move || saved.with(|s| s.is_some()))
-    }
-
-    /// 读取失败。
-    pub fn load_failed(&self) -> Signal<bool> {
-        self.load_failed.into()
-    }
-
-    /// 最近一次提交失败。
-    pub fn failed(&self) -> Signal<bool> {
+    pub fn card(self) -> CardState {
         let (bus, section) = (self.bus, self.section);
-        Signal::derive(move || bus.failed.with(|list| list.contains(&section)))
+        CardState {
+            section,
+            ready: Signal::derive(move || self.saved.with(Option::is_some)),
+            load_failed: self.load_failed.into(),
+            save_failed: Signal::derive(move || bus.failed.with(|list| list.contains(&section))),
+        }
     }
 
     /// 草稿中某个字段的响应式读取。
@@ -237,22 +231,32 @@ where
     }
 }
 
+pub(super) struct CardState {
+    pub section: SettingsSection,
+    pub ready: Signal<bool>,
+    pub load_failed: Signal<bool>,
+    pub save_failed: Signal<bool>,
+}
+
 /// 分区卡片：标题、说明与「需重启」标记，正文为若干设置行。
 #[component]
 pub(super) fn SettingsCard(
-    section: SettingsSection,
+    state: CardState,
     #[prop(into)] description: String,
-    #[prop(optional, into)] failed: Signal<bool>,
-    #[prop(into)] ready: Signal<bool>,
-    #[prop(into)] load_failed: Signal<bool>,
     children: ChildrenFn,
 ) -> impl IntoView {
+    let CardState {
+        section,
+        ready,
+        load_failed,
+        save_failed,
+    } = state;
     let heading = format!("{}-h", section.dom_id());
     view! {
         <section
             id=section.dom_id()
             class="admin-panel settings-card"
-            data-failed=move || failed.get().then_some("true")
+            data-failed=move || save_failed.get().then_some("true")
             aria-labelledby=heading.clone()
         >
             <div class="settings-card-head">
@@ -289,6 +293,26 @@ pub(super) fn SettingsCard(
                 }
             }}
         </section>
+    }
+}
+
+/// 整数设置行。输入范围、步长与说明由数字控件负责。
+#[component]
+pub(super) fn NumberRow(
+    label: &'static str,
+    id: &'static str,
+    #[prop(into)] value: Signal<i64>,
+    min: i64,
+    max: i64,
+    #[prop(default = 1)] step: i64,
+    unit: &'static str,
+    #[prop(optional, into)] hint: MaybeProp<String>,
+    #[prop(into)] onchange: Callback<i64>,
+) -> impl IntoView {
+    view! {
+        <SettingRow label=label html_for=id>
+            <NumberInput id=id value=value min=min max=max step=step unit=unit hint=hint onchange=onchange/>
+        </SettingRow>
     }
 }
 

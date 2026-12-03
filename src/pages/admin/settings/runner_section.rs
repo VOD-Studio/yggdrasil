@@ -4,11 +4,11 @@
 
 use leptos::prelude::*;
 
-use super::kit::{use_section, SettingRow, SettingsCard, SwitchRow};
+use super::kit::{use_section, NumberRow, SettingRow, SettingsCard, SwitchRow};
 use super::SettingsSection;
 use crate::api::error::ApiError;
 use crate::api::settings::{get_runner_settings, update_runner_settings};
-use crate::components::forms::{FormInput, NumberInput};
+use crate::components::forms::FormInput;
 use crate::models::settings::RunnerSettings;
 
 async fn save(d: RunnerSettings) -> Result<RunnerSettings, ApiError> {
@@ -33,11 +33,8 @@ pub fn RunnerSection() -> impl IntoView {
     let st = use_section(SettingsSection::Runner, get_runner_settings, save);
     view! {
         <SettingsCard
-            section=SettingsSection::Runner
+            state=st.card()
             description="文章里可运行代码块的沙箱资源限制。"
-            ready=st.ready()
-            load_failed=st.load_failed()
-            failed=st.failed()
         >
             <SwitchRow
                 label="允许容器联网"
@@ -45,16 +42,15 @@ pub fn RunnerSection() -> impl IntoView {
                 checked=st.field(|d| d.allow_network)
                 ontoggle=move |()| st.edit(|d| d.allow_network = !d.allow_network)
             />
-            <SettingRow label="最大并发任务" html_for="runner-concurrent">
-                <NumberInput
-                    id="runner-concurrent"
-                    value=st.field(|d| i64::from(d.max_concurrent))
-                    min=1
-                    max=64
-                    unit="个"
-                    onchange=move |v: i64| st.edit(|d| d.max_concurrent = v as u32)
-                />
-            </SettingRow>
+            <NumberRow
+                label="最大并发任务"
+                id="runner-concurrent"
+                value=st.field(|d| i64::from(d.max_concurrent))
+                min=1
+                max=64
+                unit="个"
+                onchange=move |v: i64| st.edit(|d| d.max_concurrent = v as u32)
+            />
             <SettingRow label="CPU" html_for="runner-cpu" hint="每个任务可用的 CPU 核数，可以是小数。">
                 <div class="settings-inline">
                     <FormInput
@@ -73,69 +69,63 @@ pub fn RunnerSection() -> impl IntoView {
                     <span class="settings-unit">"核"</span>
                 </div>
             </SettingRow>
-            <SettingRow label="内存" html_for="runner-mem">
-                <NumberInput
-                    id="runner-mem"
-                    value=st.field(|d| i64::from(d.max_memory_mb))
-                    min=16
-                    max=65_536
-                    step=64
-                    unit="MB"
-                    onchange=move |v: i64| st.edit(|d| d.max_memory_mb = v as u32)
-                />
-            </SettingRow>
-            <SettingRow label="执行超时" html_for="runner-timeout">
-                <NumberInput
-                    id="runner-timeout"
-                    value=st.field(|d| i64::from(d.max_timeout_secs))
-                    min=1
-                    max=600
-                    unit="秒"
-                    onchange=move |v: i64| st.edit(|d| d.max_timeout_secs = v as u32)
-                />
-            </SettingRow>
-            <SettingRow label="排队超时" html_for="runner-queue">
-                <NumberInput
-                    id="runner-queue"
-                    value=st.field(|d| i64::from(d.queue_timeout_secs))
-                    min=1
-                    max=600
-                    unit="秒"
-                    onchange=move |v: i64| st.edit(|d| d.queue_timeout_secs = v as u32)
-                />
-            </SettingRow>
-            <SettingRow label="输出上限" html_for="runner-output">
-                <NumberInput
-                    id="runner-output"
-                    value=st.field(|d| (d.max_output_bytes / 1024) as i64)
-                    min=1
-                    max=65_536
-                    unit="KB"
-                    onchange=move |v: i64| st.edit(|d| d.max_output_bytes = v as u64 * 1024)
-                />
-            </SettingRow>
-            <SettingRow label="源码上限" html_for="runner-source">
-                <NumberInput
-                    id="runner-source"
-                    value=st.field(|d| (d.max_source_bytes / 1024) as i64)
-                    min=1
-                    max=65_536
-                    unit="KB"
-                    onchange=move |v: i64| st.edit(|d| d.max_source_bytes = v as u64 * 1024)
-                />
-            </SettingRow>
-            <SettingRow label="任务记录保留" html_for="runner-ttl">
-                <NumberInput
-                    id="runner-ttl"
-                    value=st.field(|d| i64::from(d.task_ttl_secs))
-                    min=10
-                    max=86_400
-                    step=60
-                    unit="秒"
-                    hint="运行结束后保留输出供页面读取的时长。"
-                    onchange=move |v: i64| st.edit(|d| d.task_ttl_secs = v as u32)
-                />
-            </SettingRow>
+            <NumberRow
+                label="内存"
+                id="runner-mem"
+                value=st.field(|d| i64::from(d.max_memory_mb))
+                min=16
+                max=65_536
+                step=64
+                unit="MB"
+                onchange=move |v: i64| st.edit(|d| d.max_memory_mb = v as u32)
+            />
+            <NumberRow
+                label="执行超时"
+                id="runner-timeout"
+                value=st.field(|d| i64::from(d.max_timeout_secs))
+                min=1
+                max=600
+                unit="秒"
+                onchange=move |v: i64| st.edit(|d| d.max_timeout_secs = v as u32)
+            />
+            <NumberRow
+                label="排队超时"
+                id="runner-queue"
+                value=st.field(|d| i64::from(d.queue_timeout_secs))
+                min=1
+                max=600
+                unit="秒"
+                onchange=move |v: i64| st.edit(|d| d.queue_timeout_secs = v as u32)
+            />
+            <NumberRow
+                label="输出上限"
+                id="runner-output"
+                value=st.field(|d| (d.max_output_bytes / 1024) as i64)
+                min=1
+                max=65_536
+                unit="KB"
+                onchange=move |v: i64| st.edit(|d| d.max_output_bytes = v as u64 * 1024)
+            />
+            <NumberRow
+                label="源码上限"
+                id="runner-source"
+                value=st.field(|d| (d.max_source_bytes / 1024) as i64)
+                min=1
+                max=65_536
+                unit="KB"
+                onchange=move |v: i64| st.edit(|d| d.max_source_bytes = v as u64 * 1024)
+            />
+            <NumberRow
+                label="任务记录保留"
+                id="runner-ttl"
+                value=st.field(|d| i64::from(d.task_ttl_secs))
+                min=10
+                max=86_400
+                step=60
+                unit="秒"
+                hint="运行结束后保留输出供页面读取的时长。"
+                onchange=move |v: i64| st.edit(|d| d.task_ttl_secs = v as u32)
+            />
             <SettingRow label="语言白名单" html_for="runner-langs" hint="逗号分隔，留空表示全部注册语言可用。">
                 <FormInput
                     id="runner-langs"

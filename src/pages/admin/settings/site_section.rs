@@ -22,11 +22,8 @@ pub fn SiteSection() -> impl IntoView {
     );
     view! {
         <SettingsCard
-            section=SettingsSection::Site
+            state=st.card()
             description="页脚链接、首页开场标语与站点简介，保存后前台立即生效。"
-            ready=st.ready()
-            load_failed=st.load_failed()
-            failed=st.failed()
         >
             <SettingRow
                 label="GitHub 链接"

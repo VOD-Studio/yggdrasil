@@ -24,11 +24,8 @@ pub fn UploadSection() -> impl IntoView {
     );
     view! {
         <SettingsCard
-            section=SettingsSection::Upload
+            state=st.card()
             description="素材上传弹窗同时上传的张数。"
-            ready=st.ready()
-            load_failed=st.load_failed()
-            failed=st.failed()
         >
             <SettingRow
                 label="并发数"
