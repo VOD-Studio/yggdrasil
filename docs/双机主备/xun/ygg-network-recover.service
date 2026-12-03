@@ -1,0 +1,11 @@
+[Unit]
+Description=Recover missing Podman port forwarding for Yggdrasil
+After=nftables.service podman-restart.service
+
+[Service]
+Type=oneshot
+RuntimeDirectory=ygg-network-recover
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+ExecStart=/usr/local/sbin/ygg-network-recover --apply
+TimeoutStartSec=90s

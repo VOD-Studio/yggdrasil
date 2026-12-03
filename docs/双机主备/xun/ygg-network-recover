@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""恢复 xun 上丢失的 Yggdrasil Podman 端口转发。"""
+
+import argparse
+import fcntl
+import json
+import os
+from pathlib import Path
+import socket
+import struct
+import subprocess
+import sys
+import time
+
+
+ROLE_FILE = Path("/root/docker/yggdrasil/ROLE")
+FAILURES_REQUIRED = 4
+MAX_CHECK_GAP = 60
+RETRY_INTERVAL = 120
+
+
+def run(*args, timeout=8):
+    return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+
+
+def output(*args):
+    result = run(*args)
+    result.check_returncode()
+    return result.stdout.strip()
+
+
+def is_primary():
+    try:
+        return ROLE_FILE.read_text().strip() == "primary"
+    except FileNotFoundError:
+        return False
+
+
+def inspect(container):
+    template = "{{.State.Pid}} {{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}"
+    pid, *addresses = output("podman", "inspect", "--format", template, container).split()
+    return int(pid), addresses
+
+
+def has_dnat(rules, addresses, port):
+    destinations = {f"{address}:{port}" for address in addresses}
+    for rule in rules:
+        if rule.startswith("-A NETAVARK-DN-") and f" --dport {port} " in rule:
+            _, separator, destination = rule.partition(" --to-destination ")
+            if separator and destination.split()[0] in destinations:
+                return True
+    return False
+
+
+def probe_nginx(port, prefix=()):
+    protocol = "https" if port == 443 else "http"
+    result = run(
+        *prefix, "curl", "-fkSs", "--noproxy", "*", "--connect-timeout", "2", "--max-time", "3",
+        "--resolve", f"rua.plus:{port}:127.0.0.1", "-o", "/dev/null",
+        f"{protocol}://rua.plus/readyz",
+    )
+    return result.returncode == 0
+
+
+def probe_postgres():
+    # PostgreSQL 对 SSLRequest 回复 S 或 N。只建立 TCP 连接会误判 conmon 的占位监听。
+    try:
+        with socket.create_connection(("127.0.0.1", 5432), timeout=2) as connection:
+            connection.sendall(struct.pack("!II", 8, 80877103))
+            return connection.recv(1) in (b"S", b"N")
+    except OSError:
+        return False
+
+
+def check_target(container, rules):
+    pid, addresses = inspect(container)
+    if pid <= 0 or not addresses:
+        return False, "容器未运行或没有桥接地址"
+
+    if container == "nginx-proxy":
+        missing = [port for port in (80, 443) if not has_dnat(rules, addresses, port)]
+        if not missing:
+            return False, "80/443 转发规则存在"
+        for port in missing:
+            if output("podman", "port", container, f"{port}/tcp") != f"0.0.0.0:{port}":
+                return False, f"{port} 的发布配置不匹配"
+            if probe_nginx(port):
+                return False, f"宿主机 {port} 探测正常"
+        if not probe_nginx(443, ("nsenter", "--target", str(pid), "--net", "--")):
+            return False, "容器内 HTTPS 就绪探针失败"
+        return True, f"{', '.join(map(str, missing))} 转发规则缺失，容器内 HTTPS 正常"
+
+    if has_dnat(rules, addresses, 5432):
+        return False, "5432 转发规则存在"
+    if output("podman", "port", container, "5432/tcp") != "127.0.0.1:5432":
+        return False, "5432 的发布配置不匹配"
+    if probe_postgres():
+        return False, "宿主机 PostgreSQL 探测正常"
+    readiness = 'pg_isready -h 127.0.0.1 -t 2 -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+    if run("podman", "exec", container, "sh", "-c", readiness).returncode != 0:
+        return False, "容器内 PostgreSQL 未就绪"
+    return True, "5432 转发规则缺失，容器内 PostgreSQL 正常"
+
+
+def check(container):
+    return check_target(container, output("iptables-save", "-t", "nat").splitlines())
+
+
+def recover(container):
+    result = run("podman", "network", "reload", container, timeout=15)
+    if result.returncode != 0:
+        print(f"{container} 网络重载失败：{result.stderr.strip()}", file=sys.stderr)
+        return False
+    if container == "nginx-proxy":
+        return probe_nginx(80) and probe_nginx(443)
+    return probe_postgres()
+
+
+def save_state(path, state):
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(state))
+    temporary.replace(path)
+
+
+def assess(apply, state_path=None):
+    state = {}
+    if apply and state_path.exists():
+        state = json.loads(state_path.read_text())
+    if not is_primary():
+        if apply:
+            save_state(state_path, {})
+        else:
+            print("当前角色不是 primary，跳过检查")
+        return True
+
+    success = True
+    for container in ("nginx-proxy", "yggdrasil-postgres"):
+        try:
+            missing, reason = check(container)
+        except (subprocess.SubprocessError, OSError, ValueError) as error:
+            print(f"{container} 检查失败：{error}", file=sys.stderr)
+            state.pop(container, None)
+            success = False
+            continue
+        if not apply:
+            print(f"{container}：{reason}")
+            continue
+        if not missing:
+            state.pop(container, None)
+            continue
+
+        now = time.monotonic()
+        previous = state.setdefault(container, {"failures": 0, "checked_at": now, "attempted_at": None})
+        if now - previous["checked_at"] > MAX_CHECK_GAP:
+            previous["failures"] = 0
+        previous["failures"] = min(previous["failures"] + 1, FAILURES_REQUIRED)
+        previous["checked_at"] = now
+        attempted_at = previous["attempted_at"]
+        if previous["failures"] < FAILURES_REQUIRED:
+            continue
+        if attempted_at is not None and now - attempted_at < RETRY_INTERVAL:
+            continue
+        if not is_primary():
+            save_state(state_path, {})
+            return success
+
+        previous["attempted_at"] = now
+        save_state(state_path, state)
+        print(f"{container}：{reason}，重载 Podman 网络", flush=True)
+        try:
+            recovered = recover(container)
+        except (subprocess.SubprocessError, OSError) as error:
+            print(f"{container} 恢复检查失败：{error}", file=sys.stderr)
+            recovered = False
+        if recovered:
+            state.pop(container, None)
+            print(f"{container}：宿主机探测已恢复")
+        else:
+            print(f"{container}：宿主机探测仍失败", file=sys.stderr)
+            success = False
+
+    if apply:
+        save_state(state_path, state)
+    return success
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--check", action="store_true", help="只检查")
+    mode.add_argument("--apply", action="store_true", help="按连续检测结果恢复转发")
+    args = parser.parse_args()
+    if args.check:
+        return 0 if assess(False) else 1
+
+    directory = Path(os.environ["RUNTIME_DIRECTORY"])
+    with (directory / "recover.lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return 0 if assess(True, directory / "state.json") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

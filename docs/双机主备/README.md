@@ -47,6 +47,8 @@ flowchart LR
 | `xun/docker-compose.yml` | `/root/docker/yggdrasil/docker-compose.yml` | xun |
 | `xun/ygg-standby-sync` | `/usr/local/sbin/ygg-standby-sync` | xun |
 | `xun/ygg-standby-sync.{service,timer}` | `/etc/systemd/system/` | xun |
+| `xun/ygg-network-recover` | `/usr/local/sbin/ygg-network-recover` | xun |
+| `xun/ygg-network-recover.{service,timer}` | `/etc/systemd/system/` | xun |
 | `rua/docker-compose.yml` | `/root/docker/yggdrasil/docker-compose.yml` | rua |
 | `rua/pg-tunnel.service` | `/etc/systemd/system/` | rua |
 | `rua/ygg-failover`、`rua/ygg-rebuild-standby` | `/usr/local/sbin/` | rua |
@@ -72,6 +74,21 @@ journalctl -u ygg-standby-sync.service -n 20
 ```
 
 没有写入时 `lag` 会一直增长，属正常；`status` 必须是 `streaming`。xun 上 `wal_status = lost` 表示复制槽已作废，按「只重建热备」处理。
+
+### Podman 转发自愈
+
+xun 的 `ygg-network-recover.timer` 每 15 秒检查一次。仅在本机角色为 `primary`、预期的 Netavark 转发规则缺失、宿主机端口探测失败、容器内服务正常时计数。连续四次符合条件后，只重载对应容器的 Podman 网络并复测宿主机端口。失败时至少间隔 120 秒才重试。本机探测 PostgreSQL 只验证它能响应协议请求。热备是否恢复仍以流复制状态为准。
+
+```sh
+# xun：部署后启用检查
+systemctl daemon-reload
+systemctl enable --now ygg-network-recover.timer
+# 只读检查和运行日志
+ygg-network-recover --check
+journalctl -u ygg-network-recover.service -n 20
+# 暂停自愈
+systemctl disable --now ygg-network-recover.timer
+```
 
 ## 故障切换（xun → rua）
 

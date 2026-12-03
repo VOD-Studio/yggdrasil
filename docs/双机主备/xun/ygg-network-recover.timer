@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Yggdrasil Podman port forwarding every 15 seconds
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
