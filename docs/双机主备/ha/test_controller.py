@@ -159,6 +159,17 @@ class FailoverTests(unittest.TestCase):
         with patch.object(hosts, "api", return_value={"InstanceSet": [expected]}):
             self.assertEqual(hosts.cvm_state(), "STOPPED")
 
+    def test_origin_probes_check_xun_externally_and_rua_on_local_published_port(self):
+        hosts = controller.Hosts({"domain": "rua.plus", "xun_ip": "192.0.2.10", "rua_ip": "192.0.2.20",
+                                  "xun_ca": "/trust/xun.crt", "rua_ca": "/trust/rua.crt"})
+        with patch.object(controller, "checked", return_value='{"status":"ready"}') as curl:
+            self.assertTrue(hosts.http_ready("xun"))
+            self.assertIn("rua.plus:443:192.0.2.10", curl.call_args.args)
+            self.assertIn("/trust/xun.crt", curl.call_args.args)
+            self.assertTrue(hosts.http_ready("rua"))
+            self.assertIn("rua.plus:443:127.0.0.1", curl.call_args.args)
+            self.assertIn("/trust/rua.crt", curl.call_args.args)
+
     def test_switch_continues_across_controller_invocations(self):
         config = dict(self.hosts.config, mode="automatic", domain="rua.plus", xun_ip="192.0.2.10",
                       rua_ip="192.0.2.20", cvm_region="ap-nanjing", cvm_instance="ins-test",

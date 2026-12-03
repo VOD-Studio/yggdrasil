@@ -169,7 +169,9 @@ class Hosts:
         domain = self.config["domain"]
         arguments = []
         if node:
-            arguments.extend(("--resolve", f"{domain}:443:{self.config[f'{node}_ip']}", "--cacert", self.config[f"{node}_ca"]))
+            # 控制器与 rua 的反代在同一台宿主机，直接检查发布到本机的 HTTPS 端口。
+            address = "127.0.0.1" if node == "rua" else self.config["xun_ip"]
+            arguments.extend(("--resolve", f"{domain}:443:{address}", "--cacert", self.config[f"{node}_ca"]))
         try:
             content = checked("curl", "-fsS", "--noproxy", "*", "--connect-timeout", "3", "--max-time", "5",
                               *arguments, f"https://{domain}{path}")
