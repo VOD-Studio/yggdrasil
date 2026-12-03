@@ -166,12 +166,6 @@
   min-height: 1.75rem;
 }
 
-.admin-friend-form-head h2 {
-  margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
 .admin-friend-form .field {
   width: 100%;
   background-color: var(--color-surface-2);

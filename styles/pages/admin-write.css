@@ -365,12 +365,6 @@ button.write-status:hover {
   justify-content: space-between;
 }
 
-.write-drawer-head h2 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
 .write-prop-label {
   display: flex;
   justify-content: space-between;
@@ -395,17 +389,6 @@ button.write-status:hover {
   color: var(--color-fg-3);
   font-family: var(--font-mono);
   font-size: 0.78125rem;
-}
-
-.write-slug input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-fg);
 }
 
 .write-tags {

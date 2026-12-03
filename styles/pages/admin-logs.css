@@ -60,12 +60,6 @@
   gap: 0.75rem;
 }
 
-.logs-cleanup-head h2 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
 .logs-cleanup-head p {
   margin: 0.125rem 0 0;
   color: var(--color-fg-3);

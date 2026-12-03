@@ -29,12 +29,6 @@
   gap: 0.25rem 0.75rem;
 }
 
-.mcp-oneline-head h2 {
-  margin: 0;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
 .mcp-oneline-head span {
   color: var(--color-fg-3);
   font-size: 0.78125rem;
@@ -337,12 +331,6 @@ td.mcp-col-notes {
   justify-content: space-between;
   gap: 0.25rem 0.75rem;
   margin-bottom: 0.625rem;
-}
-
-.mcp-configs-head h3 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
 }
 
 .mcp-configs-head span {

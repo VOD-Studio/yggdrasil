@@ -84,17 +84,6 @@
   box-shadow: var(--shadow-focus);
 }
 
-.note-edit-tags input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-fg);
-}
-
 .note-edit-tags input::placeholder {
   color: var(--color-fg-3);
 }
@@ -301,17 +290,6 @@
 
 .notes-compose-tags:focus-within {
   box-shadow: inset 0 0 0 1px var(--color-ink-3);
-}
-
-.notes-compose-tags input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  padding: 0;
-  border: 0;
-  outline: 0;
-  background: transparent;
-  color: var(--color-fg);
 }
 
 .notes-compose-tags input::placeholder {

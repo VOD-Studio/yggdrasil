@@ -25,11 +25,6 @@
   overflow-wrap: anywhere;
 }
 .archive-title-hash { color: var(--color-fg-3); }
-.archive-summary {
-  margin: 0.625rem 0 0;
-  color: var(--color-fg-2);
-  font-size: 0.9375rem;
-}
 .skeleton.archive-summary { margin-top: 0.875rem; }
 
 /* ---- 标签筛选 ---- */

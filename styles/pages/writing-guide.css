@@ -234,13 +234,6 @@
   margin-top: 4rem;
   scroll-margin-top: 5rem;
 }
-.writing-skill-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
 .writing-actions {
   display: flex;
   align-items: center;

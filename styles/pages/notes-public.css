@@ -4,25 +4,12 @@
 .notebook { padding-top: 1.5rem; }
 
 /* ---- 页头 ---- */
-.notes-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 1rem 1.5rem;
-}
 .notes-intro {
   margin: 0.625rem 0 0;
   color: var(--color-fg-2);
   font-size: 0.9375rem;
   line-height: 1.8;
 }
-.notes-count {
-  margin: 0;
-  color: var(--color-fg-3);
-  font-size: 0.8125rem;
-}
-
 /* ---- 左栏 + 内容 ---- */
 .notes-layout {
   display: flex;

@@ -1006,3 +1006,60 @@
 
   .admin-user-name-placeholder { width: 4rem; height: 0.75rem; border-radius: 0.25rem; }
 }
+
+/* 无层页面的面板标题、页脚与行内输入原语。 */
+.asset-detail-head h2,
+.logs-cleanup-head h2,
+.mcp-configs-head h3,
+.runner-admin-side h2,
+.sys-section-head h2,
+.write-drawer-head h2,
+.admin-profile-logout h2 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.admin-friend-form-head h2,
+.mcp-oneline-head h2,
+.admin-notebook-fields h2,
+.settings-card-head h2,
+.admin-profile-section-head h2 {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.settings-card-head p,
+.admin-profile-section-head p,
+.admin-profile-logout p {
+  margin: 0.125rem 0 0;
+  color: var(--color-fg-3);
+  font-size: 0.8125rem;
+}
+
+.admin-notebook-foot,
+.sys-export-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+  background-color: var(--color-surface-1);
+  box-shadow: inset 0 var(--hairline) 0 var(--color-hairline);
+}
+
+.write-slug input,
+.note-edit-tags input,
+.notes-compose-tags input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--color-fg);
+}

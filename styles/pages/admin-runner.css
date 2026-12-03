@@ -31,12 +31,6 @@
   padding: 1rem 1.125rem 1.125rem;
 }
 
-.runner-admin-side h2 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
 .runner-admin-side dl {
   display: grid;
   grid-template-columns: auto 1fr;

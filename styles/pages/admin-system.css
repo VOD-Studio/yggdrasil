@@ -166,12 +166,6 @@
   box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
 }
 
-.sys-section-head h2 {
-  margin: 0;
-  font-size: 0.875rem;
-  font-weight: 600;
-}
-
 .sys-section-head span {
   color: var(--color-fg-3);
   font-size: 0.75rem;
@@ -466,18 +460,6 @@ td[data-warn] {
   width: 100%;
   max-width: 28rem;
   background-color: var(--color-surface-1);
-}
-
-.sys-export-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.75rem 1.25rem;
-  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
-  background-color: var(--color-surface-1);
-  box-shadow: inset 0 var(--hairline) 0 var(--color-hairline);
 }
 
 .sys-export-foot p {
