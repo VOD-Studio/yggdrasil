@@ -1,15 +1,4 @@
-/**
- * Lightbox 行为回归测试（happy-dom 真实 DOM，黑盒驱动）。
- *
- * 通过唯一公开入口 window.__initLightbox 驱动，构造 .blur-img DOM，
- * 模拟点击/键盘/滚动，断言 overlay 出现/消失、counter 文本、originNode 捕获。
- *
- * 目的：钉住高风险路径（循环闭包捕获 idx、图集 gotoIndex 循环边界、
- * 关闭清理），供后续现代化重构（var→const、拆 IIFE、for→for..of）做回归防线。
- *
- * 不覆盖：飞行动画的几何计算（依赖 img naturalWidth + load 事件，happy-dom
- * 不真实加载图片），那部分由 geometry.test.ts 的纯函数测试覆盖。
- */
+/** 通过 window.__initLightbox 验证图片、键盘、焦点与动画生命周期。 */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import './index';
 
@@ -53,6 +42,11 @@ function mountRoot(images: HTMLElement[]): HTMLElement {
   for (const img of images) root.appendChild(img);
   document.body.appendChild(root);
   return root;
+}
+
+function mountPost(images: HTMLElement[]): void {
+  mountRoot(images);
+  window.__initLightbox('.post-content');
 }
 
 /** 取当前 overlay（灯箱打开时存在）。 */
@@ -134,28 +128,19 @@ describe('lightbox 黑盒行为', () => {
         makeGalleryImage('/b.webp', '图B'),
         makeGalleryImage('/c.webp', '图C'),
       ];
-      mountRoot(imgs);
-      window.__initLightbox('.post-content');
+      mountPost(imgs);
 
-      // 逐张点击，验证捕获的 idx 正确（这是 var g + IIFE 的核心风险点）
-      clickEl(imgs[0]);
-      expect(getCounter()?.textContent).toBe('1 / 3');
-      pressKey('Escape'); // 关闭
-      vi.advanceTimersByTime(300); // 等 close 的 280ms 兜底
-
-      clickEl(imgs[1]);
-      expect(getCounter()?.textContent).toBe('2 / 3');
-      pressKey('Escape');
-      vi.advanceTimersByTime(300);
-
-      clickEl(imgs[2]);
-      expect(getCounter()?.textContent).toBe('3 / 3');
+      for (const [index, image] of imgs.entries()) {
+        clickEl(image);
+        expect(getCounter()?.textContent).toBe(`${index + 1} / 3`);
+        pressKey('Escape');
+        vi.advanceTimersByTime(300);
+      }
     });
 
     it('点图片时 preventDefault（阻止默认导航/拖拽）', () => {
       const img = makeGalleryImage('/a.webp', '图A');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       const ev = new MouseEvent('click', { bubbles: true, cancelable: true });
       img.dispatchEvent(ev);
@@ -166,8 +151,7 @@ describe('lightbox 黑盒行为', () => {
   describe('点击打开灯箱（overlay 创建 + originNode 捕获）', () => {
     it('点击 gallery 图后出现 overlay，img src 为原图（去 query）', () => {
       const img = makeGalleryImage('/uploads/x.webp?w=800', '描述');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       expect(getOverlay()).toBeNull(); // 打开前无 overlay
       clickEl(img);
@@ -178,8 +162,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('caption 显示 alt 文本', () => {
       const img = makeGalleryImage('/a.webp', '我的描述文字');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       const caption = document.querySelector('.lightbox-caption');
@@ -225,8 +208,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('单张图（lightbox-single）打开时 counter 隐藏', () => {
       const img = makeSingleImage('/cover.webp', '封面');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       expect(getCounter()?.style.display).toBe('none');
@@ -249,8 +231,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('慢原图路径：背景从点击到动画结束 opacity 不回退，且最终为 1', () => {
       const img = makeGalleryImage('/uploads/x.webp?w=800', '图');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       const seq: number[] = [backdropOpacity()];
@@ -270,8 +251,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('缓存命中路径：背景 opacity 同样不回退', () => {
       const img = makeGalleryImage('/uploads/x.webp?w=800', '图');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       const seq: number[] = [backdropOpacity()];
@@ -287,8 +267,7 @@ describe('lightbox 黑盒行为', () => {
   describe('关闭灯箱', () => {
     it('Esc 关闭后 overlay 从 DOM 移除', () => {
       const img = makeGalleryImage('/a.webp', 'A');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       expect(getOverlay()).not.toBeNull();
@@ -373,8 +352,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('点 overlay 背景关闭（点图片本身不关）', () => {
       const img = makeGalleryImage('/a.webp', 'A');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       const overlay = getOverlay()!;
@@ -392,36 +370,23 @@ describe('lightbox 黑盒行为', () => {
   });
 
   describe('图集 gotoIndex 循环边界', () => {
-    it('第 1 张按 ← 跳到最后一张（循环）', () => {
+    it.each([
+      ['ArrowLeft', 1, 2],
+      ['ArrowRight', 2, 1],
+    ] as const)('按 %s 从第 %i 张循环到第 %i 张', (key, from, to) => {
       const imgs = [makeGalleryImage('/a.webp', 'A'), makeGalleryImage('/b.webp', 'B')];
-      mountRoot(imgs);
-      window.__initLightbox('.post-content');
+      mountPost(imgs);
 
-      clickEl(imgs[0]);
-      expect(getCounter()?.textContent).toBe('1 / 2');
-
-      pressKey('ArrowLeft'); // 从第 1 张往左 → 循环到最后
-      vi.advanceTimersByTime(200); // gotoIndex 的 150ms 淡出 + 淡入
-      expect(getCounter()?.textContent).toBe('2 / 2');
-    });
-
-    it('最后一张按 → 跳到第 1 张（循环）', () => {
-      const imgs = [makeGalleryImage('/a.webp', 'A'), makeGalleryImage('/b.webp', 'B')];
-      mountRoot(imgs);
-      window.__initLightbox('.post-content');
-
-      clickEl(imgs[1]); // 最后一张
-      expect(getCounter()?.textContent).toBe('2 / 2');
-
-      pressKey('ArrowRight'); // 循环到第 1 张
+      clickEl(imgs[from - 1]);
+      expect(getCounter()?.textContent).toBe(`${from} / 2`);
+      pressKey(key);
       vi.advanceTimersByTime(200);
-      expect(getCounter()?.textContent).toBe('1 / 2');
+      expect(getCounter()?.textContent).toBe(`${to} / 2`);
     });
 
     it('切换后 originNode 更新：关闭后焦点归还到新图', () => {
       const imgs = [makeGalleryImage('/a.webp', 'A'), makeGalleryImage('/b.webp', 'B')];
-      mountRoot(imgs);
-      window.__initLightbox('.post-content');
+      mountPost(imgs);
 
       clickEl(imgs[0]);
       pressKey('ArrowRight'); // 切到 imgs[1]
@@ -437,8 +402,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('切换后按新图宽高比重算几何（不沿用第一张的 target/scale）', () => {
       const imgs = [makeGalleryImage('/a.webp', 'A'), makeGalleryImage('/b.webp', 'B')];
-      mountRoot(imgs);
-      window.__initLightbox('.post-content');
+      mountPost(imgs);
 
       clickEl(imgs[0]);
       const lbImg = getLightboxImg()!;
@@ -466,8 +430,7 @@ describe('lightbox 黑盒行为', () => {
   describe('重复初始化幂等（SPA 数据刷新场景）', () => {
     it('同一批节点重复 __initLightbox，点击只创建一次 overlay', () => {
       const img = makeGalleryImage('/a.webp', 'A');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
       // 模拟 /admin/assets 刷新后 Leptos 复用 DOM 节点导致的重复初始化
       window.__initLightbox('.post-content');
 
@@ -489,8 +452,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('客户端挂载的封面在加载后恢复真实宽高比', () => {
       const container = makeGalleryImage('/uploads/cover.webp', '封面');
-      mountRoot([container]);
-      window.__initLightbox('.post-content');
+      mountPost([container]);
       const full = fullImgOf(container);
       stubNatural(full, 1200, 800);
       full.dispatchEvent(new Event('load'));
@@ -501,8 +463,7 @@ describe('lightbox 黑盒行为', () => {
     it('保留服务端已提供的图片宽高比', () => {
       const container = makeGalleryImage('/uploads/cover.webp', '封面');
       container.style.setProperty('--ar', '1600 / 900');
-      mountRoot([container]);
-      window.__initLightbox('.post-content');
+      mountPost([container]);
       const full = fullImgOf(container);
       stubNatural(full, 1200, 675);
       full.dispatchEvent(new Event('load'));
@@ -511,8 +472,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('缩略图失败：退避重试耗尽后才标 is-error 并补默认文案', () => {
       const container = makeGalleryImage('/uploads/gone.webp?thumb=300x300', '丢失');
-      mountRoot([container]);
-      window.__initLightbox('.post-content');
+      mountPost([container]);
 
       const full = fullImgOf(container);
       full.src = full.getAttribute('data-src')!;
@@ -531,8 +491,7 @@ describe('lightbox 黑盒行为', () => {
 
     it('重试期间加载成功（429 自愈）：正常 is-loaded，不标 is-error', () => {
       const container = makeGalleryImage('/uploads/slow.webp?thumb=300x300', '慢图');
-      mountRoot([container]);
-      window.__initLightbox('.post-content');
+      mountPost([container]);
 
       const full = fullImgOf(container);
       full.src = full.getAttribute('data-src')!;
@@ -548,8 +507,7 @@ describe('lightbox 黑盒行为', () => {
       const container = makeGalleryImage('/uploads/lost.webp?thumb=300x300', '丢失素材');
       container.classList.add('is-error');
       container.setAttribute('data-error-text', '本地文件已丢失');
-      mountRoot([container]);
-      window.__initLightbox('.post-content');
+      mountPost([container]);
 
       clickEl(container);
       const overlay = getOverlay();
@@ -566,8 +524,7 @@ describe('lightbox 黑盒行为', () => {
       const bad = makeGalleryImage('/uploads/bad.webp', '坏图');
       bad.classList.add('is-error');
       bad.setAttribute('data-error-text', '本地文件已丢失');
-      mountRoot([good, bad]);
-      window.__initLightbox('.post-content');
+      mountPost([good, bad]);
 
       clickEl(good);
       const lbImg = getLightboxImg()!;
@@ -595,8 +552,7 @@ describe('lightbox 黑盒行为', () => {
   describe('单张图不参与图集切换', () => {
     it('单张图打开后按 ←/→ 不切换（无 counter、无箭头）', () => {
       const img = makeSingleImage('/cover.webp', '封面');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       // 单张模式无导航箭头
@@ -611,8 +567,7 @@ describe('lightbox 黑盒行为', () => {
   });
   describe('旋转的 DOM 契约（绕中心旋转的结构前提）', () => {
     const openAndSettle = (img: HTMLElement): HTMLImageElement => {
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
       clickEl(img);
       const lbImg = getLightboxImg()!;
       stubNatural(lbImg, 600, 800);
@@ -671,8 +626,7 @@ describe('lightbox 黑盒行为', () => {
     const openWithOriginRect = (w: number, h: number) => {
       const img = makeExternalImage('/uploads/p.webp', '图');
       vi.spyOn(img, 'getBoundingClientRect').mockReturnValue(new DOMRect(100, 200, w, h));
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
       clickEl(img);
       const lbImg = getLightboxImg()!;
       stubNatural(lbImg, 800, 600);
@@ -712,8 +666,7 @@ describe('lightbox 黑盒行为', () => {
     it('单独外链图片点击触发灯箱打开，完整保留 URL，关闭后焦点归还', () => {
       const extUrl = 'https://example.com/photo.jpg?token=xyz';
       const img = makeExternalImage(extUrl, '外链图');
-      mountRoot([img]);
-      window.__initLightbox('.post-content');
+      mountPost([img]);
 
       clickEl(img);
       const overlay = getOverlay();
@@ -734,8 +687,7 @@ describe('lightbox 黑盒行为', () => {
     it('混合图集（本地 .blur-img + 外链 <img>）按 DOM 顺序统一编号并完美切换', () => {
       const img1 = makeGalleryImage('/uploads/a.webp', '图A');
       const img2 = makeExternalImage('https://example.com/b.png?w=800', '图B');
-      mountRoot([img1, img2]);
-      window.__initLightbox('.post-content');
+      mountPost([img1, img2]);
 
       // 点击第 1 张（本地图）
       clickEl(img1);
@@ -759,8 +711,7 @@ describe('lightbox 黑盒行为', () => {
   });
   describe('查看器工具组、缩略条与键盘提示', () => {
     const openSettled = (images: HTMLElement[], at = 0): HTMLImageElement => {
-      mountRoot(images);
-      window.__initLightbox('.post-content');
+      mountPost(images);
       clickEl(images[at]);
       const lbImg = getLightboxImg()!;
       stubNatural(lbImg, 800, 600);
