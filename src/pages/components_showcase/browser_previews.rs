@@ -89,59 +89,15 @@ fn BrowserPreview(slug: String, detail: bool) -> impl IntoView {
     let visibility_id = host_id(&slug, detail);
 
     #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::{closure::Closure, JsCast};
-
-        type Watch = (
-            web_sys::IntersectionObserver,
-            Closure<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>,
-        );
-        let watcher = StoredValue::new_local(None::<Watch>);
-        let target_id = visibility_id.clone();
-        Effect::new(move |_| {
-            if let Some(Some((observer, _callback))) = watcher.try_update_value(Option::take) {
-                observer.disconnect();
-            }
-            if visible.get() {
-                return;
-            }
-            if detail {
-                visible.set(true);
-                return;
-            }
-            let Some(target) = web_sys::window()
-                .and_then(|window| window.document())
-                .and_then(|document| document.get_element_by_id(&target_id))
-            else {
-                return;
-            };
-            let callback = Closure::new(
-                move |entries: js_sys::Array, observer: web_sys::IntersectionObserver| {
-                    if entries.iter().any(|value| {
-                        value
-                            .unchecked_into::<web_sys::IntersectionObserverEntry>()
-                            .is_intersecting()
-                    }) {
-                        observer.disconnect();
-                        let _ = visible.try_set(true);
-                    }
-                },
-            );
-            if let Ok(observer) =
-                web_sys::IntersectionObserver::new(callback.as_ref().unchecked_ref())
-            {
-                observer.observe(&target);
-                watcher.set_value(Some((observer, callback)));
-            } else {
-                // 老浏览器没有 IntersectionObserver 时仍可打开预览。
-                visible.set(true);
-            }
-        });
-        on_cleanup(move || {
-            if let Some(Some((observer, _callback))) = watcher.try_update_value(Option::take) {
-                observer.disconnect();
-            }
-        });
+    if !lightbox {
+        if detail {
+            Effect::new(move |_| visible.set(true));
+        } else {
+            let target_id = visibility_id.clone();
+            crate::hooks::near_viewport::observe_visibility(visible, "0px", true, move || {
+                web_sys::window()?.document()?.get_element_by_id(&target_id)
+            });
+        }
     }
 
     let class = if detail {

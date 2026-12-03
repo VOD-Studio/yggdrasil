@@ -1,45 +1,15 @@
 {
   "groups": [
-    [
-      "all",
-      "全部组件"
-    ],
-    [
-      "form",
-      "输入与选择"
-    ],
-    [
-      "action",
-      "操作与导航"
-    ],
-    [
-      "overlay",
-      "浮层与反馈"
-    ],
-    [
-      "display",
-      "展示与容器"
-    ],
-    [
-      "assets",
-      "素材"
-    ],
-    [
-      "post",
-      "文章"
-    ],
-    [
-      "comments",
-      "评论"
-    ],
-    [
-      "tools",
-      "后台工具"
-    ],
-    [
-      "browser",
-      "浏览器模块"
-    ]
+    ["all", "全部组件"],
+    ["form", "输入与选择"],
+    ["action", "操作与导航"],
+    ["overlay", "浮层与反馈"],
+    ["display", "展示与容器"],
+    ["assets", "素材"],
+    ["post", "文章"],
+    ["comments", "评论"],
+    ["tools", "后台工具"],
+    ["browser", "浏览器模块"]
   ],
   "components": [
     {
@@ -51,34 +21,13 @@
       "states": "默认 · 已选 · 危险态",
       "description": "在多个选项中自由选择，或确认一项操作。勾选时，以轻巧的描边动画给予回应。",
       "props": [
-        [
-          "checked",
-          "Signal<bool>",
-          "必填",
-          "当前是否选中，由父组件控制。"
-        ],
-        [
-          "onchange",
-          "Callback<bool>",
-          "必填",
-          "选择发生变化时，返回新的布尔值。"
-        ],
-        [
-          "danger",
-          "Signal<bool>",
-          "false",
-          "使用红色强调，适合需要谨慎确认的操作。"
-        ]
+        ["checked", "Signal<bool>", "必填", "当前是否选中，由父组件控制。"],
+        ["onchange", "Callback<bool>", "必填", "选择发生变化时，返回新的布尔值。"],
+        ["danger", "Signal<bool>", "false", "使用红色强调，适合需要谨慎确认的操作。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "移动焦点"
-        ],
-        [
-          "Space",
-          "切换选中状态"
-        ]
+        ["Tab", "移动焦点"],
+        ["Space", "切换选中状态"]
       ],
       "source": "src/components/ui.rs",
       "code": "let checked = RwSignal::new(false);\n\nview! {\n    <Checkbox\n        checked=checked\n        onchange=move |value: bool| checked.set(value)\n    />\n}",
@@ -94,40 +43,14 @@
       "states": "关闭 · 开启",
       "description": "直接开启或关闭一项设置。开启时轨道变为陶土色，圆点以弹簧滑到右侧。",
       "props": [
-        [
-          "checked",
-          "Signal<bool>",
-          "必填",
-          "当前开关状态。"
-        ],
-        [
-          "ontoggle",
-          "Callback<()>",
-          "必填",
-          "点击后通知父组件切换状态。"
-        ],
-        [
-          "aria_label",
-          "MaybeProp<String>",
-          "None",
-          "开关的无障碍名称。"
-        ],
-        [
-          "disabled",
-          "Signal<bool>",
-          "false",
-          "禁用。"
-        ]
+        ["checked", "Signal<bool>", "必填", "当前开关状态。"],
+        ["ontoggle", "Callback<()>", "必填", "点击后通知父组件切换状态。"],
+        ["aria_label", "MaybeProp<String>", "None", "开关的无障碍名称。"],
+        ["disabled", "Signal<bool>", "false", "禁用。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "移动焦点"
-        ],
-        [
-          "Space / Enter",
-          "切换开关"
-        ]
+        ["Tab", "移动焦点"],
+        ["Space / Enter", "切换开关"]
       ],
       "source": "src/components/forms.rs",
       "code": "let enabled = RwSignal::new(true);\n\nview! {\n    <ToggleSwitch\n        checked=enabled\n        aria_label=\"\\u63A5\\u6536\\u66F4\\u65B0\"\n        ontoggle=move |()| enabled.update(|on| *on = !*on)\n    />\n}",
@@ -143,62 +66,18 @@
       "states": "展开 · 键盘导航",
       "description": "触发器下方展开选项面板，键盘上下移动、回车确认、Esc 关闭并把焦点还给触发器。选项多于 8 个时顶部出现筛选框；不可用的项保留但变淡并说明原因。",
       "props": [
-        [
-          "value",
-          "Signal<T>",
-          "必填",
-          "当前选中的值。"
-        ],
-        [
-          "options",
-          "Signal<Vec<(T, L)>>",
-          "必填",
-          "选项值与显示文本。"
-        ],
-        [
-          "disabled_options",
-          "Signal<Vec<(T, &'static str)>>",
-          "空",
-          "不可用的项及原因，变淡并写明原因，键盘与点击都跳过。"
-        ],
-        [
-          "onchange",
-          "Callback<T>",
-          "必填",
-          "返回选择的新值。"
-        ],
-        [
-          "id",
-          "MaybeProp<String>",
-          "自动生成",
-          "关联表单标签。"
-        ],
-        [
-          "trigger_class",
-          "Option<&'static str>",
-          "默认样式",
-          "覆盖触发器样式。"
-        ],
-        [
-          "aria_label",
-          "Option<&'static str>",
-          "None",
-          "触发器的无障碍名称。"
-        ]
+        ["value", "Signal<T>", "必填", "当前选中的值。"],
+        ["options", "Signal<Vec<(T, L)>>", "必填", "选项值与显示文本。"],
+        ["disabled_options", "Signal<Vec<(T, &'static str)>>", "空", "不可用的项及原因，变淡并写明原因，键盘与点击都跳过。"],
+        ["onchange", "Callback<T>", "必填", "返回选择的新值。"],
+        ["id", "MaybeProp<String>", "自动生成", "关联表单标签。"],
+        ["trigger_class", "Option<&'static str>", "默认样式", "覆盖触发器样式。"],
+        ["aria_label", "Option<&'static str>", "None", "触发器的无障碍名称。"]
       ],
       "keys": [
-        [
-          "↑ ↓",
-          "移动选项"
-        ],
-        [
-          "Enter",
-          "确认选择"
-        ],
-        [
-          "Escape",
-          "关闭面板"
-        ]
+        ["↑ ↓", "移动选项"],
+        ["Enter", "确认选择"],
+        ["Escape", "关闭面板"]
       ],
       "source": "src/components/forms.rs",
       "code": "let topic = RwSignal::new(\"all\".to_string());\n\nview! {\n    <FormSelect\n        value=topic\n        options=vec![(\"all\".to_string(), \"\\u5168\\u90E8\"), (\"design\".to_string(), \"\\u8BBE\\u8BA1\")]\n        onchange=move |value: String| topic.set(value)\n    />\n}",
@@ -214,46 +93,15 @@
       "states": "未选 · 已选 · 禁用",
       "description": "从一组互斥选项中选择一项。相同 name 连接同组控件，并保留原生键盘行为。",
       "props": [
-        [
-          "name",
-          "String",
-          "必填",
-          "同一组单选框共用的名称。"
-        ],
-        [
-          "value",
-          "String",
-          "必填",
-          "当前选项的值。"
-        ],
-        [
-          "checked",
-          "Signal<bool>",
-          "必填",
-          "是否选中当前选项。"
-        ],
-        [
-          "onchange",
-          "Callback<String>",
-          "必填",
-          "返回被选中选项的值。"
-        ],
-        [
-          "disabled",
-          "Signal<bool>",
-          "false",
-          "禁止选择此项。"
-        ]
+        ["name", "String", "必填", "同一组单选框共用的名称。"],
+        ["value", "String", "必填", "当前选项的值。"],
+        ["checked", "Signal<bool>", "必填", "是否选中当前选项。"],
+        ["onchange", "Callback<String>", "必填", "返回被选中选项的值。"],
+        ["disabled", "Signal<bool>", "false", "禁止选择此项。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "进入选项组"
-        ],
-        [
-          "↑ ↓ ← →",
-          "切换选项"
-        ]
+        ["Tab", "进入选项组"],
+        ["↑ ↓ ← →", "切换选项"]
       ],
       "source": "src/components/ui.rs",
       "code": "let visibility = RwSignal::new(\"public\".to_string());\n\nview! {\n    <label>\n        <Radio\n            name=\"visibility\"\n            value=\"public\"\n            checked=move || visibility.get() == \"public\"\n            onchange=move |value: String| visibility.set(value)\n        />\n        \"\\u516C\\u5F00\\u5206\\u4EAB\"\n    </label>\n}",
@@ -269,82 +117,21 @@
       "states": "文本 · 密码 · 禁用",
       "description": "浅底加发丝线环的输入框，聚焦换成陶土双环，校验未通过时红环。支持文本、密码等原生输入类型。",
       "props": [
-        [
-          "value",
-          "Signal<String>",
-          "必填",
-          "当前输入内容。"
-        ],
-        [
-          "oninput",
-          "Option<Callback<String>>",
-          "无",
-          "输入时返回新内容。"
-        ],
-        [
-          "r#type",
-          "&'static str",
-          "text",
-          "例如 text、email 或 password。"
-        ],
-        [
-          "placeholder",
-          "Option<&'static str>",
-          "无",
-          "空内容时的提示。"
-        ],
-        [
-          "disabled",
-          "Signal<bool>",
-          "false",
-          "禁止编辑。"
-        ],
-        [
-          "invalid",
-          "Signal<bool>",
-          "false",
-          "校验未通过：红环并输出 aria-invalid。"
-        ],
-        [
-          "mono",
-          "bool",
-          "false",
-          "使用等宽字体。"
-        ],
-        [
-          "maxlength",
-          "Option<i32>",
-          "无",
-          "最大字符数。"
-        ],
-        [
-          "required",
-          "bool",
-          "false",
-          "必填。"
-        ],
-        [
-          "readonly",
-          "bool",
-          "false",
-          "只读，可选中复制。"
-        ],
-        [
-          "autocomplete",
-          "Option<&'static str>",
-          "无",
-          "浏览器自动填充提示，如 new-password。"
-        ]
+        ["value", "Signal<String>", "必填", "当前输入内容。"],
+        ["oninput", "Option<Callback<String>>", "无", "输入时返回新内容。"],
+        ["r#type", "&'static str", "text", "例如 text、email 或 password。"],
+        ["placeholder", "Option<&'static str>", "无", "空内容时的提示。"],
+        ["disabled", "Signal<bool>", "false", "禁止编辑。"],
+        ["invalid", "Signal<bool>", "false", "校验未通过：红环并输出 aria-invalid。"],
+        ["mono", "bool", "false", "使用等宽字体。"],
+        ["maxlength", "Option<i32>", "无", "最大字符数。"],
+        ["required", "bool", "false", "必填。"],
+        ["readonly", "bool", "false", "只读，可选中复制。"],
+        ["autocomplete", "Option<&'static str>", "无", "浏览器自动填充提示，如 new-password。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "移动焦点"
-        ],
-        [
-          "← →",
-          "移动光标"
-        ]
+        ["Tab", "移动焦点"],
+        ["← →", "移动光标"]
       ],
       "source": "src/components/forms.rs",
       "code": "let title = RwSignal::new(String::new());\n\nview! {\n    <FormInput\n        r#type=\"text\"\n        placeholder=\"\\u4E00\\u4E2A\\u65B0\\u7684\\u5F00\\u59CB\\u2026\"\n        value=title\n        oninput=move |value: String| title.set(value)\n    />\n}",
@@ -360,58 +147,17 @@
       "states": "空 · 有内容 · 校验失败",
       "description": "外观同输入框的多行版本，随内容长高；rows 是不支持自动长高时的初始行数。",
       "props": [
-        [
-          "value",
-          "Signal<String>",
-          "必填",
-          "当前内容。"
-        ],
-        [
-          "oninput",
-          "Callback<String>",
-          "必填",
-          "输入时返回新内容。"
-        ],
-        [
-          "rows",
-          "u32",
-          "3",
-          "初始行数。"
-        ],
-        [
-          "placeholder",
-          "Option<&'static str>",
-          "无",
-          "空内容时的提示。"
-        ],
-        [
-          "maxlength",
-          "Option<i32>",
-          "无",
-          "最大字符数。"
-        ],
-        [
-          "invalid",
-          "Signal<bool>",
-          "false",
-          "校验未通过：红环并输出 aria-invalid。"
-        ],
-        [
-          "class",
-          "Option<&'static str>",
-          "field field-textarea",
-          "替换默认类。"
-        ]
+        ["value", "Signal<String>", "必填", "当前内容。"],
+        ["oninput", "Callback<String>", "必填", "输入时返回新内容。"],
+        ["rows", "u32", "3", "初始行数。"],
+        ["placeholder", "Option<&'static str>", "无", "空内容时的提示。"],
+        ["maxlength", "Option<i32>", "无", "最大字符数。"],
+        ["invalid", "Signal<bool>", "false", "校验未通过：红环并输出 aria-invalid。"],
+        ["class", "Option<&'static str>", "field field-textarea", "替换默认类。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "移动焦点"
-        ],
-        [
-          "Enter",
-          "换行"
-        ]
+        ["Tab", "移动焦点"],
+        ["Enter", "换行"]
       ],
       "source": "src/components/forms.rs",
       "code": "let summary = RwSignal::new(String::new());\n\nview! {\n    <FormTextarea\n        rows=4\n        placeholder=\"\\u5199\\u4E0B\\u8FD9\\u7BC7\\u6587\\u7AE0\\u60F3\\u8BF4\\u7684\\u4E8B\\u2026\"\n        value=summary\n        oninput=move |value: String| summary.set(value)\n    />\n}",
@@ -427,34 +173,13 @@
       "states": "小时 · 分钟",
       "description": "小时、分钟两列的浮层，按浏览器本地时间显示与选择，底部给出对应的 UTC 时间。",
       "props": [
-        [
-          "value",
-          "Signal<String>",
-          "必填",
-          "HH:MM 格式的当前值。"
-        ],
-        [
-          "onchange",
-          "Callback<String>",
-          "必填",
-          "时间改变时返回新的 HH:MM。"
-        ],
-        [
-          "id",
-          "MaybeProp<String>",
-          "自动生成",
-          "触发器的标签关联 ID。"
-        ]
+        ["value", "Signal<String>", "必填", "HH:MM 格式的当前值。"],
+        ["onchange", "Callback<String>", "必填", "时间改变时返回新的 HH:MM。"],
+        ["id", "MaybeProp<String>", "自动生成", "触发器的标签关联 ID。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "切换小时与分钟"
-        ],
-        [
-          "↑ ↓",
-          "选择时间"
-        ]
+        ["Tab", "切换小时与分钟"],
+        ["↑ ↓", "选择时间"]
       ],
       "source": "src/components/forms.rs",
       "code": "let time = RwSignal::new(\"08:30\".to_string());\n\nview! {\n    <TimePicker\n        value=time\n        onchange=move |value: String| time.set(value)\n    />\n}",
@@ -470,24 +195,11 @@
       "states": "标签关联",
       "description": "为输入框提供明确的名称，通过 html_for 关联输入元素。",
       "props": [
-        [
-          "label",
-          "Signal<String>",
-          "必填",
-          "标签显示的文本。"
-        ],
-        [
-          "html_for",
-          "MaybeProp<String>",
-          "None",
-          "关联 input 的 id。"
-        ]
+        ["label", "Signal<String>", "必填", "标签显示的文本。"],
+        ["html_for", "MaybeProp<String>", "None", "关联 input 的 id。"]
       ],
       "keys": [
-        [
-          "点击标签",
-          "聚焦关联输入框"
-        ]
+        ["点击标签", "聚焦关联输入框"]
       ],
       "source": "src/components/forms.rs",
       "code": "let title = RwSignal::new(String::new());\n\nview! {\n    <div>\n        <FormLabel label=\"\\u6587\\u7AE0\\u6807\\u9898\" html_for=\"post-title\"/>\n        <FormInput\n            id=\"post-title\"\n            r#type=\"text\"\n            placeholder=\"\\u70B9\\u51FB\\u6807\\u7B7E\\u4E5F\\u80FD\\u805A\\u7126\\u8FD9\\u91CC\"\n            value=title\n            oninput=move |value: String| title.set(value)\n        />\n    </div>\n}",
@@ -503,36 +215,13 @@
       "states": "单行 · 多行 · 聚焦",
       "description": "圆角输入栏外壳：surface-3 底、发丝线与柔和投影，聚焦时出现陶土双环。里面放输入框与发送键；stacked 用于评论框、快速记录这类块级排列，Sm 为紧凑尺寸。",
       "props": [
-        [
-          "size",
-          "ComposerSize",
-          "Md",
-          "尺寸：Md（20px 圆角）或 Sm（14px 圆角、紧凑内边距）。"
-        ],
-        [
-          "stacked",
-          "bool",
-          "false",
-          "块级排列：不做横排，也不加内边距。"
-        ],
-        [
-          "class",
-          "String",
-          "\"\"",
-          "外层附加类。"
-        ],
-        [
-          "children",
-          "Children",
-          "必填",
-          "栏内内容：图标、输入框、发送键等。"
-        ]
+        ["size", "ComposerSize", "Md", "尺寸：Md（20px 圆角）或 Sm（14px 圆角、紧凑内边距）。"],
+        ["stacked", "bool", "false", "块级排列：不做横排，也不加内边距。"],
+        ["class", "String", "\"\"", "外层附加类。"],
+        ["children", "Children", "必填", "栏内内容：图标、输入框、发送键等。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "在栏内的控件之间移动焦点"
-        ]
+        ["Tab", "在栏内的控件之间移动焦点"]
       ],
       "source": "src/components/ui/composer.rs",
       "code": "let query = RwSignal::new(String::new());\n\nview! {\n    <form action=\"/search\" method=\"get\">\n        <Composer>\n            <Icon name=IconName::Search size=18/>\n            <ComposerInput\n                search=true\n                placeholder=\"\\u641C\\u7D22\\u6587\\u7AE0\\u2026\"\n                value=query\n                oninput=move |value: String| query.set(value)\n            />\n            <ComposerSend label=\"\\u641C\\u7D22\"/>\n        </Composer>\n    </form>\n}",
@@ -548,110 +237,31 @@
       "states": "单行 · 多行 · 输入法组合",
       "description": "输入栏里的输入框：单行 input 或随内容长高的多行 textarea（field-sizing: content）。自带输入法守卫：组合输入、Process 键与 keyCode 229（Safari 确认候选的回车）期间既不提交也不转发按键。",
       "props": [
-        [
-          "value",
-          "Signal<String>",
-          "必填",
-          "当前文本，由父组件控制。"
-        ],
-        [
-          "oninput",
-          "Callback<String>",
-          "必填",
-          "文本变化时返回新值。"
-        ],
-        [
-          "placeholder",
-          "String",
-          "必填",
-          "占位文字。"
-        ],
-        [
-          "id",
-          "Option<String>",
-          "None",
-          "input 的 id，用于与 label 关联。"
-        ],
-        [
-          "aria_label",
-          "Option<String>",
-          "None",
-          "无障碍名称。"
-        ],
-        [
-          "multiline",
-          "bool",
-          "false",
-          "多行 textarea；否则单行 input。"
-        ],
-        [
-          "search",
-          "bool",
-          "false",
-          "单行搜索框：type=search、name=q、enterkeyhint=search，无脚本时随表单 GET 提交。"
-        ],
-        [
-          "maxlength",
-          "Option<u32>",
-          "None",
-          "最大字符数。"
-        ],
-        [
-          "autofocus",
-          "bool",
-          "false",
-          "挂载时聚焦。"
-        ],
-        [
-          "disabled",
-          "Signal<bool>",
-          "false",
-          "禁用输入。"
-        ],
+        ["value", "Signal<String>", "必填", "当前文本，由父组件控制。"],
+        ["oninput", "Callback<String>", "必填", "文本变化时返回新值。"],
+        ["placeholder", "String", "必填", "占位文字。"],
+        ["id", "Option<String>", "None", "input 的 id，用于与 label 关联。"],
+        ["aria_label", "Option<String>", "None", "无障碍名称。"],
+        ["multiline", "bool", "false", "多行 textarea；否则单行 input。"],
+        ["search", "bool", "false", "单行搜索框：type=search、name=q、enterkeyhint=search，无脚本时随表单 GET 提交。"],
+        ["maxlength", "Option<u32>", "None", "最大字符数。"],
+        ["autofocus", "bool", "false", "挂载时聚焦。"],
+        ["disabled", "Signal<bool>", "false", "禁用输入。"],
         [
           "on_submit",
           "Option<Callback<()>>",
           "None",
           "多行：⌘/Ctrl+Enter 调用；单行：给了就由 Enter 调用并阻止默认，否则交给所在表单原生提交。"
         ],
-        [
-          "onkeydown",
-          "Option<Callback<KeyboardEvent>>",
-          "None",
-          "调用方的其余按键（Escape、↓ 等）；输入法组合期间不转发。"
-        ],
-        [
-          "oncomposition",
-          "Option<Callback<bool>>",
-          "None",
-          "组合输入开始（true）/ 结束（false）。"
-        ],
-        [
-          "input_ref",
-          "Option<NodeRef<html::Input>>",
-          "None",
-          "单行模式下 input 元素的引用，供调用方聚焦或测量。"
-        ],
-        [
-          "textarea_ref",
-          "Option<NodeRef<html::Textarea>>",
-          "None",
-          "多行模式下 textarea 元素的引用，供调用方聚焦或测量。"
-        ]
+        ["onkeydown", "Option<Callback<KeyboardEvent>>", "None", "调用方的其余按键（Escape、↓ 等）；输入法组合期间不转发。"],
+        ["oncomposition", "Option<Callback<bool>>", "None", "组合输入开始（true）/ 结束（false）。"],
+        ["input_ref", "Option<NodeRef<html::Input>>", "None", "单行模式下 input 元素的引用，供调用方聚焦或测量。"],
+        ["textarea_ref", "Option<NodeRef<html::Textarea>>", "None", "多行模式下 textarea 元素的引用，供调用方聚焦或测量。"]
       ],
       "keys": [
-        [
-          "Enter",
-          "单行输入提交（给了 on_submit 时）"
-        ],
-        [
-          "⌘ / Ctrl + Enter",
-          "多行输入提交"
-        ],
-        [
-          "输入法组合中",
-          "不提交，也不转发按键"
-        ]
+        ["Enter", "单行输入提交（给了 on_submit 时）"],
+        ["⌘ / Ctrl + Enter", "多行输入提交"],
+        ["输入法组合中", "不提交，也不转发按键"]
       ],
       "source": "src/components/ui/composer.rs",
       "code": "let text = RwSignal::new(String::new());\n\nview! {\n    <Composer size=ComposerSize::Sm>\n        <ComposerInput\n            multiline=true\n            placeholder=\"\\u5199\\u70B9\\u4EC0\\u4E48\\u2026\\uFF08\\u2318\\u21B5 \\u53D1\\u9001\\uFF09\"\n            value=text\n            oninput=move |value: String| text.set(value)\n            on_submit=move |()| send()\n        />\n        <ComposerSend label=\"\\u53D1\\u9001\" onclick=move |_| send()/>\n    </Composer>\n}",
@@ -667,40 +277,14 @@
       "states": "可用 · 不可用",
       "description": "输入栏右侧的陶土色发送键。不给 onclick 时是 type=submit，随所在表单提交；disabled 时底色退为中性灰。",
       "props": [
-        [
-          "label",
-          "Signal<String>",
-          "必填",
-          "无障碍名称（aria-label）。"
-        ],
-        [
-          "icon",
-          "IconName",
-          "ArrowRight",
-          "按钮图标。"
-        ],
-        [
-          "disabled",
-          "Signal<bool>",
-          "false",
-          "不可用状态。"
-        ],
-        [
-          "onclick",
-          "Option<Callback<MouseEvent>>",
-          "None",
-          "点击回调；不给则为提交按钮。"
-        ]
+        ["label", "Signal<String>", "必填", "无障碍名称（aria-label）。"],
+        ["icon", "IconName", "ArrowRight", "按钮图标。"],
+        ["disabled", "Signal<bool>", "false", "不可用状态。"],
+        ["onclick", "Option<Callback<MouseEvent>>", "None", "点击回调；不给则为提交按钮。"]
       ],
       "keys": [
-        [
-          "Enter / Space",
-          "触发发送"
-        ],
-        [
-          "Tab",
-          "移动焦点"
-        ]
+        ["Enter / Space", "触发发送"],
+        ["Tab", "移动焦点"]
       ],
       "source": "src/components/ui/composer.rs",
       "code": "view! {\n    <ComposerSend\n        label=\"\\u53D1\\u9001\\u56DE\\u590D\"\n        icon=IconName::Send\n        disabled=move || text.get().trim().is_empty()\n        onclick=move |_| send()\n    />\n}",
@@ -722,62 +306,23 @@
           "必填",
           "选项列表；SegmentedItem::new(value, label) 可链式 .icon(..)、.count(..)。"
         ],
-        [
-          "value",
-          "Signal<T>",
-          "必填",
-          "当前选中的值；没有匹配项时没有当前项。"
-        ],
-        [
-          "on_change",
-          "Callback<T>",
-          "必填",
-          "切换后返回新值（点击与键盘都会触发）。"
-        ],
-        [
-          "aria_label",
-          "String",
-          "必填",
-          "控件组的无障碍名称。"
-        ],
+        ["value", "Signal<T>", "必填", "当前选中的值；没有匹配项时没有当前项。"],
+        ["on_change", "Callback<T>", "必填", "切换后返回新值（点击与键盘都会触发）。"],
+        ["aria_label", "String", "必填", "控件组的无障碍名称。"],
         [
           "kind",
           "SegmentedKind",
           "Tabs",
           "语义：Tabs（tablist / aria-selected）或 Radio（radiogroup / aria-checked）。"
         ],
-        [
-          "size",
-          "SegmentedSize",
-          "Md",
-          "尺寸：Md 或 Sm。"
-        ],
-        [
-          "icon_only",
-          "bool",
-          "false",
-          "只显示图标，文字作为 aria-label 与 title。"
-        ],
-        [
-          "class",
-          "String",
-          "\"\"",
-          "外层容器附加类（间距、页面变体）。"
-        ]
+        ["size", "SegmentedSize", "Md", "尺寸：Md 或 Sm。"],
+        ["icon_only", "bool", "false", "只显示图标，文字作为 aria-label 与 title。"],
+        ["class", "String", "\"\"", "外层容器附加类（间距、页面变体）。"]
       ],
       "keys": [
-        [
-          "← / →",
-          "切换到相邻选项（首尾循环）"
-        ],
-        [
-          "Home / End",
-          "切换到首个或末个选项"
-        ],
-        [
-          "Tab",
-          "进入或离开控件组"
-        ]
+        ["← / →", "切换到相邻选项（首尾循环）"],
+        ["Home / End", "切换到首个或末个选项"],
+        ["Tab", "进入或离开控件组"]
       ],
       "source": "src/components/ui/segmented.rs",
       "code": "let mode = RwSignal::new(\"light\".to_string());\n\nview! {\n    <SegmentedControl\n        items=vec![\n            SegmentedItem::new(\"light\".to_string(), \"\\u6D45\\u8272\").icon(IconName::Sun),\n            SegmentedItem::new(\"dark\".to_string(), \"\\u6DF1\\u8272\"),\n        ]\n        value=mode\n        kind=SegmentedKind::Radio\n        aria_label=\"\\u5916\\u89C2\"\n        on_change=move |value: String| mode.set(value)\n    />\n}",
@@ -793,46 +338,15 @@
       "states": "首页 · 中间页 · 末页",
       "description": "前台文章列表的分页：上一页、下一页为小号描边按钮，中间是「当前 / 总」页码；首页不显示上一页，末页不显示下一页。翻页走路由。",
       "props": [
-        [
-          "current_page",
-          "Signal<i32>",
-          "必填",
-          "当前页码，从 1 开始。"
-        ],
-        [
-          "total",
-          "Signal<i64>",
-          "必填",
-          "全部记录数。"
-        ],
-        [
-          "per_page",
-          "i32",
-          "必填",
-          "每页记录数，必须大于 0。"
-        ],
-        [
-          "prev_route",
-          "Signal<String>",
-          "必填",
-          "上一页的目标路径，用 Route::..to_string() 生成。"
-        ],
-        [
-          "next_route",
-          "Signal<String>",
-          "必填",
-          "下一页的目标路径，用 Route::..to_string() 生成。"
-        ]
+        ["current_page", "Signal<i32>", "必填", "当前页码，从 1 开始。"],
+        ["total", "Signal<i64>", "必填", "全部记录数。"],
+        ["per_page", "i32", "必填", "每页记录数，必须大于 0。"],
+        ["prev_route", "Signal<String>", "必填", "上一页的目标路径，用 Route::..to_string() 生成。"],
+        ["next_route", "Signal<String>", "必填", "下一页的目标路径，用 Route::..to_string() 生成。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "在上一页与下一页之间移动"
-        ],
-        [
-          "Enter",
-          "翻页"
-        ]
+        ["Tab", "在上一页与下一页之间移动"],
+        ["Enter", "翻页"]
       ],
       "source": "src/components/ui/navigation.rs",
       "code": "let prev_route = Route::Home.to_string();\nlet next_route = Route::HomePage { page: 3 }.to_string();\n\nview! {\n    <Pagination\n        current_page=2\n        total=80_i64\n        per_page=10\n        prev_route=prev_route\n        next_route=next_route\n    />\n}",
@@ -872,42 +386,14 @@
       "states": "悬停延迟 · 聚焦即现 · 快捷键",
       "description": "深色小气泡，只给图标按钮补名称或快捷键。悬停 300ms 后出现，键盘聚焦立即出现；不放可点击内容。",
       "props": [
-        [
-          "tip",
-          "Signal<String>",
-          "必填",
-          "提示内容。"
-        ],
-        [
-          "shortcut",
-          "MaybeProp<&'static str>",
-          "None",
-          "快捷键，显示在提示文字右侧。"
-        ],
-        [
-          "children",
-          "Children",
-          "必填",
-          "触发提示的元素。"
-        ],
-        [
-          "placement",
-          "Signal<String>",
-          "top",
-          "top 或 bottom。"
-        ],
-        [
-          "align",
-          "Signal<String>",
-          "center",
-          "center、start 或 end。"
-        ]
+        ["tip", "Signal<String>", "必填", "提示内容。"],
+        ["shortcut", "MaybeProp<&'static str>", "None", "快捷键，显示在提示文字右侧。"],
+        ["children", "Children", "必填", "触发提示的元素。"],
+        ["placement", "Signal<String>", "top", "top 或 bottom。"],
+        ["align", "Signal<String>", "center", "center、start 或 end。"]
       ],
       "keys": [
-        [
-          "鼠标停留",
-          "显示提示"
-        ]
+        ["鼠标停留", "显示提示"]
       ],
       "source": "src/components/ui.rs",
       "code": "view! {\n    <Tooltip tip=\"\\u641C\\u7D22\" shortcut=\"\\u2318K\">\n        <button aria-label=\"\\u641C\\u7D22\">\n            <Icon name=IconName::Search/>\n        </button>\n    </Tooltip>\n}",
@@ -923,48 +409,15 @@
       "states": "确认 · 关闭",
       "description": "点击触发的浮层，承载确认框或轻量表单。以弹簧从 0.98 放大淡入；点外部、按 Esc 或面板内按钮关闭。",
       "props": [
-        [
-          "open",
-          "Signal<bool>",
-          "必填",
-          "是否显示面板。"
-        ],
-        [
-          "anchor_x / anchor_y",
-          "Signal<i32>",
-          "必填",
-          "视口内的锚点坐标。"
-        ],
-        [
-          "children",
-          "ChildrenFn",
-          "必填",
-          "浮层内容。"
-        ],
-        [
-          "on_close",
-          "Callback<()>",
-          "必填",
-          "请求关闭浮层。"
-        ],
-        [
-          "placement",
-          "String",
-          "top",
-          "top 或 bottom。"
-        ],
-        [
-          "align",
-          "String",
-          "center",
-          "center、start 或 end。"
-        ]
+        ["open", "Signal<bool>", "必填", "是否显示面板。"],
+        ["anchor_x / anchor_y", "Signal<i32>", "必填", "视口内的锚点坐标。"],
+        ["children", "ChildrenFn", "必填", "浮层内容。"],
+        ["on_close", "Callback<()>", "必填", "请求关闭浮层。"],
+        ["placement", "String", "top", "top 或 bottom。"],
+        ["align", "String", "center", "center、start 或 end。"]
       ],
       "keys": [
-        [
-          "Escape",
-          "关闭浮层"
-        ]
+        ["Escape", "关闭浮层"]
       ],
       "source": "src/components/ui.rs",
       "code": "let open = RwSignal::new(false);\nlet anchor_x = RwSignal::new(0_i32);\nlet anchor_y = RwSignal::new(0_i32);\n\nview! {\n    <div>\n        <button on:click=move |event: leptos::ev::MouseEvent| {\n            anchor_x.set(event.client_x());\n            anchor_y.set(event.client_y());\n            open.set(true);\n        }>\"\\u6253\\u5F00\\u6D6E\\u5C42\"</button>\n        <Popover\n            open=open\n            anchor_x=anchor_x\n            anchor_y=anchor_y\n            on_close=move |_| open.set(false)\n        >\n            <p>\"\\u4FDD\\u7559\\u8FD9\\u7247\\u7075\\u611F\\uFF1F\"</p>\n        </Popover>\n    </div>\n}",
@@ -980,48 +433,15 @@
       "states": "打开 · 关闭",
       "description": "对话框外壳：遮罩、面板与开合动画。打开时接管焦点，Tab 只在弹窗内循环，Esc 或点遮罩关闭后把焦点还给触发器。",
       "props": [
-        [
-          "visible",
-          "RwSignal<bool>",
-          "必填",
-          "弹窗显隐状态。"
-        ],
-        [
-          "closing",
-          "RwSignal<bool>",
-          "必填",
-          "共享关闭动画状态。"
-        ],
-        [
-          "title",
-          "String",
-          "必填",
-          "弹窗无障碍名称。"
-        ],
-        [
-          "children",
-          "ChildrenFn",
-          "必填",
-          "弹窗内部内容。"
-        ],
-        [
-          "panel_class",
-          "String",
-          "dialog-panel-default",
-          "面板宽度等布局样式。"
-        ],
-        [
-          "role",
-          "String",
-          "dialog",
-          "面板角色；危险确认传 alertdialog。"
-        ]
+        ["visible", "RwSignal<bool>", "必填", "弹窗显隐状态。"],
+        ["closing", "RwSignal<bool>", "必填", "共享关闭动画状态。"],
+        ["title", "String", "必填", "弹窗无障碍名称。"],
+        ["children", "ChildrenFn", "必填", "弹窗内部内容。"],
+        ["panel_class", "String", "dialog-panel-default", "面板宽度等布局样式。"],
+        ["role", "String", "dialog", "面板角色；危险确认传 alertdialog。"]
       ],
       "keys": [
-        [
-          "演示关闭按钮",
-          "关闭示例弹窗"
-        ]
+        ["演示关闭按钮", "关闭示例弹窗"]
       ],
       "source": "src/components/ui.rs",
       "code": "let visible = RwSignal::new(false);\nlet closing = RwSignal::new(false);\n\nview! {\n    <div>\n        <button on:click=move |_| visible.set(true)>\"\\u6253\\u5F00\\u5F39\\u7A97\"</button>\n        <ModalShell visible=visible closing=closing title=\"\\u7559\\u4F4F\\u4E00\\u7247\\u7075\\u611F\">\n            <h2>\"\\u7559\\u4F4F\\u4E00\\u7247\\u7075\\u611F\\u3002\"</h2>\n            <button on:click=move |_| {\n                closing.set(true);\n                visible.set(false);\n            }>\"\\u6536\\u597D\\u4E86\"</button>\n        </ModalShell>\n    </div>\n}",
@@ -1062,18 +482,8 @@
       "states": "成功 · 错误 · 普通",
       "description": "带图标的提示条：错误用红、成功用绿、其余为中性说明，出现在操作附近。",
       "props": [
-        [
-          "message",
-          "Signal<String>",
-          "必填",
-          "需要显示的消息。"
-        ],
-        [
-          "variant",
-          "Signal<&'static str>",
-          "必填",
-          "error、success 或默认普通样式。"
-        ]
+        ["message", "Signal<String>", "必填", "需要显示的消息。"],
+        ["variant", "Signal<&'static str>", "必填", "error、success 或默认普通样式。"]
       ],
       "keys": [],
       "source": "src/components/forms.rs",
@@ -1090,24 +500,14 @@
       "states": "颜色 · 文案",
       "description": "以紧凑的胶囊标记表达状态，语气由调用方按具体含义选择。",
       "props": [
-        [
-          "label",
-          "Signal<String>",
-          "必填",
-          "徽章文字。"
-        ],
+        ["label", "Signal<String>", "必填", "徽章文字。"],
         [
           "color_class",
           "Signal<String>",
           "必填",
           "语气类：badge-success、badge-warning、badge-danger、badge-clay，空串为中性。"
         ],
-        [
-          "class",
-          "Signal<String>",
-          "\"\"",
-          "附加类，用于所在位置的间距与对齐。"
-        ]
+        ["class", "Signal<String>", "\"\"", "附加类，用于所在位置的间距与对齐。"]
       ],
       "keys": [],
       "source": "src/components/ui/display.rs",
@@ -1124,24 +524,9 @@
       "states": "陶土 · 成功 · 警告 · 危险 · 灰",
       "description": "圆点加文字，用在后台表格列、元信息行这类状态反复出现的位置；比状态徽章更安静。",
       "props": [
-        [
-          "label",
-          "Signal<String>",
-          "必填",
-          "状态文字。"
-        ],
-        [
-          "tone",
-          "Signal<String>",
-          "muted",
-          "圆点语气：clay、success、warning、danger，muted 为灰。"
-        ],
-        [
-          "class",
-          "Signal<String>",
-          "\"\"",
-          "附加类，用于所在位置的变体。"
-        ]
+        ["label", "Signal<String>", "必填", "状态文字。"],
+        ["tone", "Signal<String>", "muted", "圆点语气：clay、success、warning、danger，muted 为灰。"],
+        ["class", "Signal<String>", "\"\"", "附加类，用于所在位置的变体。"]
       ],
       "keys": [],
       "source": "src/components/ui/display.rs",
@@ -1158,46 +543,15 @@
       "states": "描边 · 软底 · 文字",
       "description": "将标签展示为可跳转的胶囊或文字：默认浅灰胶囊，solid 为陶土浅底，适配文章卡片、归档与标签列表。",
       "props": [
-        [
-          "label",
-          "String",
-          "必填",
-          "标签名称。"
-        ],
-        [
-          "to",
-          "String",
-          "必填",
-          "点击后的目标路径，用 Route::..to_string() 生成。"
-        ],
-        [
-          "variant",
-          "String",
-          "outline",
-          "solid、outline 或 text。"
-        ],
-        [
-          "count",
-          "Option<i64>",
-          "None",
-          "可选的文章数量。"
-        ],
-        [
-          "stop_propagation",
-          "bool",
-          "false",
-          "阻止点击事件冒泡。"
-        ]
+        ["label", "String", "必填", "标签名称。"],
+        ["to", "String", "必填", "点击后的目标路径，用 Route::..to_string() 生成。"],
+        ["variant", "String", "outline", "solid、outline 或 text。"],
+        ["count", "Option<i64>", "None", "可选的文章数量。"],
+        ["stop_propagation", "bool", "false", "阻止点击事件冒泡。"]
       ],
       "keys": [
-        [
-          "Tab",
-          "聚焦标签"
-        ],
-        [
-          "Enter",
-          "打开标签页"
-        ]
+        ["Tab", "聚焦标签"],
+        ["Enter", "打开标签页"]
       ],
       "source": "src/components/ui.rs",
       "code": "let to = Route::TagDetail { tag: \"\\u8BBE\\u8BA1\".to_string() }.to_string();\n\nview! {\n    <TagChip label=\"\\u8BBE\\u8BA1\" to=to variant=\"outline\" count=12/>\n}",
@@ -1213,24 +567,9 @@
       "states": "图片 · 首字 · 树芽",
       "description": "显示用户头像，无图片时回退为名字首字（陶土浅底），图片加载失败时显示图片占位。",
       "props": [
-        [
-          "name",
-          "Signal<String>",
-          "必填",
-          "显示名与图片替代文本。"
-        ],
-        [
-          "avatar_url",
-          "Signal<Option<String>>",
-          "必填",
-          "头像图片地址；没有头像时传 None。"
-        ],
-        [
-          "class",
-          "String",
-          "必填",
-          "尺寸、形状与字号。"
-        ]
+        ["name", "Signal<String>", "必填", "显示名与图片替代文本。"],
+        ["avatar_url", "Signal<Option<String>>", "必填", "头像图片地址；没有头像时传 None。"],
+        ["class", "String", "必填", "尺寸、形状与字号。"]
       ],
       "keys": [],
       "source": "src/components/ui.rs",
@@ -1247,12 +586,7 @@
       "states": "封面 · 头像",
       "description": "封面与头像加载失败时显示的图片图标，保持版面不塌陷。",
       "props": [
-        [
-          "class",
-          "String",
-          "必填",
-          "图标的尺寸与颜色样式。"
-        ]
+        ["class", "String", "必填", "图标的尺寸与颜色样式。"]
       ],
       "keys": [],
       "source": "src/components/ui/display.rs",
@@ -1269,36 +603,11 @@
       "states": "图标或吉祥物 · 标题 · 说明 · 行动",
       "description": "用一个线条图标、标题和说明呈现空列表或无结果，可提供一个明确的下一步操作。",
       "props": [
-        [
-          "title",
-          "String",
-          "还没有文章",
-          "空状态标题。"
-        ],
-        [
-          "description",
-          "String",
-          "空字符串",
-          "补充说明。"
-        ],
-        [
-          "icon",
-          "IconName",
-          "Inbox",
-          "线条图标；无搜索结果用 SearchX，加载失败用 CircleAlert。"
-        ],
-        [
-          "action",
-          "Option<EmptyStateAction>",
-          "None",
-          "可选操作按钮的文案与回调。"
-        ],
-        [
-          "mascot",
-          "Option<Mascot>",
-          "None",
-          "像素吉祥物贴图；传入时替换线条图标。"
-        ]
+        ["title", "String", "还没有文章", "空状态标题。"],
+        ["description", "String", "空字符串", "补充说明。"],
+        ["icon", "IconName", "Inbox", "线条图标；无搜索结果用 SearchX，加载失败用 CircleAlert。"],
+        ["action", "Option<EmptyStateAction>", "None", "可选操作按钮的文案与回调。"],
+        ["mascot", "Option<Mascot>", "None", "像素吉祥物贴图；传入时替换线条图标。"]
       ],
       "keys": [],
       "source": "src/components/empty_state.rs",
@@ -1315,36 +624,11 @@
       "states": "失败 · 重试中 · 再次失败",
       "description": "页面其余部分照常显示，只有出错的区块换成这张卡片；重试在原位完成，不整页刷新。重试中按钮转圈，再次失败时换一句说明。",
       "props": [
-        [
-          "title",
-          "Signal<String>",
-          "必填",
-          "说明哪块内容没能加载。"
-        ],
-        [
-          "retrying",
-          "Signal<bool>",
-          "false",
-          "重试进行中：按钮转圈且不再响应点击。"
-        ],
-        [
-          "retry_failed",
-          "Signal<bool>",
-          "false",
-          "上一次重试仍然失败。"
-        ],
-        [
-          "class",
-          "Signal<String>",
-          "空字符串",
-          "追加类，用于外边距。"
-        ],
-        [
-          "on_retry",
-          "Callback<()>",
-          "必填",
-          "点击「重新加载」。"
-        ]
+        ["title", "Signal<String>", "必填", "说明哪块内容没能加载。"],
+        ["retrying", "Signal<bool>", "false", "重试进行中：按钮转圈且不再响应点击。"],
+        ["retry_failed", "Signal<bool>", "false", "上一次重试仍然失败。"],
+        ["class", "Signal<String>", "空字符串", "追加类，用于外边距。"],
+        ["on_retry", "Callback<()>", "必填", "点击「重新加载」。"]
       ],
       "keys": [],
       "source": "src/components/ui/feedback.rs",
@@ -1361,36 +645,11 @@
       "states": "单选 · 多选 · 搜索 · 跨页选择",
       "description": "图鉴使用仓库图片与局部状态；正式弹窗继续分页读取素材库、上传新图，并按 URL 去重返回单项或勾选顺序的多项。",
       "props": [
-        [
-          "visible",
-          "RwSignal<bool>",
-          "由调用方提供",
-          "素材选择弹窗的 visible 参数。"
-        ],
-        [
-          "on_select",
-          "Callback<Vec<AssetSelection>>",
-          "由调用方提供",
-          "素材选择弹窗的 on_select 参数。"
-        ],
-        [
-          "cover_uploading",
-          "RwSignal<bool>",
-          "由调用方提供",
-          "素材选择弹窗的 cover_uploading 参数。"
-        ],
-        [
-          "title",
-          "String",
-          "选择封面图",
-          "素材选择弹窗的 title 参数。"
-        ],
-        [
-          "multi",
-          "bool",
-          "false",
-          "素材选择弹窗的 multi 参数。"
-        ]
+        ["visible", "RwSignal<bool>", "由调用方提供", "素材选择弹窗的 visible 参数。"],
+        ["on_select", "Callback<Vec<AssetSelection>>", "由调用方提供", "素材选择弹窗的 on_select 参数。"],
+        ["cover_uploading", "RwSignal<bool>", "由调用方提供", "素材选择弹窗的 cover_uploading 参数。"],
+        ["title", "String", "选择封面图", "素材选择弹窗的 title 参数。"],
+        ["multi", "bool", "false", "素材选择弹窗的 multi 参数。"]
       ],
       "keys": [],
       "source": "src/components/assets/asset_picker.rs",
@@ -1407,18 +666,8 @@
       "states": "空列表 · 排队 · 上传中 · 完成 · 失败",
       "description": "图鉴只切换预置 UploadItem 状态；正式素材页仍使用 UploadPool 校验、并发上传、失败重试及完成回调。",
       "props": [
-        [
-          "visible",
-          "RwSignal<bool>",
-          "由调用方提供",
-          "素材上传弹窗的 visible 参数。"
-        ],
-        [
-          "on_uploaded",
-          "Callback<()>",
-          "由调用方提供",
-          "素材上传弹窗的 on_uploaded 参数。"
-        ]
+        ["visible", "RwSignal<bool>", "由调用方提供", "素材上传弹窗的 visible 参数。"],
+        ["on_uploaded", "Callback<()>", "由调用方提供", "素材上传弹窗的 on_uploaded 参数。"]
       ],
       "keys": [],
       "source": "src/components/assets/asset_upload.rs",
@@ -1435,42 +684,12 @@
       "states": "可编辑 · 已修改与还原 · 圆点状态 · Vim 状态条 · 输出与重试",
       "description": "标题栏以「圆点 + 文字」显示排队中、准备中、运行中、成功、运行错误、超时、内存超限、请求过频、系统失败与连接中断；可重试的错误在输出区给出重试。代码可直接修改，改过后出现「已修改」与「还原」，⌘↵ 在任何 Vim 模式下运行；编辑器挂载前显示服务端高亮的同尺寸代码。图鉴播放固定输出示例，不执行程序。",
       "props": [
-        [
-          "source",
-          "String",
-          "必填",
-          "首次挂载时填入 CodeMirror 的源码。"
-        ],
-        [
-          "language",
-          "String",
-          "必填",
-          "执行语言，例 python。"
-        ],
-        [
-          "overrides",
-          "MaybeProp<ResourceLimits>",
-          "None",
-          "正式执行任务的资源覆盖。"
-        ],
-        [
-          "instance_id",
-          "usize",
-          "必填",
-          "SSR 与水合一致的实例编号。"
-        ],
-        [
-          "highlighted",
-          "MaybeProp<String>",
-          "None",
-          "服务端高亮好的代码 HTML，编辑器挂载前显示；缺省时显示纯文本源码。"
-        ],
-        [
-          "example_output",
-          "MaybeProp<RunnerExample>",
-          "None",
-          "仅本地展示使用的固定输出；正式入口不传。"
-        ]
+        ["source", "String", "必填", "首次挂载时填入 CodeMirror 的源码。"],
+        ["language", "String", "必填", "执行语言，例 python。"],
+        ["overrides", "MaybeProp<ResourceLimits>", "None", "正式执行任务的资源覆盖。"],
+        ["instance_id", "usize", "必填", "SSR 与水合一致的实例编号。"],
+        ["highlighted", "MaybeProp<String>", "None", "服务端高亮好的代码 HTML，编辑器挂载前显示；缺省时显示纯文本源码。"],
+        ["example_output", "MaybeProp<RunnerExample>", "None", "仅本地展示使用的固定输出；正式入口不传。"]
       ],
       "keys": [],
       "source": "src/components/code_runner/runner.rs",
@@ -1487,72 +706,17 @@
       "states": "全部形态 · 顶层评论 · 嵌套回复 · 深层缩进 · 待审核",
       "description": "CommentCardShell 抽离了已审核与待审核评论卡片的共享布局：头像与内容两栏布局、作者名与时间头部行、深度嵌套左侧引导线与阶梯缩进、以及待审核半透明淡化与状态徽章。",
       "props": [
-        [
-          "depth",
-          "i32",
-          "由调用方提供",
-          "归一化后的嵌套深度。depth > 0 显示左侧引导线，depth > 1 产生 margin-left 阶梯缩进。"
-        ],
-        [
-          "muted",
-          "bool",
-          "false",
-          "是否降低整体透明度（opacity-75），用于待审核评论。"
-        ],
-        [
-          "avatar_url",
-          "String",
-          "由调用方提供",
-          "作者头像图片 URL，为空时由 UserAvatar 显示首字缩略图。"
-        ],
-        [
-          "author_name",
-          "String",
-          "由调用方提供",
-          "作者昵称与无障碍 alt 文本。"
-        ],
-        [
-          "author_element",
-          "AnyView",
-          "由调用方提供",
-          "作者名展示节点，可为纯文本或指向主页的超链接。"
-        ],
-        [
-          "author_badge",
-          "AnyView",
-          "由调用方提供",
-          "作者名右侧的身份徽章（如博主专属'作者'徽章）；没有时传 ().into_any()。"
-        ],
-        [
-          "timestamp",
-          "AnyView",
-          "由调用方提供",
-          "时间展示节点（如绝对时间或实时相对时间）。"
-        ],
-        [
-          "status_badge",
-          "AnyView",
-          "由调用方提供",
-          "时间右侧的状态徽章（如待审核评论的'审核中'徽章）；没有时传 ().into_any()。"
-        ],
-        [
-          "content_html",
-          "String",
-          "由调用方提供",
-          "经过消毒安全渲染的 HTML 评论正文。"
-        ],
-        [
-          "content_extra_class",
-          "&'static str",
-          "\"\"",
-          "正文容器附加类名（如 md-content 用于 Markdown 排版与代码高亮）。"
-        ],
-        [
-          "children",
-          "Option<Children>",
-          "None",
-          "正文下方的附加操作区（如回复按钮或回复编辑器容器）。"
-        ]
+        ["depth", "i32", "由调用方提供", "归一化后的嵌套深度。depth > 0 显示左侧引导线，depth > 1 产生 margin-left 阶梯缩进。"],
+        ["muted", "bool", "false", "是否降低整体透明度（opacity-75），用于待审核评论。"],
+        ["avatar_url", "String", "由调用方提供", "作者头像图片 URL，为空时由 UserAvatar 显示首字缩略图。"],
+        ["author_name", "String", "由调用方提供", "作者昵称与无障碍 alt 文本。"],
+        ["author_element", "AnyView", "由调用方提供", "作者名展示节点，可为纯文本或指向主页的超链接。"],
+        ["author_badge", "AnyView", "由调用方提供", "作者名右侧的身份徽章（如博主专属'作者'徽章）；没有时传 ().into_any()。"],
+        ["timestamp", "AnyView", "由调用方提供", "时间展示节点（如绝对时间或实时相对时间）。"],
+        ["status_badge", "AnyView", "由调用方提供", "时间右侧的状态徽章（如待审核评论的'审核中'徽章）；没有时传 ().into_any()。"],
+        ["content_html", "String", "由调用方提供", "经过消毒安全渲染的 HTML 评论正文。"],
+        ["content_extra_class", "&'static str", "\"\"", "正文容器附加类名（如 md-content 用于 Markdown 排版与代码高亮）。"],
+        ["children", "Option<Children>", "None", "正文下方的附加操作区（如回复按钮或回复编辑器容器）。"]
       ],
       "keys": [],
       "source": "src/components/comments/card.rs",
@@ -1569,24 +733,9 @@
       "states": "匿名填写 · 本地提交 · 校验提示",
       "description": "正式文章由 CommentSection 提供上下文，表单提交到评论接口；这里复用同一表单与编辑器，以本地样例显示校验和提交结果，不读取作者资料，也不会上传图片或保存评论。",
       "props": [
-        [
-          "post_id",
-          "i32",
-          "由调用方提供",
-          "所属文章 ID，由评论区传入。"
-        ],
-        [
-          "parent_id",
-          "Option<i64>",
-          "必填（可传 None）",
-          "None 发表顶层评论；Some(id) 回复指定评论。"
-        ],
-        [
-          "parent_indent",
-          "Option<i32>",
-          "必填（可传 None）",
-          "回复时抵消父评论缩进的像素值。"
-        ]
+        ["post_id", "i32", "由调用方提供", "所属文章 ID，由评论区传入。"],
+        ["parent_id", "Option<i64>", "必填（可传 None）", "None 发表顶层评论；Some(id) 回复指定评论。"],
+        ["parent_indent", "Option<i32>", "必填（可传 None）", "回复时抵消父评论缩进的像素值。"]
       ],
       "keys": [],
       "source": "src/components/comments/form.rs",
@@ -1603,18 +752,8 @@
       "states": "标准回复链 · 展开回复与草稿 · 身份与外链 · 深层缩进 (depth=20)",
       "description": "CommentItem 负责渲染单条已审核评论：展示作者头像、昵称（支持外部网站跳转）、专属作者徽章与格式化时间；支持点击展开内嵌回复表单，表单自动使用负 margin 抵消嵌套缩进对齐左边缘，且折叠取消后依然保留输入草稿；当嵌套深度达 20 层时自动隐藏回复按钮防止版面破坏。",
       "props": [
-        [
-          "comment",
-          "PublicComment",
-          "由调用方提供",
-          "已审核的评论数据，包含评论 ID、父评论 ID、嵌套深度、作者信息、发布时间与安全 HTML 正文。"
-        ],
-        [
-          "post_id",
-          "i32",
-          "由调用方提供",
-          "所属文章 ID，传给下方的内嵌 CommentForm 回复表单。"
-        ]
+        ["comment", "PublicComment", "由调用方提供", "已审核的评论数据，包含评论 ID、父评论 ID、嵌套深度、作者信息、发布时间与安全 HTML 正文。"],
+        ["post_id", "i32", "由调用方提供", "所属文章 ID，传给下方的内嵌 CommentForm 回复表单。"]
       ],
       "keys": [],
       "source": "src/components/comments/item.rs",
@@ -1631,24 +770,9 @@
       "states": "评论与待审核 · 仅已审核 · 空列表 · 多分支与孤儿容错",
       "description": "CommentList 将服务端已审核评论与本地待审核评论统一合并为树形结构（merge_and_treeify）：同父子评论按时间戳升序排序，采用深度优先前序遍历展开；待审核评论展示为带审核中呼吸灯的半透明卡片；若父评论不存在则自动作为顶层孤儿评论容错渲染。",
       "props": [
-        [
-          "comments",
-          "Signal<Vec<PublicComment>>",
-          "由调用方提供",
-          "服务端返回的已审核评论列表。"
-        ],
-        [
-          "pending",
-          "Signal<Vec<PendingComment>>",
-          "由调用方提供",
-          "本地存储的待审核评论列表，与已审核评论混合组装为树形展示。"
-        ],
-        [
-          "post_id",
-          "i32",
-          "由调用方提供",
-          "所属文章 ID，供子级每条评论的回复表单使用。"
-        ]
+        ["comments", "Signal<Vec<PublicComment>>", "由调用方提供", "服务端返回的已审核评论列表。"],
+        ["pending", "Signal<Vec<PendingComment>>", "由调用方提供", "本地存储的待审核评论列表，与已审核评论混合组装为树形展示。"],
+        ["post_id", "i32", "由调用方提供", "所属文章 ID，供子级每条评论的回复表单使用。"]
       ],
       "keys": [],
       "source": "src/components/comments/list.rs",
@@ -1665,18 +789,8 @@
       "states": "审核中 · 固定样例",
       "description": "使用固定的本地访客身份与正文展示正式 PendingCommentItem。徽章和正文渲染来自生产组件，此条目只用于阅读，无提交操作。",
       "props": [
-        [
-          "comment",
-          "PendingComment",
-          "由调用方提供",
-          "包含作者、Markdown 内容及待审核时间的评论。"
-        ],
-        [
-          "post_id",
-          "i32",
-          "由调用方提供",
-          "所属文章 ID；当前展示未读取它。"
-        ]
+        ["comment", "PendingComment", "由调用方提供", "包含作者、Markdown 内容及待审核时间的评论。"],
+        ["post_id", "i32", "由调用方提供", "所属文章 ID；当前展示未读取它。"]
       ],
       "keys": [],
       "source": "src/components/comments/pending_item.rs",
@@ -1693,12 +807,7 @@
       "states": "本地提交 · 回复 · 空状态",
       "description": "正式 CommentSection 负责认证探测、评论取数与待审核轮询；预览复用区段展示、表单和列表，只用固定样例及局部状态。提交或回复会出现在预览中，不会写入服务端或浏览器存储。",
       "props": [
-        [
-          "post_id",
-          "i32",
-          "由调用方提供",
-          "所属文章 ID，正式入口据此读取和提交评论。"
-        ]
+        ["post_id", "i32", "由调用方提供", "所属文章 ID，正式入口据此读取和提交评论。"]
       ],
       "keys": [],
       "source": "src/components/comments/section.rs",
@@ -1860,40 +969,14 @@
       "states": "打开 · 拖拽 · 关闭",
       "description": "手机上的导航与目录面板，基于原生 popover：随页面 SSR，触发按钮写 popovertarget，水合前也能打开。以 heavy 弹簧从底部升起；点遮罩、按 Esc、点按或向下拖过 80px 把手关闭，拖拽有 4px 死区；选中抽屉里的链接后收起。打开时聚焦当前项，关闭后焦点回到触发按钮，期间锁住页面滚动。抽屉内的子组件用 use_sheet_close() 关闭它。",
       "props": [
-        [
-          "id",
-          "String",
-          "必填",
-          "抽屉的 DOM id，触发按钮用 popovertarget 与 aria-controls 引用。"
-        ],
-        [
-          "label",
-          "String",
-          "必填",
-          "对话框的无障碍名称。"
-        ],
-        [
-          "open",
-          "RwSignal<bool>",
-          "可选",
-          "开合状态的镜像：写入会打开或关闭抽屉，关闭动画结束后才置为 false。"
-        ],
-        [
-          "children",
-          "Children",
-          "必填",
-          "抽屉内容，随抽屉一起渲染；只该在打开期间存在的内容按 open 切换。"
-        ]
+        ["id", "String", "必填", "抽屉的 DOM id，触发按钮用 popovertarget 与 aria-controls 引用。"],
+        ["label", "String", "必填", "对话框的无障碍名称。"],
+        ["open", "RwSignal<bool>", "可选", "开合状态的镜像：写入会打开或关闭抽屉，关闭动画结束后才置为 false。"],
+        ["children", "Children", "必填", "抽屉内容，随抽屉一起渲染；只该在打开期间存在的内容按 open 切换。"]
       ],
       "keys": [
-        [
-          "Esc",
-          "关闭抽屉"
-        ],
-        [
-          "Tab",
-          "在抽屉内容间移动"
-        ]
+        ["Esc", "关闭抽屉"],
+        ["Tab", "在抽屉内容间移动"]
       ],
       "source": "src/components/ui/sheet.rs",
       "code": "view! {\n    <button popovertarget=\"toc-sheet\" aria-controls=\"toc-sheet\">\"\\u76EE\\u5F55\"</button>\n    <BottomSheet id=\"toc-sheet\" label=\"\\u76EE\\u5F55\">\n        <TocLinks/>\n    </BottomSheet>\n}",
@@ -1996,18 +1079,8 @@
       "states": "固定文章 · 切换样例 · 代码复制 · 图片灯箱",
       "description": "固定文章直接交给正式 PostContent 渲染；切换样例会重新挂载正文并只初始化该演示范围内的复制与灯箱增强。样例不包含可执行代码块。",
       "props": [
-        [
-          "content_html",
-          "String",
-          "由调用方提供",
-          "经服务端处理后的正文 HTML；可包含普通代码和图片。"
-        ],
-        [
-          "scope_id",
-          "Option<&'static str>",
-          "None",
-          "可选的正文增强作用域；正式文章使用默认值。"
-        ]
+        ["content_html", "String", "由调用方提供", "经服务端处理后的正文 HTML；可包含普通代码和图片。"],
+        ["scope_id", "Option<&'static str>", "None", "可选的正文增强作用域；正式文章使用默认值。"]
       ],
       "keys": [],
       "source": "src/components/post/post_content.rs",
@@ -2024,18 +1097,8 @@
       "states": "真实组件 · 本地样例",
       "description": "文章封面使用固定的本地样例资料渲染项目里的真实组件。预览不会请求或修改业务数据；详情同时列出组件接口与源码位置。",
       "props": [
-        [
-          "src",
-          "String",
-          "由调用方提供",
-          "封面原图 URL。"
-        ],
-        [
-          "post_id",
-          "MaybeProp<i32>",
-          "None",
-          "参与文章共享过渡的文章 ID，可省略。"
-        ]
+        ["src", "String", "由调用方提供", "封面原图 URL。"],
+        ["post_id", "MaybeProp<i32>", "None", "参与文章共享过渡的文章 ID，可省略。"]
       ],
       "keys": [],
       "source": "src/components/post/post_cover.rs",
@@ -2052,18 +1115,8 @@
       "states": "双侧 · 单侧 · 无相邻文章 · 键盘聚焦",
       "description": "标签已移到文章页眉，页脚只放上一篇与下一篇：卡片随可用宽度并排或纵向排列，长标题自然换行；只有一侧时空着的那格换成吉祥物，两侧都没有时整个页脚不渲染。图鉴样例链接停留在本页。",
       "props": [
-        [
-          "post",
-          "PostFooterData",
-          "由调用方提供",
-          "页脚所需的最小字段集（前后篇导航），用 PostFooterData::from(&post) 构造。"
-        ],
-        [
-          "sample",
-          "bool",
-          "false",
-          "图鉴中的非跳转样例链接；正式文章使用默认值。"
-        ]
+        ["post", "PostFooterData", "由调用方提供", "页脚所需的最小字段集（前后篇导航），用 PostFooterData::from(&post) 构造。"],
+        ["sample", "bool", "false", "图鉴中的非跳转样例链接；正式文章使用默认值。"]
       ],
       "keys": [
         ["Tab / Shift + Tab", "依次聚焦可用的文章入口。"],
@@ -2089,12 +1142,7 @@
           "由调用方提供",
           "页眉所需的最小字段集（标题、可选摘要、发布状态、标签、日期、阅读时长与字数），用 PostHeaderData::from(&post) 构造。"
         ],
-        [
-          "sample",
-          "bool",
-          "false",
-          "图鉴中的非跳转样例链接；正式文章使用默认值。"
-        ]
+        ["sample", "bool", "false", "图鉴中的非跳转样例链接；正式文章使用默认值。"]
       ],
       "keys": [],
       "source": "src/components/post/post_header.rs",
@@ -2111,24 +1159,9 @@
       "states": "右侧吸顶 · 当前小节 · 阅读进度 · 窄屏悬浮条",
       "description": "宽屏在正文右侧吸顶，当前小节以圆点标示，底部显示已读百分比；窄屏收成底部「目录 · 当前小节 · 百分比」悬浮条，点开后浮起（手机为底部抽屉），选中小节后收起。演示目录只观察、滚动自己的正文。",
       "props": [
-        [
-          "toc_html",
-          "String",
-          "由调用方提供",
-          "文章目录的 toc_html 参数。"
-        ],
-        [
-          "title",
-          "&'static str",
-          "目录",
-          "目录标题。"
-        ],
-        [
-          "nav_id / content_id / scroll_id",
-          "Option<&'static str>",
-          "None",
-          "可选局部目录、正文与滚动容器作用域；正式文章使用默认值。"
-        ]
+        ["toc_html", "String", "由调用方提供", "文章目录的 toc_html 参数。"],
+        ["title", "&'static str", "目录", "目录标题。"],
+        ["nav_id / content_id / scroll_id", "Option<&'static str>", "None", "可选局部目录、正文与滚动容器作用域；正式文章使用默认值。"]
       ],
       "keys": [],
       "source": "src/components/post/post_toc.rs",
@@ -2145,18 +1178,8 @@
       "states": "多数据类型 · 点击展开详情 · 查询预设切换",
       "description": "SQL 结果表按单元格类型优雅渲染布尔徽章、等宽数字、文本与 NULL 值，支持点击任意行展开跨列完整详情；可切换预设查询观察不同数据结构。",
       "props": [
-        [
-          "result",
-          "SqlResult",
-          "由调用方提供",
-          "后端返回的结果集（列名与每格的 JSON 值）。"
-        ],
-        [
-          "initial_expanded",
-          "MaybeProp<usize>",
-          "None",
-          "初始展开的行索引；缺省全部收起。"
-        ]
+        ["result", "SqlResult", "由调用方提供", "后端返回的结果集（列名与每格的 JSON 值）。"],
+        ["initial_expanded", "MaybeProp<usize>", "None", "初始展开的行索引；缺省全部收起。"]
       ],
       "keys": [],
       "source": "src/components/sql_result_table.rs",
@@ -2173,18 +1196,8 @@
       "states": "本地编辑 · 格式化 · Markdown 源码",
       "description": "真实 Tiptap 实例使用固定初始内容；图鉴修改只留在当前实例，不连接文章保存、图片上传或素材库。",
       "props": [
-        [
-          "containerId",
-          "string",
-          "必填",
-          "已挂载的编辑器容器 ID。"
-        ],
-        [
-          "options",
-          "EditorOptions",
-          "默认配置",
-          "可设置初始内容、更新回调和编辑器能力。"
-        ]
+        ["containerId", "string", "必填", "已挂载的编辑器容器 ID。"],
+        ["options", "EditorOptions", "默认配置", "可设置初始内容、更新回调和编辑器能力。"]
       ],
       "keys": [],
       "source": "libs/tiptap-editor/src/index.ts",
@@ -2201,18 +1214,8 @@
       "states": "编辑 · 撤销 · 语言切换 · 主题",
       "description": "真实 CodeMirror 实例展示示例代码；编辑与快捷键只作用于本地预览，不执行 SQL 或运行器任务。",
       "props": [
-        [
-          "containerId",
-          "string",
-          "必填",
-          "已挂载的代码编辑器容器 ID。"
-        ],
-        [
-          "options",
-          "EditorOptions",
-          "默认配置",
-          "语言、主题、初始代码及回调。"
-        ]
+        ["containerId", "string", "必填", "已挂载的代码编辑器容器 ID。"],
+        ["options", "EditorOptions", "默认配置", "语言、主题、初始代码及回调。"]
       ],
       "keys": [],
       "source": "libs/codemirror-editor/src/index.ts",
@@ -2229,18 +1232,8 @@
       "states": "固定输出 · 错误输出 · 重放 · 清屏",
       "description": "真实 Xterm 实例只播放固定 stdout/stderr；它是输出终端，不建立 shell 输入或 SSE 连接。",
       "props": [
-        [
-          "containerId",
-          "string",
-          "必填",
-          "已挂载的终端容器 ID。"
-        ],
-        [
-          "options",
-          "XtermOptions",
-          "默认配置",
-          "主题、字号及就绪回调。"
-        ]
+        ["containerId", "string", "必填", "已挂载的终端容器 ID。"],
+        ["options", "XtermOptions", "默认配置", "主题、字号及就绪回调。"]
       ],
       "keys": [],
       "source": "libs/xterm-terminal/src/index.ts",
@@ -2257,42 +1250,16 @@
       "states": "图集 · 缩放档位 · 左右旋转 · 缩略条 · 关闭",
       "description": "图鉴对仓库图片组成的局部图集初始化真实灯箱；离开时只关闭演示拥有的浮层，不接管站点其他图片。",
       "props": [
-        [
-          "selectors",
-          "string | string[]",
-          "必填",
-          "局部图集容器选择器。"
-        ]
+        ["selectors", "string | string[]", "必填", "局部图集容器选择器。"]
       ],
       "keys": [
-        [
-          "← / →",
-          "切换上一张、下一张"
-        ],
-        [
-          "+ / -",
-          "在 50%–300% 六档间缩放"
-        ],
-        [
-          "Ctrl / ⌘ + 滚轮",
-          "以光标为中心连续缩放"
-        ],
-        [
-          "0",
-          "回到 100% 并转正"
-        ],
-        [
-          "R / Shift+R",
-          "向右、向左旋转 90°"
-        ],
-        [
-          "Tab",
-          "在查看器控件间循环"
-        ],
-        [
-          "Esc",
-          "关闭"
-        ]
+        ["← / →", "切换上一张、下一张"],
+        ["+ / -", "在 50%–300% 六档间缩放"],
+        ["Ctrl / ⌘ + 滚轮", "以光标为中心连续缩放"],
+        ["0", "回到 100% 并转正"],
+        ["R / Shift+R", "向右、向左旋转 90°"],
+        ["Tab", "在查看器控件间循环"],
+        ["Esc", "关闭"]
       ],
       "source": "libs/lightbox/src/index.ts",
       "code": "// #sample-gallery 中放置项目的 .blur-img 图片节点。\nwindow.__initLightbox('#sample-gallery');\n// 若该图集打开了灯箱，卸载时只关闭它的浮层。\nwindow.__closeLightboxFor('sample-gallery');",

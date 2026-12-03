@@ -18,20 +18,6 @@ const MODE_IDLE_CLASS: &str = "showcase-comment-control showcase-comment-mode";
 const ACTION_CLASS: &str = "showcase-comment-control";
 const PANEL_CLASS: &str = "showcase-comment-panel";
 
-#[cfg(target_arch = "wasm32")]
-struct VisibleObserver {
-    observer: web_sys::IntersectionObserver,
-    _callback:
-        wasm_bindgen::closure::Closure<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Drop for VisibleObserver {
-    fn drop(&mut self) {
-        self.observer.disconnect();
-    }
-}
-
 pub(super) fn preview(slug: &str, detail: bool) -> Option<AnyView> {
     match slug {
         "comment-card-shell" => Some(view! { <CommentCardShellPreview detail=detail/> }.into_any()),
@@ -266,42 +252,10 @@ fn CommentPreview(slug: String, detail: bool) -> impl IntoView {
     provide_local_context(RwSignal::new(None), approved, pending, scope(&slug));
 
     let placeholder = NodeRef::<leptos::html::Div>::new();
-    // 编辑器延迟到卡片进入视口再挂载；观察器随组件所有者释放时断开。
     #[cfg(target_arch = "wasm32")]
-    {
-        let observer = StoredValue::new_local(None::<VisibleObserver>);
-        Effect::new(move |_| {
-            use wasm_bindgen::JsCast;
-            let Some(element) = placeholder.get() else {
-                return;
-            };
-            if observer.with_value(|current| current.is_some()) {
-                return;
-            }
-            let callback = wasm_bindgen::closure::Closure::<
-                dyn FnMut(js_sys::Array, web_sys::IntersectionObserver),
-            >::new(
-                move |entries: js_sys::Array, watcher: web_sys::IntersectionObserver| {
-                    if entries.iter().any(|entry| {
-                        entry
-                            .dyn_into::<web_sys::IntersectionObserverEntry>()
-                            .is_ok_and(|entry| entry.is_intersecting())
-                    }) {
-                        watcher.disconnect();
-                        let _ = visible.try_set(true);
-                    }
-                },
-            );
-            match web_sys::IntersectionObserver::new(callback.as_ref().unchecked_ref()) {
-                Ok(watcher) => {
-                    watcher.observe(&element);
-                    observer.set_value(Some(VisibleObserver {
-                        observer: watcher,
-                        _callback: callback,
-                    }));
-                }
-                Err(_) => visible.set(true),
-            }
+    if defer_editor {
+        crate::hooks::near_viewport::observe_visibility(visible, "0px", true, move || {
+            placeholder.get().map(Into::into)
         });
     }
 
