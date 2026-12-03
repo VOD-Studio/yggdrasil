@@ -10,14 +10,6 @@
 export type ThemeName = 'light' | 'dark';
 
 /**
- * 主题切换事件名。
- *
- * yggdrasil-core 在切换主题时 dispatch 此事件；codemirror-editor / xterm-terminal
- * 监听它以热切换编辑器主题。所有库必须用同一个字符串字面量。
- */
-export const THEME_CHANGE_EVENT = 'yggdrasil:theme-change';
-
-/**
  * 检测用户是否在系统层面启用了「减少动态效果」（prefers-reduced-motion）。
  *
  * 用于决定是否跳过 View Transitions / 动画，直接切换。
@@ -46,3 +38,5 @@ export function assetUrl(path: string): string {
 }
 
 export * from './code-palette';
+
+export { createInstanceRegistry, syncInstanceTheme, THEME_CHANGE_EVENT } from './instances';

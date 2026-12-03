@@ -114,27 +114,3 @@ export class EditorInstance<Options extends CommonEditorOptions = CommonEditorOp
     this.onDestroy = undefined;
   }
 }
-
-/** 同一容器只保留一个编辑器实例。 */
-export function editorLibrary<Options, Instance extends { destroy(): void }>(
-  EditorClass: new (
-    container: HTMLElement,
-    options: Options | undefined,
-    onDestroy: () => void,
-  ) => Instance,
-) {
-  const instances = new Map<HTMLElement, Instance>();
-  return {
-    _instances: instances,
-
-    create(container: HTMLElement, options?: Options): Instance {
-      instances.get(container)?.destroy();
-      let instance!: Instance;
-      instance = new EditorClass(container, options, () => {
-        if (instances.get(container) === instance) instances.delete(container);
-      });
-      instances.set(container, instance);
-      return instance;
-    },
-  };
-}

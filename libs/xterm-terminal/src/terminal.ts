@@ -35,7 +35,7 @@ export class TerminalInstance {
 
   constructor(
     container: HTMLElement,
-    options: XtermOptions,
+    options: XtermOptions = {},
     private readonly onDestroy?: () => void,
   ) {
     this.term = new Terminal({

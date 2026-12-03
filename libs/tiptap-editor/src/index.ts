@@ -1,3 +1,4 @@
+import { createInstanceRegistry } from '@yggdrasil/shared';
 import {
   ON_RENDER_MERMAID_STORAGE_KEY,
   ON_RUN_CODE_STORAGE_KEY,
@@ -5,7 +6,7 @@ import {
 } from './code-block-view';
 import { buildCommentExtensions, commentEditorProps } from './comment-extensions';
 import { buildExtensions } from './editor-extensions';
-import { type CommonEditorOptions, EditorInstance, editorLibrary } from './editor-instance';
+import { type CommonEditorOptions, EditorInstance } from './editor-instance';
 import { icon } from './icons';
 import './style.css';
 import './author-style.css';
@@ -259,4 +260,4 @@ class TiptapEditorInstance extends EditorInstance<EditorOptions> {
   }
 }
 
-export default editorLibrary(TiptapEditorInstance);
+export default createInstanceRegistry(TiptapEditorInstance);

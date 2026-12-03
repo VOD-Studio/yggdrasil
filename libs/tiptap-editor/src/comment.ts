@@ -1,5 +1,6 @@
+import { createInstanceRegistry } from '@yggdrasil/shared';
 import { buildCommentExtensions, commentEditorProps } from './comment-extensions';
-import { type CommonEditorOptions, EditorInstance, editorLibrary } from './editor-instance';
+import { type CommonEditorOptions, EditorInstance } from './editor-instance';
 import './style.css';
 import './code-highlight.css';
 
@@ -17,4 +18,4 @@ class CommentEditor extends EditorInstance {
   }
 }
 
-export default editorLibrary(CommentEditor);
+export default createInstanceRegistry(CommentEditor);

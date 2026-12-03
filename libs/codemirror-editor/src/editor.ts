@@ -158,7 +158,7 @@ export class CodeMirrorInstance {
 
   constructor(
     container: HTMLElement,
-    options: EditorOptions,
+    options: EditorOptions = {},
     private readonly onDestroy?: () => void,
   ) {
     const theme: ThemeName = options.theme ?? 'light';
