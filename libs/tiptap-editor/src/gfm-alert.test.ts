@@ -1,21 +1,12 @@
 // @vitest-environment happy-dom
 
-import { Editor } from '@tiptap/core';
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildExtensions } from './editor-extensions';
+import type { Editor } from '@tiptap/core';
+import { describe, expect, it } from 'vitest';
+import { markdownLoader } from './test-helpers';
 
 /** GFM 提示块：解析、往返、HTML 结构与普通引用块的区分。 */
 
-let editor: Editor | null = null;
-
-function load(md: string): Editor {
-  editor = new Editor({
-    element: document.body,
-    extensions: buildExtensions({ getCoordinator: () => null }),
-  });
-  editor.commands.setContent(md, { contentType: 'markdown', emitUpdate: false });
-  return editor;
-}
+const load = markdownLoader();
 
 function kinds(e: Editor, type: string): string[] {
   const out: string[] = [];
@@ -25,11 +16,6 @@ function kinds(e: Editor, type: string): string[] {
   });
   return out;
 }
-
-afterEach(() => {
-  editor?.destroy();
-  editor = null;
-});
 
 describe('GfmAlert', () => {
   it('五种提示块解析为 gfmAlert 并带正确 kind', () => {

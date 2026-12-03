@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 
-import { Editor } from '@tiptap/core';
-import { Markdown } from '@tiptap/markdown';
-import StarterKit from '@tiptap/starter-kit';
+import type { Editor } from '@tiptap/core';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DisplayMath, expandQtyDelimiters, InlineMath } from './math';
+import { makeMarkdownEditor } from './test-helpers';
 
 /**
  * 数学公式节点单测(happy-dom 真实 DOM + 真实 Editor)。
@@ -16,19 +15,6 @@ import { DisplayMath, expandQtyDelimiters, InlineMath } from './math';
  * 数学公式是 atom Node,LaTeX 存 attrs.latex,renderMarkdown 直接拼 $...$,
  * 不走文本转义路径(MarkdownManager.ts:1116-1182)。
  */
-
-function makeEditor() {
-  return new Editor({
-    element: document.body,
-    extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
-      Markdown,
-      InlineMath,
-      DisplayMath,
-    ],
-    content: '',
-  });
-}
 
 /** 从编辑器文档收集所有 math/mathBlock 节点的 (type, latex)。 */
 function collectMathNodes(editor: Editor): Array<{ type: string; latex: string }> {
@@ -47,7 +33,7 @@ describe('数学公式节点 - markdown 序列化往返', () => {
 
   beforeEach(() => {
     document.body.innerHTML = '';
-    editor = makeEditor();
+    editor = makeMarkdownEditor(InlineMath, DisplayMath);
   });
 
   it('块级公式 $$...$$ 解析为 mathBlock 节点', () => {
@@ -160,7 +146,7 @@ describe('数学公式节点 - 边界情况', () => {
 
   beforeEach(() => {
     document.body.innerHTML = '';
-    editor = makeEditor();
+    editor = makeMarkdownEditor(InlineMath, DisplayMath);
   });
 
   it('成对 $ 会被识别为公式(markdown $...$ 配对语义,非 bug)', () => {

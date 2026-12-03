@@ -1,11 +1,10 @@
 // @vitest-environment happy-dom
 
-import { Editor } from '@tiptap/core';
-import { Markdown } from '@tiptap/markdown';
-import StarterKit from '@tiptap/starter-kit';
+import type { Editor } from '@tiptap/core';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { FootnoteDef, FootnoteNumbering, FootnoteRef } from './footnote';
+import { makeMarkdownEditor } from './test-helpers';
 
 /**
  * 脚注节点回归测试。
@@ -14,20 +13,6 @@ import { FootnoteDef, FootnoteNumbering, FootnoteRef } from './footnote';
  * renderMarkdown 直接拼字面量,绕过 @tiptap/markdown 的 escapeMarkdownSyntax。
  * 旧版 unescapeFootnoteSyntax 后处理已移除——不再需要。
  */
-
-function makeEditor() {
-  return new Editor({
-    element: document.body,
-    extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
-      Markdown,
-      FootnoteRef,
-      FootnoteDef,
-      FootnoteNumbering,
-    ],
-    content: '',
-  });
-}
 
 /** 遍历文档,收集指定类型节点的 attrs。 */
 function collectNodes(editor: Editor, type: string): Array<Record<string, unknown>> {
@@ -60,7 +45,7 @@ describe('脚注节点 - 解析与序列化', () => {
   let editor: Editor;
 
   beforeEach(() => {
-    editor = makeEditor();
+    editor = makeMarkdownEditor(FootnoteRef, FootnoteDef, FootnoteNumbering);
   });
 
   it('引用 [^1] 解析成 footnoteRef 节点,不再被转义', () => {
@@ -135,7 +120,7 @@ describe('脚注编号 - 实时分配', () => {
   let editor: Editor;
 
   beforeEach(() => {
-    editor = makeEditor();
+    editor = makeMarkdownEditor(FootnoteRef, FootnoteDef, FootnoteNumbering);
   });
 
   it('编号按引用首次出现顺序分配', () => {

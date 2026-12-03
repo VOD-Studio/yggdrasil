@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 
-import { Editor } from '@tiptap/core';
-import { Markdown } from '@tiptap/markdown';
-import StarterKit from '@tiptap/starter-kit';
+import type { Editor } from '@tiptap/core';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { makeMarkdownEditor } from './test-helpers';
 
 /**
  * Markdown 转义往返回归(Fix 1:patchedDependencies 补丁 @tiptap/markdown)。
@@ -19,19 +18,11 @@ import { beforeEach, describe, expect, it } from 'vitest';
  * 因为损坏只在富文本模式走 MarkdownManager.serialize 时发生(源码模式直传原文)。
  */
 
-function makeEditor() {
-  return new Editor({
-    element: document.body,
-    extensions: [StarterKit.configure({ heading: { levels: [1, 2, 3] } }), Markdown],
-    content: '',
-  });
-}
-
 describe('markdown 转义往返 - 富文本模式不过度转义', () => {
   let editor: Editor;
 
   beforeEach(() => {
-    editor = makeEditor();
+    editor = makeMarkdownEditor();
   });
 
   it('词内下划线不被转义:content_html 保持原样', () => {

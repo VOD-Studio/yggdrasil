@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
-import { Editor, type JSONContent } from '@tiptap/core';
-import { afterEach, describe, expect, it } from 'vitest';
-import { buildExtensions } from './editor-extensions';
+import type { Editor, JSONContent } from '@tiptap/core';
+import { describe, expect, it } from 'vitest';
+import { markdownLoader } from './test-helpers';
 
 /**
  * 文章编辑器（full 变体）Markdown 往返保真回归：
@@ -10,18 +10,7 @@ import { buildExtensions } from './editor-extensions';
  * 服务端往返守卫（roundtrip.rs）对这里没覆盖的写法兜底。
  */
 
-let editor: Editor | null = null;
-
-function load(md: string): Editor {
-  editor?.destroy();
-  editor = new Editor({
-    element: document.createElement('div'),
-    extensions: buildExtensions({ getCoordinator: () => null }),
-    content: '',
-  });
-  editor.commands.setContent(md, { contentType: 'markdown', emitUpdate: false });
-  return editor;
-}
+const load = markdownLoader(() => document.createElement('div'));
 
 function roundtrip(md: string): string {
   return load(md).getMarkdown().trimEnd();
@@ -46,11 +35,6 @@ const nodesOfType = (ed: Editor, type: string) =>
 
 const marksOfType = (ed: Editor, type: string) =>
   collect(ed.getJSON(), (n) => (n.marks ?? []).some((m) => m.type === type)).length;
-
-afterEach(() => {
-  editor?.destroy();
-  editor = null;
-});
 
 describe('下标 / 上标', () => {
   const md = '上标 E = mc ^2^，下标 H ~2~ O';
