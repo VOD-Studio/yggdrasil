@@ -107,6 +107,8 @@ BENCH_ROUNDS=1 BENCH_ONLY='^(notes|search|write|cold) ' make bench-http
 
 默认 12 轮。单轮适合冒烟验证，A/B 至少需要 6 个有效配对才会计算显著性。HTTP 可用 `BENCH_RATES_FROM` 复用速率，独立复测时沿用相同的场景筛选、夹具和 CPU 分组。CPU 分组和其余参数见 [脚本头部](scripts/bench-http.ts)。
 
+`bun scripts/bench-viewport-prefetch.ts <旧版 Core JS> <新版 Core JS>` 用 390 px 的 Chromium 视口对比阅读进度文字更新和插入链接时的预取查找开销。结果仅计入 DOM 变更回调与链接扫描的主线程时间，原始样本写入 `target/bench/`。
+
 ## 目录
 
 ```

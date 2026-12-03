@@ -1392,13 +1392,44 @@ describe('viewport prefetch on touch devices', () => {
 
   it('picks up links inserted later after the scan debounce', async () => {
     connect(true);
+    const early = link('/post/early');
+    await Promise.resolve();
     vi.advanceTimersByTime(300);
+    expect(observer().observed).toEqual(new Set([early]));
+    const documentScan = vi.spyOn(document, 'querySelectorAll');
     const late = link('/post/late');
+    const subtree = document.createElement('section');
+    subtree.innerHTML = '<p><a href="/post/nested">正文</a></p>';
+    document.body.append(subtree);
+    const nested = subtree.querySelector('a')!;
+    const removed = link('/post/removed');
+    removed.remove();
     await Promise.resolve();
     vi.advanceTimersByTime(299);
     expect(observer().observed.has(late)).toBe(false);
     vi.advanceTimersByTime(1);
-    expect(observer().observed.has(late)).toBe(true);
+    expect(observer().observed).toEqual(new Set([early, late, nested]));
+    expect(documentScan).not.toHaveBeenCalled();
+    documentScan.mockRestore();
+  });
+
+  it('ignores progress text but picks up an existing link that becomes eligible', async () => {
+    const progress = document.createElement('span');
+    document.body.append(progress);
+    const anchor = link('/api/download');
+    connect(true);
+    vi.advanceTimersByTime(300);
+    const timer = vi.spyOn(window, 'setTimeout');
+    progress.textContent = '50%';
+    await Promise.resolve();
+    expect(timer).not.toHaveBeenCalled();
+    timer.mockRestore();
+
+    expect(observer().observed.has(anchor)).toBe(false);
+    anchor.href = '/post/changed';
+    await Promise.resolve();
+    vi.advanceTimersByTime(300);
+    expect(observer().observed.has(anchor)).toBe(true);
   });
 
   it('disconnects both observers and drops queued work', () => {

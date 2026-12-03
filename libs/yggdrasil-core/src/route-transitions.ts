@@ -195,6 +195,7 @@ export class RouteTransitions {
   private viewportObserver: IntersectionObserver | undefined;
   private mutationObserver: MutationObserver | undefined;
   private observedAnchors = new WeakSet<HTMLAnchorElement>();
+  private scanRoots = new Set<Element>();
   private viewportQueue: string[] = [];
   private viewportCodePrefetched = new Set<string>();
   private scanTimer: number | undefined;
@@ -509,9 +510,27 @@ export class RouteTransitions {
       },
       { rootMargin: '200px' },
     );
-    // Suspense 内容晚到、“加载更多”追加的链接也要覆盖。
-    this.mutationObserver = new MutationObserver(() => this.scheduleScan());
-    this.mutationObserver.observe(document.body, { childList: true, subtree: true });
+    // Suspense 内容晚到、“加载更多”追加的链接只扫描新子树。进度文字等变动无须扫描。
+    this.mutationObserver = new MutationObserver((records) => {
+      if (this.scanRoots.has(document.documentElement)) return;
+      const queued = this.scanRoots.size;
+      for (const record of records) {
+        if (record.type === 'attributes' && record.target instanceof HTMLAnchorElement) {
+          this.scanRoots.add(record.target);
+        }
+        for (const node of record.addedNodes) {
+          if (node instanceof Element) this.scanRoots.add(node);
+        }
+      }
+      if (this.scanRoots.size > queued) this.scheduleScan();
+    });
+    this.mutationObserver.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['href', 'target', 'rel', 'download'],
+    });
+    this.scanRoots.add(document.documentElement);
     this.scheduleScan();
   }
 
@@ -525,6 +544,7 @@ export class RouteTransitions {
     this.cancelIdle?.();
     this.cancelIdle = undefined;
     this.observedAnchors = new WeakSet();
+    this.scanRoots.clear();
     this.viewportQueue = [];
     this.viewportCodePrefetched.clear();
   }
@@ -541,11 +561,17 @@ export class RouteTransitions {
   private scanAnchors(): void {
     const observer = this.viewportObserver;
     if (!observer) return;
-    for (const anchor of document.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-      if (this.observedAnchors.has(anchor) || !this.routableAnchor(anchor)) continue;
+    const observe = (anchor: HTMLAnchorElement) => {
+      if (this.observedAnchors.has(anchor) || !this.routableAnchor(anchor)) return;
       this.observedAnchors.add(anchor);
       observer.observe(anchor);
+    };
+    for (const root of this.scanRoots) {
+      if (!document.contains(root)) continue;
+      if (root instanceof HTMLAnchorElement && root.hasAttribute('href')) observe(root);
+      for (const anchor of root.querySelectorAll<HTMLAnchorElement>('a[href]')) observe(anchor);
     }
+    this.scanRoots.clear();
   }
 
   private scheduleFlush(): void {
