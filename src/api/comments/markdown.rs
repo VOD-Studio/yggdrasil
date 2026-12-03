@@ -94,15 +94,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn render_comment_heading_converted_to_strong() {
-        let result = render_comment_markdown("## Hello World");
-        assert!(result.contains("<strong>Hello World</strong>"));
-        assert!(!result.contains("<h2>"));
-    }
+    fn render_comment_markdown_features_and_sanitization() {
+        assert!(render_comment_markdown("").is_empty());
 
-    #[test]
-    fn render_comment_heading_all_levels() {
-        for md in &[
+        for md in [
             "# H1",
             "## H2",
             "### H3",
@@ -110,196 +105,92 @@ mod tests {
             "##### H5",
             "###### H6",
         ] {
-            let result = render_comment_markdown(md);
-            assert!(
-                result.contains("<strong>"),
-                "heading not converted for: {}",
-                md
-            );
+            let out = render_comment_markdown(md);
+            assert!(out.contains("<strong>"), "heading not converted: {md}");
+        }
+
+        // (input, must_contain, must_not_contain)
+        let cases: &[(&str, &[&str], &[&str])] = &[
+            (
+                "## Hello World",
+                &["<strong>Hello World</strong>"],
+                &["<h2>"],
+            ),
+            (
+                "## Using `foo()`",
+                &["<strong>", "<code>foo()</code>"],
+                &["<h2>"],
+            ),
+            ("Hello **world**", &["<strong>world</strong>"], &[]),
+            ("```rust\nfn main() {}\n```", &["<pre><code>", "main"], &[]),
+            ("```\nplain text\n```", &["<pre><code>", "plain text"], &[]),
+            (
+                "```\n<div>alert('xss')</div>\n```",
+                &["&lt;div&gt;"],
+                &["<div>"],
+            ),
+            ("```\n&amp;\n```", &["&amp;amp;"], &[]),
+            ("<script>alert('xss')</script>", &[], &["script"]),
+            (
+                "![截图](/uploads/2026/08/a.webp)",
+                &["<img", r#"src="/uploads/2026/08/a.webp""#, r#"alt="截图""#],
+                &[],
+            ),
+            (
+                "![alt](https://example.com/img.png)",
+                &[r#"src="https://example.com/img.png""#],
+                &[],
+            ),
+            ("![x](javascript:alert(1))", &[], &["javascript:"]),
+            (
+                "[link](https://example.com)",
+                &["nofollow", "noopener"],
+                &[],
+            ),
+            ("[click](javascript:alert(1))", &["click"], &["javascript:"]),
+            (
+                "<div onerror=\"alert(1)\">text</div>",
+                &["text"],
+                &["onerror"],
+            ),
+            (
+                "[click](data:text/html,<script>alert(1)</script>)",
+                &["click"],
+                &["data:"],
+            ),
+            ("<div id=\"test\">text</div>", &[], &["id="]),
+            ("| a | b |\n|---|---|\n| 1 | 2 |", &["<table>"], &[]),
+            ("~~deleted~~", &["<del>deleted</del>"], &[]),
+            ("Use `println!` to print", &["<code>println!</code>"], &[]),
+            (
+                "方程 $a^2 + b^2 = c^2$ 是勾股定理",
+                &["katex", "方程", "勾股定理"],
+                &[],
+            ),
+            ("$$\\int_0^1 x\\,dx$$", &["katex-display"], &[]),
+            // KaTeX 内联 style（垂直对齐）必须保留。
+            ("$x^2$", &["style=\""], &[]),
+        ];
+
+        for &(md, must_have, must_omit) in cases {
+            let out = render_comment_markdown(md);
+            for needle in must_have {
+                assert!(out.contains(needle), "{md:?} 应包含 {needle:?}: {out}");
+            }
+            for needle in must_omit {
+                assert!(!out.contains(needle), "{md:?} 不得包含 {needle:?}: {out}");
+            }
         }
     }
 
     #[test]
-    fn render_comment_paragraph() {
-        let result = render_comment_markdown("Hello **world**");
-        assert!(result.contains("<strong>world</strong>"));
-    }
-
-    #[test]
-    fn render_comment_code_block_with_language() {
-        let result = render_comment_markdown("```rust\nfn main() {}\n```");
-        assert!(result.contains("<pre><code>"));
-        assert!(result.contains("main"));
-    }
-
-    #[test]
-    fn render_comment_code_block_without_language() {
-        let result = render_comment_markdown("```\nplain text\n```");
-        assert!(result.contains("<pre><code>"));
-        assert!(result.contains("plain text"));
-    }
-
-    #[test]
-    fn render_comment_code_block_without_language_escapes_html() {
-        let result = render_comment_markdown("```\n<div>alert('xss')</div>\n```");
-        assert!(result.contains("&lt;div&gt;"));
-        assert!(!result.contains("<div>"));
-    }
-
-    #[test]
-    fn render_comment_strips_script() {
-        let result = render_comment_markdown("<script>alert('xss')</script>");
-        assert!(!result.contains("script"));
-    }
-
-    #[test]
-    fn render_comment_renders_img() {
-        // 评论支持图片：站内上传路径与 https 图床都渲染为 <img>，src/alt 保留。
-        let result = render_comment_markdown("![截图](/uploads/2026/08/a.webp)");
-        assert!(result.contains("<img"), "应渲染 img: {result}");
-        assert!(
-            result.contains(r#"src="/uploads/2026/08/a.webp""#),
-            "src 保留: {result}"
-        );
-        assert!(result.contains(r#"alt="截图""#), "alt 保留: {result}");
-
-        let result = render_comment_markdown("![alt](https://example.com/img.png)");
-        assert!(
-            result.contains(r#"src="https://example.com/img.png""#),
-            "https 图床保留: {result}"
-        );
-    }
-
-    #[test]
-    fn render_comment_img_unsafe_src_removed() {
-        // 危险 src（javascript:/data:）被 sanitizer 剥除。
-        let result = render_comment_markdown("![x](javascript:alert(1))");
-        assert!(
-            !result.contains("javascript:"),
-            "危险 src 必须清除: {result}"
-        );
-    }
-
-    #[test]
-    fn render_comment_link_has_nofollow() {
-        let result = render_comment_markdown("[link](https://example.com)");
-        assert!(result.contains("nofollow"));
-        assert!(result.contains("noopener"));
-    }
-
-    #[test]
-    fn render_comment_link_javascript_removed() {
-        let result = render_comment_markdown("[click](javascript:alert(1))");
-        assert!(result.contains("click"));
-        assert!(!result.contains("javascript:"));
-    }
-
-    #[test]
-    fn render_comment_onerror_attribute_removed() {
-        let result = render_comment_markdown("<div onerror=\"alert(1)\">text</div>");
-        assert!(result.contains("text"));
-        assert!(!result.contains("onerror"));
-    }
-
-    #[test]
-    fn render_comment_link_data_uri_removed() {
-        let result = render_comment_markdown("[click](data:text/html,<script>alert(1)</script>)");
-        assert!(result.contains("click"));
-        assert!(!result.contains("data:"));
-    }
-
-    #[test]
-    fn render_comment_code_block_escapes_html_entities() {
-        let result = render_comment_markdown("```\n&amp;\n```");
-        assert!(result.contains("&amp;amp;"));
-    }
-
-    #[test]
-    fn render_comment_no_id_attribute() {
-        let result = render_comment_markdown("<div id=\"test\">text</div>");
-        assert!(!result.contains("id="));
-    }
-
-    #[test]
-    fn render_comment_table() {
-        let result = render_comment_markdown("| a | b |\n|---|---|\n| 1 | 2 |");
-        assert!(result.contains("<table>"));
-    }
-
-    #[test]
-    fn render_comment_strikethrough() {
-        let result = render_comment_markdown("~~deleted~~");
-        assert!(result.contains("<del>deleted</del>"));
-    }
-
-    #[test]
-    fn render_comment_inline_code() {
-        let result = render_comment_markdown("Use `println!` to print");
-        assert!(result.contains("<code>println!</code>"));
-    }
-
-    #[test]
-    fn clean_comment_html_removes_details_summary() {
-        let result =
+    fn clean_comment_html_strips_disallowed_tags_and_uris() {
+        let details =
             clean_comment_html("<details><summary>Click</summary><p>Content</p></details>");
-        assert!(!result.contains("details"));
-        assert!(!result.contains("summary"));
-    }
+        assert!(!details.contains("details") && !details.contains("summary"));
 
-    #[test]
-    fn clean_comment_html_removes_data_uri() {
-        let result =
+        let data_uri =
             clean_comment_html("<a href=\"data:text/html,<script>alert(1)</script>\">click</a>");
-        assert!(!result.contains("data:"));
-    }
-
-    #[test]
-    fn render_comment_empty() {
-        let result = render_comment_markdown("");
-        assert!(result.is_empty());
-    }
-
-    #[test]
-    fn render_comment_heading_with_inline_code() {
-        let result = render_comment_markdown("## Using `foo()`");
-        assert!(result.contains("<strong>"));
-        assert!(result.contains("<code>foo()</code>"));
-        assert!(!result.contains("<h2>"));
-    }
-
-    #[test]
-    fn render_comment_inline_math() {
-        // 评论里的 $...$ 内联公式：ENABLE_MATH 解析 → katex 渲染 → sanitizer 放行 span。
-        let result = render_comment_markdown("方程 $a^2 + b^2 = c^2$ 是勾股定理");
-        assert!(
-            result.contains("katex"),
-            "评论内联公式应渲染为 katex span, got: {}",
-            result
-        );
-        assert!(result.contains("方程"));
-        assert!(result.contains("勾股定理"));
-    }
-
-    #[test]
-    fn render_comment_display_math() {
-        // 评论里的 $$...$$ 块级公式。
-        let result = render_comment_markdown("$$\\int_0^1 x\\,dx$$");
-        assert!(
-            result.contains("katex-display"),
-            "评论块级公式应含 katex-display, got: {}",
-            result
-        );
-    }
-
-    #[test]
-    fn render_comment_math_span_style_preserved() {
-        // KaTeX 内联 style（垂直对齐）必须经 clean_comment_html 保留,
-        // 否则公式在评论里排版错位。验证 span 的 style 属性未被剥离。
-        let result = render_comment_markdown("$x^2$");
-        assert!(
-            result.contains("style=\""),
-            "评论 katex span 的 style 应保留, got: {}",
-            result
-        );
+        assert!(!data_uri.contains("data:"));
     }
 }

@@ -20,14 +20,7 @@ fn is_write_method(method: &Method) -> bool {
     )
 }
 
-/// 启动时检查 `APP_BASE_URL` 是否已设置，未设置则打一条 WARN。
-///
-/// 未配置时 [`trusted_source`] 回退为“来源主机等于请求 `Host` 头”，
-/// 反向代理后若 `Host` 头可被客户端影响，该回退路径可被 CSRF 绕过。
-/// 生产环境应显式设置该变量为站点完整 origin（如 `https://your-domain.example`）。
-///
-/// 本地开发同样会触发（默认不设 `APP_BASE_URL`），代价仅是启动时一条 WARN。
-/// 与 `image.rs` 的启动告警同范式：一次性 WARN，不污染每请求路径。
+/// 启动时检查 `APP_BASE_URL`：未配置时回退比对 `Host` 头，反代若不锁定 Host 存在绕过风险。
 #[cfg(feature = "server")]
 pub fn warn_if_app_base_url_unset() {
     if app_base_url_is_set() {
@@ -49,14 +42,9 @@ fn app_base_url_is_set() -> bool {
         .unwrap_or(false)
 }
 
-/// 从 `scheme://host[:port][/path][?query]` 提取标准化的 `scheme://host[:port]`，
-/// 端口为默认值（http=80, https=443）时省略。
-///
-/// 不引入 url crate：Origin 头本身就是 `scheme://host[:port]`（无路径），
-/// Referer 需要剥离 path/query，用简单的 split 即可。
+/// 从 `scheme://host[:port][/path][?query]` 提取标准化 origin，省略默认端口（80/443）。
 #[cfg(feature = "server")]
 fn normalize_origin(input: &str) -> String {
-    // 取 authority 之前的部分作为 scheme，以及第一个 '/' 之前的部分作为 authority。
     let (scheme, rest) = match input.split_once("://") {
         Some(pair) => pair,
         None => return input.to_string(),
@@ -67,7 +55,6 @@ fn normalize_origin(input: &str) -> String {
 /// 从 `host[:port][/path]` 取出 `host[:port]`，省略默认端口（80/443）。
 #[cfg(feature = "server")]
 fn normalize_authority(input: &str) -> &str {
-    // input 形如 host[:port]/path?query，去掉首个 '/' 及之后内容。
     let authority = match input.split_once('/') {
         Some((auth, _)) => auth,
         None => input,
@@ -204,197 +191,132 @@ pub async fn same_origin_read_middleware(
 #[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
-    use axum::http::{HeaderMap, HeaderValue, Method};
+    use axum::http::{header, HeaderMap, HeaderValue, Method};
 
     #[test]
     fn is_write_method_recognizes_writes() {
-        assert!(is_write_method(&Method::POST));
-        assert!(is_write_method(&Method::PUT));
-        assert!(is_write_method(&Method::PATCH));
-        assert!(is_write_method(&Method::DELETE));
-        assert!(!is_write_method(&Method::GET));
-        assert!(!is_write_method(&Method::OPTIONS));
-        assert!(!is_write_method(&Method::HEAD));
+        for m in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            assert!(is_write_method(&m));
+        }
+        for m in [Method::GET, Method::OPTIONS, Method::HEAD] {
+            assert!(!is_write_method(&m));
+        }
     }
 
     #[test]
-    fn normalize_strips_path_and_query() {
-        assert_eq!(
-            normalize_origin("https://example.com/a/b?c=1"),
-            "https://example.com"
-        );
+    fn normalize_origin_cases() {
+        for (input, expected) in [
+            ("https://example.com/a/b?c=1", "https://example.com"),
+            ("http://localhost:3000/x", "http://localhost:3000"),
+            ("https://example.com:443/path", "https://example.com"),
+            ("http://example.com:80/path", "http://example.com"),
+            ("https://example.com:8443", "https://example.com:8443"),
+            ("https://example.com", "https://example.com"),
+        ] {
+            assert_eq!(normalize_origin(input), expected, "{input}");
+        }
     }
 
     #[test]
-    fn normalize_preserves_nondefault_port() {
-        assert_eq!(
-            normalize_origin("http://localhost:3000/x"),
-            "http://localhost:3000"
-        );
+    fn extract_origin_cases() {
+        for (hdr, expected) in [
+            (
+                Some((header::ORIGIN, "https://example.com")),
+                Some("https://example.com"),
+            ),
+            (
+                Some((header::REFERER, "https://example.com/posts/1")),
+                Some("https://example.com"),
+            ),
+            (None, None),
+        ] {
+            let mut headers = HeaderMap::new();
+            if let Some((name, val)) = hdr {
+                headers.insert(name, HeaderValue::from_static(val));
+            }
+            assert_eq!(extract_origin(&headers).as_deref(), expected);
+        }
     }
 
     #[test]
-    fn normalize_drops_default_ports() {
-        assert_eq!(
-            normalize_origin("https://example.com:443/path"),
-            "https://example.com"
-        );
-        assert_eq!(
-            normalize_origin("http://example.com:80/path"),
-            "http://example.com"
-        );
-    }
-
-    #[test]
-    fn normalize_keeps_explicit_nondefault_https_port() {
-        assert_eq!(
-            normalize_origin("https://example.com:8443"),
-            "https://example.com:8443"
-        );
-    }
-
-    #[test]
-    fn normalize_plain_origin_no_path() {
-        assert_eq!(
-            normalize_origin("https://example.com"),
-            "https://example.com"
-        );
-    }
-
-    #[test]
-    fn extract_origin_prefers_origin_header() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            axum::http::header::ORIGIN,
-            HeaderValue::from_static("https://example.com"),
-        );
-        assert_eq!(
-            extract_origin(&headers),
-            Some("https://example.com".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_origin_falls_back_to_referer() {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            axum::http::header::REFERER,
-            HeaderValue::from_static("https://example.com/posts/1"),
-        );
-        // Referer 的路径被剥离，只保留 scheme://host。
-        assert_eq!(
-            extract_origin(&headers),
-            Some("https://example.com".to_string())
-        );
-    }
-
-    #[test]
-    fn extract_origin_returns_none_when_both_absent() {
-        let headers = HeaderMap::new();
-        assert_eq!(extract_origin(&headers), None);
-    }
-
-    #[test]
-    fn origin_matches_requires_both_origins() {
+    fn origin_matches_cases() {
         let site = TrustedSource::Origin("https://example.com".to_string());
-        assert!(origin_matches(Some(&site), Some("https://example.com")));
-        assert!(!origin_matches(Some(&site), None));
-        assert!(!origin_matches(None, Some("https://example.com")));
-        assert!(!origin_matches(Some(&site), Some("https://evil.example")));
-        // 配置了站点地址时协议也要一致。
-        assert!(!origin_matches(Some(&site), Some("http://example.com")));
-    }
+        for (trusted, incoming, expected) in [
+            (Some(&site), Some("https://example.com"), true),
+            (Some(&site), None, false),
+            (None, Some("https://example.com"), false),
+            (Some(&site), Some("https://evil.example"), false),
+            (Some(&site), Some("http://example.com"), false),
+        ] {
+            assert_eq!(origin_matches(trusted, incoming), expected);
+        }
 
-    #[test]
-    fn origin_matches_host_fallback_ignores_scheme_only() {
         let host = TrustedSource::Host(normalize_authority("localhost:8080").to_string());
-        assert!(origin_matches(Some(&host), Some("http://localhost:8080")));
-        assert!(origin_matches(Some(&host), Some("https://localhost:8080")));
-        assert!(!origin_matches(Some(&host), Some("http://localhost:3000")));
-        assert!(!origin_matches(Some(&host), Some("http://127.0.0.1:8080")));
-        assert!(!origin_matches(
-            Some(&host),
-            Some("http://evil.localhost:8080")
-        ));
-        // 沙箱 iframe、file:// 等来源为 "null"。
-        assert!(!origin_matches(Some(&host), Some("null")));
-        assert!(!origin_matches(Some(&host), None));
+        for (incoming, expected) in [
+            (Some("http://localhost:8080"), true),
+            (Some("https://localhost:8080"), true),
+            (Some("http://localhost:3000"), false),
+            (Some("http://127.0.0.1:8080"), false),
+            (Some("http://evil.localhost:8080"), false),
+            (Some("null"), false),
+            (None, false),
+        ] {
+            assert_eq!(
+                origin_matches(Some(&host), incoming),
+                expected,
+                "{incoming:?}"
+            );
+        }
 
-        // 默认端口两侧都省略：Host 头 `example.com:443` 与 Origin `https://example.com` 一致。
-        let host = TrustedSource::Host(normalize_authority("example.com:443").to_string());
-        let incoming = normalize_origin("https://example.com:443");
-        assert!(origin_matches(Some(&host), Some(&incoming)));
-        assert!(origin_matches(Some(&host), Some("https://example.com")));
+        let host_443 = TrustedSource::Host(normalize_authority("example.com:443").to_string());
+        let incoming_443 = normalize_origin("https://example.com:443");
+        assert!(origin_matches(Some(&host_443), Some(&incoming_443)));
+        assert!(origin_matches(Some(&host_443), Some("https://example.com")));
     }
 
     #[test]
     fn fetch_site_trusts_only_same_origin() {
-        let with = |value: &'static str| {
+        for (value, expected) in [
+            ("same-origin", true),
+            ("same-site", false),
+            ("cross-site", false),
+            ("none", false),
+        ] {
             let mut headers = HeaderMap::new();
             headers.insert("sec-fetch-site", HeaderValue::from_static(value));
-            fetch_site_is_same_origin(&headers)
-        };
-        assert_eq!(with("same-origin"), Some(true));
-        // same-site 含兄弟子域；none 为地址栏直开，本站 UI 不会产生。
-        assert_eq!(with("same-site"), Some(false));
-        assert_eq!(with("cross-site"), Some(false));
-        assert_eq!(with("none"), Some(false));
-    }
-
-    // ── APP_BASE_URL 启动告警 ──────────────────────────────────────
-    // 这些测试读/写 APP_BASE_URL 全局环境变量，用 serial 串行隔离，
-    // 与 rate_limit.rs 的 env 测试同模式（保存 → 设值 → 恢复）。
-
-    #[test]
-    #[serial_test::serial]
-    fn app_base_url_is_set_false_when_unset() {
-        let original = std::env::var("APP_BASE_URL").ok();
-        std::env::remove_var("APP_BASE_URL");
-        assert!(!app_base_url_is_set());
-        restore_env("APP_BASE_URL", original);
+            assert_eq!(
+                fetch_site_is_same_origin(&headers),
+                Some(expected),
+                "{value}"
+            );
+        }
     }
 
     #[test]
     #[serial_test::serial]
-    fn app_base_url_is_set_false_when_empty() {
-        let original = std::env::var("APP_BASE_URL").ok();
-        std::env::set_var("APP_BASE_URL", "");
-        assert!(!app_base_url_is_set());
-        restore_env("APP_BASE_URL", original);
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn app_base_url_is_set_false_when_whitespace_only() {
-        let original = std::env::var("APP_BASE_URL").ok();
-        std::env::set_var("APP_BASE_URL", "   \t  ");
-        assert!(!app_base_url_is_set());
-        restore_env("APP_BASE_URL", original);
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn app_base_url_is_set_true_when_set() {
-        let original = std::env::var("APP_BASE_URL").ok();
-        std::env::set_var("APP_BASE_URL", "https://example.com");
-        assert!(app_base_url_is_set());
-        restore_env("APP_BASE_URL", original);
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn app_base_url_is_set_trims_surrounding_whitespace() {
-        let original = std::env::var("APP_BASE_URL").ok();
-        std::env::set_var("APP_BASE_URL", "  https://example.com  ");
-        assert!(app_base_url_is_set());
-        restore_env("APP_BASE_URL", original);
-    }
-
-    /// 恢复环境变量到测试前的状态，避免污染其他测试。
-    fn restore_env(key: &str, original: Option<String>) {
-        match original {
-            Some(value) => std::env::set_var(key, value),
-            None => std::env::remove_var(key),
+    fn app_base_url_is_set_cases() {
+        struct EnvGuard(Option<String>);
+        impl Drop for EnvGuard {
+            fn drop(&mut self) {
+                match &self.0 {
+                    Some(v) => std::env::set_var("APP_BASE_URL", v),
+                    None => std::env::remove_var("APP_BASE_URL"),
+                }
+            }
+        }
+        let _guard = EnvGuard(std::env::var("APP_BASE_URL").ok());
+        for (value, expected) in [
+            (None, false),
+            (Some(""), false),
+            (Some("   \t  "), false),
+            (Some("https://example.com"), true),
+            (Some("  https://example.com  "), true),
+        ] {
+            match value {
+                Some(v) => std::env::set_var("APP_BASE_URL", v),
+                None => std::env::remove_var("APP_BASE_URL"),
+            }
+            assert_eq!(app_base_url_is_set(), expected, "{value:?}");
         }
     }
 }

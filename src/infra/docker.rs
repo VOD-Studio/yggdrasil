@@ -20,16 +20,10 @@ type CleanupSignal = oneshot::Sender<bool>;
 type ContainerOutput = (Option<i64>, String, String, bool);
 type ContainerResult = Result<ContainerOutput, bollard::errors::Error>;
 
-/// 容器退出或被 kill 后，读取 attach 流剩余日志的最长等待时间。
-///
-/// 正常情况下流会在容器退出后立即结束；该上限只兜底 kill 失败等异常，
-/// 保证执行函数必然返回并释放信号量许可与 [`ContainerGuard`]。
+/// 容器退出或被 kill 后读取 attach 剩余日志的上限，兜底 kill 失败等异常。
 const LOG_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// 取 `wait_container` 单条结果里的退出码。
-///
-/// bollard 把非零退出码报成 `Err(DockerContainerWaitError { code, .. })`：容器已正常退出，
-/// 只是程序返回非零。其余错误才是真的拿不到退出码。
+/// 取 `wait_container` 退出码（bollard 将非零退出码包在 `DockerContainerWaitError` 中）。
 fn wait_exit_code(item: Result<ContainerWaitResponse, bollard::errors::Error>) -> Option<i64> {
     match item {
         Ok(status) => Some(status.status_code),
@@ -38,16 +32,8 @@ fn wait_exit_code(item: Result<ContainerWaitResponse, bollard::errors::Error>) -
     }
 }
 
-/// 共享的 Docker 客户端（延迟连接并与 daemon 协商 API 版本）。
-///
-/// bollard 0.22 的 `API_DEFAULT_VERSION` 为 1.57；直接 `connect_with_unix` 会把请求路径
-/// 固定到 `/v1.57`，在支持上限更低的 Docker / Podman daemon 上会被 400 拒绝。因此在首次
-/// 获取客户端时通过无版本前缀的 `/version` 探测并降级到 daemon 支持的最高版本，再缓存到
-/// `OnceCell`。
-///
-/// 连接或协商失败不 panic 且不写入 `OnceCell`（daemon 稍后就绪时可自动重连），其余功能
-/// 不受影响；socket 缺失等连接失败转成 `IOError(NotFound)` 向上冒泡，由 `execute.rs` 与
-/// MCP 脱敏层统一识别为 daemon 不可用。
+/// 共享 Docker 客户端（延迟连接并通过 `/version` 降级协商 API 版本，避免 bollard 默认 1.57 被旧 daemon 拒绝）。
+/// 连接失败不写入 `OnceCell` 以便后续自动重连，socket 缺失转成 `IOError(NotFound)`。
 static DOCKER_CLIENT: OnceCell<Docker> = OnceCell::const_new();
 static DOCKER_CONNECT_ERROR_LOGGED: AtomicBool = AtomicBool::new(false);
 
@@ -84,20 +70,14 @@ async fn connect_docker(socket_path: &str) -> Result<Docker, bollard::errors::Er
     Ok(negotiated)
 }
 
-/// 取共享且已协商 API 版本的 Docker 客户端；socket 缺失时返回 IOError（NotFound）。
-///
-/// `NotFound` 既不命中 `TimedOut` 也不命中超时判断，会走 execute.rs 的通用失败路径
-/// （`ExecStatus::Failed` + daemon 不可用提示），不会误报成超时。
+/// 取已协商版本的共享 Docker 客户端；socket 缺失返回 `IOError(NotFound)`（不误判为超时）。
 pub async fn get_docker() -> Result<&'static Docker, bollard::errors::Error> {
     DOCKER_CLIENT
         .get_or_try_init(|| connect_docker(&RUNNER_CONFIG.docker_socket_path))
         .await
 }
 
-/// 跨运行持久化的编译缓存（Docker named volume）。
-///
-/// 语言镜像把编译缓存目录（如 Go 的 GOCACHE）指到 `mount_path`，docker.rs 把
-/// 共享 named volume 挂载到该路径，使每次运行复用上次编译产物。仅编译型语言使用。
+/// 编译型语言跨运行持久化的 Docker named volume 缓存。
 #[derive(Clone, Debug, PartialEq)]
 pub struct CacheVolume {
     pub name: String,
@@ -109,14 +89,9 @@ pub fn build_host_config(
     cache_volume: Option<&CacheVolume>,
 ) -> HostConfig {
     let mut tmpfs = HashMap::new();
-    // /code 用 mode=1777（sticky + all-rwx）让容器内 1000:1000 用户可写。
-    // 不用 `uid=1000,gid=1000`：那是 Docker 的 tmpfs 扩展选项，Podman 报
-    // `unknown mount option "uid=1000"`。mode=1777 是 POSIX 标准 tmpfs 选项，
-    // Docker 与 Podman 都支持，语义等价（任意 UID 可写 /code）。
+    // mode=1777 兼容 Docker 与 Podman（Podman 不支持 tmpfs uid=1000 选项）。
     tmpfs.insert("/code".to_string(), "size=16m,mode=1777".to_string());
-    // /tmp 必须 exec：编译型语言（go/rust）把编译产物落在 /tmp 后再 exec，
-    // Docker tmpfs 默认 noexec 会让执行二进制时报 EACCES（permission denied）。
-    // 解释型语言（python/node）执行根文件系统的解释器，不受影响。
+    // /tmp 需 exec：go/rust 把编译产物落在 /tmp 后执行，默认 noexec 会报 EACCES。
     tmpfs.insert("/tmp".to_string(), "size=64m,mode=1777,exec".to_string());
     tmpfs.insert("/run".to_string(), "size=16m,mode=1777".to_string());
 
@@ -134,15 +109,10 @@ pub fn build_host_config(
         }),
         readonly_rootfs: Some(true),
         tmpfs: Some(tmpfs),
-        // 编译缓存 named volume：裸卷名 `name:/path` 即命名卷挂载，Docker/Podman
-        // 都会自动创建卷。binds 不受 readonly_rootfs 影响，挂载点仍可写；
-        // mount_path（如 /go-cache）是镜像内新路径，与 tmpfs 挂载无叠加。
+        // named volume binds 不受 readonly_rootfs 影响。
         binds: cache_volume.map(|cv| vec![format!("{}:{}", cv.name, cv.mount_path)]),
         pids_limit: Some(64),
-        // 只保留 nofile（fd 数上限，语义正常）。
-        // 不设 nproc：RLIMIT_NPROC 在 setrlimit 时按 UID 计数，配合 non-root 用户会让
-        // 容器初始 exec /bin/sh 直接 EAGAIN（"exec: resource temporarily unavailable"），
-        // 与容器内实际进程数无关。pids_limit 已在 cgroup 层兜底，nproc 是冗余且有害的双重约束。
+        // 不设 nproc：non-root 下 RLIMIT_NPROC 按 UID 计数会导致初始 exec EAGAIN；已有 pids_limit 兜底。
         ulimits: Some(vec![ResourcesUlimits {
             name: Some("nofile".to_string()),
             soft: Some(64),
@@ -201,10 +171,7 @@ impl Drop for ContainerGuard {
         let docker = self.docker.clone();
         let container_id = self.container_id.clone();
         let cleanup_signal = self.cleanup_signal.take();
-        // 容器清理是 fire-and-forget：调用方已返回，无法把错误回传给业务层。
-        // 因此重试几次以抵抗瞬时故障（daemon 繁忙 / socket 抖动），
-        // 仍失败则记录 error 级日志并带上 container_id，便于运维手动 `docker rm -f` 清理，
-        // 避免容器静默泄漏、长期堆积。
+        // 后台重试删除容器以抵抗瞬时故障，仍失败则打 error 日志供运维手动清理。
         tokio::spawn(async move {
             let cleaned = remove_container_with_retry(docker, container_id).await;
             if let Some(signal) = cleanup_signal {
@@ -336,11 +303,7 @@ pub async fn run_in_container(
     .await
 }
 
-/// 流式执行：与 [`run_in_container`] 共享容器生命周期与清理（`ContainerGuard`），
-/// 边读日志流边推 chunk 到 `tx`，同时保留完整 buffer 供调用方回填 EXEC_TASKS。
-///
-/// 仅在返回 `Ok` 时推终态 `OutputChunk::Done`；返回 `Err`（含执行超时）时不推，
-/// 由调用方统一补推，保证每次执行恰好一个 `Done`。
+/// 流式执行：边读日志边推 chunk；仅 `Ok` 时推 `Done`，`Err`/超时由调用方补推以保证唯一 `Done`。
 pub async fn run_in_container_stream(
     image_name: &str,
     run_cmd: &str,
@@ -583,49 +546,54 @@ mod tests {
     use super::*;
     use crate::infra::runner_config::ResourceLimits;
 
-    #[test]
-    fn test_host_config_generation() {
-        let limits = ResourceLimits {
-            cpu_cores: 1.5,
-            memory_mb: 256,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
-        };
-        let host_config = build_host_config(&limits, None);
-        assert_eq!(host_config.cpu_quota, Some(150_000));
-        assert_eq!(host_config.memory, Some(256 * 1024 * 1024));
-        assert_eq!(host_config.readonly_rootfs, Some(true));
-        assert_eq!(host_config.network_mode.as_deref(), Some("none"));
-
-        // 隔离不变量：这些配置若被误删，容器隔离会悄悄失效。
-        // 单独断言而非隐含在端到端测试里，确保回归可见。
-        assert_eq!(
-            host_config.cap_drop.as_deref(),
-            Some(&["ALL".to_string()][..])
-        );
-        assert_eq!(
-            host_config.security_opt.as_deref(),
-            Some(&["no-new-privileges".to_string()][..])
-        );
-        assert_eq!(host_config.pids_limit, Some(64));
-        // memory_swap == memory 才是真正禁用 swap；二者不等价于可换出到磁盘
-        assert_eq!(host_config.memory_swap, host_config.memory);
-        assert_eq!(host_config.memory_swap, Some(256 * 1024 * 1024));
-    }
-
-    #[test]
-    fn host_config_cache_volume_binds() {
-        // 编译缓存 named volume：None 时不挂载任何 binds；Some 时以裸卷名
-        // `name:/path` 挂载（Docker/Podman 自动创建卷，不受 readonly_rootfs 影响）。
-        let limits = ResourceLimits {
+    fn base_limits() -> ResourceLimits {
+        ResourceLimits {
             cpu_cores: 1.0,
             memory_mb: 128,
             timeout_secs: 5,
             output_bytes: 1024,
             allow_network: false,
-        };
-        assert_eq!(build_host_config(&limits, None).binds, None);
+        }
+    }
+
+    #[test]
+    fn host_config_enforces_isolation_and_scales_limits() {
+        for (cpu_cores, memory_mb, expected_quota) in [(1.5, 256, 150_000), (2.0, 512, 200_000)] {
+            let limits = ResourceLimits {
+                cpu_cores,
+                memory_mb,
+                ..base_limits()
+            };
+            let cfg = build_host_config(&limits, None);
+            let expected_mem = (memory_mb * 1024 * 1024) as i64;
+            assert_eq!(cfg.cpu_quota, Some(expected_quota));
+            assert_eq!(cfg.cpu_period, Some(100_000));
+            assert_eq!(cfg.memory, Some(expected_mem));
+            assert_eq!(cfg.memory_swap, cfg.memory);
+            assert_eq!(cfg.readonly_rootfs, Some(true));
+            assert_eq!(cfg.network_mode.as_deref(), Some("none"));
+            assert_eq!(cfg.cap_drop.as_deref(), Some(&["ALL".to_string()][..]));
+            assert_eq!(
+                cfg.security_opt.as_deref(),
+                Some(&["no-new-privileges".to_string()][..])
+            );
+            assert_eq!(cfg.pids_limit, Some(64));
+        }
+
+        let limits = base_limits();
+        let cfg = build_host_config(&limits, None);
+        assert_eq!(cfg.binds, None);
+
+        let ulimits = cfg.ulimits.expect("ulimits must be set");
+        assert_eq!(ulimits.len(), 1, "only nofile, no nproc");
+        assert_eq!(ulimits[0].name.as_deref(), Some("nofile"));
+        assert_eq!((ulimits[0].soft, ulimits[0].hard), (Some(64), Some(64)));
+
+        let tmpfs = cfg.tmpfs.expect("tmpfs must be set");
+        assert_eq!(tmpfs.len(), 3);
+        assert!(tmpfs["/tmp"].contains("exec"));
+        assert!(!tmpfs["/code"].contains("exec"));
+        assert!(!tmpfs["/run"].contains("exec"));
 
         let cache = CacheVolume {
             name: "yggdrasil-gocache".to_string(),
@@ -635,110 +603,46 @@ mod tests {
             build_host_config(&limits, Some(&cache)).binds,
             Some(vec!["yggdrasil-gocache:/go-cache".to_string()])
         );
-    }
-
-    #[test]
-    fn host_config_ulimits_drops_only_nofile() {
-        // nproc 在容器内对 non-root 用户有害（初始 exec /bin/sh 直接 EAGAIN），
-        // 只保留 nofile=64。若有人加回 nproc，这里会失败。
-        let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
+        let net = ResourceLimits {
+            allow_network: true,
+            ..limits
         };
-        let host_config = build_host_config(&limits, None);
-        let ulimits = host_config.ulimits.expect("ulimits must be set");
-        assert_eq!(ulimits.len(), 1, "only nofile, no nproc");
-        let nf = &ulimits[0];
-        assert_eq!(nf.name.as_deref(), Some("nofile"));
-        assert_eq!(nf.soft, Some(64));
-        assert_eq!(nf.hard, Some(64));
-    }
-
-    #[test]
-    fn host_config_tmpfs_has_exec_on_tmp_only() {
-        // /tmp 必须 exec（编译型语言把产物落在 /tmp 后再 exec）；
-        // /code、/run 不带 exec（默认 noexec）。若误给 /code 也加 exec，测试失败。
-        let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
-        };
-        let host_config = build_host_config(&limits, None);
-        let tmpfs = host_config.tmpfs.expect("tmpfs must be set");
-        assert_eq!(tmpfs.len(), 3);
-        assert!(tmpfs["/tmp"].contains("exec"));
-        assert!(!tmpfs["/code"].contains("exec"));
-        assert!(!tmpfs["/run"].contains("exec"));
-    }
-
-    #[test]
-    fn host_config_network_mode_follows_allow_network() {
-        let base = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
-        };
-        assert_eq!(
-            build_host_config(&base, None).network_mode.as_deref(),
-            Some("none")
-        );
-        let mut net = base;
-        net.allow_network = true;
         assert_eq!(
             build_host_config(&net, None).network_mode.as_deref(),
             Some("bridge")
         );
     }
 
-    #[test]
-    fn host_config_cpu_and_memory_scale_with_limits() {
-        // 资源钳制是安全边界，断言换算公式不漂移（cpu_cores * 100_000，memory_mb * 1MiB）。
-        let limits = ResourceLimits {
-            cpu_cores: 2.0,
-            memory_mb: 512,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
+    /// 探测本地 Docker daemon 与镜像是否就绪；缺失时返回 None 供集成测试显式跳过。
+    async fn require_alpine() -> Option<&'static Docker> {
+        let docker = get_docker().await.ok();
+        let ready = match docker {
+            Some(d)
+                if d.version().await.is_ok()
+                    && d.inspect_image(
+                        "alpine:latest",
+                        None::<bollard::query_parameters::InspectImageOptions>,
+                    )
+                    .await
+                    .is_ok() =>
+            {
+                Some(d)
+            }
+            _ => None,
         };
-        let host_config = build_host_config(&limits, None);
-        assert_eq!(host_config.cpu_quota, Some(200_000));
-        assert_eq!(host_config.cpu_period, Some(100_000));
-        assert_eq!(host_config.memory, Some(512 * 1024 * 1024));
-        assert_eq!(host_config.memory_swap, Some(512 * 1024 * 1024));
+        if ready.is_none() {
+            eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
+        }
+        ready
     }
 
-    /// 探测 Docker daemon 是否可用：socket 缺失、daemon 无响应、
-    /// 或所需镜像不在本地时返回 `None`。集成测试用它做动态
-    /// 守卫——daemon 与镜像都在则跑，否则显式跳过（eprintln + 提前 return），
-    /// 而非 panic 失败。
-    ///
-    /// 这比 `#[ignore]` 更合适：`#[ignore]` 会在所有环境（含有 Docker 的开发机）
-    /// 一律跳过、且需 `cargo test --ignored` 显式触发；探测守卫让这些测试在
-    /// 有 Docker 时自动运行、在无 Docker 或缺镜像的 CI 上静默放行。
-    ///
-    /// 镜像探测：GitHub runner 有 daemon 但默认不带 alpine:latest，创建容器
-    /// 时会 404。这里用 inspect_image 只读检查本地是否已有镜像，缺失即跳过，
-    /// 不在此 pull（CI 不应依赖外网拉镜像——慢且脆弱）。
-    async fn require_docker_with_image(image: &str) -> Option<&'static Docker> {
-        let docker = get_docker().await.ok()?;
-        // socket 在但 daemon 挂了的情况靠这一步轻量只读调用兜住。
-        docker.version().await.ok()?;
-        // 镜像不在本地 → 视为环境不可用，跳过而非 panic。
-        docker
-            .inspect_image(
-                image,
-                None::<bollard::query_parameters::InspectImageOptions>,
-            )
-            .await
-            .ok()?;
-        Some(docker)
+    fn assert_timed_out<T: std::fmt::Debug>(res: Result<T, bollard::errors::Error>) {
+        match res {
+            Err(bollard::errors::Error::IOError { err }) => {
+                assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
+            }
+            other => panic!("Expected IOError(TimedOut), got {other:?}"),
+        }
     }
 
     async fn spawn_mock_docker_socket(
@@ -780,52 +684,44 @@ mod tests {
                 let _ = stream.write_all(resp.as_bytes()).await;
             }
         });
-
         (socket_path, rx, handle)
     }
 
     #[tokio::test]
-    async fn connect_docker_downgrades_to_daemon_api_version() {
-        let (socket_path, mut rx, handle) = spawn_mock_docker_socket("1.44").await;
-        let docker = connect_docker(socket_path.to_str().unwrap()).await.unwrap();
-
-        assert_eq!(rx.recv().await.as_deref(), Some("/version"));
-        assert_eq!(
-            docker.client_version(),
-            bollard::ClientVersion {
-                major_version: 1,
-                minor_version: 44,
+    async fn connect_docker_negotiates_api_version() {
+        let cases = [
+            (
+                "1.44",
+                bollard::ClientVersion {
+                    major_version: 1,
+                    minor_version: 44,
+                },
+                Some("/v1.44/version"),
+            ),
+            ("1.99", *bollard::API_DEFAULT_VERSION, None),
+        ];
+        for (daemon_ver, expected_ver, follow_up) in cases {
+            let (socket_path, mut rx, handle) = spawn_mock_docker_socket(daemon_ver).await;
+            let docker = connect_docker(socket_path.to_str().unwrap()).await.unwrap();
+            assert_eq!(rx.recv().await.as_deref(), Some("/version"));
+            assert_eq!(docker.client_version(), expected_ver);
+            if let Some(expected_path) = follow_up {
+                let _ = docker.version().await.unwrap();
+                assert_eq!(rx.recv().await.as_deref(), Some(expected_path));
             }
-        );
-
-        let _ = docker.version().await.unwrap();
-        assert_eq!(rx.recv().await.as_deref(), Some("/v1.44/version"));
-
-        handle.abort();
-        let _ = std::fs::remove_dir_all(socket_path.parent().unwrap());
-    }
-
-    #[tokio::test]
-    async fn connect_docker_keeps_client_version_when_daemon_is_newer() {
-        let (socket_path, mut rx, handle) = spawn_mock_docker_socket("1.99").await;
-        let docker = connect_docker(socket_path.to_str().unwrap()).await.unwrap();
-
-        assert_eq!(rx.recv().await.as_deref(), Some("/version"));
-        assert_eq!(docker.client_version(), *bollard::API_DEFAULT_VERSION);
-
-        handle.abort();
-        let _ = std::fs::remove_dir_all(socket_path.parent().unwrap());
+            handle.abort();
+            let _ = std::fs::remove_dir_all(socket_path.parent().unwrap());
+        }
     }
 
     #[tokio::test]
     async fn connect_docker_missing_socket_reports_daemon_unavailable() {
         let missing =
             std::env::temp_dir().join(format!("ygg-missing-docker-{}.sock", uuid::Uuid::new_v4()));
-        let err = connect_docker(missing.to_str().unwrap()).await.unwrap_err();
-        match &err {
-            bollard::errors::Error::IOError { err: io_err } => {
-                assert_eq!(io_err.kind(), std::io::ErrorKind::NotFound);
-                assert!(io_err.to_string().contains("Docker daemon 不可用"));
+        match connect_docker(missing.to_str().unwrap()).await.unwrap_err() {
+            bollard::errors::Error::IOError { err } => {
+                assert_eq!(err.kind(), std::io::ErrorKind::NotFound);
+                assert!(err.to_string().contains("Docker daemon 不可用"));
             }
             other => panic!("Expected IOError(NotFound), got {other:?}"),
         }
@@ -833,80 +729,39 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    async fn test_run_in_container_success() {
-        if require_docker_with_image("alpine:latest").await.is_none() {
-            eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
+    async fn test_run_in_container_success_and_truncation() {
+        if require_alpine().await.is_none() {
             return;
         }
-        let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
-        };
-        let (exit_code, stdout, stderr, oom_killed) = run_in_container(
-            "alpine:latest",
-            "cat /code/main.txt",
-            "hello world",
-            "txt",
-            limits,
-            None,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(exit_code, Some(0));
-        assert_eq!(stdout, "hello world");
-        assert!(stderr.is_empty());
-        assert!(!oom_killed);
-    }
-
-    #[tokio::test]
-    #[serial_test::serial]
-    async fn test_run_in_container_output_truncation() {
-        if require_docker_with_image("alpine:latest").await.is_none() {
-            eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
-            return;
+        for (output_bytes, expected_stdout) in [(1024, "hello world"), (5, "hello")] {
+            let limits = ResourceLimits {
+                output_bytes,
+                ..base_limits()
+            };
+            let (exit_code, stdout, stderr, oom_killed) = run_in_container(
+                "alpine:latest",
+                "cat /code/main.txt",
+                "hello world",
+                "txt",
+                limits,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!(exit_code, Some(0));
+            assert_eq!(stdout, expected_stdout);
+            assert!(stderr.is_empty());
+            assert!(!oom_killed);
         }
-        let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 5,
-            output_bytes: 5,
-            allow_network: false,
-        };
-        let (exit_code, stdout, stderr, oom_killed) = run_in_container(
-            "alpine:latest",
-            "cat /code/main.txt",
-            "hello world",
-            "txt",
-            limits,
-            None,
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(exit_code, Some(0));
-        assert_eq!(stdout, "hello");
-        assert!(stderr.is_empty());
-        assert!(!oom_killed);
     }
 
     #[tokio::test]
     #[serial_test::serial]
     async fn nonzero_exit_code_is_reported_by_both_paths() {
-        if require_docker_with_image("alpine:latest").await.is_none() {
-            eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
+        if require_alpine().await.is_none() {
             return;
         }
-        let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 5,
-            output_bytes: 1024,
-            allow_network: false,
-        };
+        let limits = base_limits();
         let (exit_code, _, stderr, _) = run_in_container(
             "alpine:latest",
             "sh /code/main.sh",
@@ -944,54 +799,22 @@ mod tests {
 
     #[tokio::test]
     #[serial_test::serial]
-    async fn test_run_in_container_timeout() {
-        if require_docker_with_image("alpine:latest").await.is_none() {
-            eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
+    async fn test_run_in_container_timeout_both_paths() {
+        if require_alpine().await.is_none() {
             return;
         }
         let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
             timeout_secs: 1,
-            output_bytes: 1024,
-            allow_network: false,
+            ..base_limits()
         };
-        let res = run_in_container("alpine:latest", "sleep 10", "", "txt", limits, None).await;
+        assert_timed_out(
+            run_in_container("alpine:latest", "sleep 10", "", "txt", limits.clone(), None).await,
+        );
 
-        assert!(res.is_err());
-        let err = res.unwrap_err();
-        match err {
-            bollard::errors::Error::IOError { err } => {
-                assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
-            }
-            _ => panic!("Expected IOError(TimedOut), got {:?}", err),
-        }
-    }
-
-    #[tokio::test]
-    #[serial_test::serial]
-    async fn stream_timeout_returns_timed_out_without_done_chunk() {
-        if require_docker_with_image("alpine:latest").await.is_none() {
-            eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
-            return;
-        }
-        let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
-            timeout_secs: 1,
-            output_bytes: 1024,
-            allow_network: false,
-        };
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let res =
-            run_in_container_stream("alpine:latest", "sleep 10", "", "txt", limits, None, tx).await;
-
-        match res {
-            Err(bollard::errors::Error::IOError { err }) => {
-                assert_eq!(err.kind(), std::io::ErrorKind::TimedOut);
-            }
-            other => panic!("Expected IOError(TimedOut), got {:?}", other),
-        }
+        assert_timed_out(
+            run_in_container_stream("alpine:latest", "sleep 10", "", "txt", limits, None, tx).await,
+        );
         // 超时的 Done 由调用方补推；runner 自己推会让 SSE 收到两个 done。
         while let Some(chunk) = rx.recv().await {
             assert!(
@@ -1005,32 +828,28 @@ mod tests {
     #[serial_test::serial]
     async fn test_run_in_container_cancellation() {
         use bollard::query_parameters::ListContainersOptions;
-        let docker = match require_docker_with_image("alpine:latest").await {
-            Some(d) => d,
-            None => {
-                eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
-                return;
-            }
+        let Some(docker) = require_alpine().await else {
+            return;
         };
-
-        let before = docker
-            .list_containers(Some(ListContainersOptions {
-                all: true,
-                ..Default::default()
-            }))
+        let list_all = || async {
+            docker
+                .list_containers(Some(ListContainersOptions {
+                    all: true,
+                    ..Default::default()
+                }))
+                .await
+                .unwrap()
+        };
+        let before_ids: std::collections::HashSet<String> = list_all()
             .await
-            .unwrap();
-        let before_ids: std::collections::HashSet<String> =
-            before.into_iter().map(|c| c.id.unwrap()).collect();
+            .into_iter()
+            .map(|c| c.id.unwrap())
+            .collect();
 
         let limits = ResourceLimits {
-            cpu_cores: 1.0,
-            memory_mb: 128,
             timeout_secs: 10,
-            output_bytes: 1024,
-            allow_network: false,
+            ..base_limits()
         };
-
         let (run_fut, cleanup_done) = run_in_container_with_cleanup_signal(
             "alpine:latest",
             "sleep 100",
@@ -1039,46 +858,24 @@ mod tests {
             limits,
             None,
         );
-
         tokio::select! {
-            _ = run_fut => {
-                panic!("Should have been cancelled");
-            }
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                // Cancelled!
-            }
+            _ = run_fut => panic!("Should have been cancelled"),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
         }
 
-        // 取消发生后，Drop 仍通过后台任务删除容器。等待清理任务明确报告结果，
-        // 不再用固定时间窗口猜测 Docker daemon 是否已经完成删除。
         match timeout(Duration::from_secs(30), cleanup_done).await {
             Ok(Ok(true)) => {}
             Ok(Ok(false)) => panic!("Container cleanup failed after retries"),
-            Ok(Err(_)) => {
-                // Future 在 create_container 完成前就被取消，没有容器需要清理。
-                return;
-            }
+            Ok(Err(_)) => return, // create_container 完成前已取消，无容器需清理
             Err(_) => panic!("Container cleanup did not finish within 30 seconds"),
         }
 
-        // remove_container 返回成功后，给 daemon 很短的时间同步 list API，避免
-        // 删除成功与列表可见性之间的最终一致性造成误报。
-        let deadline = Duration::from_secs(5);
-        let poll_interval = Duration::from_millis(250);
+        // 短暂轮询 list API 避免删除成功与列表可见性的最终一致性误报。
         let start = std::time::Instant::now();
-
         let leaked = loop {
-            tokio::time::sleep(poll_interval).await;
-
-            let after = docker
-                .list_containers(Some(ListContainersOptions {
-                    all: true,
-                    ..Default::default()
-                }))
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let leaked: Vec<String> = list_all()
                 .await
-                .unwrap();
-
-            let leaked: Vec<String> = after
                 .into_iter()
                 .filter(|c| {
                     c.id.as_ref().is_some_and(|id| !before_ids.contains(id))
@@ -1086,12 +883,10 @@ mod tests {
                 })
                 .map(|c| c.id.unwrap())
                 .collect();
-
-            if leaked.is_empty() || start.elapsed() >= deadline {
+            if leaked.is_empty() || start.elapsed() >= Duration::from_secs(5) {
                 break leaked;
             }
         };
-
         assert_eq!(
             leaked.len(),
             0,

@@ -28,10 +28,12 @@ impl<'de> Visitor<'de> for Rfc3339 {
     }
 }
 
-/// `DateTime<Utc>` 字段：`serde(deserialize_with = "crate::models::rfc3339::deserialize")`。
+/// `DateTime<Utc>` 字段：`serde(deserialize_with = "rfc3339::de")`。
 pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<DateTime<Utc>, D::Error> {
     d.deserialize_str(Rfc3339)
 }
+
+pub use self::deserialize as de;
 
 struct OptionRfc3339;
 
@@ -61,6 +63,8 @@ pub fn deserialize_option<'de, D: Deserializer<'de>>(
 ) -> Result<Option<DateTime<Utc>>, D::Error> {
     d.deserialize_option(OptionRfc3339)
 }
+
+pub use self::deserialize_option as de_opt;
 
 #[cfg(test)]
 mod tests {

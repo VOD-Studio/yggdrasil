@@ -1,13 +1,118 @@
 use super::*;
 use crate::mcp::{auth::McpPrincipal, server::YggMcpServer};
+use chrono::{DateTime, Utc};
+use serde_json::{json, Value};
 
 fn web_context() -> http::request::Parts {
-    let (parts, _) = http::Request::builder()
+    http::Request::builder()
         .header("cookie", "session=post-write-regression")
         .body(())
         .unwrap()
-        .into_parts();
+        .into_parts()
+        .0
+}
+
+fn parts(scope: Option<TokenScope>) -> http::request::Parts {
+    let (mut parts, _) = http::Request::new(()).into_parts();
+    if let Some(scope) = scope {
+        parts.extensions.insert(McpPrincipal {
+            user_id: 1,
+            scope,
+            token_id: "test".into(),
+        });
+    }
     parts
+}
+
+fn write_ext() -> Extension<http::request::Parts> {
+    Extension(parts(Some(TokenScope::Write)))
+}
+
+macro_rules! call_mcp {
+    ($method:ident, $params:expr, $ext:expr) => {
+        YggMcpServer.$method(Parameters($params), $ext).await
+    };
+    ($method:ident, $params:expr) => {
+        call_mcp!($method, $params, write_ext())
+    };
+}
+
+fn pid(post_id: i32) -> PostIdParams {
+    PostIdParams { post_id }
+}
+
+fn result_json(result: CallToolResult) -> Value {
+    serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
+}
+
+async fn mcp_update(payload: Value) -> Result<CallToolResult, McpError> {
+    let p: UpdatePostParams = serde_json::from_value(payload).unwrap();
+    call_mcp!(update_post, p)
+}
+
+async fn mcp_ok(payload: Value) {
+    mcp_update(payload).await.unwrap();
+}
+
+async fn mcp_err(payload: Value) {
+    assert!(mcp_update(payload).await.is_err());
+}
+
+async fn web_update(
+    post_id: i32,
+    title: &str,
+    slug: Option<&str>,
+    content: &str,
+    status: &str,
+    tags: &[&str],
+    cover: Option<String>,
+) -> Result<crate::api::posts::CreatePostResponse, crate::api::error::ApiError> {
+    crate::request_ctx::scope_with_request(
+        web_context(),
+        crate::api::posts::update_post(
+            post_id,
+            title.into(),
+            slug.map(str::to_string),
+            None,
+            content.into(),
+            status.into(),
+            tags.iter().map(|t| (*t).to_string()).collect(),
+            cover,
+        ),
+    )
+    .await
+}
+
+async fn web_draft(
+    post_id: i32,
+    title: &str,
+    slug: Option<&str>,
+    content: &str,
+    tags: &[&str],
+) -> Result<crate::api::posts::CreatePostResponse, crate::api::error::ApiError> {
+    web_update(post_id, title, slug, content, "draft", tags, None).await
+}
+
+async fn query_post(client: &tokio_postgres::Client, cols: &str, id: i32) -> tokio_postgres::Row {
+    let sql = format!("SELECT {cols} FROM posts WHERE id=$1");
+    client.query_one(&sql, &[&id]).await.unwrap()
+}
+
+async fn asset_ref_count(client: &tokio_postgres::Client, post_id: i32) -> i64 {
+    client
+        .query_one(
+            "SELECT COUNT(*) FROM asset_refs WHERE post_id=$1",
+            &[&post_id],
+        )
+        .await
+        .unwrap()
+        .get(0)
+}
+
+async fn post_tags(client: &deadpool_postgres::Client, post_id: i32) -> Vec<String> {
+    crate::api::posts::helpers::fetch_post_tags(client, post_id)
+        .await
+        .unwrap()
 }
 
 #[test]
@@ -17,37 +122,36 @@ fn post_write_service_database() {
 }
 
 async fn post_write_service_database_impl() {
-    let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-    let mut client = get_conn().await.unwrap();
-    let database: String = client
-        .query_one("SELECT current_database()", &[])
-        .await
-        .unwrap()
-        .get(0);
-    assert_eq!(database, "ygg_mcp_test", "requires isolated test database");
-    crate::db::migrate::run_on_conn(&mut client).await.unwrap();
-    // 清理上次中途失败可能残留的临时约束。
+    // 清理上次中途失败可能残留的临时约束，再重建夹具用户。
+    let (_guard, client) = crate::db::fresh_db(
+        "ygg_mcp_test",
+        "ALTER TABLE tags DROP CONSTRAINT IF EXISTS ygg_test_reject_tag;
+         TRUNCATE users RESTART IDENTITY CASCADE;
+         INSERT INTO users(id,username,email,password_hash,role) VALUES
+         (1,'post-owner','owner@test.invalid','unused','admin'),
+         (2,'post-other','other@test.invalid','unused','blocked');",
+    )
+    .await;
+    let hash = crate::auth::session::hash_token("post-write-regression");
     client
-        .batch_execute("ALTER TABLE tags DROP CONSTRAINT IF EXISTS ygg_test_reject_tag;")
-        .await
-        .unwrap();
-    client
-        .batch_execute(
-            "TRUNCATE users RESTART IDENTITY CASCADE;
-        INSERT INTO users(id,username,email,password_hash,role) VALUES
-        (1,'post-owner','owner@test.invalid','unused','admin'),
-        (2,'post-other','other@test.invalid','unused','blocked');",
+        .execute(
+            "INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(1,$1,NOW()+INTERVAL '1 hour')",
+            &[&hash],
         )
         .await
         .unwrap();
-    let hash = crate::auth::session::hash_token("post-write-regression");
-    client.execute("INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(1,$1,NOW()+INTERVAL '1 hour')", &[&hash]).await.unwrap();
     let asset_id = uuid::Uuid::new_v4();
     let asset_path = format!("2026/10/12/{asset_id}.webp");
     let cover = format!("/uploads/{asset_path}");
-    client.execute("INSERT INTO assets(id,path,filename,mime,size_bytes,width,height) VALUES($1,$2,'fixture.webp','image/webp',1,1,1)", &[&asset_id,&asset_path]).await.unwrap();
+    client
+        .execute(
+            "INSERT INTO assets(id,path,filename,mime,size_bytes,width,height) VALUES($1,$2,'fixture.webp','image/webp',1,1,1)",
+            &[&asset_id, &asset_path],
+        )
+        .await
+        .unwrap();
 
-    // The browser and MCP adapters produce the same normalized article fields.
+    // Web 与 MCP 写入产出完全一致的规范化字段。
     let web = crate::request_ctx::scope_with_request(
         web_context(),
         crate::api::posts::create_post(
@@ -65,25 +169,29 @@ async fn post_write_service_database_impl() {
     assert!(web.success);
     let web_id = web.post_id.unwrap();
     let mcp = result_json(
-        YggMcpServer
-            .create_post(
-                Parameters(CreatePostParams {
-                    title: "  共同标题  ".into(),
-                    slug: Some("mcp-shared".into()),
-                    summary: Some("  摘要  ".into()),
-                    content_md: "# 正文\n\n共同内容".into(),
-                    status: "draft".into(),
-                    tags: vec![" tag ".into(), "tag".into()],
-                    cover_image: Some(cover.clone()),
-                    published_at: None,
-                }),
-                Extension(parts(Some(TokenScope::Write))),
-            )
-            .await
-            .unwrap(),
+        call_mcp!(
+            create_post,
+            CreatePostParams {
+                title: "  共同标题  ".into(),
+                slug: Some("mcp-shared".into()),
+                summary: Some("  摘要  ".into()),
+                content_md: "# 正文\n\n共同内容".into(),
+                status: "draft".into(),
+                tags: vec![" tag ".into(), "tag".into()],
+                cover_image: Some(cover.clone()),
+                published_at: None,
+            }
+        )
+        .unwrap(),
     );
     let mcp_id = mcp["post_id"].as_i64().unwrap() as i32;
-    let values = client.query("SELECT title,summary,content_md,content_html,word_count,reading_time,cover_image FROM posts WHERE id=ANY($1) ORDER BY id", &[&vec![web_id,mcp_id]]).await.unwrap();
+    let values = client
+        .query(
+            "SELECT title,summary,content_md,content_html,word_count,reading_time,cover_image FROM posts WHERE id=ANY($1) ORDER BY id",
+            &[&vec![web_id, mcp_id]],
+        )
+        .await
+        .unwrap();
     for name in [
         "title",
         "summary",
@@ -100,131 +208,52 @@ async fn post_write_service_database_impl() {
     for name in ["word_count", "reading_time"] {
         assert_eq!(values[0].get::<_, i32>(name), values[1].get::<_, i32>(name));
     }
-    assert_eq!(
-        crate::api::posts::helpers::fetch_post_tags(&client, web_id)
-            .await
-            .unwrap(),
-        vec!["tag"]
-    );
+    assert_eq!(post_tags(&client, web_id).await, vec!["tag"]);
 
-    // Both entry points reject blank updates before any persistent change.
+    // 空白更新在落库前即被双入口拒绝。
     for (title, content) in [(" ", "正文"), ("标题", " \n")] {
-        let rejected = crate::request_ctx::scope_with_request(
-            web_context(),
-            crate::api::posts::update_post(
-                web_id,
-                title.into(),
-                Some("web-shared".into()),
-                None,
-                content.into(),
-                "draft".into(),
-                vec![],
-                None,
-            ),
-        )
-        .await
-        .unwrap();
-        assert!(!rejected.success);
-        let p: UpdatePostParams = serde_json::from_value(
-            serde_json::json!({"post_id":mcp_id,"title":title,"content_md":content}),
-        )
-        .unwrap();
-        assert!(YggMcpServer
-            .update_post(Parameters(p), Extension(parts(Some(TokenScope::Write))))
-            .await
-            .is_err());
+        assert!(
+            !web_draft(web_id, title, Some("web-shared"), content, &[])
+                .await
+                .unwrap()
+                .success
+        );
+        mcp_err(json!({"post_id": mcp_id, "title": title, "content_md": content})).await;
     }
     assert_eq!(
-        client
-            .query_one("SELECT title FROM posts WHERE id=$1", &[&web_id])
+        query_post(&client, "title", web_id)
             .await
-            .unwrap()
             .get::<_, String>(0),
         "共同标题"
     );
 
-    // PATCH omission preserves正文/封面; an explicitly empty cover removes its asset reference.
-    let patch: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":mcp_id,"title":"改标题"})).unwrap();
-    YggMcpServer
-        .update_post(Parameters(patch), Extension(parts(Some(TokenScope::Write))))
-        .await
-        .unwrap();
-    let row = client
-        .query_one(
-            "SELECT content_md,cover_image FROM posts WHERE id=$1",
-            &[&mcp_id],
-        )
-        .await
-        .unwrap();
+    // PATCH 省略字段保留正文/封面；显式空封面清除素材引用。
+    mcp_ok(json!({"post_id": mcp_id, "title": "改标题"})).await;
+    let row = query_post(&client, "content_md,cover_image", mcp_id).await;
     assert_eq!(row.get::<_, String>(0), "# 正文\n\n共同内容");
     assert_eq!(row.get::<_, Option<String>>(1), Some(cover.clone()));
-    let clear: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":mcp_id,"cover_image":""})).unwrap();
-    YggMcpServer
-        .update_post(Parameters(clear), Extension(parts(Some(TokenScope::Write))))
-        .await
-        .unwrap();
-    assert_eq!(
-        client
-            .query_one(
-                "SELECT COUNT(*) FROM asset_refs WHERE post_id=$1",
-                &[&mcp_id]
-            )
-            .await
-            .unwrap()
-            .get::<_, i64>(0),
-        0
-    );
+    mcp_ok(json!({"post_id": mcp_id, "cover_image": ""})).await;
+    assert_eq!(asset_ref_count(&client, mcp_id).await, 0);
 
-    // Status-only changes invalidate tag pages even when tags were omitted from PATCH.
+    // 仅状态变更也须失效标签缓存；重复发布不改 published_at；显式日期同步 created_at。
     crate::cache::set_posts_by_tag("tag", vec![], 0).await;
-    YggMcpServer
-        .publish_post(
-            Parameters(PostIdParams { post_id: mcp_id }),
-            Extension(parts(Some(TokenScope::Write))),
-        )
-        .await
-        .unwrap();
+    call_mcp!(publish_post, pid(mcp_id)).unwrap();
     assert!(crate::cache::get_posts_by_tag("tag").await.is_none());
-    let published: chrono::DateTime<chrono::Utc> = client
-        .query_one("SELECT published_at FROM posts WHERE id=$1", &[&mcp_id])
-        .await
-        .unwrap()
-        .get(0);
-    YggMcpServer
-        .publish_post(
-            Parameters(PostIdParams { post_id: mcp_id }),
-            Extension(parts(Some(TokenScope::Write))),
-        )
-        .await
-        .unwrap();
+    let published: DateTime<Utc> = query_post(&client, "published_at", mcp_id).await.get(0);
+    call_mcp!(publish_post, pid(mcp_id)).unwrap();
     assert_eq!(
-        client
-            .query_one("SELECT published_at FROM posts WHERE id=$1", &[&mcp_id])
+        query_post(&client, "published_at", mcp_id)
             .await
-            .unwrap()
-            .get::<_, chrono::DateTime<chrono::Utc>>(0),
+            .get::<_, DateTime<Utc>>(0),
         published
     );
-    let dated: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":mcp_id,"published_at":"2020-01-02"}))
-            .unwrap();
-    YggMcpServer
-        .update_post(Parameters(dated), Extension(parts(Some(TokenScope::Write))))
+    mcp_ok(json!({"post_id": mcp_id, "published_at": "2020-01-02"})).await;
+    assert!(query_post(&client, "published_at=created_at", mcp_id)
         .await
-        .unwrap();
-    let dates = client
-        .query_one(
-            "SELECT published_at=created_at FROM posts WHERE id=$1",
-            &[&mcp_id],
-        )
-        .await
-        .unwrap();
-    assert!(dates.get::<_, bool>(0));
+        .get::<_, bool>(0));
 
-    // 只带 status 的 PATCH 不能把 created_at 改写成 published_at。
-    let published_before: chrono::DateTime<chrono::Utc> = client
+    // 只带 status 的 PATCH 不能改写 created_at；拼错的状态直接报错不悄悄下线。
+    let published_before: DateTime<Utc> = client
         .query_one(
             "UPDATE posts SET created_at='2019-05-06T00:00:00Z' WHERE id=$1 RETURNING published_at",
             &[&mcp_id],
@@ -232,107 +261,55 @@ async fn post_write_service_database_impl() {
         .await
         .unwrap()
         .get(0);
-    let republish: UpdatePostParams = serde_json::from_value(
-        serde_json::json!({"post_id":mcp_id,"status":"published","title":"MCP 重新发布"}),
+    mcp_ok(json!({"post_id": mcp_id, "status": "published", "title": "MCP 重新发布"})).await;
+    let kept = query_post(
+        &client,
+        "created_at='2019-05-06T00:00:00Z'::timestamptz, published_at",
+        mcp_id,
     )
-    .unwrap();
-    YggMcpServer
-        .update_post(
-            Parameters(republish),
-            Extension(parts(Some(TokenScope::Write))),
-        )
-        .await
-        .unwrap();
-    let kept = client
-        .query_one(
-            "SELECT created_at='2019-05-06T00:00:00Z'::timestamptz, published_at FROM posts WHERE id=$1",
-            &[&mcp_id],
-        )
-        .await
-        .unwrap();
+    .await;
     assert!(kept.get::<_, bool>(0), "created_at 被改写");
+    assert_eq!(kept.get::<_, DateTime<Utc>>(1), published_before);
+    mcp_err(json!({"post_id": mcp_id, "status": "Published"})).await;
     assert_eq!(
-        kept.get::<_, chrono::DateTime<chrono::Utc>>(1),
-        published_before
-    );
-    // 拼错的状态报错，不能把已发布文章当草稿悄悄下线。
-    let typo: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":mcp_id,"status":"Published"})).unwrap();
-    assert!(YggMcpServer
-        .update_post(Parameters(typo), Extension(parts(Some(TokenScope::Write))))
-        .await
-        .is_err());
-    assert_eq!(
-        client
-            .query_one("SELECT status FROM posts WHERE id=$1", &[&mcp_id])
+        query_post(&client, "status", mcp_id)
             .await
-            .unwrap()
             .get::<_, String>(0),
         "published"
     );
 
-    // Updating正文 with omitted cover preserves it; explicit dates/tags can be cleared.
-    let set_cover: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":mcp_id,"cover_image":cover})).unwrap();
-    YggMcpServer
-        .update_post(
-            Parameters(set_cover),
-            Extension(parts(Some(TokenScope::Write))),
-        )
-        .await
-        .unwrap();
-    let created: chrono::DateTime<chrono::Utc> = client
-        .query_one("SELECT created_at FROM posts WHERE id=$1", &[&mcp_id])
-        .await
-        .unwrap()
-        .get(0);
-    let patch: UpdatePostParams = serde_json::from_value(
-        serde_json::json!({"post_id":mcp_id,"published_at":"","tags":[],"content_md":"替换正文"}),
+    // 省略封面更新正文保留封面；显式空日期/空标签可清空。
+    mcp_ok(json!({"post_id": mcp_id, "cover_image": cover})).await;
+    let created: DateTime<Utc> = query_post(&client, "created_at", mcp_id).await.get(0);
+    mcp_ok(json!({"post_id": mcp_id, "published_at": "", "tags": [], "content_md": "替换正文"}))
+        .await;
+    let row = query_post(
+        &client,
+        "published_at,created_at,cover_image,summary",
+        mcp_id,
     )
-    .unwrap();
-    YggMcpServer
-        .update_post(Parameters(patch), Extension(parts(Some(TokenScope::Write))))
-        .await
-        .unwrap();
-    let row = client
-        .query_one(
-            "SELECT published_at,created_at,cover_image,summary FROM posts WHERE id=$1",
-            &[&mcp_id],
-        )
-        .await
-        .unwrap();
-    assert!(row
-        .get::<_, Option<chrono::DateTime<chrono::Utc>>>(0)
-        .is_none());
-    assert_eq!(row.get::<_, chrono::DateTime<chrono::Utc>>(1), created);
+    .await;
+    assert!(row.get::<_, Option<DateTime<Utc>>>(0).is_none());
+    assert_eq!(row.get::<_, DateTime<Utc>>(1), created);
     assert_eq!(row.get::<_, Option<String>>(2), Some(cover.clone()));
     assert_eq!(row.get::<_, Option<String>>(3), Some("替换正文".into()));
-    assert!(crate::api::posts::helpers::fetch_post_tags(&client, mcp_id)
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(post_tags(&client, mcp_id).await.is_empty());
 
     // 超长标签在写库前被校验拒绝，不触及数据库。
-    let rejected = crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::update_post(
-            web_id,
-            "不应落库".into(),
-            Some("web-shared".into()),
-            None,
-            "新正文".into(),
-            "draft".into(),
-            vec!["x".repeat(300)],
-            None,
-        ),
+    let long_tag = "x".repeat(300);
+    let rejected = web_draft(
+        web_id,
+        "不应落库",
+        Some("web-shared"),
+        "新正文",
+        &[&long_tag],
     )
     .await
     .unwrap();
     assert!(!rejected.success);
     assert_eq!(rejected.message, "单个标签过长（上限 50 字符）");
 
-    // A database failure after the article UPDATE rolls back article, tags, and asset refs.
-    // 用临时约束让标签写入失败（文章 UPDATE 已执行之后），验证整个事务回滚。
+    // 临时约束使标签写入在文章 UPDATE 之后失败，验证整笔事务回滚。
     client
         .batch_execute(
             "ALTER TABLE tags DROP CONSTRAINT IF EXISTS ygg_test_reject_tag;
@@ -340,18 +317,12 @@ async fn post_write_service_database_impl() {
         )
         .await
         .unwrap();
-    let failure = crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::update_post(
-            web_id,
-            "不应落库".into(),
-            Some("web-shared".into()),
-            None,
-            "新正文".into(),
-            "draft".into(),
-            vec!["reject-me".into()],
-            None,
-        ),
+    let failure = web_draft(
+        web_id,
+        "不应落库",
+        Some("web-shared"),
+        "新正文",
+        &["reject-me"],
     )
     .await;
     client
@@ -359,59 +330,29 @@ async fn post_write_service_database_impl() {
         .await
         .unwrap();
     assert!(failure.is_err());
-    let row = client
-        .query_one(
-            "SELECT title,content_md,cover_image FROM posts WHERE id=$1",
-            &[&web_id],
-        )
-        .await
-        .unwrap();
+    let row = query_post(&client, "title,content_md,cover_image", web_id).await;
     assert_eq!(row.get::<_, String>(0), "共同标题");
     assert_eq!(row.get::<_, String>(1), "# 正文\n\n共同内容");
     assert_eq!(row.get::<_, Option<String>>(2), Some(cover.clone()));
-    assert_eq!(
-        crate::api::posts::helpers::fetch_post_tags(&client, web_id)
-            .await
-            .unwrap(),
-        vec!["tag"]
-    );
-    assert_eq!(
-        client
-            .query_one(
-                "SELECT COUNT(*) FROM asset_refs WHERE post_id=$1",
-                &[&web_id]
-            )
-            .await
-            .unwrap()
-            .get::<_, i64>(0),
-        1
-    );
+    assert_eq!(post_tags(&client, web_id).await, vec!["tag"]);
+    assert_eq!(asset_ref_count(&client, web_id).await, 1);
 
-    // Successful complete replacement regenerates slug/summary, clears nullable fields
-    // and preserves publication/creation dates for an already published article.
-    let published = crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::update_post(
+    // 完整替换重算 slug/summary、清空可空字段，并保留已发布文章的发布/创建时间。
+    assert!(
+        web_update(
             web_id,
-            "共同标题".into(),
-            Some("web-shared".into()),
-            None,
-            "# 正文\n\n共同内容".into(),
-            "published".into(),
-            vec!["tag".into()],
+            "共同标题",
+            Some("web-shared"),
+            "# 正文\n\n共同内容",
+            "published",
+            &["tag"],
             Some(cover),
-        ),
-    )
-    .await
-    .unwrap();
-    assert!(published.success);
-    let before = client
-        .query_one(
-            "SELECT published_at,created_at FROM posts WHERE id=$1",
-            &[&web_id],
         )
         .await
-        .unwrap();
+        .unwrap()
+        .success
+    );
+    let before = query_post(&client, "published_at,created_at", web_id).await;
     assert!(
         crate::api::posts::get_public_post_by_slug("web-shared".into())
             .await
@@ -421,58 +362,41 @@ async fn post_write_service_database_impl() {
     );
     assert!(crate::cache::get_post_by_slug("web-shared").await.is_some());
     crate::cache::set_posts_by_tag("tag", vec![], 0).await;
-    let replaced = crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::update_post(
-            web_id,
-            "新完整标题".into(),
-            None,
-            None,
-            "新的正文".into(),
-            "published".into(),
-            vec![],
-            None,
-        ),
+    let replaced = web_update(
+        web_id,
+        "新完整标题",
+        None,
+        "新的正文",
+        "published",
+        &[],
+        None,
     )
     .await
     .unwrap();
     assert!(replaced.success);
     assert_eq!(replaced.slug.as_deref(), Some("xin-wan-zheng-biao-ti"));
-    let after = client
-        .query_one(
-            "SELECT summary,cover_image,published_at,created_at FROM posts WHERE id=$1",
-            &[&web_id],
-        )
-        .await
-        .unwrap();
+    let after = query_post(
+        &client,
+        "summary,cover_image,published_at,created_at",
+        web_id,
+    )
+    .await;
     assert_eq!(after.get::<_, Option<String>>(0), Some("新的正文".into()));
     assert!(after.get::<_, Option<String>>(1).is_none());
     assert_eq!(
-        after.get::<_, Option<chrono::DateTime<chrono::Utc>>>(2),
-        before.get::<_, Option<chrono::DateTime<chrono::Utc>>>(0)
+        after.get::<_, Option<DateTime<Utc>>>(2),
+        before.get::<_, Option<DateTime<Utc>>>(0)
     );
     assert_eq!(
-        after.get::<_, chrono::DateTime<chrono::Utc>>(3),
-        before.get::<_, chrono::DateTime<chrono::Utc>>(1)
+        after.get::<_, DateTime<Utc>>(3),
+        before.get::<_, DateTime<Utc>>(1)
     );
-    assert!(crate::api::posts::helpers::fetch_post_tags(&client, web_id)
-        .await
-        .unwrap()
-        .is_empty());
-    assert_eq!(
-        client
-            .query_one(
-                "SELECT COUNT(*) FROM asset_refs WHERE post_id=$1",
-                &[&web_id]
-            )
-            .await
-            .unwrap()
-            .get::<_, i64>(0),
-        0
-    );
+    assert!(post_tags(&client, web_id).await.is_empty());
+    assert_eq!(asset_ref_count(&client, web_id).await, 0);
     assert!(crate::cache::get_post_by_slug("web-shared").await.is_none());
     assert!(crate::cache::get_posts_by_tag("tag").await.is_none());
 
+    // 越权编辑与回收站文章编辑均被拒绝。
     let foreign = service::create(
         2,
         PostDraft {
@@ -498,69 +422,19 @@ async fn post_write_service_database_impl() {
     )
     .await
     .is_err());
-    let denied = crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::update_post(
-            foreign.post_id,
-            "越权".into(),
-            None,
-            None,
-            "正文".into(),
-            "draft".into(),
-            vec![],
-            None,
-        ),
-    )
-    .await
-    .unwrap();
-    assert!(!denied.success);
-    let denied: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":foreign.post_id,"title":"越权"}))
-            .unwrap();
-    assert!(YggMcpServer
-        .update_post(
-            Parameters(denied),
-            Extension(parts(Some(TokenScope::Write)))
-        )
-        .await
-        .is_err());
-    YggMcpServer
-        .trash_post(
-            Parameters(PostIdParams { post_id: mcp_id }),
-            Extension(parts(Some(TokenScope::Write))),
-        )
-        .await
-        .unwrap();
-    let deleted: UpdatePostParams =
-        serde_json::from_value(serde_json::json!({"post_id":mcp_id,"title":"回收站不能编辑"}))
-            .unwrap();
-    assert!(YggMcpServer
-        .update_post(
-            Parameters(deleted),
-            Extension(parts(Some(TokenScope::Write)))
-        )
-        .await
-        .is_err());
+    assert!(
+        !web_draft(foreign.post_id, "越权", None, "正文", &[])
+            .await
+            .unwrap()
+            .success
+    );
+    mcp_err(json!({"post_id": foreign.post_id, "title": "越权"})).await;
+    call_mcp!(trash_post, pid(mcp_id)).unwrap();
+    mcp_err(json!({"post_id": mcp_id, "title": "回收站不能编辑"})).await;
     client
         .execute("DELETE FROM assets WHERE id=$1", &[&asset_id])
         .await
         .unwrap();
-}
-
-fn parts(scope: Option<TokenScope>) -> http::request::Parts {
-    let (mut parts, _) = http::Request::new(()).into_parts();
-    if let Some(scope) = scope {
-        parts.extensions.insert(McpPrincipal {
-            user_id: 1,
-            scope,
-            token_id: "test".into(),
-        });
-    }
-    parts
-}
-
-fn result_json(result: CallToolResult) -> serde_json::Value {
-    serde_json::from_str(&result.content[0].as_text().unwrap().text).unwrap()
 }
 
 /// Run only against a disposable database named ygg_mcp_test.
@@ -571,133 +445,66 @@ fn private_post_workflow_database() {
 }
 
 async fn private_post_workflow_database_impl() {
-    let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-    let mut client = get_conn().await.unwrap();
-    let database: String = client
-        .query_one("SELECT current_database()", &[])
-        .await
-        .unwrap()
-        .get(0);
-    assert_eq!(database, "ygg_mcp_test", "requires isolated test database");
-    crate::db::migrate::run_on_conn(&mut client).await.unwrap();
-    client
-        .batch_execute(
-            "TRUNCATE users CASCADE;
-    INSERT INTO users (id, username, email, password_hash, role) VALUES
-        (1, 'mcp-owner', 'owner@test.invalid', 'unused', 'admin'),
-        (2, 'mcp-other', 'other@test.invalid', 'unused', 'blocked');
-    INSERT INTO posts (id, author_id, title, slug, content_md, content_html, status) VALUES
-        (101, 1, 'Draft 100%_', 'mcp-draft', 'draft body', '<p>draft body</p>', 'draft'),
-        (102, 2, 'Other draft', 'mcp-other', 'private', '<p>private</p>', 'draft'),
-        (103, 1, 'Published', 'mcp-published', 'public', '<p>public</p>', 'published');",
-        )
-        .await
-        .unwrap();
-    let p = ListPostsParams {
+    let (_guard, client) = crate::db::fresh_db(
+        "ygg_mcp_test",
+        "TRUNCATE users CASCADE;
+         INSERT INTO users (id, username, email, password_hash, role) VALUES
+             (1, 'mcp-owner', 'owner@test.invalid', 'unused', 'admin'),
+             (2, 'mcp-other', 'other@test.invalid', 'unused', 'blocked');
+         INSERT INTO posts (id, author_id, title, slug, content_md, content_html, status) VALUES
+             (101, 1, 'Draft 100%_', 'mcp-draft', 'draft body', '<p>draft body</p>', 'draft'),
+             (102, 2, 'Other draft', 'mcp-other', 'private', '<p>private</p>', 'draft'),
+             (103, 1, 'Published', 'mcp-published', 'public', '<p>public</p>', 'published');",
+    )
+    .await;
+
+    let filter = ListPostsParams {
         status: Some("draft".into()),
         query: Some("100%_".into()),
         ..Default::default()
     };
-    let list = result_json(
-        YggMcpServer
-            .list_posts(Parameters(p), Extension(parts(Some(TokenScope::Write))))
-            .await
-            .unwrap(),
-    );
+    let list = result_json(call_mcp!(list_posts, filter).unwrap());
     assert_eq!(list["total"], 1);
     assert_eq!(list["posts"][0]["id"], 101);
-    let post = result_json(
-        YggMcpServer
-            .get_post_by_id(
-                Parameters(PostIdParams { post_id: 101 }),
-                Extension(parts(Some(TokenScope::Write))),
-            )
-            .await
-            .unwrap(),
-    );
+
+    let post = result_json(call_mcp!(get_post_by_id, pid(101)).unwrap());
     assert_eq!(post["content_md"], "draft body");
     assert!(post["updated_at"].is_string());
-    assert!(YggMcpServer
-        .get_post_by_id(
-            Parameters(PostIdParams { post_id: 102 }),
-            Extension(parts(Some(TokenScope::Write)))
-        )
-        .await
-        .is_err());
+    assert!(call_mcp!(get_post_by_id, pid(102)).is_err());
     assert!(crate::mcp::tools::read::get_published_by_slug("mcp-draft")
         .await
         .unwrap()
         .is_none());
+
     client
         .batch_execute(
             "UPDATE posts SET deleted_at = NOW() WHERE id IN (101, 102);
-    INSERT INTO posts (id, author_id, title, slug, content_md, status) VALUES
-    (104, 1, 'Slug collision', 'mcp-draft', 'body', 'draft');",
+             INSERT INTO posts (id, author_id, title, slug, content_md, status) VALUES
+             (104, 1, 'Slug collision', 'mcp-draft', 'body', 'draft');",
         )
         .await
         .unwrap();
-    let trash = result_json(
-        YggMcpServer
-            .list_trashed_posts(
-                Parameters(ListPostsParams::default()),
-                Extension(parts(Some(TokenScope::Write))),
-            )
-            .await
-            .unwrap(),
-    );
+    let trash = result_json(call_mcp!(list_trashed_posts, ListPostsParams::default()).unwrap());
     assert_eq!(trash["total"], 1);
     assert_eq!(trash["posts"][0]["id"], 101);
     assert!(trash["posts"][0]["deleted_at"].is_string());
-    let denied = result_json(
-        YggMcpServer
-            .restore_post(
-                Parameters(PostIdParams { post_id: 102 }),
-                Extension(parts(Some(TokenScope::Write))),
-            )
-            .await
-            .unwrap(),
-    );
+
+    let denied = result_json(call_mcp!(restore_post, pid(102)).unwrap());
     assert_eq!(denied["success"], false);
-    let restored = result_json(
-        YggMcpServer
-            .restore_post(
-                Parameters(PostIdParams { post_id: 101 }),
-                Extension(parts(Some(TokenScope::Write))),
-            )
-            .await
-            .unwrap(),
-    );
+    let restored = result_json(call_mcp!(restore_post, pid(101)).unwrap());
     assert_eq!(restored["success"], true);
     assert_ne!(restored["slug"], "mcp-draft");
-    let row = client
-        .query_one("SELECT status, deleted_at FROM posts WHERE id = 101", &[])
-        .await
-        .unwrap();
+
+    let row = query_post(&client, "status, deleted_at", 101).await;
     assert_eq!(row.get::<_, String>(0), "draft");
-    assert!(row
-        .get::<_, Option<chrono::DateTime<chrono::Utc>>>(1)
-        .is_none());
-    let before: chrono::DateTime<chrono::Utc> = client
-        .query_one("SELECT updated_at FROM posts WHERE id = 101", &[])
-        .await
-        .unwrap()
-        .get(0);
-    let update = |title: &str, version: chrono::DateTime<chrono::Utc>| {
-        serde_json::from_value::<UpdatePostParams>(serde_json::json!({
-            "post_id": 101, "title": title, "expected_updated_at": version.to_rfc3339()
-        }))
-        .unwrap()
-    };
-    // Two writers using the same version must not both succeed.
+    assert!(row.get::<_, Option<DateTime<Utc>>>(1).is_none());
+
+    let before: DateTime<Utc> = query_post(&client, "updated_at", 101).await.get(0);
+    let versioned = |title: &str, version: DateTime<Utc>| json!({"post_id": 101, "title": title, "expected_updated_at": version.to_rfc3339()});
+    // 携带同一版本并发写入时只能有一个成功。
     let (a, b) = tokio::join!(
-        YggMcpServer.update_post(
-            Parameters(update("writer-a", before)),
-            Extension(parts(Some(TokenScope::Write)))
-        ),
-        YggMcpServer.update_post(
-            Parameters(update("writer-b", before)),
-            Extension(parts(Some(TokenScope::Write)))
-        ),
+        mcp_update(versioned("writer-a", before)),
+        mcp_update(versioned("writer-b", before)),
     );
     assert_ne!(a.is_ok(), b.is_ok());
     let (winner, conflict) = match (a, b) {
@@ -706,31 +513,19 @@ async fn private_post_workflow_database_impl() {
     };
     assert!(conflict.message.contains("conflict"));
     let winner = result_json(winner);
-    let after = client
-        .query_one("SELECT title, updated_at FROM posts WHERE id = 101", &[])
-        .await
-        .unwrap();
+    let after = query_post(&client, "title, updated_at", 101).await;
     assert_eq!(
         winner["updated_at"],
-        serde_json::to_value(after.get::<_, chrono::DateTime<chrono::Utc>>(1)).unwrap()
+        serde_json::to_value(after.get::<_, DateTime<Utc>>(1)).unwrap()
     );
-    assert!(YggMcpServer
-        .update_post(
-            Parameters(update("stale overwrite", before)),
-            Extension(parts(Some(TokenScope::Write)))
-        )
-        .await
-        .is_err());
+    mcp_err(versioned("stale overwrite", before)).await;
     assert_eq!(
-        client
-            .query_one("SELECT title FROM posts WHERE id = 101", &[])
-            .await
-            .unwrap()
-            .get::<_, String>(0),
+        query_post(&client, "title", 101).await.get::<_, String>(0),
         after.get::<_, String>(0)
     );
-    // An edit from the web/backend also invalidates the previously read version.
-    let version = after.get::<_, chrono::DateTime<chrono::Utc>>(1);
+
+    // Web/后端直接修改同样令旧版本号失效；不带版本号的旧调用保持兼容。
+    let version = after.get::<_, DateTime<Utc>>(1);
     client
         .execute(
             "UPDATE posts SET title = 'web edit', updated_at = clock_timestamp() WHERE id = 101",
@@ -738,31 +533,16 @@ async fn private_post_workflow_database_impl() {
         )
         .await
         .unwrap();
-    assert!(YggMcpServer
-        .update_post(
-            Parameters(update("stale web overwrite", version)),
-            Extension(parts(Some(TokenScope::Write)))
-        )
-        .await
-        .is_err());
-    let legacy = serde_json::from_value::<UpdatePostParams>(
-        serde_json::json!({"post_id":101,"title":"legacy update"}),
-    )
-    .unwrap();
-    assert!(YggMcpServer
-        .update_post(
-            Parameters(legacy),
-            Extension(parts(Some(TokenScope::Write)))
-        )
-        .await
-        .is_ok());
+    mcp_err(versioned("stale web overwrite", version)).await;
+    mcp_ok(json!({"post_id": 101, "title": "legacy update"})).await;
 }
 
 #[test]
 fn expected_version_requires_precise_timestamp() {
     assert!(parse_expected_updated_at(None).unwrap().is_none());
-    assert!(parse_expected_updated_at(Some("2026-09-16")).is_err());
-    assert!(parse_expected_updated_at(Some("invalid")).is_err());
+    for bad in ["2026-09-16", "invalid"] {
+        assert!(parse_expected_updated_at(Some(bad)).is_err());
+    }
     assert_eq!(
         parse_expected_updated_at(Some("2026-09-16T08:00:00.123456+08:00")).unwrap(),
         parse_expected_updated_at(Some("2026-09-16T00:00:00.123456Z")).unwrap()
@@ -784,33 +564,10 @@ fn list_validates_status_bounds_paging_and_escapes_search() {
 #[tokio::test]
 async fn private_reads_reject_missing_and_read_only_principals_before_io() {
     for scope in [None, Some(TokenScope::Read)] {
-        assert!(YggMcpServer
-            .list_trashed_posts(
-                Parameters(ListPostsParams::default()),
-                Extension(parts(scope))
-            )
-            .await
-            .is_err());
-        assert!(YggMcpServer
-            .restore_post(
-                Parameters(PostIdParams { post_id: 101 }),
-                Extension(parts(scope))
-            )
-            .await
-            .is_err());
-        assert!(YggMcpServer
-            .list_posts(
-                Parameters(ListPostsParams::default()),
-                Extension(parts(scope))
-            )
-            .await
-            .is_err());
-        assert!(YggMcpServer
-            .get_post_by_id(
-                Parameters(PostIdParams { post_id: 1 }),
-                Extension(parts(scope))
-            )
-            .await
-            .is_err());
+        let ext = || Extension(parts(scope));
+        assert!(call_mcp!(list_trashed_posts, ListPostsParams::default(), ext()).is_err());
+        assert!(call_mcp!(restore_post, pid(101), ext()).is_err());
+        assert!(call_mcp!(list_posts, ListPostsParams::default(), ext()).is_err());
+        assert!(call_mcp!(get_post_by_id, pid(1), ext()).is_err());
     }
 }

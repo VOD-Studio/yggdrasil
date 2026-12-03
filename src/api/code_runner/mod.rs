@@ -9,10 +9,11 @@
 //! 为避免 WASM 构建引入 server 依赖，数据结构在模块顶层无 cfg 门禁定义，
 //! 而引用的 `ResourceLimits` 同样位于无门禁的 [`crate::infra::runner_config`]。
 
+use crate::infra::runner_config::ResourceLimits;
+#[cfg(target_arch = "wasm32")]
+use crate::models::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-
-use crate::infra::runner_config::ResourceLimits;
 
 /// 一次代码执行请求。
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -69,10 +70,7 @@ pub struct ExecTask {
     pub status: ExecStatus,
     /// 人类可读的当前阶段描述（如「启动容器」「执行完毕」）。
     pub stage: String,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 终态时填充。
     pub result: Option<ExecResult>,

@@ -3,6 +3,8 @@
 //! `LogEntry` 同时用于历史查询（`get_logs` 分页）与 SSE 实时事件
 //! （`/api/logs/stream` 的 `log` 事件负载；实时事件尚未落库，`id` 恒为 0）。
 
+#[cfg(target_arch = "wasm32")]
+use super::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -29,10 +31,7 @@ pub struct LogEntry {
     /// 数据库主键（按 id 游标分页）。SSE 实时事件尚未落库，恒为 0。
     pub id: i64,
     /// 事件捕获时刻（UTC）。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub ts: DateTime<Utc>,
     /// 级别大写：ERROR / WARN / INFO / DEBUG / TRACE。
     pub level: String,

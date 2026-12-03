@@ -1,11 +1,8 @@
 //! 认证相关的 Leptos server function 与辅助函数。
 //!
-//! 提供注册、登录、登出、获取当前用户等接口，
-//! 通过 HttpOnly Cookie 维护会话，首个注册用户自动成为 admin。
-//! 也可通过 `ADMIN_*` 环境变量在启动时创建/同步初始管理员（env 为凭据源，
-//! 每次启动覆盖密码并确保 admin 角色），免去首次注册步骤——见 `sync_admin_from_env`。
-//! 所有 server function 均在 `#[server(Name, "/api")]` 下注册，供客户端与服务端调用。
-//! 仅在 `feature = "server"` 启用的服务端构建中执行数据库操作与 Cookie 写入。
+//! 提供注册、登录、登出、获取当前用户等接口，通过 HttpOnly Cookie 维护会话，
+//! 首个注册用户自动成为 admin。也可通过 `ADMIN_*` 环境变量在启动时同步初始管理员
+//! （见 `sync_admin_from_env`）。
 
 #![allow(clippy::unused_unit, deprecated)]
 
@@ -62,6 +59,23 @@ pub(crate) fn validate_password(password: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Argon2 是 memory-hard 计算，统一在 `spawn_blocking` 中执行，避免阻塞 Tokio worker。
+#[cfg(feature = "server")]
+pub(crate) async fn hash_password_blocking(pw: String) -> Result<String, AppError> {
+    tokio::task::spawn_blocking(move || password::hash_password(&pw))
+        .await
+        .map_err(|_| AppError::Internal("密码处理任务失败"))?
+        .map_err(|_| AppError::Internal("密码处理失败"))
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn verify_password_blocking(pw: String, hash: String) -> Result<bool, AppError> {
+    tokio::task::spawn_blocking(move || password::verify_password(&pw, &hash))
+        .await
+        .map_err(|_| AppError::Internal("密码处理任务失败"))?
+        .map_err(|_| AppError::Internal("密码处理失败"))
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 /// 认证接口统一响应结构。
 pub struct AuthResponse {
@@ -73,79 +87,68 @@ pub struct AuthResponse {
     pub token: Option<String>,
 }
 
+#[cfg(feature = "server")]
+impl AuthResponse {
+    pub(crate) fn ok(message: impl Into<String>) -> Self {
+        Self {
+            success: true,
+            message: message.into(),
+            token: None,
+        }
+    }
+
+    pub(crate) fn err(message: impl Into<String>) -> Self {
+        Self {
+            success: false,
+            message: message.into(),
+            token: None,
+        }
+    }
+}
+
 /// 用户注册。
 ///
 /// 校验用户名、邮箱、密码；仅在 `users` 表为空（站点未初始化）时允许注册，
 /// 首个用户成为 admin。之后一律返回 "Registration is closed"，
 /// 不随管理员角色变化（如被降级为 blocked）重新开放。
-/// Leptos server function，注册在 `/api` 路径下。
 #[server(Register, endpoint = "register", input = leptos::server_fn::codec::Json)]
 pub async fn register(
     username: String,
     email: String,
     password: String,
 ) -> Result<AuthResponse, ApiError> {
-    // 服务端构建时先进行严格限流检查。
-    #[cfg(feature = "server")]
-    {
-        if let Some(headers) = crate::request_ctx::request_headers() {
-            let ip = crate::api::rate_limit::get_client_ip(&headers).await;
-            if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
-                return Ok(AuthResponse {
-                    success: false,
-                    message: msg,
-                    token: None,
-                });
-            }
+    if let Some(headers) = crate::request_ctx::request_headers() {
+        let ip = crate::api::rate_limit::get_client_ip(&headers).await;
+        if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
+            return Ok(AuthResponse::err(msg));
         }
     }
 
     if let Err(e) = validate_username(&username) {
-        return Ok(AuthResponse {
-            success: false,
-            message: e,
-            token: None,
-        });
+        return Ok(AuthResponse::err(e));
     }
     if let Err(e) = validate_email(&email) {
-        return Ok(AuthResponse {
-            success: false,
-            message: e,
-            token: None,
-        });
+        return Ok(AuthResponse::err(e));
     }
     if let Err(e) = validate_password(&password) {
-        return Ok(AuthResponse {
-            success: false,
-            message: e,
-            token: None,
-        });
+        return Ok(AuthResponse::err(e));
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
-    // 先判注册是否已关闭再算哈希：站点初始化后每个公开注册 POST 都会走到这里，
-    // 若无条件执行 Argon2（每次约 19 MiB 内存）就会白白占满内存与阻塞线程池。
-    // 这里只是快速拒绝，并发首注册的竞争仍由下方 INSERT 的 NOT EXISTS 兜底。
+    // 先判注册是否已关闭再算 Argon2 哈希，避免已初始化站点被注册 POST 耗尽内存。
     let has_users: bool = client
         .query_one("SELECT EXISTS (SELECT 1 FROM users)", &[])
         .await
         .map_err(AppError::query)?
         .get(0);
     if has_users {
-        return Ok(registration_closed());
+        return Ok(AuthResponse::err("Registration is closed"));
     }
 
-    // Argon2 是 memory-hard 计算，必须在 spawn_blocking 中执行，避免阻塞 Tokio worker。
-    let pw_for_hash = password.clone();
-    let password_hash = tokio::task::spawn_blocking(move || password::hash_password(&pw_for_hash))
-        .await
-        .map_err(|_| AppError::Internal("密码处理任务失败"))?
-        .map_err(|_| AppError::Internal("密码处理失败"))?;
+    let password_hash = hash_password_blocking(password).await?;
 
-    // 初始化完成的判据是「已有任何用户」，而非「存在 admin」：admin 被降级/封禁后
-    // 部分唯一索引 `idx_one_admin` 不再生效，若只靠它判定，注册会重新开放并产生新 admin。
-    // 并发首注册时两者都可能通过 NOT EXISTS，`idx_one_admin` 让后到者 DO NOTHING。
+    // 以「已有任何用户」而非「存在 admin」为判据：避免 admin 降级后重新开放注册。
     let result = client
         .query_opt(
             "INSERT INTO users (username, email, password_hash, role)
@@ -158,46 +161,23 @@ pub async fn register(
         .await
         .map_err(AppError::query)?;
 
-    // 插入失败只可能因为已有用户（含并发首注册的胜者），统一视为注册关闭。
     Ok(if result.is_some() {
-        AuthResponse {
-            success: true,
-            message: "注册成功".to_string(),
-            token: None,
-        }
+        AuthResponse::ok("注册成功")
     } else {
-        registration_closed()
+        AuthResponse::err("Registration is closed")
     })
-}
-
-#[cfg(feature = "server")]
-fn registration_closed() -> AuthResponse {
-    AuthResponse {
-        success: false,
-        message: "Registration is closed".to_string(),
-        token: None,
-    }
 }
 
 /// 用户登录。
 ///
 /// 验证用户名/邮箱与密码，生成会话并写入 HttpOnly Cookie；
 /// 同一用户活跃会话数超过 `MAX_SESSIONS_PER_USER` 时删除最早会话。
-/// Leptos server function，注册在 `/api` 路径下。
 #[server(Login, endpoint = "login", input = leptos::server_fn::codec::Json)]
 pub async fn login(username: String, password: String) -> Result<AuthResponse, ApiError> {
-    // 服务端构建时先进行严格限流检查。
-    #[cfg(feature = "server")]
-    {
-        if let Some(headers) = crate::request_ctx::request_headers() {
-            let ip = crate::api::rate_limit::get_client_ip(&headers).await;
-            if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
-                return Ok(AuthResponse {
-                    success: false,
-                    message: msg,
-                    token: None,
-                });
-            }
+    if let Some(headers) = crate::request_ctx::request_headers() {
+        let ip = crate::api::rate_limit::get_client_ip(&headers).await;
+        if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
+            return Ok(AuthResponse::err(msg));
         }
     }
 
@@ -212,55 +192,24 @@ pub async fn login(username: String, password: String) -> Result<AuthResponse, A
     {
         Ok(Some(row)) => row,
         Ok(None) => {
-            // 用户不存在时也执行一次 Argon2 verify，抹平「用户不存在」与
-            // 「密码错误」的响应时序差，防止通过响应时间枚举账号（L2）。
-            // 用固定合法哈希做 verify（必然失败），耗时与真实校验一致。
+            // 用户不存在时同样做一次 Argon2 verify，抹平响应时序差，防账号枚举。
             const DUMMY_HASH: &str =
                 "$argon2id$v=19$m=19456,t=2,p=1$j3rNaAXzdExYaL94WBWtfg$n1S75LUQKaYJwaRl5bkFF/f/N1tLfRYR/7TuQxKP94c";
-            let dummy_pw = password.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                crate::auth::password::verify_password(&dummy_pw, DUMMY_HASH)
-            })
-            .await;
-            return Ok(AuthResponse {
-                success: false,
-                message: "Invalid credentials".to_string(),
-                token: None,
-            });
+            let _ = verify_password_blocking(password, DUMMY_HASH.to_string()).await;
+            return Ok(AuthResponse::err("Invalid credentials"));
         }
-        Err(e) => {
-            return Err(AppError::query(e).into());
-        }
+        Err(e) => return Err(AppError::query(e).into()),
     };
 
     let password_hash: String = row.get("password_hash");
-    // Argon2 校验同样在 spawn_blocking 中执行。
-    let pw_for_verify = password.clone();
-    let hash_for_verify = password_hash.clone();
-    let valid = tokio::task::spawn_blocking(move || {
-        password::verify_password(&pw_for_verify, &hash_for_verify)
-    })
-    .await
-    .map_err(|_| AppError::Internal("密码处理任务失败"))?
-    .map_err(|_| AppError::Internal("密码处理失败"))?;
-
-    if !valid {
-        return Ok(AuthResponse {
-            success: false,
-            message: "Invalid credentials".to_string(),
-            token: None,
-        });
+    if !verify_password_blocking(password, password_hash.clone()).await? {
+        return Ok(AuthResponse::err("Invalid credentials"));
     }
 
-    // blocked / 未知角色即使密码正确也不能建立会话；统一返回通用凭据错误，
-    // 避免泄露账号当前状态。
+    // blocked / 未知角色统一返回通用凭据错误，避免泄露账号状态。
     let role_str: String = row.get("role");
     if !matches!(UserRole::from_str(&role_str), Some(UserRole::Admin)) {
-        return Ok(AuthResponse {
-            success: false,
-            message: "Invalid credentials".to_string(),
-            token: None,
-        });
+        return Ok(AuthResponse::err("Invalid credentials"));
     }
 
     let user_id: i32 = row.get("id");
@@ -273,11 +222,9 @@ pub async fn login(username: String, password: String) -> Result<AuthResponse, A
         .max_sessions_per_user
         .max(1) as i64;
 
-    // 用事务 + 对 users 行加 FOR UPDATE 锁，串行化同一用户的并发登录，
-    // 避免 COUNT→DELETE→INSERT 之间的竞态导致超出上限（M1）。
+    // 事务 + FOR UPDATE 串行化同一用户的并发登录，避免竞态超过会话上限。
     let tx = client.transaction().await.map_err(AppError::query)?;
-    // 锁住该用户行，并发登录在此排队；同时复核凭据：校验密码到加锁之间若有
-    // 改密/降级提交，已验证的旧哈希不得换取新世代会话。
+    // 复核凭据：校验密码到加锁之间若有改密/降级提交，旧哈希不得换取新世代会话。
     let still_valid = tx
         .query_opt(
             "SELECT 1 FROM users WHERE id = $1 AND password_hash = $2 AND role = 'admin' FOR UPDATE",
@@ -287,15 +234,10 @@ pub async fn login(username: String, password: String) -> Result<AuthResponse, A
         .map_err(AppError::query)?
         .is_some();
     if !still_valid {
-        return Ok(AuthResponse {
-            success: false,
-            message: "Invalid credentials".to_string(),
-            token: None,
-        });
+        return Ok(AuthResponse::err("Invalid credentials"));
     }
 
     // 只保留最新的 max_sessions - 1 个有效会话，为本次登录腾出一个名额。
-    // 一次删掉所有超额会话，上限下调后下次登录即收敛到新上限，而不是每次只淘汰一条。
     tx.execute(
         "DELETE FROM sessions WHERE id IN (
             SELECT id FROM sessions
@@ -308,7 +250,7 @@ pub async fn login(username: String, password: String) -> Result<AuthResponse, A
     .await
     .map_err(AppError::query)?;
 
-    // 签发时快照当前世代号（users 行已被 FOR UPDATE 锁定，读到的即提交时的值）。
+    // 签发时快照当前世代号（users 行已被 FOR UPDATE 锁定）。
     tx.execute(
         "INSERT INTO sessions (user_id, token_hash, user_agent, expires_at, generation)
          SELECT id, $2, $3, $4, session_generation FROM users WHERE id = $1",
@@ -326,29 +268,20 @@ pub async fn login(username: String, password: String) -> Result<AuthResponse, A
             .await
             .cookie_secure,
     );
-    // 通过响应上下文设置 HttpOnly Cookie 响应头。
     if let Ok(value) = HeaderValue::try_from(cookie.as_str()) {
         crate::request_ctx::append_response_header(SET_COOKIE, value);
     }
 
-    Ok(AuthResponse {
-        success: true,
-        message: "登录成功".to_string(),
-        token: None,
-    })
+    Ok(AuthResponse::ok("登录成功"))
 }
 
-/// 用户登出。
-///
-/// 清空客户端 session Cookie，并删除数据库中对应会话记录。
-/// Leptos server function，注册在 `/api` 路径下。
+/// 用户登出：清空客户端 session Cookie 并删除数据库中对应会话记录。
 #[server(Logout, endpoint = "logout", input = leptos::server_fn::codec::Json)]
 pub async fn logout() -> Result<AuthResponse, ApiError> {
     let token = get_session_from_ctx();
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
-    // 设置过期时间为 0 的 Cookie，通知浏览器清除会话。
     let cookie = session::session_cookie(
         "",
         0,
@@ -369,11 +302,7 @@ pub async fn logout() -> Result<AuthResponse, ApiError> {
             .map_err(AppError::query)?;
     }
 
-    Ok(AuthResponse {
-        success: true,
-        message: "登出成功".to_string(),
-        token: None,
-    })
+    Ok(AuthResponse::ok("登出成功"))
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -469,8 +398,6 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
 }
 
 /// 获取当前登录用户的公开信息。
-///
-/// Leptos server function，注册在 `/api` 路径下。
 #[server(GetCurrentUser, endpoint = "get_current_user", input = leptos::server_fn::codec::Json)]
 pub async fn get_current_user() -> Result<CurrentUserResponse, ApiError> {
     let token = match get_session_from_ctx() {
@@ -581,7 +508,6 @@ pub(crate) async fn sync_admin_from_env(client: &tokio_postgres::Client) -> Resu
         return Ok(());
     }
 
-    // Argon2 是 memory-hard 计算，必须在 spawn_blocking 中执行（与注册路径一致）。
     let pw = cfg.password.clone();
     let password_hash = tokio::task::spawn_blocking(move || password::hash_password(&pw))
         .await
@@ -629,14 +555,12 @@ pub(crate) async fn sync_admin_from_env(client: &tokio_postgres::Client) -> Resu
     let stored_email: String = row.get("email");
     let role: String = row.get("role");
 
-    // 密码与 env 一致时跳过重哈希（一次 Argon2 verify，代价可接受）。
-    let pw_for_verify = cfg.password.clone();
-    let same_password = tokio::task::spawn_blocking(move || {
-        password::verify_password(&pw_for_verify, &stored_hash)
-    })
-    .await
-    .map_err(|_| AppError::Internal("初始管理员密码校验任务失败"))?
-    .unwrap_or(false);
+    // 密码与 env 一致时跳过重哈希；若存量哈希损坏则视为不匹配以覆盖修复。
+    let same_password =
+        tokio::task::spawn_blocking(move || password::verify_password(&cfg.password, &stored_hash))
+            .await
+            .map_err(|_| AppError::Internal("初始管理员密码校验任务失败"))?
+            .unwrap_or(false);
     if !same_password {
         // 凭据变更 → bump session_generation；sessions.generation 快照不再匹配，
         // 旧会话（含缓存命中路径）立即失效，需用新密码重新登录。

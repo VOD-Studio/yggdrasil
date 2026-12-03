@@ -6,7 +6,7 @@ use super::files::{
     BACKUP_SIGNATURE,
 };
 use super::{BackupOrigin, BackupRunOutcome};
-use crate::api::database::tasks::{self, TaskKind, TaskStatus};
+use crate::api::database::tasks::{self, TaskKind};
 use chrono::Utc;
 use std::fs::File;
 use std::io::Write;
@@ -70,15 +70,7 @@ pub(super) async fn run_backup(
     let sql_filename = match run_pg_dump_backup(task_id, prefix, &stamp).await {
         Ok(filename) => filename,
         Err(msg) => {
-            tasks::update(
-                task_id,
-                "数据库备份失败",
-                100,
-                TaskStatus::Failed,
-                None,
-                Some(msg.clone()),
-                None,
-            );
+            tasks::fail(task_id, "数据库备份失败", msg.clone());
             return Err(msg);
         }
     };
@@ -87,15 +79,7 @@ pub(super) async fn run_backup(
     let mut uploads_filename = None;
     let mut warning = None;
     if settings.include_uploads {
-        tasks::update(
-            task_id,
-            "正在打包 uploads 素材",
-            92,
-            TaskStatus::Running,
-            None,
-            None,
-            None,
-        );
+        tasks::progress(task_id, "正在打包 uploads 素材", 92);
         let tar_name = uploads_archive_name(&sql_filename);
         let tar_path = backup_path(&tar_name);
         match tokio::task::spawn_blocking(move || {
@@ -117,15 +101,7 @@ pub(super) async fn run_backup(
         rotate_auto_backups(settings.retention_count);
     }
 
-    tasks::update(
-        task_id,
-        "完成",
-        100,
-        TaskStatus::Done,
-        warning.clone(),
-        None,
-        Some(sql_filename.clone()),
-    );
+    tasks::finish(task_id, "完成", warning.clone(), Some(sql_filename.clone()));
     Ok(BackupRunOutcome {
         sql_filename,
         uploads_filename,
@@ -189,15 +165,7 @@ fn write_uploads_tarball(uploads_dir: &Path, file: File) -> std::io::Result<()> 
     Ok(())
 }
 async fn run_pg_dump_backup(task_id: &str, prefix: &str, stamp: &str) -> Result<String, String> {
-    tasks::update(
-        task_id,
-        "正在用 pg_dump 导出",
-        10,
-        TaskStatus::Running,
-        None,
-        None,
-        None,
-    );
+    tasks::progress(task_id, "正在用 pg_dump 导出", 10);
     let filename = format!("{prefix}_{stamp}.sql");
     let path = backup_path(&filename);
     let db_url = std::env::var("DATABASE_URL")

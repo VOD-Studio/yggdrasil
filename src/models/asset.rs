@@ -7,6 +7,8 @@
 //! id 以 String 承载（SQL 侧 `id::text` 读出、`$1::uuid` 写入），
 //! 避免把 server-only 的 uuid crate 引入 WASM 前端构建。
 
+#[cfg(target_arch = "wasm32")]
+use super::rfc3339;
 #[cfg(feature = "server")]
 use rmcp::schemars;
 use serde::de::{self, Deserializer};
@@ -24,10 +26,7 @@ pub struct Asset {
     pub width: i32,
     pub height: i32,
     pub alt: Option<String>,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -197,10 +196,7 @@ impl<'de> Deserialize<'de> for AssetDto {
             width: i32,
             height: i32,
             alt: Option<String>,
-            #[cfg_attr(
-                target_arch = "wasm32",
-                serde(deserialize_with = "crate::models::rfc3339::deserialize")
-            )]
+            #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
             created_at: chrono::DateTime<chrono::Utc>,
             ref_count: i64,
             refs: Vec<AssetRef>,

@@ -615,119 +615,85 @@ fn decode_with(decoder: &mut dyn compression_codecs::DecodeV2, data: &[u8], out:
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tower::ServiceExt;
 
-    #[test]
-    fn compression_all_enables_everything() {
-        assert_eq!(
-            parse_compression_algorithms("all"),
-            Some(CompressionAlgorithms::all_enabled())
-        );
-    }
-
-    #[test]
-    fn compression_empty_none_off_disable() {
-        for value in ["", "none", "NONE", "off", "OFF"] {
-            assert_eq!(parse_compression_algorithms(value), None, "{value}");
+    fn algos(gzip: bool, brotli: bool, deflate: bool, zstd: bool) -> CompressionAlgorithms {
+        CompressionAlgorithms {
+            gzip,
+            brotli,
+            deflate,
+            zstd,
         }
     }
 
     #[test]
-    fn compression_single_and_multiple_algorithms() {
-        assert_eq!(
-            parse_compression_algorithms("br"),
-            Some(CompressionAlgorithms {
-                gzip: false,
-                brotli: true,
-                deflate: false,
-                zstd: false,
-            })
-        );
-        assert_eq!(
-            parse_compression_algorithms("gzip, zstd"),
-            Some(CompressionAlgorithms {
-                gzip: true,
-                brotli: false,
-                deflate: false,
-                zstd: true,
-            })
-        );
+    fn parse_compression_algorithms_cases() {
+        let all = Some(CompressionAlgorithms::all_enabled());
+        let cases = [
+            ("all", all),
+            ("", None),
+            ("none", None),
+            ("NONE", None),
+            ("off", None),
+            ("OFF", None),
+            ("br", Some(algos(false, true, false, false))),
+            ("gzip, zstd", Some(algos(true, false, false, true))),
+            (" GZIP , Brotli , deflate , Zstd ", all),
+            ("gzip, unknown, lz4", Some(algos(true, false, false, false))),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(
+                parse_compression_algorithms(input),
+                expected,
+                "input: {input}"
+            );
+        }
     }
 
     #[test]
-    fn compression_case_insensitive_and_whitespace_tolerant() {
-        assert_eq!(
-            parse_compression_algorithms(" GZIP , Brotli , deflate , Zstd "),
-            Some(CompressionAlgorithms::all_enabled())
-        );
-    }
-
-    #[test]
-    fn compression_unknown_algorithms_are_ignored() {
-        assert_eq!(
-            parse_compression_algorithms("gzip, unknown, lz4"),
-            Some(CompressionAlgorithms {
-                gzip: true,
-                brotli: false,
-                deflate: false,
-                zstd: false,
-            })
-        );
-    }
-
-    fn pick(config: &str, accept: &str) -> Option<Encoding> {
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            header::ACCEPT_ENCODING,
-            HeaderValue::from_str(accept).unwrap(),
-        );
-        negotiate(&headers, parse_compression_algorithms(config).unwrap())
-    }
-
-    #[test]
-    fn negotiation_prefers_recommended_brotli_and_falls_back() {
+    fn negotiate_cases() {
         let chrome = "gzip, deflate, br, zstd";
-        assert_eq!(pick("br, gzip", chrome), Some(Encoding::Brotli));
-        assert_eq!(pick("all", chrome), Some(Encoding::Zstd));
-        assert_eq!(pick("br, gzip", "gzip"), Some(Encoding::Gzip));
-        assert_eq!(pick("br, gzip", "zstd"), Some(Encoding::Identity));
-        assert_eq!(pick("br, gzip", ""), Some(Encoding::Identity));
+        let cases = [
+            ("br, gzip", chrome, Some(Encoding::Brotli)),
+            ("all", chrome, Some(Encoding::Zstd)),
+            ("br, gzip", "gzip", Some(Encoding::Gzip)),
+            ("br, gzip", "zstd", Some(Encoding::Identity)),
+            ("br, gzip", "", Some(Encoding::Identity)),
+            ("br, gzip", "br;q=0.5, gzip;q=0.8", Some(Encoding::Gzip)),
+            ("br, gzip", "br;q=0, gzip", Some(Encoding::Gzip)),
+            ("br, gzip", "br;q=1.0, gzip;q=1", Some(Encoding::Brotli)),
+            // 不合法的 q 值整项忽略。
+            (
+                "br, gzip",
+                "br;q=2, gzip;q=0.1234",
+                Some(Encoding::Identity),
+            ),
+            // 只拒绝压缩时仍可回 identity；连 identity 都拒绝则 406。
+            ("br, gzip", "br;q=0", Some(Encoding::Identity)),
+            ("br, gzip", "identity;q=0", None),
+            // 通配 `*` 作用于未显式列出的已启用编码。
+            ("br, gzip", "*", Some(Encoding::Brotli)),
+            ("br, gzip", "gzip, *;q=0", Some(Encoding::Gzip)),
+            ("br, gzip", "*;q=0", None),
+            ("br, gzip", "identity, *;q=0", Some(Encoding::Identity)),
+            ("br, gzip", "br;q=0.1, *;q=0.5", Some(Encoding::Gzip)),
+        ];
+        for (config, accept, expected) in cases {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::ACCEPT_ENCODING,
+                HeaderValue::from_str(accept).unwrap(),
+            );
+            assert_eq!(
+                negotiate(&headers, parse_compression_algorithms(config).unwrap()),
+                expected,
+                "config={config}, accept={accept}"
+            );
+        }
     }
 
     #[test]
-    fn negotiation_honours_qvalues() {
-        assert_eq!(
-            pick("br, gzip", "br;q=0.5, gzip;q=0.8"),
-            Some(Encoding::Gzip)
-        );
-        assert_eq!(pick("br, gzip", "br;q=0, gzip"), Some(Encoding::Gzip));
-        assert_eq!(
-            pick("br, gzip", "br;q=1.0, gzip;q=1"),
-            Some(Encoding::Brotli)
-        );
-        // 不合法的 q 值整项忽略。
-        assert_eq!(
-            pick("br, gzip", "br;q=2, gzip;q=0.1234"),
-            Some(Encoding::Identity)
-        );
-        // 只拒绝压缩时仍可回 identity；连 identity 都拒绝则 406。
-        assert_eq!(pick("br, gzip", "br;q=0"), Some(Encoding::Identity));
-        assert_eq!(pick("br, gzip", "identity;q=0"), None);
-    }
-
-    #[test]
-    fn negotiation_applies_wildcard_to_unlisted_encodings() {
-        assert_eq!(pick("br, gzip", "*"), Some(Encoding::Brotli));
-        assert_eq!(pick("br, gzip", "gzip, *;q=0"), Some(Encoding::Gzip));
-        assert_eq!(pick("br, gzip", "*;q=0"), None);
-        assert_eq!(
-            pick("br, gzip", "identity, *;q=0"),
-            Some(Encoding::Identity)
-        );
-        assert_eq!(pick("br, gzip", "br;q=0.1, *;q=0.5"), Some(Encoding::Gzip));
-    }
-
-    #[test]
-    fn encoders_round_trip_for_every_encoding() {
+    fn encoders_and_brotli_window() {
         let page =
             "<article><p>压缩回归测试段落 compression regression.</p></article>".repeat(3000);
         for encoding in Encoding::COMPRESSED {
@@ -738,38 +704,42 @@ mod tests {
             assert_eq!(decode(encoding, &encoded), page.as_bytes(), "{encoding:?}");
         }
         assert!(encode(Encoding::Identity, Effort::Cached, b"x").is_none());
+
+        for (len, expected) in [
+            (None, 22),
+            (Some(0), 18),
+            (Some((1 << 18) - 16), 18),
+            (Some((1 << 18) - 15), 19),
+            (Some((1 << 21) - 15), 22),
+            (Some(1 << 30), 22),
+        ] {
+            assert_eq!(brotli_window(len), expected, "len={len:?}");
+        }
     }
 
-    #[test]
-    fn brotli_window_covers_whole_known_input() {
-        assert_eq!(brotli_window(None), 22);
-        assert_eq!(brotli_window(Some(0)), 18);
-        assert_eq!(brotli_window(Some((1 << 18) - 16)), 18);
-        assert_eq!(brotli_window(Some((1 << 18) - 15)), 19);
-        assert_eq!(brotli_window(Some((1 << 21) - 15)), 22);
-        assert_eq!(brotli_window(Some(1 << 30)), 22);
-    }
-
-    /// 测试响应工厂：每次调用产出一份新响应（`Response` 不能克隆）。
     type Respond = fn() -> Response;
 
-    /// 经 [`compress`] 请求一个由 `respond` 产出的响应。
+    fn req_get(accept: &str) -> axum::http::Request<Body> {
+        axum::http::Request::get("/")
+            .header(header::ACCEPT_ENCODING, accept)
+            .body(Body::empty())
+            .unwrap()
+    }
+
+    async fn read_body(response: Response) -> Bytes {
+        axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap()
+    }
+
     async fn through_middleware(config: &str, accept: &str, respond: Respond) -> Response {
-        use tower::ServiceExt;
         let algorithms = parse_compression_algorithms(config).unwrap();
         axum::Router::new()
             .route("/", axum::routing::get(move || async move { respond() }))
-            .layer(axum::middleware::from_fn(
-                move |req: axum::extract::Request, next: axum::middleware::Next| {
-                    compress(algorithms, req, next)
-                },
-            ))
-            .oneshot(
-                axum::http::Request::get("/")
-                    .header(header::ACCEPT_ENCODING, accept)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
+            .layer(axum::middleware::from_fn(move |req, next| {
+                compress(algorithms, req, next)
+            }))
+            .oneshot(req_get(accept))
             .await
             .unwrap()
     }
@@ -792,29 +762,22 @@ mod tests {
             .unwrap()
     }
 
+    fn chunked_html(paragraphs: usize, chunk_size: usize) -> Response {
+        let chunks: Vec<_> = page(paragraphs)
+            .into_bytes()
+            .chunks(chunk_size)
+            .map(<[u8]>::to_vec)
+            .collect();
+        html(Body::from_stream(futures::stream::iter(
+            chunks.into_iter().map(Ok::<_, io::Error>),
+        )))
+    }
+
     /// 小页面：长度已知 / 未知（分块）；大页面：超过缓冲上限，转流式。
     const BODIES: [(&str, Respond); 3] = [
         ("known", || html(Body::from(page(200)))),
-        ("chunked", || {
-            let chunks = page(200)
-                .into_bytes()
-                .chunks(700)
-                .map(<[u8]>::to_vec)
-                .collect::<Vec<_>>();
-            html(Body::from_stream(futures::stream::iter(
-                chunks.into_iter().map(Ok::<_, io::Error>),
-            )))
-        }),
-        ("over-limit", || {
-            let chunks = page(30_000)
-                .into_bytes()
-                .chunks(64 * 1024)
-                .map(<[u8]>::to_vec)
-                .collect::<Vec<_>>();
-            html(Body::from_stream(futures::stream::iter(
-                chunks.into_iter().map(Ok::<_, io::Error>),
-            )))
-        }),
+        ("chunked", || chunked_html(200, 700)),
+        ("over-limit", || chunked_html(30_000, 64 * 1024)),
     ];
 
     #[tokio::test]
@@ -826,9 +789,7 @@ mod tests {
             ("all", "gzip, deflate, br, zstd", Encoding::Zstd),
         ] {
             for (name, respond) in BODIES {
-                let expected_body = axum::body::to_bytes(respond().into_body(), usize::MAX)
-                    .await
-                    .unwrap();
+                let expected_body = read_body(respond()).await;
                 let response = through_middleware(config, accept, respond).await;
                 let headers = response.headers();
                 assert_eq!(
@@ -838,62 +799,50 @@ mod tests {
                 );
                 assert_eq!(headers[header::VARY], "accept-encoding", "{name}");
                 assert!(!headers.contains_key(header::CONTENT_LENGTH), "{name}");
-                let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-                    .await
-                    .unwrap();
+                let body = read_body(response).await;
                 assert_eq!(decode(expected, &body), expected_body, "{name} {accept}");
             }
         }
     }
 
     #[tokio::test]
-    async fn dynamic_compression_skips_ineligible_responses() {
-        fn typed(content_type: &'static str) -> Response {
-            Response::builder()
+    async fn dynamic_compression_skips_ineligible_and_handles_406() {
+        fn typed(
+            content_type: &'static str,
+            extra: Option<(header::HeaderName, &'static str)>,
+        ) -> Response {
+            let mut resp = Response::builder()
                 .header(header::CONTENT_TYPE, content_type)
                 .body(Body::from(page(50)))
-                .unwrap()
+                .unwrap();
+            if let Some((k, v)) = extra {
+                resp.headers_mut().insert(k, HeaderValue::from_static(v));
+            }
+            resp
         }
         let cases: [(&str, Respond, bool); 6] = [
-            ("png", || typed("image/png"), false),
-            ("svg", || typed("image/svg+xml"), true),
-            ("sse", || typed("text/event-stream"), false),
+            ("png", || typed("image/png", None), false),
+            ("svg", || typed("image/svg+xml", None), true),
+            ("sse", || typed("text/event-stream", None), false),
             ("tiny", || html(Body::from("<p>短</p>")), false),
             (
                 "precompressed",
-                || {
-                    let mut response = typed("text/css");
-                    response
-                        .headers_mut()
-                        .insert(header::CONTENT_ENCODING, HeaderValue::from_static("br"));
-                    response
-                },
+                || typed("text/css", Some((header::CONTENT_ENCODING, "br"))),
                 false,
             ),
             (
                 "range",
-                || {
-                    let mut response = typed("text/plain");
-                    response.headers_mut().insert(
-                        header::CONTENT_RANGE,
-                        HeaderValue::from_static("bytes 0-9/100"),
-                    );
-                    response
-                },
+                || typed("text/plain", Some((header::CONTENT_RANGE, "bytes 0-9/100"))),
                 false,
             ),
         ];
         for (name, respond, compressed) in cases {
             let original = respond();
             let original_encoding = original.headers().get(header::CONTENT_ENCODING).cloned();
-            let original_body = axum::body::to_bytes(original.into_body(), usize::MAX)
-                .await
-                .unwrap();
+            let original_body = read_body(original).await;
             let response = through_middleware("br, gzip", "br", respond).await;
             let encoding = response.headers().get(header::CONTENT_ENCODING).cloned();
-            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
-                .await
-                .unwrap();
+            let body = read_body(response).await;
             if compressed {
                 assert_eq!(encoding, Some(Encoding::Brotli.header_value()), "{name}");
                 assert_eq!(decode(Encoding::Brotli, &body), original_body, "{name}");
@@ -902,24 +851,21 @@ mod tests {
                 assert_eq!(body, original_body, "{name}");
             }
         }
-    }
 
-    #[tokio::test]
-    async fn dynamic_compression_answers_406_when_identity_is_refused() {
-        let response = through_middleware("br, gzip", "zstd, identity;q=0", || {
+        // 客户端连 identity 都拒绝时回 406。
+        let refused = through_middleware("br, gzip", "zstd, identity;q=0", || {
             html(Body::from(page(50)))
         })
         .await;
-        assert_eq!(response.status(), StatusCode::NOT_ACCEPTABLE);
-        assert_eq!(response.headers()[header::VARY], "accept-encoding");
-        assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
+        assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
+        assert_eq!(refused.headers()[header::VARY], "accept-encoding");
+        assert!(!refused.headers().contains_key(header::CONTENT_ENCODING));
     }
 
     /// 流式响应（如流式 SSR）上游暂停时先送出已收到部分，不等正文结束。
     #[tokio::test]
     async fn dynamic_compression_flushes_when_upstream_pauses() {
         use std::sync::{Arc, Mutex};
-        use tower::ServiceExt;
 
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<Bytes, io::Error>>(4);
         let rx = Arc::new(Mutex::new(Some(rx)));
@@ -936,22 +882,12 @@ mod tests {
                     }
                 }),
             )
-            .layer(axum::middleware::from_fn(
-                move |req: axum::extract::Request, next: axum::middleware::Next| {
-                    compress(algorithms, req, next)
-                },
-            ));
+            .layer(axum::middleware::from_fn(move |req, next| {
+                compress(algorithms, req, next)
+            }));
         let (head, tail) = (page(100), page(300));
         tx.send(Ok(Bytes::from(head.clone()))).await.unwrap();
-        let response = app
-            .oneshot(
-                axum::http::Request::get("/")
-                    .header(header::ACCEPT_ENCODING, "br")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
+        let response = app.oneshot(req_get("br")).await.unwrap();
         let mut body = response.into_body().into_data_stream();
         let first = tokio::time::timeout(std::time::Duration::from_secs(5), body.next())
             .await

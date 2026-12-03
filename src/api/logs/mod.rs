@@ -8,10 +8,10 @@
 //! 数据源：logs 表（迁移 025），由 [`crate::tasks::log_writer`] 批量写入、
 //! [`crate::tasks::log_purge`] 按保留策略裁剪。
 
-// 与 settings 模块一致：Leptos `#[server]` 宏触发 deprecated/unit 提示，按项目惯例放行。
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
+use crate::models::log::{LogSettings, LogsPage};
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
@@ -20,10 +20,10 @@ use crate::api::auth::get_current_admin_user;
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-// LogEntry 仅在 server 端的行映射里构造，wasm 端无人消费。
 #[cfg(feature = "server")]
 use crate::models::log::LogEntry;
-use crate::models::log::{LogSettings, LogsPage};
+#[cfg(feature = "server")]
+use std::fmt::Write as _;
 
 #[cfg(feature = "server")]
 pub mod capture;
@@ -126,71 +126,56 @@ pub async fn get_logs(
     limit: i32,
 ) -> Result<LogsPage, ApiError> {
     let _user = get_current_admin_user().await?;
+    let filter = LogFilter::new(levels, target, query)?;
+    let limit = limit.clamp(1, MAX_PAGE_LIMIT) as i64;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
 
-    #[cfg(feature = "server")]
-    {
-        let filter = LogFilter::new(levels, target, query)?;
-        let limit = limit.clamp(1, MAX_PAGE_LIMIT) as i64;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        let (mut conditions, mut params) = filter.conditions();
-        if let Some(before) = &before_id {
-            params.push(before);
-            conditions.push(format!("id < ${}", params.len()));
-        }
-        params.push(&limit);
-        let limit_idx = params.len();
-
-        let rows = client
-            .query(
-                &format!(
-                    "SELECT id, ts, level, target, message FROM logs {} \
-                     ORDER BY id DESC LIMIT ${limit_idx}",
-                    where_clause(&conditions)
-                ),
-                &params,
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        let entries: Vec<LogEntry> = rows
-            .iter()
-            .map(|r| LogEntry {
-                id: r.get(0),
-                ts: r.get(1),
-                level: r.get(2),
-                target: r.get(3),
-                message: r.get(4),
-            })
-            .collect();
-
-        // 满页才给游标：最后一行的 id 即下一页的 before_id。
-        let next_cursor = if entries.len() as i64 == limit {
-            entries.last().map(|e| e.id)
-        } else {
-            None
-        };
-
-        Ok(LogsPage {
-            entries,
-            next_cursor,
-            dropped: capture::dropped_count(),
-        })
+    let (mut conditions, mut params) = filter.conditions();
+    if let Some(before) = &before_id {
+        params.push(before);
+        conditions.push(format!("id < ${}", params.len()));
     }
+    params.push(&limit);
+    let limit_idx = params.len();
 
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(LogsPage {
-            entries: Vec::new(),
-            next_cursor: None,
-            dropped: 0,
+    let rows = client
+        .query(
+            &format!(
+                "SELECT id, ts, level, target, message FROM logs {} \
+                 ORDER BY id DESC LIMIT ${limit_idx}",
+                where_clause(&conditions)
+            ),
+            &params,
+        )
+        .await
+        .map_err(AppError::query)?;
+
+    let entries: Vec<LogEntry> = rows
+        .iter()
+        .map(|r| LogEntry {
+            id: r.get(0),
+            ts: r.get(1),
+            level: r.get(2),
+            target: r.get(3),
+            message: r.get(4),
         })
-    }
+        .collect();
+
+    // 满页才给游标：最后一行的 id 即下一页的 before_id。
+    let next_cursor = if entries.len() as i64 == limit {
+        entries.last().map(|e| e.id)
+    } else {
+        None
+    };
+
+    Ok(LogsPage {
+        entries,
+        next_cursor,
+        dropped: capture::dropped_count(),
+    })
 }
 
-/// 导出运行日志为纯文本（每行 `[RFC3339] LEVEL target: message`）。
-///
-/// 与 `get_logs` 同一筛选语义，按 id ASC（时间正序），上限 10000 行。
+/// 导出运行日志为纯文本（每行 `[RFC3339] LEVEL target: message`），按 id ASC，上限 10000 行。
 #[server(ExportLogs, endpoint = "export_logs", input = leptos::server_fn::codec::Json)]
 pub async fn export_logs(
     levels: Vec<String>,
@@ -198,126 +183,90 @@ pub async fn export_logs(
     query: Option<String>,
 ) -> Result<String, ApiError> {
     let _user = get_current_admin_user().await?;
+    let filter = LogFilter::new(levels, target, query)?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let (conditions, params) = filter.conditions();
 
-    #[cfg(feature = "server")]
-    {
-        use std::fmt::Write as _;
+    let rows = client
+        .query(
+            &format!(
+                "SELECT id, ts, level, target, message FROM logs {} \
+                 ORDER BY id ASC LIMIT {EXPORT_MAX_ROWS}",
+                where_clause(&conditions)
+            ),
+            &params,
+        )
+        .await
+        .map_err(AppError::query)?;
 
-        let filter = LogFilter::new(levels, target, query)?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let (conditions, params) = filter.conditions();
-
-        let rows = client
-            .query(
-                &format!(
-                    "SELECT id, ts, level, target, message FROM logs {} \
-                     ORDER BY id ASC LIMIT {EXPORT_MAX_ROWS}",
-                    where_clause(&conditions)
-                ),
-                &params,
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        let mut out = String::new();
-        for r in &rows {
-            let ts: chrono::DateTime<chrono::Utc> = r.get(1);
-            let level: String = r.get(2);
-            let target: String = r.get(3);
-            let message: String = r.get(4);
-            // 写 String 不会失败，忽略 fmt::Result。
-            let _ = writeln!(
-                out,
-                "[{}] {} {}: {}",
-                ts.to_rfc3339(),
-                level,
-                target,
-                message
-            );
-        }
-        Ok(out)
+    let mut out = String::new();
+    for r in &rows {
+        let ts: chrono::DateTime<chrono::Utc> = r.get(1);
+        let level: String = r.get(2);
+        let target: String = r.get(3);
+        let message: String = r.get(4);
+        let _ = writeln!(
+            out,
+            "[{}] {} {}: {}",
+            ts.to_rfc3339(),
+            level,
+            target,
+            message
+        );
     }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(String::new())
-    }
+    Ok(out)
 }
 
-/// 日志 target 去重列表（前端筛选项）。
-///
-/// 走 moka 缓存（60s TTL）：DISTINCT 全表扫在日志表上不值得每开页面跑一次。
+/// 日志 target 去重列表（moka 缓存 60s TTL）。
 #[server(GetLogTargets, endpoint = "get_log_targets", input = leptos::server_fn::codec::Json)]
 pub async fn get_log_targets() -> Result<Vec<String>, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    #[cfg(feature = "server")]
-    {
-        if let Some(cached) = crate::cache::get_log_targets().await {
-            return Ok(cached);
-        }
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let rows = client
-            .query("SELECT DISTINCT target FROM logs ORDER BY target", &[])
-            .await
-            .map_err(AppError::query)?;
-        let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-        crate::cache::set_log_targets(targets.clone()).await;
-        Ok(targets)
+    if let Some(cached) = crate::cache::get_log_targets().await {
+        return Ok(cached);
     }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(Vec::new())
-    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let rows = client
+        .query("SELECT DISTINCT target FROM logs ORDER BY target", &[])
+        .await
+        .map_err(AppError::query)?;
+    let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+    crate::cache::set_log_targets(targets.clone()).await;
+    Ok(targets)
 }
 
-/// 读取日志查看器配置。
-///
-/// settings 表缺失键时回退到默认值，保证向后兼容（trash 模式，不做 env 播种）。
+/// 读取日志查看器配置（缺失键回退默认值）。
 #[server(GetLogSettings, endpoint = "get_log_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_log_settings() -> Result<LogSettings, ApiError> {
     let _user = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
 
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
+    let retention_days: i32 = client
+        .query_opt(
+            "SELECT value FROM settings WHERE key = 'logs_retention_days'",
+            &[],
+        )
+        .await
+        .map_err(AppError::query)?
+        .and_then(|r| r.get::<_, String>("value").parse().ok())
+        .unwrap_or(crate::models::log::DEFAULT_LOGS_RETENTION_DAYS);
 
-        let retention_days: i32 = client
-            .query_opt(
-                "SELECT value FROM settings WHERE key = 'logs_retention_days'",
-                &[],
-            )
-            .await
-            .map_err(AppError::query)?
-            .and_then(|r| r.get::<_, String>("value").parse().ok())
-            .unwrap_or(crate::models::log::DEFAULT_LOGS_RETENTION_DAYS);
+    let max_rows: i32 = client
+        .query_opt(
+            "SELECT value FROM settings WHERE key = 'logs_max_rows'",
+            &[],
+        )
+        .await
+        .map_err(AppError::query)?
+        .and_then(|r| r.get::<_, String>("value").parse().ok())
+        .unwrap_or(crate::models::log::DEFAULT_LOGS_MAX_ROWS);
 
-        let max_rows: i32 = client
-            .query_opt(
-                "SELECT value FROM settings WHERE key = 'logs_max_rows'",
-                &[],
-            )
-            .await
-            .map_err(AppError::query)?
-            .and_then(|r| r.get::<_, String>("value").parse().ok())
-            .unwrap_or(crate::models::log::DEFAULT_LOGS_MAX_ROWS);
-
-        Ok(LogSettings {
-            retention_days: LogSettings::clamp_retention(retention_days),
-            max_rows: LogSettings::clamp_max_rows(max_rows),
-        })
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(LogSettings::default())
-    }
+    Ok(LogSettings {
+        retention_days: LogSettings::clamp_retention(retention_days),
+        max_rows: LogSettings::clamp_max_rows(max_rows),
+    })
 }
 
-/// 更新日志查看器配置。
-///
-/// 两个值都会被 clamp 到合法范围后写入。
+/// 更新日志查看器配置（钳制到合法范围后写入）。
 #[server(UpdateLogSettings, endpoint = "update_log_settings", input = leptos::server_fn::codec::Json)]
 pub async fn update_log_settings(
     retention_days: i32,
@@ -328,26 +277,21 @@ pub async fn update_log_settings(
     let retention_days = LogSettings::clamp_retention(retention_days);
     let max_rows = LogSettings::clamp_max_rows(max_rows);
 
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    crate::api::settings::upsert_setting(
+        &**client,
+        "logs_retention_days",
+        &retention_days.to_string(),
+    )
+    .await?;
+    crate::api::settings::upsert_setting(&**client, "logs_max_rows", &max_rows.to_string()).await?;
 
-        crate::api::settings::upsert_setting(
-            &**client,
-            "logs_retention_days",
-            &retention_days.to_string(),
-        )
-        .await?;
-        crate::api::settings::upsert_setting(&**client, "logs_max_rows", &max_rows.to_string())
-            .await?;
-
-        // target 在 capture 排除名单内：此日志只到控制台，不进查看器管道。
-        tracing::info!(
-            "Log settings updated: retention_days={}, max_rows={}",
-            retention_days,
-            max_rows
-        );
-    }
+    // target 在 capture 排除名单内：此日志只到控制台，不进查看器管道。
+    tracing::info!(
+        "Log settings updated: retention_days={}, max_rows={}",
+        retention_days,
+        max_rows
+    );
 
     Ok(LogSettings {
         retention_days,

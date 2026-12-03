@@ -49,8 +49,30 @@ pub(crate) async fn lock_assets_by_path(
 }
 
 /// 本地头像 URL（`/uploads/<path>`）→ 素材相对路径；外链或空返回 None。
-pub(crate) fn avatar_asset_path(avatar_url: Option<&str>) -> Option<String> {
+fn avatar_asset_path(avatar_url: Option<&str>) -> Option<String> {
     avatar_url?.strip_prefix("/uploads/").map(str::to_string)
+}
+
+/// 头像素材锁定结果。
+pub(crate) enum AvatarLock {
+    /// 无需引用或已锁定对应素材 id。
+    Ready(Option<uuid::Uuid>),
+    /// 新增或修改为不存在或已删除的本地素材。
+    Missing,
+}
+
+/// 锁定头像引用的本地素材。`current` 为变更前的原头像：未改动的旧头像即使失效也放行（不建引用行）。
+pub(crate) async fn lock_avatar_asset(
+    tx: &deadpool_postgres::Transaction<'_>,
+    avatar_url: Option<&str>,
+    current: Option<&str>,
+) -> Result<AvatarLock, AppError> {
+    let paths: Vec<String> = avatar_asset_path(avatar_url).into_iter().collect();
+    let locked = lock_assets_by_path(tx, &paths).await?;
+    if locked.missing && avatar_url != current {
+        return Ok(AvatarLock::Missing);
+    }
+    Ok(AvatarLock::Ready(locked.ids.first().copied()))
 }
 
 /// 登记新评论引用的素材（须已由 [`lock_assets_by_path`] 锁定）。
@@ -71,48 +93,37 @@ pub(crate) async fn insert_comment_refs(
     Ok(())
 }
 
-/// 用户头像引用改为 `asset_id`（None 表示无本地头像引用）。
-pub(crate) async fn sync_user_avatar_ref(
-    tx: &deadpool_postgres::Transaction<'_>,
-    user_id: i32,
-    asset_id: Option<uuid::Uuid>,
-) -> Result<(), AppError> {
-    tx.execute(
-        "DELETE FROM user_avatar_asset_refs WHERE user_id = $1",
-        &[&user_id],
-    )
-    .await
-    .map_err(AppError::tx)?;
-    if let Some(asset_id) = asset_id {
-        tx.execute(
-            "INSERT INTO user_avatar_asset_refs (user_id, asset_id) VALUES ($1, $2)",
-            &[&user_id, &asset_id],
-        )
-        .await
-        .map_err(AppError::tx)?;
-    }
-    Ok(())
+/// 头像引用归属表。
+#[derive(Clone, Copy)]
+pub(crate) enum AvatarOwner {
+    User,
+    Friend,
 }
 
-/// 友链头像引用改为 `asset_id`（None 表示无本地头像引用）。
-pub(crate) async fn sync_friend_avatar_ref(
+/// 将用户或友链的头像引用同步为 `asset_id`（None 表示无本地头像引用）。
+pub(crate) async fn sync_avatar_ref(
     tx: &deadpool_postgres::Transaction<'_>,
-    friend_id: i32,
+    owner: AvatarOwner,
+    owner_id: i32,
     asset_id: Option<uuid::Uuid>,
 ) -> Result<(), AppError> {
-    tx.execute(
-        "DELETE FROM friend_avatar_asset_refs WHERE friend_id = $1",
-        &[&friend_id],
-    )
-    .await
-    .map_err(AppError::tx)?;
-    if let Some(asset_id) = asset_id {
-        tx.execute(
+    let (delete_sql, insert_sql) = match owner {
+        AvatarOwner::User => (
+            "DELETE FROM user_avatar_asset_refs WHERE user_id = $1",
+            "INSERT INTO user_avatar_asset_refs (user_id, asset_id) VALUES ($1, $2)",
+        ),
+        AvatarOwner::Friend => (
+            "DELETE FROM friend_avatar_asset_refs WHERE friend_id = $1",
             "INSERT INTO friend_avatar_asset_refs (friend_id, asset_id) VALUES ($1, $2)",
-            &[&friend_id, &asset_id],
-        )
+        ),
+    };
+    tx.execute(delete_sql, &[&owner_id])
         .await
         .map_err(AppError::tx)?;
+    if let Some(asset_id) = asset_id {
+        tx.execute(insert_sql, &[&owner_id, &asset_id])
+            .await
+            .map_err(AppError::tx)?;
     }
     Ok(())
 }

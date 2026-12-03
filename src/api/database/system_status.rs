@@ -9,11 +9,14 @@ use crate::api::error::ApiError;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-// admin 鉴权 + AppError 仅在 server 构建里被 server function 体引用。
 #[cfg(feature = "server")]
 use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
+#[cfg(feature = "server")]
+use crate::cache::cache_stats;
+#[cfg(feature = "server")]
+use crate::db::pool::{get_conn, DB_POOL};
 
 /// 单个缓存的统计快照（前端展示用）。
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -56,70 +59,38 @@ static STARTED_AT: std::sync::LazyLock<std::time::Instant> =
 #[server(GetServerStatus, endpoint = "get_server_status", input = leptos::server_fn::codec::Json)]
 pub async fn get_server_status() -> Result<ServerStatus, ApiError> {
     let _user = get_current_admin_user().await?;
+    let pool_status = DB_POOL.status();
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let active_sessions: i64 = client
+        .query_one(
+            "SELECT count(*) FROM sessions WHERE expires_at > now()",
+            &[],
+        )
+        .await
+        .map_err(AppError::query)?
+        .get(0);
 
-    #[cfg(feature = "server")]
-    {
-        use crate::cache::cache_stats;
-        use crate::db::pool::{get_conn, DB_POOL};
-
-        // 连接池状态
-        let pool_status = DB_POOL.status();
-        let pool_size = pool_status.size;
-        let pool_max_size = pool_status.max_size;
-        let pool_available = pool_status.available;
-        let pool_waiting = pool_status.waiting;
-
-        // 活跃会话数
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let active_sessions: i64 = client
-            .query_one(
-                "SELECT count(*) FROM sessions WHERE expires_at > now()",
-                &[],
-            )
-            .await
-            .map_err(AppError::query)?
-            .get(0);
-
-        // 进程运行时间
-        let uptime_secs = STARTED_AT.elapsed().as_secs();
-
-        // 主机层快照
-        let host = crate::tasks::sysinfo_sampler::read_snapshot().await;
-
-        // 缓存统计
-        let caches = cache_stats()
-            .into_iter()
-            .map(|s| CacheStat {
-                name: s.name.to_string(),
-                entry_count: s.entry_count,
-                hits: s.hits,
-                misses: s.misses,
-                hit_rate: s.hit_rate,
-            })
-            .collect();
-
-        Ok(ServerStatus {
-            uptime_secs,
-            pool_size,
-            pool_max_size,
-            pool_available,
-            pool_waiting,
-            active_sessions,
-            host,
-            caches,
+    let uptime_secs = STARTED_AT.elapsed().as_secs();
+    let host = crate::tasks::sysinfo_sampler::read_snapshot().await;
+    let caches = cache_stats()
+        .into_iter()
+        .map(|s| CacheStat {
+            name: s.name.to_string(),
+            entry_count: s.entry_count,
+            hits: s.hits,
+            misses: s.misses,
+            hit_rate: s.hit_rate,
         })
-    }
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(ServerStatus {
-            uptime_secs: 0,
-            pool_size: 0,
-            pool_max_size: 0,
-            pool_available: 0,
-            pool_waiting: 0,
-            active_sessions: 0,
-            host: crate::models::system::SystemSnapshot::default(),
-            caches: vec![],
-        })
-    }
+        .collect();
+
+    Ok(ServerStatus {
+        uptime_secs,
+        pool_size: pool_status.size,
+        pool_max_size: pool_status.max_size,
+        pool_available: pool_status.available,
+        pool_waiting: pool_status.waiting,
+        active_sessions,
+        host,
+        caches,
+    })
 }

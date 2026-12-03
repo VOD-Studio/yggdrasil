@@ -11,11 +11,23 @@
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
+use crate::models::mcp_token::{CreateTokenResponse, McpTokenSummary, NoteGrant, TokenScope};
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
+use crate::api::auth::get_current_admin_user;
+#[cfg(feature = "server")]
+use crate::api::error::AppError;
+#[cfg(feature = "server")]
+use crate::db::pool::get_conn;
+#[cfg(feature = "server")]
+use crate::highlight::server::highlight_code;
+#[cfg(feature = "server")]
+use crate::mcp::auth::{hash_token, TOKEN_PREFIX};
+#[cfg(feature = "server")]
+use crate::mcp::crypto::{decrypt_token, encrypt_token};
+#[cfg(feature = "server")]
 use crate::models::mcp_token::McpToken;
-use crate::models::mcp_token::{CreateTokenResponse, McpTokenSummary, NoteGrant, TokenScope};
 
 /// 令牌有效期预设：管理员在 UI 上从下拉菜单选择。
 ///
@@ -51,10 +63,7 @@ impl TokenLifetime {
     }
 }
 
-/// 签发新的 MCP 令牌。
-///
-/// 生成明文 `ygg_<32 hex>`，AES-GCM 加密后存密文 + SHA-256 哈希；明文随响应一次性
-/// 返回给管理员（后续可经 [`reveal_mcp_token`] 重新查看）。仅 admin。
+/// 签发新的 MCP 令牌（明文仅随响应返回，库内存密文与哈希）。仅 admin。
 #[server(CreateMcpToken, endpoint = "create_mcp_token", input = leptos::server_fn::codec::Json)]
 pub async fn create_mcp_token(
     name: String,
@@ -62,61 +71,47 @@ pub async fn create_mcp_token(
     lifetime: TokenLifetime,
     notes: Option<crate::models::mcp_token::NoteGrant>,
 ) -> Result<CreateTokenResponse, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
-        use crate::mcp::auth::{hash_token, TOKEN_PREFIX};
-        use crate::mcp::crypto::encrypt_token;
+    let admin = get_current_admin_user().await?;
 
-        let admin = get_current_admin_user().await?;
+    let name = name.trim().to_string();
+    crate::models::mcp_token::validate_token_name(&name)
+        .map_err(|message| AppError::BadRequest(message.to_string()))?;
 
-        // 名称规范化与校验：去空白后非空，限制长度。
-        let name = name.trim().to_string();
-        crate::models::mcp_token::validate_token_name(&name)
-            .map_err(|message| AppError::BadRequest(message.to_string()))?;
-
-        // 加密主密钥必须已配置，否则无法安全存储明文。
-        if crate::mcp::crypto::mcp_enc_key().is_none() {
-            return Err(AppError::Internal("MCP_TOKEN_ENC_KEY 未设置").into());
-        }
-
-        // 明文 token：`ygg_` + 32 字节随机数 hex（64 hex 字符）。
-        let mut bytes = [0u8; 32];
-        rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut bytes)
-            .map_err(|_| AppError::Internal("令牌随机数生成失败"))?;
-        let plaintext = format!("{TOKEN_PREFIX}{}", hex::encode(bytes));
-        let hash = hash_token(&plaintext);
-        let enc = encrypt_token(&plaintext).ok_or(AppError::Internal("MCP 令牌加密失败"))?;
-        let id = uuid::Uuid::new_v4();
-        let expires_at = lifetime.expires_at();
-        let scope_str = scope.as_str();
-
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        let notes = validate_note_grant(&client, admin.id, notes.unwrap_or_default()).await?;
-
-        let row = client
-            .query_one(
-                "INSERT INTO mcp_tokens \
-                    (id, user_id, name, scope, token_enc, token_hash, expires_at, notes_read, notes_write, notebook_ids) \
-                 VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
-                 RETURNING id::text, user_id, name, scope, created_at, expires_at, \
-                           last_used_at, revoked_at, notes_read, notes_write, notebook_ids",
-                &[&id, &admin.id, &name, &scope_str, &enc, &hash, &expires_at, &notes.read, &notes.write, &notes.notebook_ids],
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        let token = row_to_mcp_token_meta(&row);
-        Ok(CreateTokenResponse {
-            summary: token.into(),
-            plaintext,
-        })
+    if crate::mcp::crypto::mcp_enc_key().is_none() {
+        return Err(AppError::Internal("MCP_TOKEN_ENC_KEY 未设置").into());
     }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+
+    // 明文 token：`ygg_` + 32 字节随机数 hex（64 hex 字符）。
+    let mut bytes = [0u8; 32];
+    rand::TryRng::try_fill_bytes(&mut rand::rngs::SysRng, &mut bytes)
+        .map_err(|_| AppError::Internal("令牌随机数生成失败"))?;
+    let plaintext = format!("{TOKEN_PREFIX}{}", hex::encode(bytes));
+    let hash = hash_token(&plaintext);
+    let enc = encrypt_token(&plaintext).ok_or(AppError::Internal("MCP 令牌加密失败"))?;
+    let id = uuid::Uuid::new_v4();
+    let expires_at = lifetime.expires_at();
+    let scope_str = scope.as_str();
+
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let notes = validate_note_grant(&client, admin.id, notes.unwrap_or_default()).await?;
+
+    let row = client
+        .query_one(
+            "INSERT INTO mcp_tokens \
+                (id, user_id, name, scope, token_enc, token_hash, expires_at, notes_read, notes_write, notebook_ids) \
+             VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+             RETURNING id::text, user_id, name, scope, created_at, expires_at, \
+                       last_used_at, revoked_at, notes_read, notes_write, notebook_ids",
+            &[&id, &admin.id, &name, &scope_str, &enc, &hash, &expires_at, &notes.read, &notes.write, &notes.notebook_ids],
+        )
+        .await
+        .map_err(AppError::query)?;
+
+    let token = row_to_mcp_token_meta(&row);
+    Ok(CreateTokenResponse {
+        summary: token.into(),
+        plaintext,
+    })
 }
 
 /// 修改本人名下有效令牌的权限，不轮换密钥，也不修改有效期。
@@ -126,10 +121,8 @@ pub async fn update_mcp_token_permissions(
     scope: TokenScope,
     notes: NoteGrant,
 ) -> Result<(), ApiError> {
-    let admin = crate::api::auth::get_current_admin_user().await?;
-    let client = crate::db::pool::get_conn()
-        .await
-        .map_err(crate::api::error::AppError::db_conn)?;
+    let admin = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
     save_token_permissions(&client, admin.id, &id, scope, notes).await?;
     Ok(())
 }
@@ -139,8 +132,7 @@ async fn validate_note_grant(
     client: &tokio_postgres::Client,
     owner_id: i32,
     mut notes: NoteGrant,
-) -> Result<NoteGrant, crate::api::error::AppError> {
-    use crate::api::error::AppError;
+) -> Result<NoteGrant, AppError> {
     notes.read |= notes.write;
     if !notes.read {
         notes.notebook_ids = None;
@@ -170,8 +162,7 @@ async fn save_token_permissions(
     id: &str,
     scope: TokenScope,
     notes: NoteGrant,
-) -> Result<(), crate::api::error::AppError> {
-    use crate::api::error::AppError;
+) -> Result<(), AppError> {
     let invalid_token = || AppError::BadRequest("令牌不存在或已失效，请刷新列表".into());
     let id = uuid::Uuid::parse_str(id).map_err(|_| invalid_token())?;
     let notes = validate_note_grant(client, owner_id, notes).await?;
@@ -353,116 +344,74 @@ mod permission_tests {
     }
 }
 
-/// 列出当前管理员名下的全部令牌（不含任何密钥材料，仅展示用元数据）。
-///
-/// 按 `created_at DESC` 排序，最近签发的在前。仅 admin。
+/// 列出当前管理员名下的全部令牌（按 `created_at DESC` 排序，不含密钥材料）。仅 admin。
 #[server(ListMcpTokens, endpoint = "list_mcp_tokens", input = leptos::server_fn::codec::Json)]
 pub async fn list_mcp_tokens() -> Result<Vec<McpTokenSummary>, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
+    let admin = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
 
-        let admin = get_current_admin_user().await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
+    let rows = client
+        .query(
+            "SELECT id::text, user_id, name, scope, created_at, expires_at, \
+                    last_used_at, revoked_at, notes_read, notes_write, notebook_ids \
+             FROM mcp_tokens \
+             WHERE user_id = $1 \
+             ORDER BY created_at DESC",
+            &[&admin.id],
+        )
+        .await
+        .map_err(AppError::query)?;
 
-        let rows = client
-            .query(
-                "SELECT id::text, user_id, name, scope, created_at, expires_at, \
-                        last_used_at, revoked_at, notes_read, notes_write, notebook_ids \
-                 FROM mcp_tokens \
-                 WHERE user_id = $1 \
-                 ORDER BY created_at DESC",
-                &[&admin.id],
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        Ok(rows
-            .iter()
-            .map(row_to_mcp_token_meta)
-            .map(McpTokenSummary::from)
-            .collect())
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    Ok(rows
+        .iter()
+        .map(row_to_mcp_token_meta)
+        .map(McpTokenSummary::from)
+        .collect())
 }
 
-/// 重新查看令牌明文（可多次调用：明文以密文形式落库，可解密还原）。
-///
-/// 找不到令牌、或令牌不属于当前管理员 → 返回 `None`（不区分原因，避免探测）。
-/// 仅 admin。
+/// 重新查看令牌明文；找不到、非本人或不可解密均返回 `None`（不区分原因防探测）。仅 admin。
 #[server(RevealMcpToken, endpoint = "reveal_mcp_token", input = leptos::server_fn::codec::Json)]
 pub async fn reveal_mcp_token(id: String) -> Result<Option<String>, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
-        use crate::mcp::crypto::decrypt_token;
+    let admin = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
 
-        let admin = get_current_admin_user().await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
+    let Ok(id) = uuid::Uuid::parse_str(&id) else {
+        return Ok(None);
+    };
 
-        // id 由前端以字符串传入（表 id 列是 uuid）：解析失败视作令牌不存在。
-        let id = match uuid::Uuid::parse_str(&id) {
-            Ok(u) => u,
-            Err(_) => return Ok(None),
-        };
+    let row = client
+        .query_opt(
+            "SELECT token_enc FROM mcp_tokens WHERE id = $1::uuid AND user_id = $2",
+            &[&id, &admin.id],
+        )
+        .await
+        .map_err(AppError::query)?;
 
-        // 仅取属于当前管理员的令牌的密文，避免越权解密他人令牌。
-        let row = client
-            .query_opt(
-                "SELECT token_enc FROM mcp_tokens WHERE id = $1::uuid AND user_id = $2",
-                &[&id, &admin.id],
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        // 解密失败（密钥缺失/密文被篡改）也归一到 None：调用方无法区分，
-        // 按「该令牌不可解密」处理（等同于失效）。
-        Ok(row
-            .map(|r| r.get::<_, String>("token_enc"))
-            .and_then(|enc| decrypt_token(&enc)))
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    Ok(row
+        .map(|r| r.get::<_, String>("token_enc"))
+        .and_then(|enc| decrypt_token(&enc)))
 }
 
-/// 撤销令牌（软删除：置 `revoked_at = now()`，行保留以备审计）。
-///
-/// 找不到或非本人令牌 → 静默无操作（不报错，避免探测）。仅 admin。
+/// 撤销令牌（软删除：置 `revoked_at = now()`）；找不到或非本人静默无操作。仅 admin。
 #[server(RevokeMcpToken, endpoint = "revoke_mcp_token", input = leptos::server_fn::codec::Json)]
 pub async fn revoke_mcp_token(id: String) -> Result<(), ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
+    let admin = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
 
-        let admin = get_current_admin_user().await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
+    let Ok(id) = uuid::Uuid::parse_str(&id) else {
+        return Ok(());
+    };
 
-        // id 解析失败视作令牌不存在（静默无操作，避免探测）。
-        let id = match uuid::Uuid::parse_str(&id) {
-            Ok(u) => u,
-            Err(_) => return Ok(()),
-        };
+    client
+        .execute(
+            "UPDATE mcp_tokens SET revoked_at = NOW() \
+             WHERE id = $1::uuid AND user_id = $2 AND revoked_at IS NULL",
+            &[&id, &admin.id],
+        )
+        .await
+        .map_err(AppError::query)?;
 
-        client
-            .execute(
-                "UPDATE mcp_tokens SET revoked_at = NOW() \
-                 WHERE id = $1::uuid AND user_id = $2 AND revoked_at IS NULL",
-                &[&id, &admin.id],
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        Ok(())
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    Ok(())
 }
 
 /// 把数据库行解析为令牌元数据（不含明文；密文/哈希已 `#[serde(skip)]`，这里置空）。
@@ -538,69 +487,57 @@ pub struct McpClientConfigs {
     pub snippets: Vec<McpConfigSnippet>,
 }
 
-/// 根据明文令牌生成各客户端配置片段（含 syntect 高亮 HTML）。
-///
-/// 配置生成与高亮均在服务端完成（`crate::mcp::config` / `crate::highlight` 均为
-/// server-only），返回给前端展示。`APP_BASE_URL` 环境变量也只在服务端读取。仅 admin。
+/// 根据明文令牌生成各客户端配置片段（含 syntect 高亮 HTML）。仅 admin。
 #[server(GetMcpClientConfigs, endpoint = "get_mcp_client_configs", input = leptos::server_fn::codec::Json)]
 pub async fn get_mcp_client_configs(token: String) -> Result<McpClientConfigs, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::highlight::server::highlight_code;
-
-        let _admin = get_current_admin_user().await?;
-        let base_url = crate::api::settings::runtime_security_settings()
-            .await
-            .app_base_url;
-        let base_url = if base_url.trim().is_empty() {
-            crate::mcp::config::base_url_from_env()
-        } else {
-            base_url
-        };
-        let c = crate::mcp::config::generate_client_configs(&base_url, &token);
-        // (标题, 内容, 语言)：按客户端配置格式选择语法高亮。
-        let entries: [(&str, String, &str); 8] = [
-            (
-                "Oh-My-Pi（项目根 .mcp.json / ~/.omp/agent/mcp.json 或 ~/.mcp.json）",
-                c.omp_json,
-                "json",
-            ),
-            (
-                "Codex（追加到 ~/.codex/config.toml 或项目根 .codex/config.toml）",
-                c.codex_toml,
-                "toml",
-            ),
-            (
-                "OpenCode（~/.config/opencode/opencode.json 或项目根 opencode.json）",
-                c.opencode_json,
-                "json",
-            ),
-            (
-                "Claude Code（.mcp.json / ~/.claude.json）",
-                c.claude_code_json,
-                "json",
-            ),
-            ("Cursor（~/.cursor/mcp.json）", c.cursor_json, "json"),
-            ("Cline（cline_mcp_settings.json）", c.cline_json, "json"),
-            ("通用（单 server entry）", c.generic_json, "json"),
-            ("Claude Code CLI", c.claude_cli, "bash"),
-        ];
-        let snippets = entries
-            .into_iter()
-            .map(|(title, content, lang)| McpConfigSnippet {
-                title: title.to_string(),
-                content_html: highlight_code(&content, Some(lang)),
-                content,
-            })
-            .collect();
-        Ok(McpClientConfigs {
-            agent_prompt: c.agent_prompt,
-            snippets,
+    let _admin = get_current_admin_user().await?;
+    let base_url = crate::api::settings::runtime_security_settings()
+        .await
+        .app_base_url;
+    let base_url = if base_url.trim().is_empty() {
+        crate::mcp::config::base_url_from_env()
+    } else {
+        base_url
+    };
+    let c = crate::mcp::config::generate_client_configs(&base_url, &token);
+    let entries: [(&str, String, &str); 8] = [
+        (
+            "Oh-My-Pi（项目根 .mcp.json / ~/.omp/agent/mcp.json 或 ~/.mcp.json）",
+            c.omp_json,
+            "json",
+        ),
+        (
+            "Codex（追加到 ~/.codex/config.toml 或项目根 .codex/config.toml）",
+            c.codex_toml,
+            "toml",
+        ),
+        (
+            "OpenCode（~/.config/opencode/opencode.json 或项目根 opencode.json）",
+            c.opencode_json,
+            "json",
+        ),
+        (
+            "Claude Code（.mcp.json / ~/.claude.json）",
+            c.claude_code_json,
+            "json",
+        ),
+        ("Cursor（~/.cursor/mcp.json）", c.cursor_json, "json"),
+        ("Cline（cline_mcp_settings.json）", c.cline_json, "json"),
+        ("通用（单 server entry）", c.generic_json, "json"),
+        ("Claude Code CLI", c.claude_cli, "bash"),
+    ];
+    let snippets = entries
+        .into_iter()
+        .map(|(title, content, lang)| McpConfigSnippet {
+            title: title.to_string(),
+            content_html: highlight_code(&content, Some(lang)),
+            content,
         })
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+        .collect();
+    Ok(McpClientConfigs {
+        agent_prompt: c.agent_prompt,
+        snippets,
+    })
 }
 
 #[cfg(all(test, feature = "server"))]
@@ -641,27 +578,20 @@ mod tests {
     }
 
     #[test]
-    fn lifetime_expires_at_days() {
+    fn lifetime_expiry_and_serde() {
         let now = chrono::Utc::now();
         let d1 = TokenLifetime::Days1.expires_at().unwrap();
         let d7 = TokenLifetime::Days7.expires_at().unwrap();
-        assert!(d1 > now);
-        assert!(d7 > d1);
-        // 7 天与 1 天的差应≈6 天（容忍微量时钟漂移）。
+        assert!(d1 > now && d7 > d1);
         let delta = (d7 - d1).num_seconds() as f64 / 86400.0;
         assert!((5.9..6.1).contains(&delta));
-    }
-
-    #[test]
-    fn lifetime_never_is_none() {
         assert!(TokenLifetime::Never.expires_at().is_none());
-    }
 
-    #[test]
-    fn lifetime_serde_roundtrip() {
         let json = serde_json::to_string(&TokenLifetime::Days30).unwrap();
         assert_eq!(json, "\"days30\"");
-        let back: TokenLifetime = serde_json::from_str(&json).unwrap();
-        assert_eq!(back, TokenLifetime::Days30);
+        assert_eq!(
+            serde_json::from_str::<TokenLifetime>(&json).unwrap(),
+            TokenLifetime::Days30
+        );
     }
 }

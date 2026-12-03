@@ -3,6 +3,8 @@
 //! 定义文章状态、文章结构体、标签、统计信息以及前后导航结构体。
 //! Post 结构体在服务端渲染、客户端展示以及缓存层之间共享。
 
+#[cfg(target_arch = "wasm32")]
+use super::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -73,34 +75,18 @@ pub struct Post {
     /// 文章发布状态。
     pub status: PostStatus,
     /// 正式发布时间，None 表示尚未发布。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
+    #[serde(default)]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
     /// 创建时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 最后更新时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 软删除时间，None 表示未删除。仅回收站查询填充。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
+    #[serde(default)]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub deleted_at: Option<DateTime<Utc>>,
     /// 关联标签列表。
     pub tags: Vec<String>,
@@ -186,34 +172,18 @@ pub struct PostListItem {
     /// 文章发布状态。
     pub status: PostStatus,
     /// 正式发布时间，None 表示尚未发布。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
+    #[serde(default)]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
     /// 创建时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 最后更新时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 软删除时间，None 表示未删除。仅回收站查询填充。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
+    #[serde(default)]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub deleted_at: Option<DateTime<Utc>>,
     /// 关联标签列表。
     pub tags: Vec<String>,
@@ -241,16 +211,10 @@ pub struct FeedItem {
     /// 渲染后的 HTML 内容，可选（历史文章可能为空）。
     pub content_html: Option<String>,
     /// 正式发布时间（已发布文章必有值，行映射时回退 updated_at）。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub published_at: DateTime<Utc>,
     /// 最后更新时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 关联标签列表。
     pub tags: Vec<String>,

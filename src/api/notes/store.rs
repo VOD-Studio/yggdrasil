@@ -417,13 +417,8 @@ async fn query_note(
     Ok(map_note(&row, &access))
 }
 
-/// 公开详情查询：只选择已发布展示所需的列，不读取 `content_md` 与内部版本号
-/// （P4.1）。可见性语义与 `get(Access::Public, ..)` 完全一致——
-/// join `published_version`（未发布时无行）、`deleted_at IS NULL`；
-/// 该查询没有 owner/book 参数，与公开路径的调用形状一一对应。
-/// 注意这里是公开可见性谓词的第二份实现（与 get() 平行）：调整任一侧的公开
-/// 可见性语义时必须同步另一侧，并重跑 `notes_database_workflow` 回归
-///（其中的 get_public/get(Access::Public) 平价断言锁定两侧一致）。
+/// 公开详情查询：仅选展示列，不读 `content_md` 与内部版本号；可见性谓词与
+/// `get(Access::Public, ..)` 保持一致（调整时须同步两侧并重跑 `notes_database_workflow`）。
 pub async fn get_public(slug: &str) -> Result<PublicNote, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let row = client
@@ -936,190 +931,164 @@ pub async fn reorder(owner_id: i32, book: i32, ids: Vec<i32>) -> Result<(), AppE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::StatusCode;
+
+    const TWO_USERS_SQL: &str = "TRUNCATE users CASCADE;
+        INSERT INTO users(id,username,email,password_hash,role) VALUES
+        (1,'note-owner','note@test.invalid','unused','admin'),
+        (2,'note-other','other@test.invalid','unused','blocked');";
+
+    fn draft_md(md: &str) -> NoteDraft {
+        NoteDraft {
+            content_md: md.into(),
+            ..Default::default()
+        }
+    }
+
+    fn topic_draft(title: &str, md: &str, notebook_ids: Vec<i32>) -> NoteDraft {
+        NoteDraft {
+            title: title.into(),
+            kind: NoteKind::Topic,
+            content_md: md.into(),
+            notebook_ids,
+            ..Default::default()
+        }
+    }
+
+    async fn note_get(access: Access, id: i32) -> Result<Note, AppError> {
+        get(access, Some(id), None, None).await
+    }
+
+    async fn owner_get(id: i32) -> Note {
+        note_get(Access::Owner(1), id).await.unwrap()
+    }
+
+    async fn save_ok(owner: i32, draft: NoteDraft) -> Note {
+        save(owner, draft, None).await.unwrap()
+    }
+
+    async fn act_ok(owner: i32, id: i32, version: i32, action: NoteAction) {
+        act(owner, id, version, action, None).await.unwrap();
+    }
+
+    async fn batch_ok(targets: &[NoteBatchTarget], action: NoteAction) {
+        batch_act(1, targets.to_vec(), action).await.unwrap();
+    }
+
+    async fn assert_versions(notes: &[Note], pub_v: Option<i32>, know_v: Option<i32>) {
+        for note in notes {
+            let cur = owner_get(note.id).await;
+            assert_eq!(
+                (cur.published_version, cur.knowledge_version),
+                (pub_v, know_v)
+            );
+        }
+    }
+
+    async fn create_book(owner: i32, title: &str, is_public: bool) {
+        let input = NotebookInput {
+            title: title.into(),
+            is_public,
+            ..Default::default()
+        };
+        save_notebook(owner, input).await.unwrap();
+    }
+
+    async fn find_book(owner: i32, id: i32) -> Notebook {
+        notebooks(Access::Owner(owner))
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|b| b.id == id)
+            .unwrap()
+    }
+
+    fn targets_rev(notes: &[Note]) -> Vec<NoteBatchTarget> {
+        notes
+            .iter()
+            .rev()
+            .map(|n| NoteBatchTarget {
+                id: n.id,
+                expected_version: n.version,
+            })
+            .collect()
+    }
 
     #[test]
     #[ignore = "requires disposable DATABASE_URL database ygg_notes_test"]
     fn notes_database_batch_actions_are_atomic_and_revision_specific() {
         crate::db::TEST_DATABASE_RUNTIME.block_on(async {
-            let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-            let mut client = get_conn().await.unwrap();
-            let database: String = client
-                .query_one("SELECT current_database()", &[])
-                .await
-                .unwrap()
-                .get(0);
-            assert_eq!(
-                database, "ygg_notes_test",
-                "requires isolated test database"
-            );
-            crate::db::migrate::run_on_conn(&mut client).await.unwrap();
-            client
-                .batch_execute(
-                    "TRUNCATE users CASCADE;
-                     INSERT INTO users(id,username,email,password_hash,role) VALUES
-                     (1,'batch-owner','batch@test.invalid','unused','admin'),
-                     (2,'batch-other','batch-other@test.invalid','unused','blocked');",
-                )
-                .await
-                .unwrap();
+            let (_guard, client) = crate::db::fresh_db("ygg_notes_test", TWO_USERS_SQL).await;
             drop(client);
+
             let mut notes = Vec::new();
             for title in ["批量甲", "批量乙"] {
-                notes.push(
-                    save(
-                        1,
-                        NoteDraft {
-                            title: title.into(),
-                            kind: NoteKind::Topic,
-                            content_md: "初始工作稿".into(),
-                            ..Default::default()
-                        },
-                        None,
-                    )
-                    .await
-                    .unwrap(),
-                );
+                notes.push(save_ok(1, topic_draft(title, "初始工作稿", vec![])).await);
             }
             // 反序传入，存储层仍按 ID 递增锁行。
-            let targets: Vec<_> = notes
-                .iter()
-                .rev()
-                .map(|note| NoteBatchTarget {
-                    id: note.id,
-                    expected_version: note.version,
-                })
-                .collect();
-            batch_act(1, targets.clone(), NoteAction::IncludeKnowledge)
-                .await
-                .unwrap();
-            for note in &notes {
-                let current = get(Access::Owner(1), Some(note.id), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(current.published_version, None);
-                assert_eq!(current.knowledge_version, Some(1));
-            }
+            batch_ok(&targets_rev(&notes), NoteAction::IncludeKnowledge).await;
+            assert_versions(&notes, None, Some(1)).await;
+
             // 发布必须指向当前工作稿，且不能顺带推进知识库版本。
             for note in &mut notes {
                 let mut draft = note.draft();
                 draft.content_md = format!("{} 的最新工作稿", note.title);
-                *note = save(1, draft, None).await.unwrap();
+                *note = save_ok(1, draft).await;
             }
-            let targets: Vec<_> = notes
-                .iter()
-                .rev()
-                .map(|note| NoteBatchTarget {
-                    id: note.id,
-                    expected_version: note.version,
-                })
-                .collect();
-            batch_act(1, targets.clone(), NoteAction::Publish)
-                .await
-                .unwrap();
+            let targets = targets_rev(&notes);
+            batch_ok(&targets, NoteAction::Publish).await;
+            assert_versions(&notes, Some(2), Some(1)).await;
             for note in &notes {
-                let current = get(Access::Owner(1), Some(note.id), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(current.published_version, Some(2));
-                assert_eq!(current.knowledge_version, Some(1));
-                let public = get(Access::Public, Some(note.id), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(public.version, 2);
-                assert_eq!(public.content_md, note.content_md);
+                let public = note_get(Access::Public, note.id).await.unwrap();
+                assert_eq!(
+                    (public.version, public.content_md),
+                    (2, note.content_md.clone())
+                );
             }
-            batch_act(1, targets.clone(), NoteAction::ExcludeKnowledge)
-                .await
-                .unwrap();
+
+            batch_ok(&targets, NoteAction::ExcludeKnowledge).await;
+            assert_versions(&notes, Some(2), None).await;
+            batch_ok(&targets, NoteAction::IncludeKnowledge).await;
+            batch_ok(&targets, NoteAction::Unpublish).await;
             for note in &notes {
-                let current = get(Access::Owner(1), Some(note.id), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(current.published_version, Some(2));
-                assert_eq!(current.knowledge_version, None);
-            }
-            batch_act(1, targets.clone(), NoteAction::IncludeKnowledge)
-                .await
-                .unwrap();
-            batch_act(1, targets.clone(), NoteAction::Unpublish)
-                .await
-                .unwrap();
-            for note in &notes {
-                let current = get(Access::Owner(1), Some(note.id), None, None)
-                    .await
-                    .unwrap();
-                assert_eq!(current.published_version, None);
-                assert_eq!(current.published_at, None);
-                assert_eq!(current.knowledge_version, Some(2));
+                let cur = owner_get(note.id).await;
+                assert_eq!(
+                    (
+                        cur.published_version,
+                        cur.published_at,
+                        cur.knowledge_version
+                    ),
+                    (None, None, Some(2))
+                );
             }
 
             // 失败目标 ID 更大，确保此前已更新的第一条也会回滚（含时间戳）。
-            let foreign = save(
-                2,
-                NoteDraft {
-                    content_md: "他人的笔记".into(),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .unwrap();
-            let trashed = save(
-                1,
-                NoteDraft {
-                    content_md: "回收站笔记".into(),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .unwrap();
-            act(1, trashed.id, 1, NoteAction::Trash, None)
-                .await
-                .unwrap();
-            let empty = save(1, NoteDraft::default(), None).await.unwrap();
-            let untitled = save(
-                1,
-                NoteDraft {
-                    kind: NoteKind::Topic,
-                    content_md: "没有标题的主题".into(),
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .unwrap();
+            let foreign = save_ok(2, draft_md("他人的笔记")).await;
+            let trashed = save_ok(1, draft_md("回收站笔记")).await;
+            act_ok(1, trashed.id, 1, NoteAction::Trash).await;
+            let empty = save_ok(1, NoteDraft::default()).await;
+            let untitled = save_ok(1, topic_draft("", "没有标题的主题", vec![])).await;
+            let v1 = |id| NoteBatchTarget {
+                id,
+                expected_version: 1,
+            };
             let invalid = [
-                NoteBatchTarget {
-                    id: notes[1].id,
-                    expected_version: 1,
-                },
-                NoteBatchTarget {
-                    id: foreign.id,
-                    expected_version: 1,
-                },
-                NoteBatchTarget {
-                    id: trashed.id,
-                    expected_version: 1,
-                },
-                NoteBatchTarget {
-                    id: empty.id,
-                    expected_version: 1,
-                },
-                NoteBatchTarget {
-                    id: untitled.id,
-                    expected_version: 1,
-                },
-                NoteBatchTarget {
-                    id: i32::MAX,
-                    expected_version: 1,
-                },
-            ];
-            for action in [NoteAction::Publish, NoteAction::IncludeKnowledge] {
-                for target in invalid {
-                    let before = get(Access::Owner(1), Some(notes[0].id), None, None)
-                        .await
-                        .unwrap();
+                notes[1].id,
+                foreign.id,
+                trashed.id,
+                empty.id,
+                untitled.id,
+                i32::MAX,
+            ]
+            .map(v1);
+            for (action, slice) in [
+                (NoteAction::Publish, &invalid[..]),
+                (NoteAction::IncludeKnowledge, &invalid[..]),
+                (NoteAction::Unpublish, &invalid[..3]),
+                (NoteAction::ExcludeKnowledge, &invalid[..3]),
+            ] {
+                for &target in slice {
+                    let before = owner_get(notes[0].id).await;
                     assert!(
                         batch_act(1, vec![targets[1], target], action)
                             .await
@@ -1127,47 +1096,20 @@ mod tests {
                         "invalid target must abort the entire batch: {target:?}, {action:?}"
                     );
                     assert_eq!(
-                        get(Access::Owner(1), Some(notes[0].id), None, None)
-                            .await
-                            .unwrap(),
+                        owner_get(notes[0].id).await,
                         before,
                         "no partial state or timestamp writes"
-                    );
-                }
-            }
-            // 撤销公开/收录也必须遵守版本、所有权及回收站约束。
-            for action in [NoteAction::Unpublish, NoteAction::ExcludeKnowledge] {
-                for target in &invalid[..3] {
-                    let before = get(Access::Owner(1), Some(notes[0].id), None, None)
-                        .await
-                        .unwrap();
-                    assert!(batch_act(1, vec![targets[1], *target], action)
-                        .await
-                        .is_err());
-                    assert_eq!(
-                        get(Access::Owner(1), Some(notes[0].id), None, None)
-                            .await
-                            .unwrap(),
-                        before
                     );
                 }
             }
             for action in [NoteAction::Trash, NoteAction::Restore] {
                 assert!(batch_act(1, targets.clone(), action).await.is_err());
             }
-            assert!(batch_act(1, Vec::new(), NoteAction::Publish).await.is_err());
-            assert!(batch_act(1, vec![targets[0]; 101], NoteAction::Publish)
-                .await
-                .is_err());
-            assert!(batch_act(1, vec![targets[0]; 2], NoteAction::Publish)
-                .await
-                .is_err());
+            for bad in [Vec::new(), vec![targets[0]; 101], vec![targets[0]; 2]] {
+                assert!(batch_act(1, bad, NoteAction::Publish).await.is_err());
+            }
             for note in &notes {
-                assert!(get(Access::Owner(1), Some(note.id), None, None)
-                    .await
-                    .unwrap()
-                    .deleted_at
-                    .is_none());
+                assert!(owner_get(note.id).await.deleted_at.is_none());
             }
         });
     }
@@ -1176,297 +1118,215 @@ mod tests {
     #[ignore = "requires disposable DATABASE_URL database ygg_notes_test"]
     fn notes_database_workflow() {
         crate::db::TEST_DATABASE_RUNTIME.block_on(async {
-            let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-            let mut client = get_conn().await.unwrap();
-            let database: String = client
-                .query_one("SELECT current_database()", &[])
-                .await
-                .unwrap()
-                .get(0);
-            assert_eq!(
-                database, "ygg_notes_test",
-                "requires isolated test database"
-            );
-            crate::db::migrate::run_on_conn(&mut client).await.unwrap();
-            client
-                .batch_execute(
-                    "TRUNCATE users CASCADE;
-                INSERT INTO users(id,username,email,password_hash,role) VALUES
-                (1,'note-owner','note@test.invalid','unused','admin'),
-                (2,'note-other','other@test.invalid','unused','blocked');",
-                )
-                .await
-                .unwrap();
-            save_notebook(
-                1,
-                NotebookInput {
-                    title: "公开主题".into(),
-                    is_public: true,
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
-            save_notebook(
-                1,
-                NotebookInput {
-                    title: "私密主题".into(),
-                    ..Default::default()
-                },
-            )
-            .await
-            .unwrap();
+            let (_guard, client) = crate::db::fresh_db("ygg_notes_test", TWO_USERS_SQL).await;
+            create_book(1, "公开主题", true).await;
+            create_book(1, "私密主题", false).await;
             let books = notebooks(Access::Owner(1)).await.unwrap();
             let public = books.iter().find(|b| b.is_public).unwrap().id;
             let private = books.iter().find(|b| !b.is_public).unwrap().id;
-            let note = save(
-                1,
-                NoteDraft {
-                    title: "所有权".into(),
-                    kind: NoteKind::Topic,
-                    content_md: "第一版 Rust 100%_".into(),
-                    tags: vec![r"数据_100%\rust".into(), "跨界甲".into(), "跨界乙".into()],
-                    notebook_ids: vec![public, private],
-                    ..Default::default()
-                },
-                None,
-            )
-            .await
-            .unwrap();
-            assert!(get(Access::Public, Some(note.id), None, None)
-                .await
-                .is_err());
-            assert!(get(Access::Owner(2), Some(note.id), None, None)
-                .await
-                .is_err());
-            assert_eq!(
-                list(Access::Public, NoteFilter::default())
-                    .await
-                    .unwrap()
-                    .total,
-                0
-            );
+
+            let mut d = topic_draft("所有权", "第一版 Rust 100%_", vec![public, private]);
+            d.tags = vec![r"数据_100%\rust".into(), "跨界甲".into(), "跨界乙".into()];
+            let note = save_ok(1, d).await;
+            assert!(note_get(Access::Public, note.id).await.is_err());
+            assert!(note_get(Access::Owner(2), note.id).await.is_err());
+            assert_eq!(list(Access::Public, NoteFilter::default()).await.unwrap().total, 0);
             assert_eq!(notebooks(Access::Public).await.unwrap()[0].note_count, 0);
-            act(1, note.id, 1, NoteAction::Publish, None).await.unwrap();
-            act(1, note.id, 1, NoteAction::IncludeKnowledge, None)
-                .await
-                .unwrap();
+
+            act_ok(1, note.id, 1, NoteAction::Publish).await;
+            act_ok(1, note.id, 1, NoteAction::IncludeKnowledge).await;
             let mut draft = note.draft();
             draft.content_md = "第二版，尚未发布".into();
             draft.tags = vec!["工作稿标签".into()];
-            let updated = save(1, draft.clone(), None).await.unwrap();
-            assert_eq!(updated.version, 2);
-            assert!(
-                save(1, draft, None).await.is_err(),
-                "stale writes must fail"
-            );
-            let published = get(Access::Public, Some(note.id), None, Some(2))
-                .await
-                .unwrap();
-            assert_eq!(
-                published.version, 1,
-                "public cannot select a draft revision"
-            );
+            assert_eq!(save_ok(1, draft.clone()).await.version, 2);
+            assert!(save(1, draft, None).await.is_err(), "stale writes must fail");
+
+            let published = get(Access::Public, Some(note.id), None, Some(2)).await.unwrap();
+            assert_eq!(published.version, 1, "public cannot select a draft revision");
             assert_eq!(published.notebook_ids, vec![public]);
             assert!(published.knowledge_version.is_none());
-            // P4.1：公开详情 DTO 行为与 get(Access::Public) 一致（工作稿 v2 已存在
-            // 时仍固定服务已发布 v1），且响应不携带编辑 Markdown 与内部字段。
-            let public_note = get_public(note.slug.as_str()).await.unwrap();
+
+            // 公开详情 DTO 与 get(Access::Public) 一致，且不携带编辑 Markdown 与内部字段。
+            let public_note = get_public(&note.slug).await.unwrap();
             assert_eq!(public_note.version, 1, "公开详情固定为已发布版本");
             assert_eq!(public_note.content_html, published.content_html);
             assert_eq!(public_note.updated_at, published.updated_at);
-            let public_payload = serde_json::to_value(&public_note).unwrap();
-            assert!(public_payload.get("content_md").is_none());
-            assert!(public_payload.get("knowledge_version").is_none());
-            assert!(public_payload.get("notebook_ids").is_none());
-            assert!(get_public("绝不存在的别名").await.is_err());
-            let knowledge = Access::Knowledge {
-                owner_id: 1,
-                notebook_ids: Some(vec![private]),
-            };
-            assert_eq!(
-                get(knowledge.clone(), Some(note.id), None, None)
-                    .await
-                    .unwrap()
-                    .version,
-                1
-            );
-            assert!(get(
-                Access::Knowledge {
-                    owner_id: 1,
-                    notebook_ids: Some(vec![])
-                },
-                Some(note.id),
-                None,
-                None
-            )
-            .await
-            .is_err());
-            assert_eq!(
-                list(
-                    Access::Public,
-                    NoteFilter {
-                        query: "100%_".into(),
-                        ..Default::default()
-                    }
-                )
-                .await
-                .unwrap()
-                .total,
-                1
-            );
-            for (access, query, expected) in [
-                (Access::Public, r"_100%\RUST", 1),
-                (knowledge.clone(), r"_100%\RUST", 1),
-                (Access::Owner(1), r"_100%\RUST", 0),
-                (Access::Owner(1), "工作稿标签", 1),
-                (Access::Public, "跨界甲\n跨界乙", 0),
-            ] {
-                let results = list(
-                    access,
-                    NoteFilter {
-                        query: query.into(),
-                        ..Default::default()
-                    },
-                )
-                .await
-                .unwrap();
-                assert_eq!(results.total, expected, "{query}");
-                assert_eq!(results.notes.len() as i64, expected, "{query}");
+            let payload = serde_json::to_value(&public_note).unwrap();
+            for key in ["content_md", "knowledge_version", "notebook_ids"] {
+                assert!(payload.get(key).is_none(), "{key}");
             }
-            assert_eq!(
-                list(
-                    Access::Public,
-                    NoteFilter {
-                        query: "第二版".into(),
-                        ..Default::default()
-                    }
-                )
-                .await
-                .unwrap()
-                .total,
-                0
-            );
-            assert_eq!(
-                list(
-                    Access::Public,
-                    NoteFilter {
-                        notebook_id: Some(private),
-                        ..Default::default()
-                    }
-                )
-                .await
-                .unwrap()
-                .total,
-                0
-            );
-            act(1, note.id, 2, NoteAction::Unpublish, None).await.unwrap();
-            assert!(get(Access::Public, Some(note.id), None, None)
-                .await
-                .is_err());
-            // 撤回后公开详情 DTO 同步不可见。
-            assert!(get_public(note.slug.as_str()).await.is_err());
-            assert!(get(knowledge.clone(), Some(note.id), None, None)
-                .await
-                .is_ok());
-            act(1, note.id, 2, NoteAction::Trash, None).await.unwrap();
-            assert!(get(knowledge, Some(note.id), None, None).await.is_err());
-            assert_eq!(
-                list(
-                    Access::Owner(1),
-                    NoteFilter {
-                        trash: true,
-                        ..Default::default()
-                    }
-                )
-                .await
-                .unwrap()
-                .total,
-                1
-            );
-            act(1, note.id, 2, NoteAction::Restore, None).await.unwrap();
-            assert!(
-                get(Access::Public, Some(note.id), None, None)
-                    .await
-                    .is_err(),
-                "restore never republishes"
-            );
+            assert!(get_public("绝不存在的别名").await.is_err());
+
+            let knowledge = Access::Knowledge { owner_id: 1, notebook_ids: Some(vec![private]) };
+            assert_eq!(note_get(knowledge.clone(), note.id).await.unwrap().version, 1);
+            let empty_k = Access::Knowledge { owner_id: 1, notebook_ids: Some(vec![]) };
+            assert!(note_get(empty_k, note.id).await.is_err());
+
+            for (access, query, notebook_id, expected) in [
+                (Access::Public, "100%_", None, 1),
+                (Access::Public, r"_100%\RUST", None, 1),
+                (knowledge.clone(), r"_100%\RUST", None, 1),
+                (Access::Owner(1), r"_100%\RUST", None, 0),
+                (Access::Owner(1), "工作稿标签", None, 1),
+                (Access::Public, "跨界甲\n跨界乙", None, 0),
+                (Access::Public, "第二版", None, 0),
+                (Access::Public, "", Some(private), 0),
+            ] {
+                let filter = NoteFilter { query: query.into(), notebook_id, ..Default::default() };
+                let res = list(access, filter).await.unwrap();
+                assert_eq!((res.total, res.notes.len() as i64), (expected, expected), "{query}");
+            }
+
+            act_ok(1, note.id, 2, NoteAction::Unpublish).await;
+            assert!(note_get(Access::Public, note.id).await.is_err());
+            assert!(get_public(&note.slug).await.is_err());
+            assert!(note_get(knowledge.clone(), note.id).await.is_ok());
+
+            act_ok(1, note.id, 2, NoteAction::Trash).await;
+            assert!(note_get(knowledge, note.id).await.is_err());
+            let trash_filter = NoteFilter { trash: true, ..Default::default() };
+            assert_eq!(list(Access::Owner(1), trash_filter).await.unwrap().total, 1);
+
+            act_ok(1, note.id, 2, NoteAction::Restore).await;
+            assert!(note_get(Access::Public, note.id).await.is_err(), "restore never republishes");
             assert_eq!(history(1, note.id).await.unwrap().len(), 2);
-            let mut old = get(Access::Owner(1), Some(note.id), None, Some(1))
-                .await
-                .unwrap()
-                .draft();
+            let mut old = get(Access::Owner(1), Some(note.id), None, Some(1)).await.unwrap().draft();
             old.expected_version = Some(2);
-            assert_eq!(
-                save(1, old, None).await.unwrap().version,
-                3,
-                "restoration creates a new version"
-            );
+            assert_eq!(save_ok(1, old).await.version, 3, "restoration creates a new version");
             assert!(act(2, note.id, 3, NoteAction::Publish, None).await.is_err());
             reorder(1, public, vec![note.id]).await.unwrap();
             assert!(reorder(2, public, vec![note.id]).await.is_err());
 
             // 私密图片不能靠猜 URL 读取；发布和撤回立即改变访问权。
-            let image_id=uuid::Uuid::new_v4();
-            client.execute("INSERT INTO note_attachments(id,owner_id,mime,data) VALUES($1,1,'image/png',$2)", &[&image_id, &vec![1u8,2,3]]).await.unwrap();
-            let media_status=|| super::super::attachments::read(axum::http::HeaderMap::new(),axum::extract::Path(image_id.to_string()));
-            assert_eq!(media_status().await.status(),axum::http::StatusCode::NOT_FOUND);
-            let reference_only=save(1,NoteDraft {content_md:format!("`/note-media/{image_id}`\n\n![外站](https://example.invalid/note-media/{image_id})"),..Default::default()},None).await.unwrap();
-            act(1, reference_only.id, 1, NoteAction::Publish, None).await.unwrap();
-            assert_eq!(media_status().await.status(),axum::http::StatusCode::NOT_FOUND,"code examples and remote URLs cannot publish local media");
-            let draft=NoteDraft {content_md:format!("![私密图片](/note-media/{image_id})"),..Default::default()};
-            assert!(save(2,draft.clone(),None).await.is_err(),"cannot reuse someone else's private attachment");
-            let image_note=save(1,draft,None).await.unwrap();
-            act(1, image_note.id, 1, NoteAction::IncludeKnowledge, None).await.unwrap();
-            assert_eq!(media_status().await.status(),axum::http::StatusCode::NOT_FOUND,"knowledge enrollment is not public access");
-            act(1, image_note.id, 1, NoteAction::Publish, None).await.unwrap();
-            let response=media_status().await;
-            assert_eq!(response.status(),axum::http::StatusCode::OK);
-            assert_eq!(response.headers()["cache-control"],"private, no-store");
-            let mut draft=image_note.draft();draft.content_md="草稿移除了图片，公开版仍保留".into();
-            save(1,draft,None).await.unwrap();
-            assert_eq!(media_status().await.status(),axum::http::StatusCode::OK);
-            act(1, image_note.id, 2, NoteAction::Unpublish, None).await.unwrap();
-            assert_eq!(media_status().await.status(),axum::http::StatusCode::NOT_FOUND);
+            let image_id = uuid::Uuid::new_v4();
+            client
+                .execute(
+                    "INSERT INTO note_attachments(id,owner_id,mime,data) VALUES($1,1,'image/png',$2)",
+                    &[&image_id, &vec![1u8, 2, 3]],
+                )
+                .await
+                .unwrap();
+            let read_media = || {
+                super::super::attachments::read(
+                    axum::http::HeaderMap::new(),
+                    axum::extract::Path(image_id.to_string()),
+                )
+            };
+            assert_eq!(read_media().await.status(), StatusCode::NOT_FOUND);
+            let ref_md = format!(
+                "`/note-media/{image_id}`\n\n![外站](https://example.invalid/note-media/{image_id})"
+            );
+            let ref_only = save_ok(1, draft_md(&ref_md)).await;
+            act_ok(1, ref_only.id, 1, NoteAction::Publish).await;
+            assert_eq!(
+                read_media().await.status(),
+                StatusCode::NOT_FOUND,
+                "code examples and remote URLs cannot publish local media"
+            );
+            let img_draft = draft_md(&format!("![私密图片](/note-media/{image_id})"));
+            assert!(save(2, img_draft.clone(), None).await.is_err(), "cannot reuse someone else's private attachment");
+            let img_note = save_ok(1, img_draft).await;
+            act_ok(1, img_note.id, 1, NoteAction::IncludeKnowledge).await;
+            assert_eq!(
+                read_media().await.status(),
+                StatusCode::NOT_FOUND,
+                "knowledge enrollment is not public access"
+            );
+            act_ok(1, img_note.id, 1, NoteAction::Publish).await;
+            let resp = read_media().await;
+            assert_eq!(resp.status(), StatusCode::OK);
+            assert_eq!(resp.headers()["cache-control"], "private, no-store");
+            let mut next = img_note.draft();
+            next.content_md = "草稿移除了图片，公开版仍保留".into();
+            save_ok(1, next).await;
+            assert_eq!(read_media().await.status(), StatusCode::OK);
+            act_ok(1, img_note.id, 2, NoteAction::Unpublish).await;
+            assert_eq!(read_media().await.status(), StatusCode::NOT_FOUND);
 
             // 公开素材即使只被笔记历史版引用，也不能变成可清理孤儿。
-            let asset_id=uuid::Uuid::new_v4();
-            let path=format!("2026/09/20/{asset_id}.webp");
-            client.execute("INSERT INTO assets(id,path,filename,mime,size_bytes,width,height) VALUES($1,$2,$3,'image/webp',3,1,1)",&[&asset_id,&path,&asset_id.to_string()]).await.unwrap();
-            let asset_note=save(1,NoteDraft {content_md:format!("![素材](/uploads/{path})"),..Default::default()},None).await.unwrap();
-            let mut draft=asset_note.draft();draft.content_md="新草稿不再使用图片".into();
-            save(1,draft,None).await.unwrap();
-            act(1, asset_note.id, 2, NoteAction::Trash, None).await.unwrap();
-            let assets=crate::api::assets::list::list_assets_impl(crate::models::asset::AssetFilter::Used,asset_id.to_string(),crate::models::asset::AssetSort::CreatedDesc,1).await.unwrap();
-            assert_eq!(assets.total,1);
-            assert_eq!(assets.assets[0].ref_count,1);
-            assert!(matches!(&assets.assets[0].refs[0],crate::models::asset::AssetRef::Note {note_id,..} if *note_id==asset_note.id));
-            assert!(!crate::api::assets::delete::delete_asset_impl(asset_id.to_string()).await.unwrap().success);
+            let asset_id = uuid::Uuid::new_v4();
+            let path = format!("2026/09/20/{asset_id}.webp");
+            client
+                .execute(
+                    "INSERT INTO assets(id,path,filename,mime,size_bytes,width,height) VALUES($1,$2,$3,'image/webp',3,1,1)",
+                    &[&asset_id, &path, &asset_id.to_string()],
+                )
+                .await
+                .unwrap();
+            let asset_note = save_ok(1, draft_md(&format!("![素材](/uploads/{path})"))).await;
+            let mut next = asset_note.draft();
+            next.content_md = "新草稿不再使用图片".into();
+            save_ok(1, next).await;
+            act_ok(1, asset_note.id, 2, NoteAction::Trash).await;
+            let assets = crate::api::assets::list::list_assets_impl(
+                crate::models::asset::AssetFilter::Used,
+                asset_id.to_string(),
+                crate::models::asset::AssetSort::CreatedDesc,
+                1,
+            )
+            .await
+            .unwrap();
+            assert_eq!((assets.total, assets.assets[0].ref_count), (1, 1));
+            assert!(matches!(
+                &assets.assets[0].refs[0],
+                crate::models::asset::AssetRef::Note { note_id, .. } if *note_id == asset_note.id
+            ));
+            assert!(
+                !crate::api::assets::delete::delete_asset_impl(asset_id.to_string())
+                    .await
+                    .unwrap()
+                    .success
+            );
 
-            let filtered=save(1,NoteDraft {title:"状态筛选验收".into(),content_md:"正文".into(),notebook_ids:vec![public],..Default::default()},None).await.unwrap();
-            let count=|scope,published,knowledge|list(scope,NoteFilter {query:"状态筛选验收".into(),published,knowledge,..Default::default()});
-            assert_eq!(count(Access::Owner(1),Some(false),Some(false)).await.unwrap().total,1);
-            assert_eq!(count(Access::Owner(1),Some(true),None).await.unwrap().total,0);
-            act(1, filtered.id, 1, NoteAction::Publish, None).await.unwrap();
-            assert_eq!(count(Access::Owner(1),Some(true),Some(false)).await.unwrap().total,1);
-            act(1, filtered.id, 1, NoteAction::IncludeKnowledge, None).await.unwrap();
-            assert_eq!(count(Access::Owner(1),Some(true),Some(true)).await.unwrap().total,1);
-            assert_eq!(count(Access::Owner(1),None,Some(false)).await.unwrap().total,0);
-            assert_eq!(count(Access::Public,Some(false),Some(false)).await.unwrap().total,1,"public endpoint ignores private state probes");
-            assert!(archive_notebook(2,public,true).await.is_err());
-            archive_notebook(1,public,true).await.unwrap();
-            assert!(notebooks(Access::Public).await.unwrap().iter().all(|b|b.id!=public));
-            let archived=notebooks(Access::Owner(1)).await.unwrap().into_iter().find(|b|b.id==public).unwrap();
-            assert!(archived.archived_at.is_some());assert!(!archived.is_public);
-            assert!(get(Access::Public,Some(filtered.id),None,None).await.is_ok(),"archiving directory does not retract published notes");
-            let knowledge=Access::Knowledge {owner_id:1,notebook_ids:Some(vec![public])};
-            assert!(get(knowledge.clone(),Some(filtered.id),None,None).await.is_ok(),"archiving does not silently revoke grants");
+            // 状态筛选与笔记本归档/恢复行为。
+            let filtered = save_ok(
+                1,
+                NoteDraft {
+                    title: "状态筛选验收".into(),
+                    content_md: "正文".into(),
+                    notebook_ids: vec![public],
+                    ..Default::default()
+                },
+            )
+            .await;
+            let count = |scope, published, knowledge| async move {
+                let f = NoteFilter { query: "状态筛选验收".into(), published, knowledge, ..Default::default() };
+                list(scope, f).await.unwrap().total
+            };
+            assert_eq!(count(Access::Owner(1), Some(false), Some(false)).await, 1);
+            assert_eq!(count(Access::Owner(1), Some(true), None).await, 0);
+            act_ok(1, filtered.id, 1, NoteAction::Publish).await;
+            assert_eq!(count(Access::Owner(1), Some(true), Some(false)).await, 1);
+            act_ok(1, filtered.id, 1, NoteAction::IncludeKnowledge).await;
+            assert_eq!(count(Access::Owner(1), Some(true), Some(true)).await, 1);
+            assert_eq!(count(Access::Owner(1), None, Some(false)).await, 0);
+            assert_eq!(
+                count(Access::Public, Some(false), Some(false)).await,
+                1,
+                "public endpoint ignores private state probes"
+            );
+
+            assert!(archive_notebook(2, public, true).await.is_err());
+            archive_notebook(1, public, true).await.unwrap();
+            assert!(notebooks(Access::Public).await.unwrap().iter().all(|b| b.id != public));
+            let archived = find_book(1, public).await;
+            assert!(archived.archived_at.is_some() && !archived.is_public);
+            assert!(note_get(Access::Public, filtered.id).await.is_ok(), "archiving directory does not retract published notes");
+            let knowledge = Access::Knowledge { owner_id: 1, notebook_ids: Some(vec![public]) };
+            assert!(note_get(knowledge.clone(), filtered.id).await.is_ok(), "archiving does not silently revoke grants");
             assert!(notebooks(knowledge).await.unwrap().is_empty());
-            assert!(save_notebook(1,NotebookInput {id:Some(public),title:"归档目录".into(),is_public:true,..Default::default()}).await.is_err());
-            archive_notebook(1,public,false).await.unwrap();
-            let restored=notebooks(Access::Owner(1)).await.unwrap().into_iter().find(|b|b.id==public).unwrap();
-            assert!(restored.archived_at.is_none());assert!(!restored.is_public,"restore requires explicit re-publication");
-            assert_eq!(get(Access::Owner(1),Some(filtered.id),None,None).await.unwrap().notebook_ids,vec![public]);
+            let repub_book = NotebookInput {
+                id: Some(public),
+                title: "归档目录".into(),
+                is_public: true,
+                ..Default::default()
+            };
+            assert!(save_notebook(1, repub_book).await.is_err());
+            archive_notebook(1, public, false).await.unwrap();
+            let restored = find_book(1, public).await;
+            assert!(restored.archived_at.is_none());
+            assert!(!restored.is_public, "restore requires explicit re-publication");
+            assert_eq!(owner_get(filtered.id).await.notebook_ids, vec![public]);
         });
     }
 
@@ -1474,37 +1334,14 @@ mod tests {
     #[ignore = "requires disposable DATABASE_URL database ygg_notes_test"]
     fn notes_database_context_workflow() {
         crate::db::TEST_DATABASE_RUNTIME.block_on(async {
-            let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-            let mut client = get_conn().await.unwrap();
-            let database: String = client
-                .query_one("SELECT current_database()", &[])
-                .await
-                .unwrap()
-                .get(0);
-            assert_eq!(
-                database, "ygg_notes_test",
-                "requires isolated test database"
-            );
-            crate::db::migrate::run_on_conn(&mut client).await.unwrap();
-            client
-                .batch_execute(
-                    "TRUNCATE users CASCADE;
-                INSERT INTO users(id,username,email,password_hash,role) VALUES
-                (1,'note-owner','note@test.invalid','unused','admin');",
-                )
-                .await
-                .unwrap();
+            let (_guard, _client) = crate::db::fresh_db("ygg_notes_test", TWO_USERS_SQL).await;
             for title in ["甲", "乙", "丙"] {
-                let input = NotebookInput {
-                    title: title.into(),
-                    is_public: true,
-                    ..Default::default()
-                };
-                save_notebook(1, input).await.unwrap();
+                create_book(1, title, true).await;
             }
             let books = notebooks(Access::Owner(1)).await.unwrap();
             let book = |title: &str| books.iter().find(|b| b.title == title).unwrap().id;
             let (a, b, c) = (book("甲"), book("乙"), book("丙"));
+
             let mut ids = Vec::new();
             for (title, notebook_ids, publish) in [
                 ("第一篇", vec![a, b], true),
@@ -1512,16 +1349,13 @@ mod tests {
                 ("第二篇", vec![a, c], true),
                 ("第三篇", vec![a], true),
             ] {
-                let draft = NoteDraft {
-                    title: title.into(),
-                    kind: NoteKind::Topic,
-                    content_md: format!("## 小节\n\n{title}"),
-                    notebook_ids,
-                    ..Default::default()
-                };
-                let note = save(1, draft, None).await.unwrap();
+                let note = save_ok(
+                    1,
+                    topic_draft(title, &format!("## 小节\n\n{title}"), notebook_ids),
+                )
+                .await;
                 if publish {
-                    act(1, note.id, 1, NoteAction::Publish, None).await.unwrap();
+                    act_ok(1, note.id, 1, NoteAction::Publish).await;
                 }
                 ids.push(note);
             }
@@ -1545,8 +1379,15 @@ mod tests {
             assert!(first.prev.is_none());
             assert_eq!(first.next.as_ref().unwrap().slug, slug(2));
             // 已归档的笔记本被忽略，只剩一个公开候选时用它。
-            let second = context(&slug(2), Some(c)).await.unwrap().unwrap();
-            assert_eq!(second.notebook.id, a);
+            assert_eq!(
+                context(&slug(2), Some(c))
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .notebook
+                    .id,
+                a
+            );
             let last = context(&slug(3), None).await.unwrap().unwrap();
             assert_eq!(last.position, 3);
             assert!(last.next.is_none());
@@ -1559,8 +1400,8 @@ mod tests {
                 .notes
                 .iter()
                 .all(|n| n.sections == 1 && n.toc_html.is_empty()));
-            let stats = stats(8).await.unwrap();
-            assert_eq!((stats.moments, stats.topics), (0, 3));
+            let s = stats(8).await.unwrap();
+            assert_eq!((s.moments, s.topics), (0, 3));
         });
     }
 }

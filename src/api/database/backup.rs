@@ -132,108 +132,69 @@ pub(crate) struct BackupRunOutcome {
 #[server(CreateBackup, endpoint = "create_backup", input = leptos::server_fn::codec::Json)]
 pub async fn create_backup() -> Result<String, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    #[cfg(feature = "server")]
-    {
-        let guard = creation::BackupGuard::try_acquire()
-            .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
-        let task_id = uuid::Uuid::new_v4().to_string();
-        tasks::insert(task_id.clone(), TaskKind::Backup);
-        let tid = task_id.clone();
-        tokio::spawn(async move {
-            // 手动触发：进度经任务表轮询展示，返回值无人消费。
-            let _ = creation::run_backup(&tid, BackupOrigin::Manual, guard).await;
-        });
-        Ok(task_id)
-    }
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(String::new())
-    }
+    let guard = creation::BackupGuard::try_acquire()
+        .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
+    let task_id = uuid::Uuid::new_v4().to_string();
+    tasks::insert(task_id.clone(), TaskKind::Backup);
+    let tid = task_id.clone();
+    tokio::spawn(async move {
+        let _ = creation::run_backup(&tid, BackupOrigin::Manual, guard).await;
+    });
+    Ok(task_id)
 }
 
 /// 发起恢复：校验签名 + 路径穿越防护 + 二次确认，立即返回 task_id。
 #[server(RestoreBackup, endpoint = "restore_backup", input = leptos::server_fn::codec::Json)]
 pub async fn restore_backup(filename: String, confirm: bool) -> Result<String, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    // 全部校验都在 server cfg 块内：confirm/regex/backup_path/std::fs 都是 server-only。
-    // WASM 侧的 server-function 客户端桩只返回 Ok(String::new())。
-    #[cfg(feature = "server")]
-    {
-        if !confirm {
-            return Err(AppError::BadRequest("需确认恢复（会覆盖现有数据）".to_string()).into());
-        }
-        // 路径穿越防护
-        if !is_valid_backup_filename(&filename) {
-            return Err(AppError::BadRequest("无效的文件名".to_string()).into());
-        }
-        let mut source = File::open(backup_path(&filename)).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                AppError::NotFound("备份文件不存在")
-            } else {
-                AppError::Internal("无法打开备份文件")
-            }
-        })?;
-        let (valid_signature, mode) = read_backup_header(&mut source)
-            .map_err(|_| AppError::Internal("读取备份文件头失败"))?;
-        if !valid_signature {
-            return Err(
-                AppError::BadRequest("非本系统生成的备份文件，拒绝恢复".to_string()).into(),
-            );
-        }
-        if is_salvage_only(&filename, &mode) {
-            return Err(AppError::BadRequest(
-                "这是仅供数据抢救的旧导出，不能直接恢复数据库".to_string(),
-            )
-            .into());
-        }
-        source
-            .rewind()
-            .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
-
-        let task_id = uuid::Uuid::new_v4().to_string();
-        tasks::insert(task_id.clone(), TaskKind::Restore);
-        let tid = task_id.clone();
-        // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
-        tokio::spawn(async move {
-            restore::run_restore(&tid, source).await;
-        });
-        Ok(task_id)
+    if !confirm {
+        return Err(AppError::BadRequest("需确认恢复（会覆盖现有数据）".to_string()).into());
     }
-    #[cfg(not(feature = "server"))]
-    {
-        // WASM 客户端桩：忽略参数，返回空 task_id。
-        let _ = (filename, confirm);
-        Ok(String::new())
+    if !is_valid_backup_filename(&filename) {
+        return Err(AppError::BadRequest("无效的文件名".to_string()).into());
     }
+    let mut source = File::open(backup_path(&filename)).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound("备份文件不存在")
+        } else {
+            AppError::Internal("无法打开备份文件")
+        }
+    })?;
+    let (valid_signature, mode) =
+        read_backup_header(&mut source).map_err(|_| AppError::Internal("读取备份文件头失败"))?;
+    if !valid_signature {
+        return Err(AppError::BadRequest("非本系统生成的备份文件，拒绝恢复".to_string()).into());
+    }
+    if is_salvage_only(&filename, &mode) {
+        return Err(AppError::BadRequest(
+            "这是仅供数据抢救的旧导出，不能直接恢复数据库".to_string(),
+        )
+        .into());
+    }
+    source
+        .rewind()
+        .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
+
+    let task_id = uuid::Uuid::new_v4().to_string();
+    tasks::insert(task_id.clone(), TaskKind::Restore);
+    let tid = task_id.clone();
+    // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
+    tokio::spawn(async move {
+        restore::run_restore(&tid, source).await;
+    });
+    Ok(task_id)
 }
 
 /// 列出 SQL 备份，并附带配对 uploads 归档的元信息。
 #[server(ListBackups, endpoint = "list_backups", input = leptos::server_fn::codec::Json)]
 pub async fn list_backups() -> Result<Vec<BackupInfo>, ApiError> {
     let _user = get_current_admin_user().await?;
-    #[cfg(feature = "server")]
-    {
-        Ok(files::list_backup_files())
-    }
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(vec![])
-    }
+    Ok(files::list_backup_files())
 }
 
 /// 管理员删除备份文件，并清理配对的 uploads 归档。
 #[server(DeleteBackup, endpoint = "delete_backup", input = leptos::server_fn::codec::Json)]
 pub async fn delete_backup(filename: String) -> Result<(), ApiError> {
     let _user = get_current_admin_user().await?;
-    #[cfg(feature = "server")]
-    {
-        files::delete_backup_files(&filename).map_err(Into::into)
-    }
-    #[cfg(not(feature = "server"))]
-    {
-        let _ = filename;
-        Ok(())
-    }
+    files::delete_backup_files(&filename).map_err(Into::into)
 }

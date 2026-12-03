@@ -1,13 +1,12 @@
 //! 笔记阅读页传输模型。编辑器、MCP 与知识库继续使用完整 [`crate::models::note::Note`]，
 //! 公开笔记详情不再向匿名读者发送编辑 Markdown 与知识库内部版本号。
-//!
-//! 对应 docs/wasm-optimization-plan.md P4.1；字段以公开详情页（`NoteDocument`）
-//! 实际渲染所需为准，参照 [`crate::models::public_post::PublicPost`] 的模式。
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::note::{Note, NoteKind};
+#[cfg(target_arch = "wasm32")]
+use super::rfc3339;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PublicNote {
@@ -22,16 +21,10 @@ pub struct PublicNote {
     pub content_html: String,
     pub toc_html: String,
     pub tags: Vec<String>,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 已发布修订版本的创建时间（列表与详情的「更新于」语义）。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 目录的一级小节数（服务端从 `toc_html` 解析），详情 meta 显示「N 节」。
     #[serde(default)]

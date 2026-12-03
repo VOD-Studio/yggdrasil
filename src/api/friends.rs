@@ -10,78 +10,62 @@
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
+use crate::models::friend_link::FriendLink;
 use leptos::prelude::*;
 
-use crate::models::friend_link::FriendLink;
-
+#[cfg(feature = "server")]
+use crate::api::assets::refs::{self, AvatarLock, AvatarOwner};
+#[cfg(feature = "server")]
+use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
+#[cfg(feature = "server")]
+use crate::cache;
+#[cfg(feature = "server")]
+use crate::db::pool::get_conn;
 
-/// 前台友链列表（仅活跃，按 sort_order 升序）。
-///
-/// 缓存命中直返；未命中查询 `friend_links` 活跃行后写缓存。公开接口，无需登录。
+/// 前台友链列表（仅活跃，按 sort_order 升序）。公开接口，无需登录。
 #[server(ListFriendLinks, endpoint = "list_friend_links", input = leptos::server_fn::codec::Json)]
 pub async fn list_friend_links() -> Result<Vec<FriendLink>, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::error::AppError;
-        use crate::cache;
-        use crate::db::pool::get_conn;
-
-        if let Some(links) = cache::get_friend_links().await {
-            return Ok(links);
-        }
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let rows = client
-            .query(
-                "SELECT id, name, url, avatar_url, description, sort_order, is_active, \
-                        created_at, updated_at \
-                 FROM friend_links \
-                 WHERE is_active \
-                 ORDER BY sort_order, id",
-                &[],
-            )
-            .await
-            .map_err(AppError::query)?;
-        let links: Vec<FriendLink> = rows.iter().map(row_to_friend_link).collect();
-        cache::set_friend_links(links.clone()).await;
-        Ok(links)
+    if let Some(links) = cache::get_friend_links().await {
+        return Ok(links);
     }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let rows = client
+        .query(
+            "SELECT id, name, url, avatar_url, description, sort_order, is_active, \
+                    created_at, updated_at \
+             FROM friend_links \
+             WHERE is_active \
+             ORDER BY sort_order, id",
+            &[],
+        )
+        .await
+        .map_err(AppError::query)?;
+    let links: Vec<FriendLink> = rows.iter().map(row_to_friend_link).collect();
+    cache::set_friend_links(links.clone()).await;
+    Ok(links)
 }
 
 /// 后台友链列表（含停用项，按 sort_order 升序）。仅 admin。
 #[server(ListAllFriendLinks, endpoint = "list_all_friend_links", input = leptos::server_fn::codec::Json)]
 pub async fn list_all_friend_links() -> Result<Vec<FriendLink>, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
-
-        let _admin = get_current_admin_user().await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let rows = client
-            .query(
-                "SELECT id, name, url, avatar_url, description, sort_order, is_active, \
-                        created_at, updated_at \
-                 FROM friend_links \
-                 ORDER BY sort_order, id",
-                &[],
-            )
-            .await
-            .map_err(AppError::query)?;
-        Ok(rows.iter().map(row_to_friend_link).collect())
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    let _admin = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let rows = client
+        .query(
+            "SELECT id, name, url, avatar_url, description, sort_order, is_active, \
+                    created_at, updated_at \
+             FROM friend_links \
+             ORDER BY sort_order, id",
+            &[],
+        )
+        .await
+        .map_err(AppError::query)?;
+    Ok(rows.iter().map(row_to_friend_link).collect())
 }
 
 /// 新增友链。仅 admin。
-///
-/// 校验通过后 `INSERT ... RETURNING *`，并失效友链 moka 缓存 + `/friends` SSR 缓存
-/// + 递增全局世代号，保证前台下次访问立即看到新卡片。
 #[server(CreateFriendLink, endpoint = "create_friend_link", input = leptos::server_fn::codec::Json)]
 pub async fn create_friend_link(
     name: String,
@@ -90,50 +74,36 @@ pub async fn create_friend_link(
     description: String,
     sort_order: i32,
 ) -> Result<FriendLink, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::assets::refs;
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
+    let _admin = get_current_admin_user().await?;
+    let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
+    let (name, url, description) = trim_fields(name, url, description);
 
-        let _admin = get_current_admin_user().await?;
-        let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
-        let (name, url, description) = trim_fields(name, url, description);
-
-        let mut client = get_conn().await.map_err(AppError::db_conn)?;
-        let tx = client.transaction().await.map_err(AppError::tx)?;
-        let paths: Vec<String> = refs::avatar_asset_path(avatar_url.as_deref())
-            .into_iter()
-            .collect();
-        let locked = refs::lock_assets_by_path(&tx, &paths).await?;
-        if locked.missing {
-            return Err(AppError::BadRequest(refs::MISSING_AVATAR_ASSET.to_string()).into());
-        }
-        let row = tx
-            .query_one(
-                "INSERT INTO friend_links \
-                    (name, url, avatar_url, description, sort_order) \
-                 VALUES ($1, $2, $3, $4, $5) \
-                 RETURNING id, name, url, avatar_url, description, sort_order, is_active, \
-                           created_at, updated_at",
-                &[&name, &url, &avatar_url, &description, &sort_order],
-            )
-            .await
-            .map_err(AppError::tx)?;
-        let id: i32 = row.get("id");
-        refs::sync_friend_avatar_ref(&tx, id, locked.ids.first().copied()).await?;
-        tx.commit().await.map_err(AppError::tx)?;
-        crate::tasks::cache_sync::sync_after_write(&client).await;
-        Ok(row_to_friend_link(&row))
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
+    let tx = client.transaction().await.map_err(AppError::tx)?;
+    let AvatarLock::Ready(asset_id) =
+        refs::lock_avatar_asset(&tx, avatar_url.as_deref(), None).await?
+    else {
+        return Err(AppError::BadRequest(refs::MISSING_AVATAR_ASSET.to_string()).into());
+    };
+    let row = tx
+        .query_one(
+            "INSERT INTO friend_links \
+                (name, url, avatar_url, description, sort_order) \
+             VALUES ($1, $2, $3, $4, $5) \
+             RETURNING id, name, url, avatar_url, description, sort_order, is_active, \
+                       created_at, updated_at",
+            &[&name, &url, &avatar_url, &description, &sort_order],
+        )
+        .await
+        .map_err(AppError::tx)?;
+    let id: i32 = row.get("id");
+    refs::sync_avatar_ref(&tx, AvatarOwner::Friend, id, asset_id).await?;
+    tx.commit().await.map_err(AppError::tx)?;
+    crate::tasks::cache_sync::sync_after_write(&client).await;
+    Ok(row_to_friend_link(&row))
 }
 
 /// 更新友链（含启用状态）。仅 admin。
-///
-/// 行不存在返回 `AppError::NotFound`；成功后同样失效缓存与 SSR。
 #[server(UpdateFriendLink, endpoint = "update_friend_link", input = leptos::server_fn::codec::Json)]
 pub async fn update_friend_link(
     id: i32,
@@ -144,89 +114,66 @@ pub async fn update_friend_link(
     sort_order: i32,
     is_active: bool,
 ) -> Result<FriendLink, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::assets::refs;
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
+    let _admin = get_current_admin_user().await?;
+    let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
+    let (name, url, description) = trim_fields(name, url, description);
 
-        let _admin = get_current_admin_user().await?;
-        let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
-        let (name, url, description) = trim_fields(name, url, description);
-
-        let mut client = get_conn().await.map_err(AppError::db_conn)?;
-        let tx = client.transaction().await.map_err(AppError::tx)?;
-        let Some(current) = tx
-            .query_opt(
-                "SELECT avatar_url FROM friend_links WHERE id = $1 FOR UPDATE",
-                &[&id],
-            )
-            .await
-            .map_err(AppError::query)?
-        else {
-            return Err(AppError::NotFound("友链不存在").into());
-        };
-        let current: Option<String> = current.get(0);
-        let paths: Vec<String> = refs::avatar_asset_path(avatar_url.as_deref())
-            .into_iter()
-            .collect();
-        let locked = refs::lock_assets_by_path(&tx, &paths).await?;
-        // 后台排序会对每条友链重发原头像：未改动的失效头像不阻止保存，只是不建引用行。
-        if locked.missing && avatar_url != current {
-            return Err(AppError::BadRequest(refs::MISSING_AVATAR_ASSET.to_string()).into());
-        }
-        let row = tx
-            .query_one(
-                "UPDATE friend_links \
-                 SET name = $2, url = $3, avatar_url = $4, description = $5, \
-                     sort_order = $6, is_active = $7, updated_at = NOW() \
-                 WHERE id = $1 \
-                 RETURNING id, name, url, avatar_url, description, sort_order, is_active, \
-                           created_at, updated_at",
-                &[
-                    &id,
-                    &name,
-                    &url,
-                    &avatar_url,
-                    &description,
-                    &sort_order,
-                    &is_active,
-                ],
-            )
-            .await
-            .map_err(AppError::tx)?;
-        refs::sync_friend_avatar_ref(&tx, id, locked.ids.first().copied()).await?;
-        tx.commit().await.map_err(AppError::tx)?;
-        crate::tasks::cache_sync::sync_after_write(&client).await;
-        Ok(row_to_friend_link(&row))
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
+    let tx = client.transaction().await.map_err(AppError::tx)?;
+    let Some(current) = tx
+        .query_opt(
+            "SELECT avatar_url FROM friend_links WHERE id = $1 FOR UPDATE",
+            &[&id],
+        )
+        .await
+        .map_err(AppError::query)?
+    else {
+        return Err(AppError::NotFound("友链不存在").into());
+    };
+    let current: Option<String> = current.get(0);
+    // 后台排序会对每条友链重发原头像：未改动的失效头像不阻止保存，只是不建引用行。
+    let AvatarLock::Ready(asset_id) =
+        refs::lock_avatar_asset(&tx, avatar_url.as_deref(), current.as_deref()).await?
+    else {
+        return Err(AppError::BadRequest(refs::MISSING_AVATAR_ASSET.to_string()).into());
+    };
+    let row = tx
+        .query_one(
+            "UPDATE friend_links \
+             SET name = $2, url = $3, avatar_url = $4, description = $5, \
+                 sort_order = $6, is_active = $7, updated_at = NOW() \
+             WHERE id = $1 \
+             RETURNING id, name, url, avatar_url, description, sort_order, is_active, \
+                       created_at, updated_at",
+            &[
+                &id,
+                &name,
+                &url,
+                &avatar_url,
+                &description,
+                &sort_order,
+                &is_active,
+            ],
+        )
+        .await
+        .map_err(AppError::tx)?;
+    refs::sync_avatar_ref(&tx, AvatarOwner::Friend, id, asset_id).await?;
+    tx.commit().await.map_err(AppError::tx)?;
+    crate::tasks::cache_sync::sync_after_write(&client).await;
+    Ok(row_to_friend_link(&row))
 }
 
-/// 删除友链（物理删除）。仅 admin。
-///
-/// id 不存在时静默成功（幂等删除），成功后失效缓存与 SSR。
+/// 删除友链（物理删除，幂等）。仅 admin。
 #[server(DeleteFriendLink, endpoint = "delete_friend_link", input = leptos::server_fn::codec::Json)]
 pub async fn delete_friend_link(id: i32) -> Result<(), ApiError> {
-    #[cfg(feature = "server")]
-    {
-        use crate::api::auth::get_current_admin_user;
-        use crate::api::error::AppError;
-        use crate::db::pool::get_conn;
-
-        let _admin = get_current_admin_user().await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        client
-            .execute("DELETE FROM friend_links WHERE id = $1", &[&id])
-            .await
-            .map_err(AppError::query)?;
-        crate::tasks::cache_sync::sync_after_write(&client).await;
-        Ok(())
-    }
-    #[cfg(not(feature = "server"))]
-    unreachable!()
+    let _admin = get_current_admin_user().await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    client
+        .execute("DELETE FROM friend_links WHERE id = $1", &[&id])
+        .await
+        .map_err(AppError::query)?;
+    crate::tasks::cache_sync::sync_after_write(&client).await;
+    Ok(())
 }
 
 /// 是否为安全的本地素材路径：`/uploads/` 之后非空，且不含二次 `/` 开头、`..`、`\0`。

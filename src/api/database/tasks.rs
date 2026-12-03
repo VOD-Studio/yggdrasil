@@ -7,14 +7,16 @@
 //! 已完成超过 1 小时的任务惰性清理，避免内存累积。
 
 use crate::api::error::ApiError;
+#[cfg(target_arch = "wasm32")]
+use crate::models::rfc3339;
 use chrono::{DateTime, Utc};
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-// admin 鉴权仅 server 构建用到。
 #[cfg(feature = "server")]
 use crate::api::auth::get_current_admin_user;
-// DashMap / LazyLock 仅 server 构建持有任务进度表；WASM 端只序列化 TaskProgress。
+#[cfg(feature = "server")]
+use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use dashmap::DashMap;
 #[cfg(feature = "server")]
@@ -42,10 +44,7 @@ pub struct TaskProgress {
     pub detail: Option<String>,
     pub status: TaskStatus,
     pub error: Option<String>,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 完成后的备份文件名（下载/恢复用）。
     pub result_filename: Option<String>,
@@ -76,9 +75,9 @@ pub(crate) fn insert(id: String, kind: TaskKind) {
     );
 }
 
-/// 更新任务进度（后台任务调用）。
+/// 更新任务进度（内部统一入口）。
 #[cfg(feature = "server")]
-pub(super) fn update(
+fn update(
     id: &str,
     stage: &str,
     percent: u8,
@@ -97,6 +96,42 @@ pub(super) fn update(
     }
 }
 
+#[cfg(feature = "server")]
+pub(super) fn progress(id: &str, stage: &str, percent: u8) {
+    update(id, stage, percent, TaskStatus::Running, None, None, None);
+}
+
+#[cfg(feature = "server")]
+pub(super) fn fail(id: &str, stage: &str, error: impl Into<String>) {
+    update(
+        id,
+        stage,
+        100,
+        TaskStatus::Failed,
+        None,
+        Some(error.into()),
+        None,
+    );
+}
+
+#[cfg(feature = "server")]
+pub(super) fn finish(
+    id: &str,
+    stage: &str,
+    detail: Option<String>,
+    result_filename: Option<String>,
+) {
+    update(
+        id,
+        stage,
+        100,
+        TaskStatus::Done,
+        detail,
+        None,
+        result_filename,
+    );
+}
+
 /// 惰性清理已完成超过 1 小时的任务（查询时顺便清）。
 #[cfg(feature = "server")]
 fn gc_old() {
@@ -110,26 +145,9 @@ fn gc_old() {
 #[server(GetTaskProgress, endpoint = "get_task_progress", input = leptos::server_fn::codec::Json)]
 pub async fn get_task_progress(task_id: String) -> Result<TaskProgress, ApiError> {
     let _user = get_current_admin_user().await?;
-    #[cfg(feature = "server")]
-    {
-        gc_old();
-        TASKS
-            .get(&task_id)
-            .map(|p| p.clone())
-            .ok_or_else(|| crate::api::error::AppError::NotFound("任务不存在").into())
-    }
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(TaskProgress {
-            id: task_id,
-            kind: TaskKind::Backup,
-            stage: String::new(),
-            percent: 0,
-            detail: None,
-            status: TaskStatus::Done,
-            error: None,
-            created_at: Utc::now(),
-            result_filename: None,
-        })
-    }
+    gc_old();
+    TASKS
+        .get(&task_id)
+        .map(|p| p.clone())
+        .ok_or_else(|| AppError::NotFound("任务不存在").into())
 }

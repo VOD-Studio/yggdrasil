@@ -11,7 +11,6 @@
 //! 调用），但所有 server-only 的 `use` 与全局静态量都单独 gate，使 WASM 侧仅保留
 //! 函数签名（body 被 server 宏剥离）。与 posts 模块的约定一致。
 
-// 与 posts / settings 模块一致：Leptos `#[server]` 宏触发 deprecated/unit 提示，按项目惯例放行。
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
@@ -274,17 +273,7 @@ fn spawn_exec_task(
 
 /// 把容器执行错误分类为前端可读的状态与脱敏消息。
 ///
-/// issue #20 的核心诉求：让「镜像未构建」「daemon 不可达」从笼统的「系统暂时不可用」
-/// 中区分出来，给出可操作的修复指引。
-///
-/// 判定策略：
-/// - 超时：`docker.rs` 用 `Error::IOError { kind: TimedOut }` 上报（`docker.rs:223-227`、
-///   `:305-309`）。`io::Error` 的 Display **只渲染自定义消息**（如 "Execution timed
-///   out"），不含 kind 名——故靠字符串 `contains("TimedOut")` 永远命中不了真实超时路径。
-///   这里按**变体 + kind** 判定，是最可靠的信号。
-/// - 镜像缺失：Docker Engine API 稳定文本 "No such image"，走 Display 字符串匹配。
-/// - daemon 不可达：来自 `get_docker()` 构造的 io::Error 消息（`docker.rs`），走字符串匹配。
-/// - 其余：兜底「系统暂时不可用」。
+/// 超时须按变体 + `ErrorKind::TimedOut` 判定（`io::Error` 的 Display 不含 kind 名）。
 #[cfg(feature = "server")]
 fn classify_runner_error(e: &bollard::errors::Error, image: &str) -> (ExecStatus, String) {
     // 超时必须按变体 + kind 判定：io::Error 的 Display 不含 kind 名。
@@ -395,84 +384,52 @@ mod tests {
     }
 
     #[test]
-    fn validate_accepts_registered_language() {
-        // python/node/go/rust/bun 默认注册，应放行。
-        for lang in ["python", "node", "go", "rust", "bun"] {
+    fn validate_exec_request_language_and_size_rules() {
+        for lang in [
+            "python",
+            "node",
+            "go",
+            "rust",
+            "bun",
+            "js",
+            "javascript",
+            "rs",
+            "ts",
+            "typescript",
+            "Python",
+            "  RUST  ",
+            "Go",
+            "python\n",
+            "\tpython\t",
+        ] {
             assert!(
                 validate_exec_request(&req(lang, "x")).is_ok(),
-                "{lang} 应被支持"
+                "{lang:?} 应被支持"
             );
         }
-    }
+        assert!(validate_exec_request(&req("python", "")).is_ok());
 
-    #[test]
-    fn validate_accepts_aliases() {
-        // 别名经 is_supported_lang 内的 normalize_lang 归一后命中注册表，应放行。
-        // 锁定该契约：前端 CodeRunner 可能带着别名（如历史渲染的 data-lang="js"）
-        // 调 StartExec，校验链不能因别名拒绝。
-        for lang in ["js", "javascript", "rs", "ts", "typescript"] {
+        for bad_lang in [
+            "c",
+            "bash",
+            "python2",
+            "",
+            "python; rm -rf /",
+            "python node",
+            "python$(whoami)",
+        ] {
             assert!(
-                validate_exec_request(&req(lang, "x")).is_ok(),
-                "别名 {lang} 应被支持"
+                validate_exec_request(&req(bad_lang, "x")).is_err(),
+                "{bad_lang:?} 应被拒绝"
             );
         }
-    }
 
-    #[test]
-    fn validate_language_is_case_and_whitespace_insensitive() {
-        // is_supported_lang 内部 trim+lowercase，校验链应透传该容忍。
-        assert!(validate_exec_request(&req("Python", "x")).is_ok());
-        assert!(validate_exec_request(&req("  RUST  ", "x")).is_ok());
-        assert!(validate_exec_request(&req("Go", "x")).is_ok());
-    }
-
-    #[test]
-    fn validate_rejects_unregistered_language() {
-        // 未注册语言 / 命令注入尝试都应在白名单阶段被拒。
-        assert!(validate_exec_request(&req("c", "x")).is_err());
-        assert!(validate_exec_request(&req("bash", "x")).is_err());
-        assert!(validate_exec_request(&req("python2", "x")).is_err());
-        assert!(validate_exec_request(&req("", "x")).is_err());
-    }
-
-    #[test]
-    fn validate_rejects_multi_token_language() {
-        // 语言字段不会到达容器层：只有命中 LANGUAGES 的 key 才放行，
-        // 否则被拒。任何多 token / 含 shell 元字符的值都因找不到注册项而拒绝。
-        assert!(validate_exec_request(&req("python; rm -rf /", "x")).is_err());
-        assert!(validate_exec_request(&req("python node", "x")).is_err());
-        assert!(validate_exec_request(&req("python$(whoami)", "x")).is_err());
-    }
-
-    #[test]
-    fn validate_language_tolerates_surrounding_whitespace() {
-        // is_supported_lang 内部 trim+lowercase：首尾空白（含换行）被吃掉后等于 "python"。
-        // 锁定该契约——语言字段只用于 HashMap 查 key，空白无害。
-        assert!(validate_exec_request(&req("python\n", "x")).is_ok());
-        assert!(validate_exec_request(&req("\tpython\t", "x")).is_ok());
-    }
-
-    #[test]
-    fn validate_rejects_source_exceeding_max_bytes() {
         let max = RUNNER_CONFIG.max_source_bytes as usize;
-        // 恰好 max 放行，max+1 拒绝——边界精确，防止 off-by-one 让攻击者多塞 1 字节。
-        let exactly = "a".repeat(max);
-        assert!(
-            validate_exec_request(&req("python", &exactly)).is_ok(),
-            "源码恰好等于上限应放行"
-        );
-        let over = "a".repeat(max + 1);
+        assert!(validate_exec_request(&req("python", &"a".repeat(max))).is_ok());
         assert!(matches!(
-            validate_exec_request(&req("python", &over)),
+            validate_exec_request(&req("python", &"a".repeat(max + 1))),
             Err(ApiError::BadRequest(_))
         ));
-    }
-
-    #[test]
-    fn validate_empty_source_accepted_for_supported_lang() {
-        // 空源码不是校验层的职责（容器层处理），这里只验语言/大小。
-        // 锁定该契约：空源码 + 合法语言 → Ok，避免未来误把空当拒绝。
-        assert!(validate_exec_request(&req("python", "")).is_ok());
     }
 
     #[test]

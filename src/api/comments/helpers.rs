@@ -50,28 +50,27 @@ pub fn resolve_author_display(
     (name, avatar, is_author)
 }
 
-/// 将数据库行转换为前端展示的公开评论结构。
-///
-/// 调用方查询须 LEFT JOIN users 并提供 `user_id` / `user_display_name` /
-/// `user_avatar` 三列（匿名评论为 NULL）。
 #[cfg(feature = "server")]
-pub fn row_to_public_comment(row: &tokio_postgres::Row) -> PublicComment {
-    let email: String = row.get("author_email");
-    let created_at_dt: chrono::DateTime<chrono::Utc> = row.get("created_at");
-    let created_at_iso = created_at_dt.to_rfc3339();
-    let created_at_relative = format_relative_time(created_at_dt);
-
+fn author_display_from_row(row: &tokio_postgres::Row, email: &str) -> (String, String, bool) {
     let snapshot_name: String = row.get("author_name");
     let user_id: Option<i32> = row.get("user_id");
     let user_display_name: Option<String> = row.get("user_display_name");
     let user_avatar: Option<String> = row.get("user_avatar");
-    let (author_name, avatar_url, is_author) = resolve_author_display(
+    resolve_author_display(
         &snapshot_name,
-        &email,
+        email,
         user_id,
         user_display_name.as_deref(),
         user_avatar.as_deref(),
-    );
+    )
+}
+
+/// 将数据库行转换为前端展示的公开评论结构（查询须 LEFT JOIN users）。
+#[cfg(feature = "server")]
+pub fn row_to_public_comment(row: &tokio_postgres::Row) -> PublicComment {
+    let email: String = row.get("author_email");
+    let created_at_dt: chrono::DateTime<chrono::Utc> = row.get("created_at");
+    let (author_name, avatar_url, is_author) = author_display_from_row(row, &email);
 
     PublicComment {
         id: row.get("id"),
@@ -82,31 +81,17 @@ pub fn row_to_public_comment(row: &tokio_postgres::Row) -> PublicComment {
         avatar_url,
         is_author,
         content_html: row.get("content_html"),
-        created_at: created_at_relative,
-        created_at_iso,
+        created_at: format_relative_time(created_at_dt),
+        created_at_iso: created_at_dt.to_rfc3339(),
     }
 }
 
-/// 将数据库行转换为后台管理使用的评论结构。
-///
-/// 与 [`row_to_public_comment`] 同一套身份解析：查询须 LEFT JOIN users
-/// 提供 `user_id` / `user_display_name` / `user_avatar` 三列。
+/// 将数据库行转换为后台管理使用的评论结构（查询须 LEFT JOIN users）。
 #[cfg(feature = "server")]
 pub fn row_to_admin_comment(row: &tokio_postgres::Row) -> AdminComment {
     let status_str: String = row.get("status");
     let email: String = row.get("author_email");
-
-    let snapshot_name: String = row.get("author_name");
-    let user_id: Option<i32> = row.get("user_id");
-    let user_display_name: Option<String> = row.get("user_display_name");
-    let user_avatar: Option<String> = row.get("user_avatar");
-    let (author_name, avatar_url, _) = resolve_author_display(
-        &snapshot_name,
-        &email,
-        user_id,
-        user_display_name.as_deref(),
-        user_avatar.as_deref(),
-    );
+    let (author_name, avatar_url, _) = author_display_from_row(row, &email);
 
     AdminComment {
         id: row.get("id"),
@@ -117,7 +102,7 @@ pub fn row_to_admin_comment(row: &tokio_postgres::Row) -> AdminComment {
         reply_to: row.try_get("parent_author").ok().flatten(),
         depth: row.get("depth"),
         author_name,
-        author_email: email.clone(),
+        author_email: email,
         author_url: row.get("author_url"),
         avatar_url,
         content_md: row.get("content_md"),
@@ -233,285 +218,135 @@ mod tests {
     use super::*;
 
     #[test]
-    fn md5_hash_known_value() {
+    fn md5_and_gravatar_normalize_input() {
         assert_eq!(md5_hash("hello"), "5d41402abc4b2a76b9719d911017c592");
-    }
-
-    #[test]
-    fn md5_hash_empty() {
         assert_eq!(md5_hash(""), "d41d8cd98f00b204e9800998ecf8427e");
+
+        let base = gravatar_url("test@example.com");
+        assert!(base.starts_with("https://cravatar.cn/avatar/"));
+        assert!(base.contains("?d=mp&s=80"));
+        assert_eq!(gravatar_url("Test@Example.com"), base);
+        assert_eq!(gravatar_url(" test@example.com "), base);
     }
 
     #[test]
-    fn gravatar_url_format() {
-        let url = gravatar_url("test@example.com");
-        assert!(url.starts_with("https://cravatar.cn/avatar/"));
-        assert!(url.contains("?d=mp&s=80"));
-    }
-
-    #[test]
-    fn gravatar_url_normalizes_email() {
-        let url1 = gravatar_url("Test@Example.com");
-        let url2 = gravatar_url("test@example.com");
-        assert_eq!(url1, url2);
-    }
-
-    #[test]
-    fn gravatar_url_trims_whitespace() {
-        let url1 = gravatar_url(" test@example.com ");
-        let url2 = gravatar_url("test@example.com");
-        assert_eq!(url1, url2);
-    }
-
-    #[test]
-    fn resolve_author_display_anonymous_uses_snapshot_and_gravatar() {
-        let (name, avatar, is_author) =
-            resolve_author_display("Alice", "a@example.com", None, None, None);
-        assert_eq!(name, "Alice");
-        assert_eq!(avatar, gravatar_url("a@example.com"));
-        assert!(!is_author);
-    }
-
-    #[test]
-    fn resolve_author_display_user_with_profile_fields() {
-        let (name, avatar, is_author) = resolve_author_display(
-            "snapshot",
-            "a@example.com",
-            Some(1),
-            Some("站长"),
-            Some("/uploads/a.webp"),
+    fn resolve_author_display_handles_anonymous_user_fallback_and_escaping() {
+        let grav = gravatar_url("a@example.com");
+        assert_eq!(
+            resolve_author_display("Alice", "a@example.com", None, None, None),
+            ("Alice".into(), grav.clone(), false)
         );
-        assert_eq!(name, "站长");
-        assert_eq!(avatar, "/uploads/a.webp");
-        assert!(is_author);
-    }
-
-    #[test]
-    fn resolve_author_display_user_without_display_name_falls_back_to_snapshot() {
-        // 登录用户未设显示名/头像：名称回退到写入时的快照（username），头像回退 Gravatar。
-        let (name, avatar, is_author) =
-            resolve_author_display("admin", "a@example.com", Some(1), Some("  "), None);
-        assert_eq!(name, "admin");
-        assert_eq!(avatar, gravatar_url("a@example.com"));
-        assert!(is_author);
-    }
-
-    #[test]
-    fn resolve_author_display_escapes_live_display_name() {
-        // users.display_name 是未转义原始输入，与 author_name 列口径一致需转义。
-        let (name, _, _) =
+        assert_eq!(
+            resolve_author_display(
+                "snapshot",
+                "a@example.com",
+                Some(1),
+                Some("站长"),
+                Some("/uploads/a.webp"),
+            ),
+            ("站长".into(), "/uploads/a.webp".into(), true)
+        );
+        assert_eq!(
+            resolve_author_display("admin", "a@example.com", Some(1), Some("  "), None),
+            ("admin".into(), grav, true)
+        );
+        let (escaped, _, _) =
             resolve_author_display("snapshot", "a@example.com", Some(1), Some("<b>x</b>"), None);
-        assert!(!name.contains('<'));
+        assert!(!escaped.contains('<'));
     }
 
     #[test]
-    fn format_relative_time_just_now() {
+    fn format_relative_time_buckets() {
         let now = chrono::Utc::now();
-        assert_eq!(format_relative_time(now), "刚刚");
+        for (delta, expected) in [
+            (chrono::Duration::zero(), "刚刚"),
+            (chrono::Duration::minutes(1), "1 分钟前"),
+            (chrono::Duration::minutes(5), "5 分钟前"),
+            (chrono::Duration::hours(1), "1 小时前"),
+            (chrono::Duration::hours(3), "3 小时前"),
+            (chrono::Duration::days(1), "1 天前"),
+            (chrono::Duration::days(7), "7 天前"),
+        ] {
+            assert_eq!(format_relative_time(now - delta), expected);
+        }
+        let old = format_relative_time(now - chrono::Duration::days(60));
+        assert!(old.contains('-') && old.len() == 10, "{old}");
     }
 
     #[test]
-    fn format_relative_time_minutes() {
-        let dt = chrono::Utc::now() - chrono::Duration::minutes(5);
-        assert_eq!(format_relative_time(dt), "5 分钟前");
+    fn comment_field_validators_enforce_bounds_and_formats() {
+        for (input, ok) in [
+            ("Alice".to_string(), true),
+            ("张三".to_string(), true),
+            ("a".repeat(50), true),
+            ("昵".repeat(20), true),
+            ("昵".repeat(50), true),
+            (String::new(), false),
+            ("   ".to_string(), false),
+            ("a".repeat(51), false),
+            ("昵".repeat(51), false),
+        ] {
+            assert_eq!(validate_comment_name(&input).is_ok(), ok, "name={input:?}");
+        }
+
+        for (input, ok) in [
+            ("user@example.com", true),
+            ("a.b+c@domain.co", true),
+            ("notanemail", false),
+            ("@domain.com", false),
+            ("user@", false),
+        ] {
+            assert_eq!(validate_comment_email(input).is_ok(), ok, "email={input:?}");
+        }
+
+        let overlong_url = format!("https://example.com/{}", "a".repeat(200));
+        for (input, ok) in [
+            ("", true),
+            ("   ", true),
+            ("http://example.com", true),
+            ("https://example.com/path", true),
+            ("HTTP://example.com", true),
+            ("HTTPS://example.com", true),
+            ("Http://example.com", true),
+            ("https://example.com#section", true),
+            ("ftp://example.com", false),
+            ("javascript:alert(1)", false),
+            ("/path/to/page", false),
+            ("path/to/page", false),
+            (overlong_url.as_str(), false),
+        ] {
+            assert_eq!(validate_comment_url(input).is_ok(), ok, "url={input:?}");
+        }
+
+        for (input, ok) in [
+            ("Hello world".to_string(), true),
+            ("a".repeat(10000), true),
+            ("评".repeat(10000), true),
+            (String::new(), false),
+            ("   ".to_string(), false),
+            ("a".repeat(10001), false),
+            ("评".repeat(10001), false),
+        ] {
+            assert_eq!(validate_comment_content(&input).is_ok(), ok);
+        }
+
+        assert!(validate_comment_honeypot("").is_ok());
+        assert!(validate_comment_honeypot("anything").is_err());
+        assert!(validate_comment_honeypot(" ").is_err());
     }
 
     #[test]
-    fn format_relative_time_hours() {
-        let dt = chrono::Utc::now() - chrono::Duration::hours(3);
-        assert_eq!(format_relative_time(dt), "3 小时前");
-    }
-
-    #[test]
-    fn format_relative_time_days() {
-        let dt = chrono::Utc::now() - chrono::Duration::days(7);
-        assert_eq!(format_relative_time(dt), "7 天前");
-    }
-
-    #[test]
-    fn format_relative_time_one_minute() {
-        let dt = chrono::Utc::now() - chrono::Duration::minutes(1);
-        assert_eq!(format_relative_time(dt), "1 分钟前");
-    }
-
-    #[test]
-    fn format_relative_time_one_hour() {
-        let dt = chrono::Utc::now() - chrono::Duration::hours(1);
-        assert_eq!(format_relative_time(dt), "1 小时前");
-    }
-
-    #[test]
-    fn format_relative_time_one_day() {
-        let dt = chrono::Utc::now() - chrono::Duration::days(1);
-        assert_eq!(format_relative_time(dt), "1 天前");
-    }
-
-    #[test]
-    fn format_relative_time_old_date() {
-        let dt = chrono::Utc::now() - chrono::Duration::days(60);
-        let result = format_relative_time(dt);
-        assert!(result.contains('-'));
-        assert_eq!(result.len(), 10);
-    }
-
-    #[test]
-    fn validate_comment_name_valid() {
-        assert!(validate_comment_name("Alice").is_ok());
-        assert!(validate_comment_name("张三").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_name_empty() {
-        assert!(validate_comment_name("").is_err());
-        assert!(validate_comment_name("   ").is_err());
-    }
-
-    #[test]
-    fn validate_comment_name_too_long() {
-        assert!(validate_comment_name(&"a".repeat(51)).is_err());
-    }
-
-    #[test]
-    fn validate_comment_name_max_length() {
-        assert!(validate_comment_name(&"a".repeat(50)).is_ok());
-    }
-
-    #[test]
-    fn validate_comment_name_counts_chinese_chars_not_bytes() {
-        // 20 个汉字 = 60 字节，按字符计应通过；51 个汉字超过 50 字符应拒绝。
-        assert!(validate_comment_name(&"昵".repeat(20)).is_ok());
-        assert!(validate_comment_name(&"昵".repeat(50)).is_ok());
-        assert!(validate_comment_name(&"昵".repeat(51)).is_err());
-    }
-
-    #[test]
-    fn validate_comment_email_valid() {
-        assert!(validate_comment_email("user@example.com").is_ok());
-        assert!(validate_comment_email("a.b+c@domain.co").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_email_invalid() {
-        assert!(validate_comment_email("notanemail").is_err());
-        assert!(validate_comment_email("@domain.com").is_err());
-        assert!(validate_comment_email("user@").is_err());
-    }
-
-    #[test]
-    fn validate_comment_url_valid() {
-        assert!(validate_comment_url("http://example.com").is_ok());
-        assert!(validate_comment_url("https://example.com/path").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_url_empty_is_ok() {
-        assert!(validate_comment_url("").is_ok());
-        assert!(validate_comment_url("   ").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_url_invalid_scheme() {
-        assert!(validate_comment_url("ftp://example.com").is_err());
-        assert!(validate_comment_url("javascript:alert(1)").is_err());
-    }
-
-    #[test]
-    fn validate_comment_url_uppercase_scheme() {
-        assert!(validate_comment_url("HTTP://example.com").is_ok());
-        assert!(validate_comment_url("HTTPS://example.com").is_ok());
-        assert!(validate_comment_url("Http://example.com").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_url_fragment() {
-        assert!(validate_comment_url("https://example.com#section").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_url_relative_path_rejected() {
-        assert!(validate_comment_url("/path/to/page").is_err());
-        assert!(validate_comment_url("path/to/page").is_err());
-    }
-
-    #[test]
-    fn validate_comment_url_too_long() {
-        let long_url = format!("https://example.com/{}", "a".repeat(200));
-        assert!(validate_comment_url(&long_url).is_err());
-    }
-
-    #[test]
-    fn validate_comment_content_valid() {
-        assert!(validate_comment_content("Hello world").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_content_empty() {
-        assert!(validate_comment_content("").is_err());
-        assert!(validate_comment_content("   ").is_err());
-    }
-
-    #[test]
-    fn validate_comment_content_too_long() {
-        assert!(validate_comment_content(&"a".repeat(10001)).is_err());
-    }
-
-    #[test]
-    fn validate_comment_content_counts_chars_not_bytes() {
-        // 10000 个汉字 = 30000 字节，按字符计恰好在上限内。
-        assert!(validate_comment_content(&"评".repeat(10000)).is_ok());
-        assert!(validate_comment_content(&"评".repeat(10001)).is_err());
-    }
-
-    #[test]
-    fn validate_comment_content_max_length() {
-        assert!(validate_comment_content(&"a".repeat(10000)).is_ok());
-    }
-
-    #[test]
-    fn compute_content_hash_deterministic() {
+    fn compute_content_hash_is_deterministic_trimmed_and_stable() {
         let h1 = compute_content_hash(1, None, "Alice", "Hello");
-        let h2 = compute_content_hash(1, None, "Alice", "Hello");
-        assert_eq!(h1, h2);
-    }
-
-    #[test]
-    fn compute_content_hash_different_inputs() {
-        let h1 = compute_content_hash(1, None, "Alice", "Hello");
-        let h2 = compute_content_hash(2, None, "Alice", "Hello");
-        assert_ne!(h1, h2);
-    }
-
-    #[test]
-    fn compute_content_hash_trims_whitespace() {
-        let h1 = compute_content_hash(1, None, "Alice", "Hello");
-        let h2 = compute_content_hash(1, None, " Alice ", " Hello ");
-        assert_eq!(h1, h2);
-    }
-
-    #[test]
-    fn compute_content_hash_64_hex_chars() {
-        let h = compute_content_hash(1, None, "Alice", "Hello");
-        assert_eq!(h.len(), 64);
-        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
-    }
-
-    #[test]
-    fn compute_content_hash_matches_stored_format() {
+        assert_eq!(h1, compute_content_hash(1, None, "Alice", "Hello"));
+        assert_eq!(h1, compute_content_hash(1, None, " Alice ", " Hello "));
+        assert_ne!(h1, compute_content_hash(2, None, "Alice", "Hello"));
+        assert_eq!(h1.len(), 64);
+        assert!(h1.chars().all(|c| c.is_ascii_hexdigit()));
         // 锁定存量格式：sha256("{post_id}:{parent_id}:{name}:{content}") 小写 hex。
         assert_eq!(
             compute_content_hash(7, Some(42), "Alice", "hello"),
             "13ffdf7edd453c9ec3f29ae6a1b000019c506fbd6115919313b368675c6a3c30"
         );
-    }
-
-    #[test]
-    fn validate_comment_honeypot_empty_is_ok() {
-        assert!(validate_comment_honeypot("").is_ok());
-    }
-
-    #[test]
-    fn validate_comment_honeypot_filled_is_err() {
-        assert!(validate_comment_honeypot("anything").is_err());
-        assert!(validate_comment_honeypot(" ").is_err());
     }
 }

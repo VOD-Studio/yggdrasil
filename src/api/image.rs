@@ -119,8 +119,6 @@ impl ImageParams {
 
     fn cache_key(&self, path: &str) -> String {
         use std::fmt::Write as _;
-        // 旧实现 vec![path.to_string()] + 最多 6 个 format! + join，最坏 9 次堆分配。
-        // 单次 with_capacity + write! 直写，1 次分配。
         let mut key = String::with_capacity(path.len() + 64);
         key.push_str(path);
         if let Some(w) = self.w {
@@ -227,8 +225,6 @@ fn image_response(
     headers: &HeaderMap,
 ) -> Response {
     let etag = etag_for(&data);
-    // etag 形如 `"deadbeef..."`（引号 + hex），都是合法 token-char，from_str 不可能失败。
-    // 用 expect 说明恒成立的不变量，避免裸 unwrap 触发 lint。
     let etag_value = HeaderValue::from_str(&etag)
         .expect("etag 仅含 ASCII hex 与双引号，必然是合法的 HeaderValue");
 
@@ -346,17 +342,12 @@ fn read_dimensions_by_mime(data: &[u8], mime_type: &str) -> Result<(u32, u32), &
     }
 }
 
-/// 手动解析 WebP RIFF header 拿尺寸（前 30 字节即够，不调用 zenwebp 全解码器）。
+/// 手动解析 WebP RIFF header 拿尺寸（前 30 字节即够，不调用全解码器）。
 ///
-/// 不用 `zenwebp::WebPDecoder::build` 的原因：VP8X（扩展格式）的全解码器在
-/// 构造时会扫描所有 RIFF chunk（EXIF/ICCP/ALPH…），文件大于传入缓冲区时失败。
-/// [`get_image_dimensions`] 只读 64 KiB header 前缀，大 VP8X WebP（> 64 KiB）
-/// 因此丢失尺寸 → rebuild 索引时该文件被跳过 → DB 行被误删（issue #30）。
-///
-/// 三种子格式的尺寸都在 RIFF 签名之后的前 30 字节内：
+/// [`get_image_dimensions`] 只读 64 KiB 前缀；全解码器构造时会扫描所有 VP8X chunk，
+/// 面对 > 64 KiB 的 VP8X WebP 截断缓冲会失败，因此直接解析前 30 字节内的三种子格式：
 /// - `VP8 `（lossy）：byte 26-27 width、28-29 height，`u16_le & 0x3FFF`
-/// - `VP8L`（lossless）：byte 21-24 为 `u32_le` header，
-///   `width=(1+h)&0x3FFF`、`height=(1+(h>>14))&0x3FFF`
+/// - `VP8L`（lossless）：byte 21-24 为 `u32_le`，`width=(1+h)&0x3FFF`、`height=(1+(h>>14))&0x3FFF`
 /// - `VP8X`（extended）：byte 24-26 / 27-29 各为 24-bit LE，`+1` 得画布尺寸
 #[cfg(feature = "server")]
 fn read_webp_dimensions(data: &[u8]) -> Option<(u32, u32)> {
@@ -407,18 +398,8 @@ pub(crate) fn image_reader_limits() -> image::Limits {
     limits
 }
 
-/// 检测图片是否为动画（多帧）格式。
-///
-/// 动图的每一帧都承载信息（运动、表情、进度），而 `image::DynamicImage` 与
-/// `zenwebp` 的 `read_image`（`api.rs` 中非动画路径）只能解码单帧——经过
-/// `process_image` 解码→缩放→重编码后会永久丢失动画，只剩第一帧。
-///
-/// 因此在处理流水线入口拦截：动图原样返回字节（动画保留），由两层缓存
-/// 按参数化 key 缓存。检测只读容器 header，不做像素解码、不分配：
-/// - **WebP**：扫描 RIFF chunk，出现 `ANMF`（动画帧）即动图。
-/// - **GIF**：扫描 `NETSCAPE2.0` 应用扩展（动图 GIF 的标准循环标记）。
-///
-/// JPEG/PNG 不可能是动图，直接返回 false。
+/// 仅扫描容器 header 检测多帧动图（WebP `ANMF` / GIF `NETSCAPE2.0`），不做像素解码。
+/// 单帧解码管线会丢帧，因此在处理入口识别后原样返回。
 #[cfg(feature = "server")]
 fn is_animated_image(data: &[u8], format: image::ImageFormat) -> bool {
     match format {
@@ -537,12 +518,7 @@ fn process_image_blocking(
 ) -> Result<(Vec<u8>, HeaderValue), StatusCode> {
     let original_format = detect_format(&path);
 
-    // 动图（animated WebP / GIF）原样返回，绕过解码→缩放→重编码。
-    // `image::DynamicImage` 与 zenwebp 的单帧 `read_image` 无法承载多帧；
-    // 一旦走 process_image，动画会被永久压缩成第一帧（issue #29）。
-    // 原始字节进入两层缓存（key 含 thumb/w 参数），后续命中即静态返回。
-    // 代价：动图缩略图返回全尺寸文件（上传上限 5 MiB，首 miss 后缓存），
-    // 相对丢失动画是不可接受的回归。
+    // 动图绕过单帧解码→重编码管线，原样返回以保留全部帧并进入缓存。
     if is_animated_image(&data, original_format) {
         return Ok((data, content_type(original_format)));
     }
@@ -739,14 +715,8 @@ async fn load_processed_image(
 #[cfg(feature = "server")]
 /// 图片访问与动态处理的 Axum handler。
 ///
-/// 依次执行：路径安全校验 → 参数校验 → 分支：
-/// - 无参数原图直返：限流（每次真实读盘，防带宽滥用）→ 读盘返回；
-/// - 处理路径：内存缓存 → 磁盘缓存（命中即返回，本质是静态文件服务，
-///   不计费）→ 限流（只有穿透到「读盘 + 解码处理」的 miss 才扣令牌）→
-///   同 key 合并 → 处理并发排队 → 读取并解码 → 处理 → 写入两级缓存 → 返回。
-///
-/// 按 miss 计费的原因：素材页/长文首刷单页可产生上百个缩略图请求，
-/// 若缓存命中也扣令牌，burst 配额会被正常浏览耗尽，批量 429 误杀。
+/// 路径/参数校验后：无参数原图直返（限流）；处理路径先查内存/磁盘缓存（命中不计费，
+/// 避免单页大量缩略图触发 429 误杀），miss 时扣限流令牌并按 key 合并并发生成。
 pub async fn serve_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     Path(path): Path<String>,
@@ -878,98 +848,75 @@ fn read_dimensions_from_bytes(data: &[u8], path: &str) -> Option<(u32, u32)> {
 #[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
+    use image::ImageFormat as Fmt;
 
-    #[test]
-    fn read_webp_dimensions_from_bytes() {
-        // 构造一个 16x9 的 webp
-        let img = image::DynamicImage::new_rgb8(16, 9);
-        let webp_bytes = crate::infra::webp::encode(&img, 85.0, 2).unwrap();
-        let dims = read_dimensions_from_bytes(&webp_bytes, "test.webp");
-        assert_eq!(dims, Some((16, 9)));
+    fn params_with(f: impl FnOnce(&mut ImageParams)) -> ImageParams {
+        let mut p = ImageParams::default();
+        f(&mut p);
+        p
     }
 
-    // —— read_webp_dimensions：手动 RIFF 解析回归测试（issue #30）——
+    fn encode_image(w: u32, h: u32, format: Fmt) -> Vec<u8> {
+        let img = image::DynamicImage::new_rgb8(w, h);
+        if format == Fmt::WebP {
+            return crate::infra::webp::encode(&img, 85.0, 2).unwrap();
+        }
+        let mut buf = std::io::Cursor::new(Vec::new());
+        img.write_to(&mut buf, format).unwrap();
+        buf.into_inner()
+    }
 
-    /// 构造 VP8 (lossy) 最小 RIFF：RIFF+size+WEBP+"VP8 "+chunk_size+
-    /// frame_tag(3)+start_code(3: 9d 01 2a)+width(u16le)+height(u16le)。
     fn synth_vp8_riff(w: u16, h: u16) -> Vec<u8> {
         let mut buf = b"RIFF\x00\x00\x00\x00WEBPVP8 \x00\x00\x00\x00".to_vec();
-        // frame tag (3 bytes) + start code (3 bytes)
         buf.extend_from_slice(&[0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a]);
         buf.extend_from_slice(&w.to_le_bytes());
         buf.extend_from_slice(&h.to_le_bytes());
         buf
     }
 
-    /// 构造 VP8L (lossless) 最小 RIFF：RIFF+size+WEBP+"VP8L"+chunk_size+
-    /// signature(0x2f)+u32le header。
     fn synth_vp8l_riff(w: u32, h: u32) -> Vec<u8> {
         let mut buf = b"RIFF\x00\x00\x00\x00WEBPVP8L\x00\x00\x00\x00".to_vec();
-        buf.push(0x2f); // signature
-        let header: u32 = (w - 1) | ((h - 1) << 14);
-        buf.extend_from_slice(&header.to_le_bytes());
-        // pad to ≥ 30 bytes (VP8L data ends at byte 25, but read_webp_dimensions
-        // requires ≥ 30 for uniformity with VP8/VP8X).
-        while buf.len() < 30 {
-            buf.push(0);
-        }
+        buf.push(0x2f);
+        buf.extend_from_slice(&((w - 1) | ((h - 1) << 14)).to_le_bytes());
+        buf.resize(30, 0);
         buf
     }
 
-    /// 构造 VP8X (extended) 最小 RIFF：RIFF+size+WEBP+"VP8X"+chunk_size(10)+
-    /// flags(1)+reserved(3)+canvas_w_minus1(3 LE)+canvas_h_minus1(3 LE)。
     fn synth_vp8x_riff(w: u32, h: u32) -> Vec<u8> {
         let mut buf = b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00".to_vec();
-        buf.push(0x00); // flags
-        buf.extend_from_slice(&[0, 0, 0]); // reserved
-        let wm1 = w - 1;
+        buf.extend_from_slice(&[0, 0, 0, 0]);
+        let (wm1, hm1) = (w - 1, h - 1);
         buf.extend_from_slice(&[wm1 as u8, (wm1 >> 8) as u8, (wm1 >> 16) as u8]);
-        let hm1 = h - 1;
         buf.extend_from_slice(&[hm1 as u8, (hm1 >> 8) as u8, (hm1 >> 16) as u8]);
         buf
     }
 
     #[test]
-    fn read_webp_vp8_lossy_dimensions() {
-        let data = synth_vp8_riff(640, 480);
-        assert_eq!(read_webp_dimensions(&data), Some((640, 480)));
+    fn read_dimensions_cases() {
+        let mut bad_sig = synth_vp8x_riff(100, 100);
+        bad_sig[0] = b'X';
+        for (case, data, expected) in [
+            ("vp8", synth_vp8_riff(640, 480), Some((640, 480))),
+            ("vp8l", synth_vp8l_riff(100, 50), Some((100, 50))),
+            ("vp8x", synth_vp8x_riff(1920, 1080), Some((1920, 1080))),
+            ("bad_sig", bad_sig, None),
+            ("short", b"RIFF\x00\x00\x00\x00WEBP".to_vec(), None),
+            ("zero", synth_vp8_riff(0, 100), None),
+        ] {
+            assert_eq!(read_webp_dimensions(&data), expected, "case: {case}");
+        }
+
+        let webp = encode_image(16, 9, Fmt::WebP);
+        let png = encode_image(32, 24, Fmt::Png);
+        assert_eq!(read_dimensions_from_bytes(&webp, "t.webp"), Some((16, 9)));
+        assert_eq!(read_dimensions_from_bytes(&png, "t.png"), Some((32, 24)));
+        assert_eq!(read_dimensions_from_bytes(b"not an image", "t.xyz"), None);
+        assert_eq!(read_dimensions_by_mime(&webp, "image/webp"), Ok((16, 9)));
     }
 
-    #[test]
-    fn read_webp_vp8l_lossless_dimensions() {
-        let data = synth_vp8l_riff(100, 50);
-        assert_eq!(read_webp_dimensions(&data), Some((100, 50)));
-    }
-
-    #[test]
-    fn read_webp_vp8x_extended_dimensions() {
-        let data = synth_vp8x_riff(1920, 1080);
-        assert_eq!(read_webp_dimensions(&data), Some((1920, 1080)));
-    }
-
-    #[test]
-    fn read_webp_dimensions_rejects_bad_signature() {
-        let mut data = synth_vp8x_riff(100, 100);
-        data[0] = b'X'; // corrupt RIFF
-        assert_eq!(read_webp_dimensions(&data), None);
-    }
-
-    #[test]
-    fn read_webp_dimensions_rejects_short_data() {
-        assert_eq!(read_webp_dimensions(b"RIFF\x00\x00\x00\x00WEBP"), None);
-    }
-
-    #[test]
-    fn read_webp_dimensions_rejects_zero_size() {
-        // VP8 with zero dimensions → None
-        let data = synth_vp8_riff(0, 100);
-        assert_eq!(read_webp_dimensions(&data), None);
-    }
-
-    /// 核心回归测试：VP8X WebP > 64 KiB 截断后仍能读尺寸（issue #30 根因）。
+    /// 大于 64 KiB 的 VP8X WebP 截断到 64 KiB 前缀后仍能解析尺寸。
     #[test]
     fn read_webp_vp8x_large_truncated() {
-        // 构造一张大噪声 RGBA 图 → encoder 产出 > 64 KiB 的 VP8X WebP。
         let (w, h) = (400, 400);
         let mut rgba = image::RgbaImage::new(w, h);
         let mut s: u64 = 42;
@@ -979,58 +926,19 @@ mod tests {
         }
         let webp =
             crate::infra::webp::encode(&image::DynamicImage::ImageRgba8(rgba), 100.0, 0).unwrap();
-        assert!(
-            webp.len() > 65_536,
-            "test image should produce > 64 KiB webp, got {}",
-            webp.len()
-        );
-        // 截断到 64 KiB（模拟 get_image_dimensions 只读 header 前缀）
-        let truncated = &webp[..65_536];
-        assert_eq!(
-            read_webp_dimensions(truncated),
-            Some((w, h)),
-            "VP8X webp > 64 KiB must parse dimensions from 64 KiB header"
-        );
+        assert!(webp.len() > 65_536, "expected > 64 KiB, got {}", webp.len());
+        assert_eq!(read_webp_dimensions(&webp[..65_536]), Some((w, h)));
     }
 
-    #[test]
-    fn read_png_dimensions_from_bytes() {
-        let img = image::DynamicImage::new_rgb8(32, 24);
-        let mut buf = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
-        let dims = read_dimensions_from_bytes(&buf.into_inner(), "test.png");
-        assert_eq!(dims, Some((32, 24)));
-    }
-
-    #[test]
-    fn read_dimensions_unknown_extension_returns_none() {
-        let dims = read_dimensions_from_bytes(b"not an image", "test.xyz");
-        assert_eq!(dims, None);
-    }
-
-    // —— upload_dimensions：统一上传尺寸/像素上限校验 ——
-
-    /// 构造指定尺寸的 PNG 字节(内存占用 = 尺寸,仅用于 header 校验测试)。
-    fn make_png_bytes(w: u32, h: u32) -> Vec<u8> {
-        let img = image::DynamicImage::new_rgb8(w, h);
-        let mut buf = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
-        buf.into_inner()
-    }
-
-    fn patterned_image() -> image::DynamicImage {
-        image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 32, |x, y| {
+    fn patterned_bytes(format: Fmt) -> Vec<u8> {
+        let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(64, 32, |x, y| {
             image::Rgb([(x * 3) as u8, (y * 7) as u8, (x * y) as u8])
-        }))
-    }
-
-    fn patterned_bytes(format: image::ImageFormat) -> Vec<u8> {
-        let img = patterned_image();
-        if format == image::ImageFormat::WebP {
+        }));
+        if format == Fmt::WebP {
             return crate::infra::webp::encode(&img, 95.0, 2).unwrap();
         }
         let mut buf = std::io::Cursor::new(Vec::new());
-        if format == image::ImageFormat::Jpeg {
+        if format == Fmt::Jpeg {
             img.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(
                 &mut buf, 95,
             ))
@@ -1043,11 +951,7 @@ mod tests {
 
     #[test]
     fn process_image_blocking_preserves_size_only_noop() {
-        for (format, extension) in [
-            (image::ImageFormat::Png, "png"),
-            (image::ImageFormat::Jpeg, "jpeg"),
-            (image::ImageFormat::WebP, "webp"),
-        ] {
+        for (format, ext) in [(Fmt::Png, "png"), (Fmt::Jpeg, "jpeg"), (Fmt::WebP, "webp")] {
             let data = patterned_bytes(format);
             for (w, h) in [
                 (Some(64), None),
@@ -1057,15 +961,10 @@ mod tests {
                 (Some(64), Some(32)),
                 (Some(128), Some(64)),
             ] {
-                let params = ImageParams {
-                    w,
-                    h,
-                    ..Default::default()
-                };
+                let params = params_with(|p| (p.w, p.h) = (w, h));
                 let (output, ct) =
-                    process_image_blocking(data.clone(), params, format!("test.{extension}"))
-                        .unwrap();
-                assert_eq!(output, data, "{extension}, w={w:?}, h={h:?}");
+                    process_image_blocking(data.clone(), params, format!("test.{ext}")).unwrap();
+                assert_eq!(output, data, "{ext}, w={w:?}, h={h:?}");
                 assert_eq!(ct, content_type(format));
             }
         }
@@ -1073,518 +972,296 @@ mod tests {
 
     #[test]
     fn process_image_blocking_honors_requested_transforms() {
-        let data = patterned_bytes(image::ImageFormat::Png);
-        for params in [
-            ImageParams {
-                w: Some(32),
-                ..Default::default()
-            },
-            ImageParams {
-                h: Some(16),
-                ..Default::default()
-            },
-        ] {
-            let (output, ct) =
-                process_image_blocking(data.clone(), params, "test.png".into()).unwrap();
-            assert_eq!(
-                read_image_dimensions(&output, image::ImageFormat::Png),
-                Some((32, 16))
-            );
-            assert_eq!(ct, content_type(image::ImageFormat::Png));
-        }
-        let (output, ct) = process_image_blocking(
-            data.clone(),
-            ImageParams {
-                w: Some(64),
-                format: Some("jpeg".into()),
-                ..Default::default()
-            },
-            "test.png".into(),
-        )
-        .unwrap();
-        assert_eq!(ct, content_type(image::ImageFormat::Jpeg));
-        assert_eq!(
-            read_image_dimensions(&output, image::ImageFormat::Jpeg),
-            Some((64, 32))
-        );
-        let (output, _) = process_image_blocking(
-            data,
-            ImageParams {
-                w: Some(64),
-                rotate: Some(90),
-                ..Default::default()
-            },
-            "test.png".into(),
-        )
-        .unwrap();
-        assert_eq!(
-            read_image_dimensions(&output, image::ImageFormat::Png),
-            Some((32, 64))
-        );
-        let jpeg = patterned_bytes(image::ImageFormat::Jpeg);
-        let (output, ct) = process_image_blocking(
-            jpeg.clone(),
-            ImageParams {
-                w: Some(64),
-                quality: Some(10),
-                ..Default::default()
-            },
-            "test.jpeg".into(),
-        )
-        .unwrap();
-        assert_ne!(output, jpeg);
-        assert_eq!(ct, content_type(image::ImageFormat::Jpeg));
+        let run = |data, p, name: &str| process_image_blocking(data, p, name.into()).unwrap();
+        let png = patterned_bytes(Fmt::Png);
 
-        for params in [
-            ImageParams {
-                w: Some(64),
-                rotate: Some(0),
-                ..Default::default()
-            },
-            ImageParams {
-                w: Some(64),
-                format: Some("png".into()),
-                ..Default::default()
-            },
-            ImageParams {
-                w: Some(64),
-                thumb: Some("64x32".into()),
-                ..Default::default()
-            },
-        ] {
-            assert!(!params.is_resize_noop(64, 32));
-        }
-    }
-
-    #[test]
-    fn process_image_blocking_rejects_truncated_noop() {
-        let mut data = patterned_bytes(image::ImageFormat::WebP);
-        data.truncate(30);
-        assert_eq!(read_webp_dimensions(&data), Some((64, 32)));
-        assert_eq!(
-            process_image_blocking(
-                data,
-                ImageParams {
-                    w: Some(64),
-                    ..Default::default()
-                },
-                "test.webp".into(),
+        for (p, exp_fmt, exp_dims) in [
+            (params_with(|p| p.w = Some(32)), Fmt::Png, (32, 16)),
+            (params_with(|p| p.h = Some(16)), Fmt::Png, (32, 16)),
+            (
+                params_with(|p| (p.w, p.format) = (Some(64), Some("jpeg".into()))),
+                Fmt::Jpeg,
+                (64, 32),
             ),
+            (
+                params_with(|p| (p.w, p.rotate) = (Some(64), Some(90))),
+                Fmt::Png,
+                (32, 64),
+            ),
+        ] {
+            let (out, ct) = run(png.clone(), p, "test.png");
+            assert_eq!(ct, content_type(exp_fmt));
+            assert_eq!(read_image_dimensions(&out, exp_fmt), Some(exp_dims));
+        }
+
+        let (out, ct) = run(
+            encode_image(100, 100, Fmt::Png),
+            params_with(|p| (p.w, p.format) = (Some(50), Some("webp".into()))),
+            "test.png",
+        );
+        assert!(!out.is_empty() && ct == "image/webp");
+
+        let jpeg = patterned_bytes(Fmt::Jpeg);
+        let (out, ct) = run(
+            jpeg.clone(),
+            params_with(|p| (p.w, p.quality) = (Some(64), Some(10))),
+            "test.jpeg",
+        );
+        assert_ne!(out, jpeg);
+        assert_eq!(ct, content_type(Fmt::Jpeg));
+
+        for p in [
+            params_with(|p| (p.w, p.rotate) = (Some(64), Some(0))),
+            params_with(|p| (p.w, p.format) = (Some(64), Some("png".into()))),
+            params_with(|p| (p.w, p.thumb) = (Some(64), Some("64x32".into()))),
+        ] {
+            assert!(!p.is_resize_noop(64, 32));
+        }
+
+        // 截断的 WebP 即使 header 尺寸满足 noop，也必须因解码失败返回 422。
+        let mut truncated = patterned_bytes(Fmt::WebP);
+        truncated.truncate(30);
+        assert_eq!(read_webp_dimensions(&truncated), Some((64, 32)));
+        assert_eq!(
+            process_image_blocking(truncated, params_with(|p| p.w = Some(64)), "t.webp".into()),
             Err(StatusCode::UNPROCESSABLE_ENTITY)
         );
     }
 
     #[test]
-    fn upload_dimensions_accepts_small_png() {
-        let data = make_png_bytes(100, 100);
-        assert!(upload_dimensions(&data, "image/png").is_ok());
+    fn upload_dimensions_cases() {
+        let max_d = *MAX_IMAGE_DIMENSION;
+        let cases = [
+            (
+                "small_png",
+                encode_image(100, 100, Fmt::Png),
+                "image/png",
+                Ok(()),
+            ),
+            // 7000×7000 ≈ 49M 像素，单边与总像素均在默认上限内。
+            (
+                "boundary",
+                encode_image(7000, 7000, Fmt::Png),
+                "image/png",
+                Ok(()),
+            ),
+            (
+                "over_w",
+                encode_image(max_d + 1, 1, Fmt::Png),
+                "image/png",
+                Err("尺寸过大"),
+            ),
+            (
+                "over_h",
+                encode_image(1, max_d + 1, Fmt::Png),
+                "image/png",
+                Err("尺寸过大"),
+            ),
+            (
+                "webp",
+                encode_image(64, 48, Fmt::WebP),
+                "image/webp",
+                Ok(()),
+            ),
+            ("gif", encode_image(32, 32, Fmt::Gif), "image/gif", Ok(())),
+            (
+                "corrupt",
+                b"not an image at all".to_vec(),
+                "image/png",
+                Err("图片文件损坏或格式不正确"),
+            ),
+        ];
+        for (case, data, mime, expected) in cases {
+            let res = upload_dimensions(&data, mime);
+            match expected {
+                Ok(()) => assert!(res.is_ok(), "case {case} should succeed, got {res:?}"),
+                Err(sub) => {
+                    let Err(err) = res else {
+                        panic!("case {case} should fail");
+                    };
+                    assert!(
+                        err.contains(sub),
+                        "case {case}: expected {sub:?} in {err:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
-    fn upload_dimensions_accepts_boundary_png() {
-        // 用 7000×7000(≈49M 像素):单边 7000 < 默认 8192 上限,且总像素 < 默认 50M 上限,应放行。
-        // 注意不能直接用 *MAX_IMAGE_DIMENSION 做正方形边——8192²≈67M 会触发像素上限拒绝。
-        let data = make_png_bytes(7000, 7000);
-        assert!(upload_dimensions(&data, "image/png").is_ok());
+    fn image_params_validate_cases() {
+        assert!(ImageParams::default().validate().is_ok());
+        for (w, ok) in [(100, true), (0, false), (*MAX_IMAGE_DIMENSION + 1, false)] {
+            assert_eq!(
+                params_with(|p| p.w = Some(w)).validate().is_ok(),
+                ok,
+                "w={w}"
+            );
+        }
+        for (angle, ok) in [(0, true), (90, true), (180, true), (270, true), (45, false)] {
+            assert_eq!(
+                params_with(|p| p.rotate = Some(angle)).validate().is_ok(),
+                ok,
+                "rot={angle}"
+            );
+        }
+        for (fmt, ok) in [
+            ("jpeg", true),
+            ("jpg", true),
+            ("png", true),
+            ("webp", true),
+            ("JPEG", true),
+            ("PNG", true),
+            ("gif", false),
+        ] {
+            assert_eq!(
+                params_with(|p| p.format = Some(fmt.into()))
+                    .validate()
+                    .is_ok(),
+                ok,
+                "fmt={fmt}"
+            );
+        }
+        for (thumb, ok) in [("200x150", true), ("200", false)] {
+            assert_eq!(
+                params_with(|p| p.thumb = Some(thumb.into()))
+                    .validate()
+                    .is_ok(),
+                ok,
+                "thumb={thumb}"
+            );
+        }
+        for (q, ok) in [(85, true), (0, false), (101, false)] {
+            assert_eq!(
+                params_with(|p| p.quality = Some(q)).validate().is_ok(),
+                ok,
+                "q={q}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn is_path_safe_cases() {
+        for (path, expected) in [
+            ("images/photo.jpg", true),
+            ("2024/01/photo.png", true),
+            ("../etc/passwd", false),
+            ("foo/../../bar", false),
+            ("foo\0bar", false),
+            ("/etc/passwd", false),
+        ] {
+            assert_eq!(is_path_safe(path).await, expected, "path: {path:?}");
+        }
     }
 
     #[test]
-    fn upload_dimensions_rejects_oversized_width() {
-        // 单边超限:(上限+1)×1,像素远低于上限,但单边越界
-        let data = make_png_bytes(*MAX_IMAGE_DIMENSION + 1, 1);
-        let err = upload_dimensions(&data, "image/png").unwrap_err();
-        assert!(err.contains("尺寸过大"));
-    }
+    fn detect_format_and_cache_key_cases() {
+        for (path, expected) in [
+            ("photo.jpg", Fmt::Jpeg),
+            ("photo.jpeg", Fmt::Jpeg),
+            ("PHOTO.JPG", Fmt::Jpeg),
+            ("icon.png", Fmt::Png),
+            ("anim.webp", Fmt::WebP),
+            ("file.xyz", Fmt::Jpeg),
+        ] {
+            assert_eq!(detect_format(path), expected, "path: {path}");
+        }
 
-    #[test]
-    fn upload_dimensions_rejects_oversized_height() {
-        let data = make_png_bytes(1, *MAX_IMAGE_DIMENSION + 1);
-        let err = upload_dimensions(&data, "image/png").unwrap_err();
-        assert!(err.contains("尺寸过大"));
-    }
-
-    #[test]
-    fn upload_dimensions_accepts_small_webp() {
-        let img = image::DynamicImage::new_rgb8(64, 48);
-        let webp_bytes = crate::infra::webp::encode(&img, 85.0, 2).unwrap();
-        assert!(upload_dimensions(&webp_bytes, "image/webp").is_ok());
-    }
-
-    #[test]
-    fn upload_dimensions_accepts_gif() {
-        // image crate 默认启用 gif feature,into_dimensions 可读 GIF header
-        let img = image::DynamicImage::new_rgb8(32, 32);
-        let mut buf = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut buf, image::ImageFormat::Gif).unwrap();
-        assert!(upload_dimensions(&buf.into_inner(), "image/gif").is_ok());
-    }
-
-    #[test]
-    fn upload_dimensions_rejects_corrupt_bytes() {
-        // 非 magic bytes,与现有损坏文件校验文案对齐
-        let err = upload_dimensions(b"not an image at all", "image/png").unwrap_err();
-        assert_eq!(err, "图片文件损坏或格式不正确");
-    }
-
-    #[test]
-    fn read_dimensions_by_mime_dispatches_webp() {
-        let img = image::DynamicImage::new_rgb8(16, 9);
-        let webp_bytes = crate::infra::webp::encode(&img, 85.0, 2).unwrap();
-        assert_eq!(
-            read_dimensions_by_mime(&webp_bytes, "image/webp").unwrap(),
-            (16, 9)
+        let (p1, p2) = (
+            params_with(|p| p.w = Some(100)),
+            params_with(|p| p.w = Some(200)),
         );
-    }
-
-    #[test]
-    fn image_params_validate_valid_defaults() {
-        let params = ImageParams::default();
-        assert!(params.validate().is_ok());
-    }
-
-    #[test]
-    fn image_params_validate_valid_width() {
-        let params = ImageParams {
-            w: Some(100),
-            ..Default::default()
-        };
-        assert!(params.validate().is_ok());
-    }
-
-    #[test]
-    fn image_params_validate_zero_width_rejected() {
-        let params = ImageParams {
-            w: Some(0),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[test]
-    fn image_params_validate_oversized_width_rejected() {
-        let params = ImageParams {
-            w: Some(*MAX_IMAGE_DIMENSION + 1),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[test]
-    fn image_params_validate_valid_rotation() {
-        for angle in [0, 90, 180, 270] {
-            let params = ImageParams {
-                rotate: Some(angle),
-                ..Default::default()
-            };
-            assert!(params.validate().is_ok(), "angle {} should be valid", angle);
-        }
-    }
-
-    #[test]
-    fn image_params_validate_invalid_rotation_rejected() {
-        let params = ImageParams {
-            rotate: Some(45),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[test]
-    fn image_params_validate_valid_format() {
-        for fmt in &["jpeg", "jpg", "png", "webp", "JPEG", "PNG"] {
-            let params = ImageParams {
-                format: Some(fmt.to_string()),
-                ..Default::default()
-            };
-            assert!(params.validate().is_ok(), "format {} should be valid", fmt);
-        }
-    }
-
-    #[test]
-    fn image_params_validate_invalid_format_rejected() {
-        let params = ImageParams {
-            format: Some("gif".to_string()),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[test]
-    fn image_params_validate_valid_thumbnail() {
-        let params = ImageParams {
-            thumb: Some("200x150".to_string()),
-            ..Default::default()
-        };
-        assert!(params.validate().is_ok());
-    }
-
-    #[test]
-    fn image_params_validate_invalid_thumbnail_rejected() {
-        let params = ImageParams {
-            thumb: Some("200".to_string()),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[test]
-    fn image_params_validate_valid_quality() {
-        let params = ImageParams {
-            quality: Some(85),
-            ..Default::default()
-        };
-        assert!(params.validate().is_ok());
-    }
-
-    #[test]
-    fn image_params_validate_zero_quality_rejected() {
-        let params = ImageParams {
-            quality: Some(0),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[test]
-    fn image_params_validate_over_100_quality_rejected() {
-        let params = ImageParams {
-            quality: Some(101),
-            ..Default::default()
-        };
-        assert!(params.validate().is_err());
-    }
-
-    #[tokio::test]
-    async fn is_path_safe_normal() {
-        assert!(is_path_safe("images/photo.jpg").await);
-        assert!(is_path_safe("2024/01/photo.png").await);
-    }
-
-    #[tokio::test]
-    async fn is_path_safe_rejects_parent_dir() {
-        assert!(!is_path_safe("../etc/passwd").await);
-        assert!(!is_path_safe("foo/../../bar").await);
-    }
-
-    #[tokio::test]
-    async fn is_path_safe_rejects_null_bytes() {
-        assert!(!is_path_safe("foo\0bar").await);
-    }
-
-    #[tokio::test]
-    async fn is_path_safe_rejects_absolute_path() {
-        assert!(!is_path_safe("/etc/passwd").await);
-    }
-
-    #[test]
-    fn detect_format_jpeg() {
-        assert!(matches!(
-            detect_format("photo.jpg"),
-            image::ImageFormat::Jpeg
-        ));
-        assert!(matches!(
-            detect_format("photo.jpeg"),
-            image::ImageFormat::Jpeg
-        ));
-        assert!(matches!(
-            detect_format("PHOTO.JPG"),
-            image::ImageFormat::Jpeg
-        ));
-    }
-
-    #[test]
-    fn detect_format_png() {
-        assert!(matches!(detect_format("icon.png"), image::ImageFormat::Png));
-    }
-
-    #[test]
-    fn detect_format_webp() {
-        assert!(matches!(
-            detect_format("anim.webp"),
-            image::ImageFormat::WebP
-        ));
-    }
-
-    #[test]
-    fn detect_format_defaults_to_jpeg() {
-        assert!(matches!(
-            detect_format("file.xyz"),
-            image::ImageFormat::Jpeg
-        ));
-    }
-
-    #[test]
-    fn cache_key_differs_for_different_params() {
-        let p1 = ImageParams {
-            w: Some(100),
-            ..Default::default()
-        };
-        let p2 = ImageParams {
-            w: Some(200),
-            ..Default::default()
-        };
         assert_ne!(p1.cache_key("img.jpg"), p2.cache_key("img.jpg"));
+        assert!(ImageParams::default().is_empty() && !p1.is_empty());
+
+        let base = disk_cache_base("path|w=800");
+        assert_eq!(base, disk_cache_base("path|w=800"));
+        assert!(base.starts_with("uploads/.cache/cache_"));
+        assert_ne!(base, disk_cache_base("path|w=1200"));
     }
 
     #[test]
-    fn is_empty_true_when_all_none() {
-        let params = ImageParams::default();
-        assert!(params.is_empty());
-    }
-
-    #[test]
-    fn is_empty_false_when_any_set() {
-        let params = ImageParams {
-            w: Some(100),
-            ..Default::default()
-        };
-        assert!(!params.is_empty());
-    }
-
-    #[test]
-    fn disk_cache_base_is_deterministic() {
-        let key = "path|w=800";
-        let base1 = disk_cache_base(key);
-        let base2 = disk_cache_base(key);
-        assert_eq!(base1, base2);
-        assert!(base1.starts_with("uploads/.cache/cache_"));
-    }
-
-    #[test]
-    fn disk_cache_base_differs_for_different_keys() {
-        let base1 = disk_cache_base("path|w=800");
-        let base2 = disk_cache_base("path|w=1200");
-        assert_ne!(base1, base2);
-    }
-
-    #[test]
-    fn process_image_blocking_resizes_png() {
-        let img = image::DynamicImage::new_rgb8(100, 100);
-        let mut buf = std::io::Cursor::new(Vec::new());
-        img.write_to(&mut buf, image::ImageFormat::Png).unwrap();
-        let data = buf.into_inner();
-
-        let params = ImageParams {
-            w: Some(50),
-            format: Some("webp".to_string()),
-            ..Default::default()
-        };
-
-        let (out, ct) = process_image_blocking(data, params, "test.png".to_string()).unwrap();
-        assert!(!out.is_empty());
-        assert_eq!(ct, HeaderValue::from_static("image/webp"));
-    }
-
-    #[test]
-    fn image_response_includes_cache_headers() {
-        let resp = image_response(
-            Bytes::from(vec![1, 2, 3]),
-            HeaderValue::from_static("image/webp"),
+    fn image_response_and_etag_cases() {
+        let data = Bytes::from_static(&[1, 2, 3]);
+        let webp = HeaderValue::from_static("image/webp");
+        let ok = image_response(
+            data.clone(),
+            webp.clone(),
             "public, max-age=86400",
             &HeaderMap::new(),
         );
-        assert_eq!(resp.status(), StatusCode::OK);
-        let headers = resp.headers();
-        assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/webp");
-        assert_eq!(
-            headers.get(header::CACHE_CONTROL).unwrap(),
-            "public, max-age=86400"
-        );
-        assert!(headers
-            .get(header::ETAG)
-            .unwrap()
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(ok.headers()[header::CONTENT_TYPE], "image/webp");
+        assert_eq!(ok.headers()[header::CACHE_CONTROL], "public, max-age=86400");
+        assert!(ok.headers()[header::ETAG]
             .to_str()
             .unwrap()
             .starts_with('"'));
-    }
 
-    #[test]
-    fn image_response_returns_304_when_etag_matches() {
-        let data = Bytes::from(vec![1, 2, 3]);
         let etag = etag_for(&data);
         let mut req_headers = HeaderMap::new();
         req_headers.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap());
-        let resp = image_response(
-            data,
-            HeaderValue::from_static("image/webp"),
-            "public, max-age=86400",
-            &req_headers,
-        );
-        assert_eq!(resp.status(), StatusCode::NOT_MODIFIED);
-        let headers = resp.headers();
-        assert_eq!(headers.get(header::ETAG).unwrap(), etag.as_str());
-        assert_eq!(headers.get(header::CONTENT_TYPE).unwrap(), "image/webp");
+        let not_mod = image_response(data.clone(), webp, "public, max-age=86400", &req_headers);
+        assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(not_mod.headers()[header::ETAG], etag.as_str());
+        assert_eq!(not_mod.headers()[header::CONTENT_TYPE], "image/webp");
         assert_eq!(
-            headers.get(header::CACHE_CONTROL).unwrap(),
+            not_mod.headers()[header::CACHE_CONTROL],
             "public, max-age=86400"
         );
-    }
 
-    #[test]
-    fn etag_matches_single() {
-        assert!(etag_matches("\"abc\"", "\"abc\""));
-        assert!(!etag_matches("\"abc\"", "\"def\""));
-    }
-
-    #[test]
-    fn etag_matches_list() {
-        assert!(etag_matches("\"abc\", \"def\"", "\"def\""));
-        assert!(!etag_matches("\"abc\", \"def\"", "\"ghi\""));
-    }
-
-    #[test]
-    fn etag_matches_weak_prefix() {
-        assert!(etag_matches("W/\"abc\"", "\"abc\""));
-    }
-
-    #[test]
-    fn etag_matches_wildcard() {
-        assert!(etag_matches("*", "\"anything\""));
-    }
-
-    #[test]
-    fn image_response_raw_file_is_immutable() {
-        let resp = image_response(
-            Bytes::from(vec![1, 2, 3]),
+        let raw = image_response(
+            data,
             HeaderValue::from_static("image/jpeg"),
             "public, max-age=31536000, immutable",
             &HeaderMap::new(),
         );
-        assert_eq!(resp.status(), StatusCode::OK);
-        let cache_control = resp
-            .headers()
-            .get(header::CACHE_CONTROL)
-            .unwrap()
+        assert_eq!(raw.status(), StatusCode::OK);
+        assert!(raw.headers()[header::CACHE_CONTROL]
             .to_str()
-            .unwrap();
-        assert!(cache_control.contains("immutable"));
+            .unwrap()
+            .contains("immutable"));
+
+        assert_eq!(etag_for(b"hello"), etag_for(b"hello"));
+        assert_ne!(etag_for(b"hello"), etag_for(b"world"));
+        for (if_none_match, tag, expected) in [
+            ("\"abc\"", "\"abc\"", true),
+            ("\"abc\"", "\"def\"", false),
+            ("\"abc\", \"def\"", "\"def\"", true),
+            ("\"abc\", \"def\"", "\"ghi\"", false),
+            ("W/\"abc\"", "\"abc\"", true),
+            ("*", "\"anything\"", true),
+        ] {
+            assert_eq!(
+                etag_matches(if_none_match, tag),
+                expected,
+                "{if_none_match} vs {tag}"
+            );
+        }
     }
 
-    #[test]
-    fn etag_for_same_data_is_stable() {
-        let a = etag_for(b"hello");
-        let b = etag_for(b"hello");
-        assert_eq!(a, b);
-        assert_ne!(a, etag_for(b"world"));
+    /// 每个测试用独立的 TEST-NET-3 地址：governor 按 IP 分桶，互不影响，无需 serial。
+    fn unique_peer(third: u8) -> SocketAddr {
+        SocketAddr::new(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, third)),
+            8080,
+        )
     }
 
-    // —— serve_image 限流计费路径：缓存命中免费 / miss 计费且 429 带 Retry-After ——
-
-    /// 每个测试用独立的 TEST-NET-3 客户端地址：governor 按 IP 分桶，
-    /// 桶互不影响，无需 serial。
-    fn unique_peer(third: u8) -> std::net::SocketAddr {
-        let ip = std::net::Ipv4Addr::new(203, 0, 113, third);
-        std::net::SocketAddr::new(std::net::IpAddr::V4(ip), 8080)
+    async fn call_serve(peer: SocketAddr, path: &str, params: ImageParams) -> Response {
+        serve_image(
+            Some(Extension(ConnectInfo(peer))),
+            Path(path.to_string()),
+            Query(params),
+            HeaderMap::new(),
+        )
+        .await
     }
 
     #[tokio::test]
     async fn serve_image_cache_hit_does_not_consume_rate_limit_tokens() {
-        // 直接往内存缓存塞条目，模拟温缓存。
         let path = "test/rl_hit.webp";
-        let params = ImageParams {
-            thumb: Some("300x300".to_string()),
-            ..Default::default()
-        };
+        let params = params_with(|p| p.thumb = Some("300x300".into()));
         let key = params.cache_key(path);
         IMAGE_CACHE
             .insert(
@@ -1596,16 +1273,9 @@ mod tests {
             )
             .await;
 
-        // 连续 60 次（超过默认 burst 50）全部命中缓存 → 无一 429。
         let peer = unique_peer(1);
         for _ in 0..60 {
-            let resp = serve_image(
-                Some(Extension(ConnectInfo(peer))),
-                Path(path.to_string()),
-                Query(params.clone()),
-                HeaderMap::new(),
-            )
-            .await;
+            let resp = call_serve(peer, path, params.clone()).await;
             assert_eq!(resp.status(), StatusCode::OK, "缓存命中不应消耗限流令牌");
         }
         IMAGE_CACHE.invalidate(&key).await;
@@ -1613,39 +1283,26 @@ mod tests {
 
     #[tokio::test]
     async fn serve_image_cache_miss_is_rate_limited_with_retry_after() {
-        // 不存在的文件 + 每次唯一的 w（保证 miss 且不产生缓存写入）：
-        // burst 内的 miss 正常走完全流程（404），令牌耗尽后 429 且带 Retry-After。
         let peer = unique_peer(2);
-        let mut not_found = 0;
-        let mut too_many = 0;
+        let (mut not_found, mut too_many) = (0, 0);
         for w in 1..=60_u32 {
-            let resp = serve_image(
-                Some(Extension(ConnectInfo(peer))),
-                Path("test/rl_miss_nonexistent.webp".to_string()),
-                Query(ImageParams {
-                    w: Some(w),
-                    ..Default::default()
-                }),
-                HeaderMap::new(),
+            let resp = call_serve(
+                peer,
+                "test/rl_miss_nonexistent.webp",
+                params_with(|p| p.w = Some(w)),
             )
             .await;
             match resp.status() {
                 StatusCode::NOT_FOUND => not_found += 1,
                 StatusCode::TOO_MANY_REQUESTS => {
                     too_many += 1;
-                    let retry_after = resp
-                        .headers()
-                        .get(header::RETRY_AFTER)
-                        .expect("429 必须带 Retry-After")
-                        .to_str()
-                        .expect("Retry-After 仅含 ASCII 数字");
-                    assert!(retry_after.parse::<u64>().expect("Retry-After 为秒数") >= 1);
+                    let retry_after = resp.headers()[header::RETRY_AFTER].to_str().unwrap();
+                    assert!(retry_after.parse::<u64>().unwrap() >= 1);
                 }
                 other => panic!("unexpected status {other}"),
             }
         }
-        assert!(not_found > 0, "burst 内的 miss 应正常处理（404）");
-        assert!(too_many > 0, "超出 burst 的 miss 应被 429 限流");
+        assert!(not_found > 0 && too_many > 0);
     }
 
     struct TestImage {
@@ -1665,10 +1322,7 @@ mod tests {
                 "test/{}/image.png",
                 directory.file_name().unwrap().to_str().unwrap()
             );
-            let params = ImageParams {
-                w: Some(32),
-                ..Default::default()
-            };
+            let params = params_with(|p| p.w = Some(32));
             let key = params.cache_key(&path);
             Self {
                 directory,
@@ -1680,6 +1334,13 @@ mod tests {
 
         fn replace(&self, data: &[u8]) {
             std::fs::write(self.directory.join("image.png"), data).unwrap();
+        }
+
+        fn load<'a>(
+            &'a self,
+            cache: &'a Cache<String, CachedImage>,
+        ) -> impl std::future::Future<Output = Result<CachedImage, StatusCode>> + 'a {
+            load_processed_image(cache, &self.key, self.path.clone(), self.params.clone())
         }
     }
 
@@ -1705,33 +1366,21 @@ mod tests {
 
     #[tokio::test]
     async fn processed_image_concurrent_requests_share_bytes() {
-        let file = TestImage::new(&patterned_bytes(image::ImageFormat::Png));
+        let file = TestImage::new(&patterned_bytes(Fmt::Png));
         let cache = Cache::new(1);
         let permits = hold_image_permits().await;
-        let mut requests: Vec<_> = (0..16)
-            .map(|_| {
-                Box::pin(load_processed_image(
-                    &cache,
-                    &file.key,
-                    file.path.clone(),
-                    file.params.clone(),
-                ))
-            })
-            .collect();
+        let mut requests: Vec<_> = (0..16).map(|_| Box::pin(file.load(&cache))).collect();
         for request in &mut requests {
             assert!(futures::poll!(request.as_mut()).is_pending());
         }
         drop(permits);
         let results = futures::future::join_all(requests).await;
         let first = results[0].as_ref().unwrap();
-        assert_eq!(
-            read_image_dimensions(&first.data, image::ImageFormat::Png),
-            Some((32, 16))
-        );
+        assert_eq!(read_image_dimensions(&first.data, Fmt::Png), Some((32, 16)));
         let first_ptr = first.data.as_ptr();
         for result in results {
             let image = result.unwrap();
-            assert_eq!(image.content_type, content_type(image::ImageFormat::Png));
+            assert_eq!(image.content_type, content_type(Fmt::Png));
             assert_eq!(image.data.as_ptr(), first_ptr);
         }
     }
@@ -1741,16 +1390,7 @@ mod tests {
         let file = TestImage::new(b"broken");
         let cache = Cache::new(1);
         let permits = hold_image_permits().await;
-        let mut requests: Vec<_> = (0..16)
-            .map(|_| {
-                Box::pin(load_processed_image(
-                    &cache,
-                    &file.key,
-                    file.path.clone(),
-                    file.params.clone(),
-                ))
-            })
-            .collect();
+        let mut requests: Vec<_> = (0..16).map(|_| Box::pin(file.load(&cache))).collect();
         for request in &mut requests {
             assert!(futures::poll!(request.as_mut()).is_pending());
         }
@@ -1758,33 +1398,18 @@ mod tests {
         for result in futures::future::join_all(requests).await {
             assert_eq!(result.unwrap_err(), StatusCode::UNPROCESSABLE_ENTITY);
         }
-        file.replace(&patterned_bytes(image::ImageFormat::Png));
-        let image = load_processed_image(&cache, &file.key, file.path.clone(), file.params.clone())
-            .await
-            .unwrap();
-        assert_eq!(
-            read_image_dimensions(&image.data, image::ImageFormat::Png),
-            Some((32, 16))
-        );
+        file.replace(&patterned_bytes(Fmt::Png));
+        let image = file.load(&cache).await.unwrap();
+        assert_eq!(read_image_dimensions(&image.data, Fmt::Png), Some((32, 16)));
     }
 
     #[tokio::test]
     async fn processed_image_cancelled_initializer_releases_waiter() {
-        let file = TestImage::new(&patterned_bytes(image::ImageFormat::Png));
+        let file = TestImage::new(&patterned_bytes(Fmt::Png));
         let cache = Cache::new(1);
         let permits = hold_image_permits().await;
-        let mut leader = Box::pin(load_processed_image(
-            &cache,
-            &file.key,
-            file.path.clone(),
-            file.params.clone(),
-        ));
-        let mut waiter = Box::pin(load_processed_image(
-            &cache,
-            &file.key,
-            file.path.clone(),
-            file.params.clone(),
-        ));
+        let mut leader = Box::pin(file.load(&cache));
+        let mut waiter = Box::pin(file.load(&cache));
         assert!(futures::poll!(leader.as_mut()).is_pending());
         assert!(futures::poll!(waiter.as_mut()).is_pending());
         drop(leader);
@@ -1793,171 +1418,94 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(
-            read_image_dimensions(&image.data, image::ImageFormat::Png),
-            Some((32, 16))
-        );
+        assert_eq!(read_image_dimensions(&image.data, Fmt::Png), Some((32, 16)));
     }
 
     #[tokio::test]
     async fn serve_image_rate_limit_isolated_between_peers() {
-        let file = TestImage::new(&patterned_bytes(image::ImageFormat::Png));
+        let file = TestImage::new(&patterned_bytes(Fmt::Png));
         let peer = unique_peer(3);
         let ip =
             crate::api::rate_limit::get_client_ip_with_peer(&HeaderMap::new(), Some(peer)).await;
         while crate::api::rate_limit::check_image_limit(&ip).is_ok() {}
-        let limited = serve_image(
-            Some(Extension(ConnectInfo(peer))),
-            Path(file.path.clone()),
-            Query(file.params.clone()),
-            HeaderMap::new(),
-        )
-        .await;
+        let limited = call_serve(peer, &file.path, file.params.clone()).await;
         assert_eq!(limited.status(), StatusCode::TOO_MANY_REQUESTS);
         assert!(limited.headers().contains_key(header::RETRY_AFTER));
-        let response = serve_image(
-            Some(Extension(ConnectInfo(unique_peer(4)))),
-            Path(file.path.clone()),
-            Query(file.params.clone()),
-            HeaderMap::new(),
-        )
-        .await;
+        let response = call_serve(unique_peer(4), &file.path, file.params.clone()).await;
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::CONTENT_TYPE], "image/png");
         let data = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(
-            read_image_dimensions(&data, image::ImageFormat::Png),
-            Some((32, 16))
-        );
+        assert_eq!(read_image_dimensions(&data, Fmt::Png), Some((32, 16)));
         IMAGE_CACHE.invalidate(&file.key).await;
     }
 
-    // —— is_animated_image / 动图保留回归测试（issue #29）——
-    //
-    // 动图（animated WebP/GIF）经 process_image 解码→缩放→重编码后会丢失全部帧
-    // 只剩第一帧。is_animated_image 在处理流水线入口拦截，让动图原样返回。
-    // 以下测试覆盖：真动图检出、静态图不误报、process_image_blocking 字节保留。
-
-    /// 用 zenwebp 的 AnimationEncoder 构造一个真实的多帧 animated WebP（8x8，2 帧）。
-    /// 这是用户实际会上传的格式，比手动拼 RIFF 更贴近真实场景。
     fn make_animated_webp() -> Vec<u8> {
         use zenwebp::mux::{AnimationConfig, AnimationEncoder};
         use zenwebp::{EncoderConfig, PixelLayout};
 
-        let mut enc =
-            AnimationEncoder::new(8, 8, AnimationConfig::default()).expect("8x8 在合法画布范围内");
+        let mut enc = AnimationEncoder::new(8, 8, AnimationConfig::default()).unwrap();
         let cfg = EncoderConfig::new_lossy();
-        // 两帧不同内容，确保 finalize 不会降级成单帧静态图。
-        let frame_a = vec![255u8; 8 * 8 * 3]; // 白
-        let frame_b = vec![0u8; 8 * 8 * 3]; // 黑
-        enc.add_frame(&frame_a, PixelLayout::Rgb8, 0, &cfg)
-            .expect("首帧编码");
-        enc.add_frame(&frame_b, PixelLayout::Rgb8, 100, &cfg)
-            .expect("次帧编码");
-        enc.finalize(100).expect("动画装配")
+        enc.add_frame(&[255u8; 8 * 8 * 3], PixelLayout::Rgb8, 0, &cfg)
+            .unwrap();
+        enc.add_frame(&[0u8; 8 * 8 * 3], PixelLayout::Rgb8, 100, &cfg)
+            .unwrap();
+        enc.finalize(100).unwrap()
     }
 
     #[test]
-    fn is_animated_image_detects_real_animated_webp() {
-        let animated = make_animated_webp();
+    fn is_animated_image_and_passthrough_cases() {
+        let animated_webp = make_animated_webp();
         assert!(
-            is_animated_image(&animated, image::ImageFormat::WebP),
-            "真实多帧 animated WebP 必须被检出"
+            zenwebp::detect::probe(&animated_webp)
+                .unwrap()
+                .has_animation
         );
-        // 交叉验证：zenwebp 自己的 header-only probe 也认为是动画
-        let probe = zenwebp::detect::probe(&animated).expect("合法 WebP");
-        assert!(probe.has_animation, "probe 应报告 has_animation");
-    }
 
-    #[test]
-    fn is_animated_image_false_for_static_webp() {
-        // 普通静态 WebP（三种子格式）都不应被误判为动图。
-        let img = image::DynamicImage::new_rgb8(32, 32);
-        let static_webp = crate::infra::webp::encode(&img, 80.0, 2).unwrap();
-        assert!(
-            !is_animated_image(&static_webp, image::ImageFormat::WebP),
-            "静态 WebP 不应被误报为动图"
-        );
-        // VP8X 扩展格式（无动画标志、无 ANMF chunk）也不应误报
-        let extended = synth_vp8x_riff(100, 100);
-        assert!(
-            !is_animated_image(&extended, image::ImageFormat::WebP),
-            "VP8X 非动画 WebP 不应被误报"
-        );
-    }
+        let mut anim_gif = b"GIF89a".to_vec();
+        anim_gif.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00\x3b");
 
-    #[test]
-    fn process_image_blocking_preserves_animated_webp_bytes() {
-        // 核心回归：带处理参数（thumb）的动图请求必须原样返回输入字节，
-        // 不能走解码→重编码（会丢帧）。issue #29 的精确症状。
-        let animated = make_animated_webp();
-        let params = ImageParams {
-            thumb: Some("300x300".to_string()),
-            ..Default::default()
-        };
-        let (out_bytes, out_ct) =
-            process_image_blocking(animated.clone(), params, "2026/08/13/anim.webp".to_string())
-                .expect("动图绕过处理不应失败");
-        assert_eq!(
-            out_bytes, animated,
-            "动图字节必须原样返回（绕过解码/缩放/重编码）"
-        );
-        assert_eq!(out_ct, "image/webp");
-    }
+        let cases: [(&str, Vec<u8>, Fmt, bool); 7] = [
+            ("anim_webp", animated_webp.clone(), Fmt::WebP, true),
+            (
+                "static_webp",
+                encode_image(32, 32, Fmt::WebP),
+                Fmt::WebP,
+                false,
+            ),
+            ("vp8x", synth_vp8x_riff(100, 100), Fmt::WebP, false),
+            ("anim_gif", anim_gif, Fmt::Gif, true),
+            (
+                "static_gif",
+                b"GIF89a\x01\x00\x01\x00".to_vec(),
+                Fmt::Gif,
+                false,
+            ),
+            ("jpeg", vec![0xFF, 0xD8, 0xFF], Fmt::Jpeg, false),
+            ("png", vec![0x89, 0x50, 0x4E, 0x47], Fmt::Png, false),
+        ];
+        for (case, bytes, fmt, expected) in cases {
+            assert_eq!(is_animated_image(&bytes, fmt), expected, "case: {case}");
+        }
 
-    #[test]
-    fn process_image_blocking_still_processes_static_webp() {
-        // 静态 WebP 仍走完整处理流水线：输出字节应与输入不同（被缩放/重编码）。
-        let img = image::DynamicImage::new_rgb8(200, 200);
-        let static_webp = crate::infra::webp::encode(&img, 80.0, 2).unwrap();
-        let params = ImageParams {
-            thumb: Some("50x50".to_string()),
-            ..Default::default()
-        };
-        let (out_bytes, out_ct) =
-            process_image_blocking(static_webp.clone(), params, "static.webp".to_string())
-                .expect("静态图处理不应失败");
-        assert_ne!(
-            out_bytes, static_webp,
-            "静态 WebP 应被实际处理（字节变化），不能被错误绕过"
-        );
-        assert_eq!(out_ct, "image/webp");
-    }
+        let (out, ct) = process_image_blocking(
+            animated_webp.clone(),
+            params_with(|p| p.thumb = Some("300x300".into())),
+            "2026/08/13/anim.webp".into(),
+        )
+        .unwrap();
+        assert_eq!(out, animated_webp);
+        assert_eq!(ct, "image/webp");
 
-    #[test]
-    fn is_animated_image_detects_gif() {
-        // 动画 GIF 的标志是 NETSCAPE2.0 应用扩展块。
-        // 构造包含该标记的最小字节序列（不要求完整 GIF 解码）。
-        let anim_gif: Vec<u8> = {
-            let mut b = b"GIF89a".to_vec();
-            b.extend_from_slice(b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00");
-            b.extend_from_slice(&[0x3b]); // trailer
-            b
-        };
-        assert!(
-            is_animated_image(&anim_gif, image::ImageFormat::Gif),
-            "含 NETSCAPE2.0 标记的 GIF 应被检出为动图"
-        );
-        // 无标记的 GIF 头不应误报
-        let static_gif = b"GIF89a\x01\x00\x01\x00";
-        assert!(
-            !is_animated_image(static_gif, image::ImageFormat::Gif),
-            "无 NETSCAPE 标记的 GIF 不应被误报"
-        );
-    }
-
-    #[test]
-    fn is_animated_image_false_for_jpeg_png() {
-        // JPEG/PNG 不可能是动图，直接返回 false（不扫描字节）。
-        assert!(!is_animated_image(
-            &[0xFF, 0xD8, 0xFF],
-            image::ImageFormat::Jpeg
-        ));
-        assert!(!is_animated_image(
-            &[0x89, 0x50, 0x4E, 0x47],
-            image::ImageFormat::Png
-        ));
+        let static_webp = encode_image(200, 200, Fmt::WebP);
+        let (out, ct) = process_image_blocking(
+            static_webp.clone(),
+            params_with(|p| p.thumb = Some("50x50".into())),
+            "static.webp".into(),
+        )
+        .unwrap();
+        assert_ne!(out, static_webp);
+        assert_eq!(ct, "image/webp");
     }
 }

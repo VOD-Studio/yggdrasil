@@ -15,7 +15,6 @@ use crate::api::error::ApiError;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-// admin 鉴权 + DB 查询仅在 server 构建里被 server function 体引用。
 #[cfg(feature = "server")]
 use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
@@ -24,6 +23,10 @@ use crate::api::database::read_only::{executed_statements, is_read_only_statemen
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
+#[cfg(feature = "server")]
+use sqlparser::dialect::PostgreSqlDialect;
+#[cfg(feature = "server")]
+use sqlparser::parser::Parser;
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy)]
 pub struct ExecuteSqlOpts {
@@ -231,59 +234,35 @@ fn writes_affect_cache(stmts: &[sqlparser::ast::Statement]) -> bool {
     stmts.iter().any(|s| !is_read_only(s))
 }
 
+#[cfg(feature = "server")]
+fn col_json<'a, T: tokio_postgres::types::FromSql<'a> + serde::Serialize>(
+    row: &'a tokio_postgres::Row,
+    idx: usize,
+) -> serde_json::Value {
+    row.try_get::<_, Option<T>>(idx)
+        .ok()
+        .flatten()
+        .map(|v| serde_json::json!(v))
+        .unwrap_or(serde_json::Value::Null)
+}
+
 /// 把一列的值转成 JSON（按 PG 类型名分发）。
 #[cfg(feature = "server")]
 fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
-    use serde_json::json;
-    let ty = row
+    match row
         .columns()
         .get(idx)
         .map(|c| c.type_().name())
-        .unwrap_or("");
-    match ty {
-        "int2" => row
-            .try_get::<_, Option<i16>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
-        "int4" => row
-            .try_get::<_, Option<i32>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
-        "int8" => row
-            .try_get::<_, Option<i64>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
-        "float4" => row
-            .try_get::<_, Option<f32>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
-        "float8" => row
-            .try_get::<_, Option<f64>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
-        "bool" => row
-            .try_get::<_, Option<bool>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
+        .unwrap_or("")
+    {
+        "int2" => col_json::<i16>(row, idx),
+        "int4" => col_json::<i32>(row, idx),
+        "int8" => col_json::<i64>(row, idx),
+        "float4" => col_json::<f32>(row, idx),
+        "float8" => col_json::<f64>(row, idx),
+        "bool" => col_json::<bool>(row, idx),
         // 其余（text/varchar/timestamp/jsonb/...）一律按字符串取，失败则 null
-        _ => row
-            .try_get::<_, Option<String>>(idx)
-            .ok()
-            .flatten()
-            .map(|v| json!(v))
-            .unwrap_or(serde_json::Value::Null),
+        _ => col_json::<String>(row, idx),
     }
 }
 
@@ -292,79 +271,54 @@ fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
 pub async fn execute_sql(sql: String, opts: ExecuteSqlOpts) -> Result<SqlResult, ApiError> {
     let _user = get_current_admin_user().await?;
 
-    #[cfg(feature = "server")]
-    {
-        use sqlparser::dialect::PostgreSqlDialect;
-        use sqlparser::parser::Parser;
+    // 护栏 1（绝禁）：token 序列预检（防多空格绕过）
+    if let Some(name) = is_absolutely_forbidden(&sql) {
+        return Err(AppError::BadRequest(format!("禁止的操作：{}", name)).into());
+    }
 
-        // 护栏 1（绝禁）：字符串预检 DROP/CREATE DATABASE、DROP SCHEMA
-        // （token 序列匹配，防多空格绕过；这类语句无 AST 兜底）
-        if let Some(name) = is_absolutely_forbidden(&sql) {
-            return Err(AppError::BadRequest(format!("禁止的操作：{}", name)).into());
-        }
+    let asts = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
+        .map_err(|e| AppError::BadRequest(format!("SQL 解析失败：{e}")))?;
+    if asts.is_empty() {
+        return Err(AppError::BadRequest("空的 SQL 语句".into()).into());
+    }
 
-        // 解析 SQL
-        let dialect = PostgreSqlDialect {};
-        let asts = Parser::parse_sql(&dialect, &sql)
-            .map_err(|e| AppError::BadRequest(format!("SQL 解析失败：{e}")))?;
-        if asts.is_empty() {
-            return Err(AppError::BadRequest("空的 SQL 语句".into()).into());
-        }
+    if asts.len() > 1 && !opts.allow_multi {
+        return Err(
+            AppError::BadRequest("检测到多条语句，请勾选「允许多语句」后再执行".into()).into(),
+        );
+    }
 
-        // 多语句检查（默认禁止）
-        if asts.len() > 1 && !opts.allow_multi {
+    // 护栏 1+2：AST 检查
+    match check_guards(&asts, opts.confirm_dangerous) {
+        GuardResult::Forbidden(msg) => return Err(AppError::BadRequest(msg).into()),
+        GuardResult::NeedsConfirm => {
             return Err(AppError::BadRequest(
-                "检测到多条语句，请勾选「允许多语句」后再执行".into(),
+                "高危操作（DROP/TRUNCATE/ALTER），需勾选「我了解后果」".into(),
             )
             .into());
         }
-
-        // 护栏 1+2：AST 检查
-        match check_guards(&asts, opts.confirm_dangerous) {
-            GuardResult::Forbidden(msg) => {
-                return Err(AppError::BadRequest(msg).into());
-            }
-            GuardResult::NeedsConfirm => {
-                return Err(AppError::BadRequest(
-                    "高危操作（DROP/TRUNCATE/ALTER），需勾选「我了解后果」".into(),
-                )
-                .into());
-            }
-            GuardResult::Allowed => {}
-        }
-
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let start = std::time::Instant::now;
-
-        // 逐条执行：每条用其 AST 重序列化的形式（stmt.to_string()），
-        // 而非原始整段 SQL——保证执行的语句与护栏检查的 AST 完全一致，
-        // 避免 allow_multi 时整段 SQL 被重复执行，也杜绝读/写分类与实际执行解耦。
-        let mut last_result = SqlResult::default();
-        for stmt in &asts {
-            // 重序列化单条语句为可执行 SQL（去掉末尾分号，避免与 execute 的隐式分号冲突）
-            let stmt_sql = stmt.to_string();
-            last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
-            if last_result.error.is_some() {
-                break;
-            }
-        }
-        // 是否含写语句：抽成纯函数便于单测（见 writes_affect_cache）。
-        let has_write = writes_affect_cache(&asts);
-        // SQL 控制台写操作可能直改 posts/comments/tags，绕过了 server function 的
-        // 正常失效路径（delete_post/create_post 等已在内部失效）。此处全量兜底失效，
-        // 避免最长 10 分钟（TTL_SINGLE_POST=600s）内继续吐出陈旧数据（含已删除文章）。
-        if has_write {
-            crate::cache::invalidate_all_post_caches();
-            crate::cache::invalidate_all_comments();
-            crate::ssr_cache::invalidate_ssr_all_public();
-        }
-        Ok(last_result)
+        GuardResult::Allowed => {}
     }
-    #[cfg(not(feature = "server"))]
-    {
-        let _ = (sql, opts);
-        Ok(SqlResult::default())
+
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let start = std::time::Instant::now;
+
+    // 逐条执行 AST 重序列化结果，确保执行语句与护栏检查完全一致。
+    let mut last_result = SqlResult::default();
+    for stmt in &asts {
+        let stmt_sql = stmt.to_string();
+        last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
+        if last_result.error.is_some() {
+            break;
+        }
     }
+    // 含写语句时全量兜底失效缓存，避免控制台直改业务表后读到陈旧数据。
+    if writes_affect_cache(&asts) {
+        crate::cache::invalidate_all_post_caches();
+        crate::cache::invalidate_all_comments();
+        crate::ssr_cache::invalidate_ssr_all_public();
+    }
+    Ok(last_result)
 }
 
 /// 执行单条语句，返回结果。
@@ -391,20 +345,20 @@ async fn execute_one(
     // SHOW / EXPLAIN 只能原样执行，`EXPLAIN EXPLAIN …`、`FROM (SHOW …)` 都是语法错误。
     let is_query = matches!(stmt, sqlparser::ast::Statement::Query(_));
     let stmt_sql = stmt_sql.trim_end_matches(';');
+    let err_result = |statement_type: String, error: tokio_postgres::Error| {
+        Ok(SqlResult {
+            statement_type,
+            error: Some(format_sql_error(error)),
+            elapsed_ms: start().elapsed().as_millis() as u64,
+            ..Default::default()
+        })
+    };
 
     if with_explain && read_only && is_query {
-        // EXPLAIN 模式：包裹单条语句取执行计划，取首列文本拼接
         let explain_sql = format!("EXPLAIN {stmt_sql}");
         let rows = match client.query(&explain_sql, &[]).await {
             Ok(rows) => rows,
-            Err(error) => {
-                return Ok(SqlResult {
-                    statement_type,
-                    error: Some(format_sql_error(error)),
-                    elapsed_ms: start().elapsed().as_millis() as u64,
-                    ..Default::default()
-                });
-            }
+            Err(error) => return err_result(statement_type, error),
         };
         let explain = rows
             .iter()
@@ -420,12 +374,7 @@ async fn execute_one(
     }
 
     if read_only {
-        // 只读：取结果集。列名从第一行取（空结果集时无列名，前端容错）。
-        // 查询包成子查询并追加 LIMIT MAX_ROWS+1，让 DB 只回传这么多行——避免
-        // `SELECT * FROM big_table` 把整张表物化进内存（仅 statement_timeout 兜底，M11）。
-        // +1 行供客户端检测截断：实际行数 > MAX_ROWS 时 truncated=true。
-        // 内层 SQL 已带 LIMIT 时外层 LIMIT 取更小值，结果正确；列名随子查询透传。
-        // SHOW / EXPLAIN 输出由服务端生成、行数有界，原样执行后同样按 MAX_ROWS 截断。
+        // 查询包成子查询并追加 LIMIT MAX_ROWS+1 防止大表物化；+1 行供截断检测。
         let limited_sql = if is_query {
             format!("SELECT * FROM ({stmt_sql}) AS q LIMIT {}", MAX_ROWS + 1)
         } else {
@@ -433,14 +382,7 @@ async fn execute_one(
         };
         let rows = match client.query(&limited_sql, &[]).await {
             Ok(rows) => rows,
-            Err(error) => {
-                return Ok(SqlResult {
-                    statement_type,
-                    error: Some(format_sql_error(error)),
-                    elapsed_ms: start().elapsed().as_millis() as u64,
-                    ..Default::default()
-                });
-            }
+            Err(error) => return err_result(statement_type, error),
         };
         let columns: Vec<String> = rows
             .first()
@@ -465,17 +407,9 @@ async fn execute_one(
             ..Default::default()
         })
     } else {
-        // 写操作：返回影响行数
         let affected = match client.execute(stmt_sql, &[]).await {
             Ok(affected) => affected,
-            Err(error) => {
-                return Ok(SqlResult {
-                    statement_type,
-                    error: Some(format_sql_error(error)),
-                    elapsed_ms: start().elapsed().as_millis() as u64,
-                    ..Default::default()
-                });
-            }
+            Err(error) => return err_result(statement_type, error),
         };
         Ok(SqlResult {
             affected_rows: affected,
@@ -490,20 +424,12 @@ async fn execute_one(
 mod tests {
     use super::*;
 
-    /// 用 PostgreSql 方言解析 SQL 为 AST 列表,供测试复用。
     fn parse(sql: &str) -> Vec<sqlparser::ast::Statement> {
-        use sqlparser::dialect::PostgreSqlDialect;
-        use sqlparser::parser::Parser;
         Parser::parse_sql(&PostgreSqlDialect {}, sql).unwrap_or_default()
     }
 
-    // ── 护栏 1:绝对禁止(token 序列字符串预检层) ──────────────────
-    // is_absolutely_forbidden 做 token 级匹配,防多空格/制表符/换行绕过。
-    // 关键背景:sqlparser 无法解析 DROP/CREATE DATABASE,这一层是唯一防线。
-
     #[test]
-    fn absolutely_forbidden_targets_database_and_schema() {
-        // 锁定关键字序列集合:任何改动都应是有意识的。
+    fn precheck_matches_forbidden_sequences_and_ignores_benign() {
         assert_eq!(
             ABSOLUTELY_FORBIDDEN,
             &[
@@ -512,346 +438,175 @@ mod tests {
                 &["create", "database"],
             ]
         );
-    }
-
-    #[test]
-    fn precheck_catches_forbidden_regardless_of_case() {
-        for sql in [
-            "DROP DATABASE yggdrasil",
-            "drop schema public",
-            "CREATE DATABASE evil",
-            "Drop Database x",
+        for (sql, expected) in [
+            ("DROP DATABASE yggdrasil", Some("DROP DATABASE")),
+            ("drop schema public", Some("DROP SCHEMA")),
+            ("CREATE DATABASE evil", Some("CREATE DATABASE")),
+            ("Drop Database x", Some("DROP DATABASE")),
+            ("DROP   DATABASE x", Some("DROP DATABASE")),
+            ("drop\tdatabase\tx", Some("DROP DATABASE")),
+            ("DROP\nDATABASE\nx", Some("DROP DATABASE")),
+            ("DROP\t\tDATABASE x;", Some("DROP DATABASE")),
+            ("SELECT * FROM users", None),
+            ("DROP TABLE old_logs", None),
+            ("CREATE TABLE t (id int)", None),
+            ("DELETE FROM t WHERE id = 1", None),
+            ("CREATE INDEX idx ON t (col)", None),
         ] {
-            assert!(is_absolutely_forbidden(sql).is_some(), "应拦截: {sql:?}");
+            assert_eq!(is_absolutely_forbidden(sql), expected, "sql: {sql:?}");
         }
     }
 
     #[test]
-    fn precheck_catches_multi_space_bypass() {
-        // token 序列匹配必须命中多空格/制表符/换行绕过——
-        // 这是改用 is_absolutely_forbidden(替代旧 contains)的核心动机:
-        // sqlparser 无法解析 DROP/CREATE DATABASE,这一层是唯一防线。
-        for sql in [
-            "DROP   DATABASE x",
-            "drop\tdatabase\tx",
-            "DROP\nDATABASE\nx",
-            "DROP\t\tDATABASE x;",
-        ] {
-            assert!(
-                is_absolutely_forbidden(sql).is_some(),
-                "多空格绕过应被拦截: {sql:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn precheck_returns_canonical_name_for_error_message() {
-        assert_eq!(
-            is_absolutely_forbidden("DROP DATABASE x"),
-            Some("DROP DATABASE")
-        );
-        assert_eq!(
-            is_absolutely_forbidden("drop schema public"),
-            Some("DROP SCHEMA")
-        );
-        assert_eq!(
-            is_absolutely_forbidden("CREATE DATABASE evil"),
-            Some("CREATE DATABASE")
-        );
-    }
-
-    #[test]
-    fn create_database_is_blocked_at_both_string_and_ast_layers() {
-        // CREATE DATABASE 能被 sqlparser 解析(→ AST),故有双重防线:
-        // 1. is_absolutely_forbidden(字符串 token 预检)
-        // 2. check_guards 的 Statement::CreateDatabase 分支(AST 层绝禁)
-        // 本测试锁定两道防线都生效,且确认 CREATE DATABASE 确实可被解析
-        // (若未来它变得不可解析,字符串预检就成唯一防线,需另作加固)。
-        assert!(is_absolutely_forbidden("CREATE DATABASE x").is_some());
-        let asts = parse("CREATE DATABASE x");
-        assert!(!asts.is_empty(), "CREATE DATABASE 应可被 sqlparser 解析");
-        assert!(matches!(
-            check_guards(&asts, true),
-            GuardResult::Forbidden(_)
-        ));
-    }
-
-    #[test]
-    fn drop_database_is_guarded_by_both_precheck_and_ast_check() {
-        let asts = parse("DROP DATABASE x");
-        assert!(!asts.is_empty(), "DROP DATABASE 应可被 sqlparser 解析");
-        assert!(matches!(
-            check_guards(&asts, true),
-            GuardResult::Forbidden(_)
-        ));
-        assert!(is_absolutely_forbidden("DROP DATABASE x").is_some());
-    }
-
-    #[test]
-    fn precheck_ignores_benign_statements() {
-        for sql in [
-            "SELECT * FROM users",
-            "DROP TABLE old_logs",
-            "CREATE TABLE t (id int)",
-            "DELETE FROM t WHERE id = 1",
-            "CREATE INDEX idx ON t (col)",
-        ] {
-            assert!(is_absolutely_forbidden(sql).is_none(), "不应误拦: {sql:?}");
-        }
-    }
-
-    // ── 护栏 1:AST 层 DROP SCHEMA 绝禁(防注释/空白绕过字符串预检) ──
-
-    #[test]
-    fn guard_forbids_drop_schema_even_though_string_precheck_is_bypassable() {
-        // 即使字符串预检被某种方式绕过,AST 层仍绝禁 DROP SCHEMA。
-        let asts = parse("DROP SCHEMA public");
-        match check_guards(&asts, true) {
-            GuardResult::Forbidden(msg) => {
-                assert!(msg.contains("SCHEMA"), "DROP SCHEMA 应被禁止, 得到: {msg}")
-            }
-            other => panic!("DROP SCHEMA 应 Forbidden, 得到 {other:?}"),
-        }
-    }
-
-    #[test]
-    fn guard_drop_schema_ignores_confirm_flag() {
-        // 即便勾选了 confirm_dangerous,DROP SCHEMA 仍绝禁。
-        let asts = parse("DROP SCHEMA public");
-        assert!(matches!(
-            check_guards(&asts, true),
-            GuardResult::Forbidden(_)
-        ));
-    }
-
-    // ── 护栏 1:DROP/TRUNCATE/ALTER 需确认 ─────────────────────────
-
-    #[test]
-    fn guard_drop_table_needs_confirm() {
-        let asts = parse("DROP TABLE old_logs");
-        assert!(matches!(
-            check_guards(&asts, false),
-            GuardResult::NeedsConfirm
-        ));
-    }
-
-    #[test]
-    fn guard_drop_table_allowed_with_confirm() {
-        let asts = parse("DROP TABLE old_logs");
-        assert!(matches!(check_guards(&asts, true), GuardResult::Allowed));
-    }
-
-    #[test]
-    fn guard_truncate_needs_confirm() {
-        let asts = parse("TRUNCATE TABLE sessions");
-        assert!(matches!(
-            check_guards(&asts, false),
-            GuardResult::NeedsConfirm
-        ));
-    }
-
-    #[test]
-    fn guard_alter_table_needs_confirm() {
-        let asts = parse("ALTER TABLE posts ADD COLUMN foo text");
-        assert!(matches!(
-            check_guards(&asts, false),
-            GuardResult::NeedsConfirm
-        ));
-    }
-
-    #[test]
-    fn guard_alter_table_allowed_with_confirm() {
-        let asts = parse("ALTER TABLE posts ADD COLUMN foo text");
-        assert!(matches!(check_guards(&asts, true), GuardResult::Allowed));
-    }
-
-    // ── 护栏 2:UPDATE/DELETE 无 WHERE 绝禁 ────────────────────────
-
-    #[test]
-    fn guard_update_without_where_is_forbidden() {
-        let asts = parse("UPDATE posts SET title = 'x'");
-        match check_guards(&asts, true) {
-            GuardResult::Forbidden(msg) => assert!(msg.contains("WHERE")),
-            other => panic!("无 WHERE 的 UPDATE 应 Forbidden, 得到 {other:?}"),
-        }
-    }
-
-    #[test]
-    fn guard_delete_without_where_is_forbidden() {
-        let asts = parse("DELETE FROM posts");
-        match check_guards(&asts, true) {
-            GuardResult::Forbidden(msg) => assert!(msg.contains("WHERE")),
-            other => panic!("无 WHERE 的 DELETE 应 Forbidden, 得到 {other:?}"),
-        }
-    }
-
-    #[test]
-    fn guard_update_with_where_allowed() {
-        let asts = parse("UPDATE posts SET title = 'x' WHERE id = 1");
-        assert!(matches!(check_guards(&asts, false), GuardResult::Allowed));
-    }
-
-    #[test]
-    fn guard_delete_with_where_allowed() {
-        let asts = parse("DELETE FROM posts WHERE id = 1");
-        assert!(matches!(check_guards(&asts, false), GuardResult::Allowed));
-    }
-
-    #[test]
-    fn guard_update_with_where_not_rescued_by_confirm() {
-        // confirm_dangerous 不应放行无 WHERE 的 UPDATE/DELETE——这是不可协商的安全护栏。
-        let asts = parse("UPDATE posts SET title = 'x'");
-        assert!(matches!(
-            check_guards(&asts, true),
-            GuardResult::Forbidden(_)
-        ));
-    }
-
-    // ── 正常语句 ───────────────────────────────────────────────────
-
-    #[test]
-    fn guard_allows_select_insert_create() {
-        for sql in [
-            "SELECT * FROM posts",
-            "INSERT INTO posts (title) VALUES ('x')",
-            "CREATE TABLE t (id int)",
-        ] {
+    fn database_ddl_is_blocked_at_both_string_and_ast_layers() {
+        for sql in ["CREATE DATABASE x", "DROP DATABASE x"] {
+            assert!(is_absolutely_forbidden(sql).is_some(), "{sql}");
             let asts = parse(sql);
-            assert!(
-                matches!(check_guards(&asts, false), GuardResult::Allowed),
-                "应放行: {sql}"
-            );
+            assert!(!asts.is_empty(), "{sql} 应可被 sqlparser 解析");
+            assert!(matches!(
+                check_guards(&asts, true),
+                GuardResult::Forbidden(_)
+            ));
         }
     }
 
-    // ── 多语句:任一命中即拒 ───────────────────────────────────────
-
     #[test]
-    fn guard_checks_all_statements_in_batch() {
-        // 第二条是无 WHERE 的 DELETE,即便第一条正常,整体也应被拦。
-        let asts = parse("SELECT 1; DELETE FROM posts");
-        assert!(matches!(
-            check_guards(&asts, false),
-            GuardResult::Forbidden(_)
-        ));
-    }
-
-    #[test]
-    fn guard_first_dangerous_short_circuits() {
-        // 第一条 DROP TABLE 未确认,应在 NeedsConfirm 处停下。
-        let asts = parse("DROP TABLE a; SELECT 1");
-        assert!(matches!(
-            check_guards(&asts, false),
-            GuardResult::NeedsConfirm
-        ));
-    }
-
-    // ── statement_type_name ───────────────────────────────────────
-
-    #[test]
-    fn statement_type_name_maps_variants() {
-        assert_eq!(statement_type_name(&parse("SELECT 1")[0]), "Select");
-        assert_eq!(
-            statement_type_name(&parse("INSERT INTO t (a) VALUES (1)")[0]),
-            "Insert"
-        );
-        assert_eq!(
-            statement_type_name(&parse("UPDATE t SET a = 1 WHERE id = 1")[0]),
-            "Update"
-        );
-        assert_eq!(
-            statement_type_name(&parse("DELETE FROM t WHERE id = 1")[0]),
-            "Delete"
-        );
-        assert_eq!(
-            statement_type_name(&parse("CREATE TABLE t (id int)")[0]),
-            "CreateTable"
-        );
-        assert_eq!(
-            statement_type_name(&parse("ALTER TABLE t ADD COLUMN x int")[0]),
-            "AlterTable"
-        );
-        assert_eq!(statement_type_name(&parse("DROP TABLE t")[0]), "Drop");
-        assert_eq!(statement_type_name(&parse("TRUNCATE t")[0]), "Truncate");
-    }
-
-    // ── is_read_only ──────────────────────────────────────────────
-
-    #[test]
-    fn is_read_only_classifies_correctly() {
-        assert!(is_read_only(&parse("SELECT 1")[0]));
-        assert!(is_read_only(&parse("EXPLAIN SELECT 1")[0]));
-        assert!(!is_read_only(&parse("UPDATE t SET a = 1 WHERE id = 1")[0]));
-        assert!(!is_read_only(&parse("DELETE FROM t WHERE id = 1")[0]));
-        assert!(!is_read_only(&parse("INSERT INTO t (a) VALUES (1)")[0]));
-    }
-
-    #[test]
-    fn is_read_only_keeps_show_statements_read_only() {
-        assert!(is_read_only(&parse("SHOW search_path")[0]));
-    }
-
-    #[test]
-    fn guard_forbids_unbounded_delete_hidden_behind_explain_analyze_or_cte() {
-        // EXPLAIN ANALYZE 与 data-modifying CTE 会真正执行内层 DML，
-        // 无 WHERE 护栏必须同样作用于内层语句。
-        for sql in [
-            "EXPLAIN ANALYZE DELETE FROM posts",
-            "EXPLAIN (ANALYZE) UPDATE posts SET title = 'x'",
-            "WITH d AS (DELETE FROM posts RETURNING *) SELECT * FROM d",
-            "WITH x AS (SELECT 1) DELETE FROM posts",
+    fn check_guards_enforces_dangerous_and_where_rules() {
+        // (sql, confirm_dangerous, expected_variant_and_substring)
+        enum Expect {
+            Allowed,
+            NeedsConfirm,
+            Forbidden(&'static str),
+        }
+        for (sql, confirm, expect) in [
+            ("DROP SCHEMA public", false, Expect::Forbidden("SCHEMA")),
+            ("DROP SCHEMA public", true, Expect::Forbidden("SCHEMA")),
+            ("DROP TABLE old_logs", false, Expect::NeedsConfirm),
+            ("DROP TABLE old_logs", true, Expect::Allowed),
+            ("TRUNCATE TABLE sessions", false, Expect::NeedsConfirm),
+            (
+                "ALTER TABLE posts ADD COLUMN foo text",
+                false,
+                Expect::NeedsConfirm,
+            ),
+            (
+                "ALTER TABLE posts ADD COLUMN foo text",
+                true,
+                Expect::Allowed,
+            ),
+            (
+                "UPDATE posts SET title = 'x'",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            ("DELETE FROM posts", true, Expect::Forbidden("WHERE")),
+            (
+                "UPDATE posts SET title = 'x' WHERE id = 1",
+                false,
+                Expect::Allowed,
+            ),
+            ("DELETE FROM posts WHERE id = 1", false, Expect::Allowed),
+            ("SELECT * FROM posts", false, Expect::Allowed),
+            (
+                "INSERT INTO posts (title) VALUES ('x')",
+                false,
+                Expect::Allowed,
+            ),
+            ("CREATE TABLE t (id int)", false, Expect::Allowed),
+            (
+                "SELECT 1; DELETE FROM posts",
+                false,
+                Expect::Forbidden("WHERE"),
+            ),
+            ("DROP TABLE a; SELECT 1", false, Expect::NeedsConfirm),
+            (
+                "EXPLAIN ANALYZE DELETE FROM posts",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            (
+                "EXPLAIN (ANALYZE) UPDATE posts SET title = 'x'",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            (
+                "WITH d AS (DELETE FROM posts RETURNING *) SELECT * FROM d",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            (
+                "WITH x AS (SELECT 1) DELETE FROM posts",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
         ] {
-            match check_guards(&parse(sql), true) {
-                GuardResult::Forbidden(msg) => assert!(msg.contains("WHERE"), "{sql}: {msg}"),
-                other => panic!("{sql} 应被 WHERE 护栏拦截, got {other:?}"),
+            let result = check_guards(&parse(sql), confirm);
+            match (result, expect) {
+                (GuardResult::Allowed, Expect::Allowed)
+                | (GuardResult::NeedsConfirm, Expect::NeedsConfirm) => {}
+                (GuardResult::Forbidden(msg), Expect::Forbidden(needle)) => {
+                    assert!(msg.contains(needle), "{sql}: {msg}");
+                }
+                (got, _) => panic!("{sql} (confirm={confirm}) got {got:?}"),
             }
         }
     }
 
-    // ── writes_affect_cache（SQL 控制台兜底失效开关） ─────────────
-    // 任何写语句（非只读）都应触发全量缓存失效，兜底绕过 server function 的直改 DB。
-
     #[test]
-    fn writes_affect_cache_true_for_write_statements() {
-        for sql in [
-            "UPDATE posts SET deleted_at = NOW() WHERE id = 648",
-            "DELETE FROM posts WHERE id = 648",
-            "INSERT INTO posts (title) VALUES ('x')",
-            "TRUNCATE posts",
-            "ALTER TABLE posts ADD COLUMN x int",
-            "DROP TABLE posts",
-            "EXPLAIN ANALYZE DELETE FROM posts WHERE id = 648",
-            "EXPLAIN (ANALYZE) UPDATE posts SET title = 'x' WHERE id = 648",
-            "WITH d AS (DELETE FROM posts WHERE id = 648 RETURNING *) SELECT * FROM d",
-            "SELECT * INTO posts_copy FROM posts",
+    fn statement_classification_and_cache_invalidation() {
+        for (sql, expected) in [
+            ("SELECT 1", "Select"),
+            ("INSERT INTO t (a) VALUES (1)", "Insert"),
+            ("UPDATE t SET a = 1 WHERE id = 1", "Update"),
+            ("DELETE FROM t WHERE id = 1", "Delete"),
+            ("CREATE TABLE t (id int)", "CreateTable"),
+            ("ALTER TABLE t ADD COLUMN x int", "AlterTable"),
+            ("DROP TABLE t", "Drop"),
+            ("TRUNCATE t", "Truncate"),
         ] {
-            assert!(
-                writes_affect_cache(&parse(sql)),
-                "写语句应触发兜底失效：{sql:?}"
-            );
+            assert_eq!(statement_type_name(&parse(sql)[0]), expected, "{sql}");
+        }
+
+        for (sql, read_only) in [
+            ("SELECT 1", true),
+            ("EXPLAIN SELECT 1", true),
+            ("SHOW search_path", true),
+            ("UPDATE t SET a = 1 WHERE id = 1", false),
+            ("DELETE FROM t WHERE id = 1", false),
+            ("INSERT INTO t (a) VALUES (1)", false),
+        ] {
+            assert_eq!(is_read_only(&parse(sql)[0]), read_only, "{sql}");
+        }
+
+        for (sql, affects) in [
+            ("UPDATE posts SET deleted_at = NOW() WHERE id = 648", true),
+            ("DELETE FROM posts WHERE id = 648", true),
+            ("INSERT INTO posts (title) VALUES ('x')", true),
+            ("TRUNCATE posts", true),
+            ("ALTER TABLE posts ADD COLUMN x int", true),
+            ("DROP TABLE posts", true),
+            ("EXPLAIN ANALYZE DELETE FROM posts WHERE id = 648", true),
+            (
+                "EXPLAIN (ANALYZE) UPDATE posts SET title = 'x' WHERE id = 648",
+                true,
+            ),
+            (
+                "WITH d AS (DELETE FROM posts WHERE id = 648 RETURNING *) SELECT * FROM d",
+                true,
+            ),
+            ("SELECT * INTO posts_copy FROM posts", true),
+            (
+                "SELECT 1; UPDATE posts SET deleted_at = NULL WHERE id = 648",
+                true,
+            ),
+            ("SELECT 1", false),
+            ("EXPLAIN SELECT * FROM posts", false),
+            ("SELECT id FROM posts WHERE id = 1", false),
+        ] {
+            assert_eq!(writes_affect_cache(&parse(sql)), affects, "{sql:?}");
         }
     }
 
-    #[test]
-    fn writes_affect_cache_false_for_read_only_statements() {
-        for sql in [
-            "SELECT 1",
-            "EXPLAIN SELECT * FROM posts",
-            "SELECT id FROM posts WHERE id = 1",
-        ] {
-            assert!(
-                !writes_affect_cache(&parse(sql)),
-                "只读语句不应触发兜底失效：{sql:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn writes_affect_cache_mixed_statements_flagged() {
-        // 多语句中混入任一写语句即应触发（与 allow_multi 语义一致）。
-        let stmts = parse("SELECT 1; UPDATE posts SET deleted_at = NULL WHERE id = 648");
-        assert!(writes_affect_cache(&stmts));
-    }
     #[test]
     fn format_sql_error_truncates_long_messages() {
         let message = format_sql_error("x".repeat(2_500));

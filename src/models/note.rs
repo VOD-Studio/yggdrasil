@@ -1,4 +1,6 @@
 //! 笔记、不可变版本和有序笔记本的共享模型。
+#[cfg(target_arch = "wasm32")]
+use super::rfc3339;
 use chrono::{DateTime, Utc};
 #[cfg(feature = "server")]
 use rmcp::schemars;
@@ -52,35 +54,20 @@ pub struct Note {
     pub version: i32,
     pub kind: NoteKind,
     pub title: String,
-    /// 编辑 Markdown。公开详情端点已改为只返回 [`super::public_note::PublicNote`]，
-    /// 不再传输本字段。注意 `#[serde(default)]` 编译在本侧二进制里，保护的是
-    /// **新客户端读旧响应**（滚动部署中旧节点仍发全字段，缺字段才触发默认值）；
-    /// 发布切换前已打开的旧标签页（旧二进制、无默认值）反序列化新响应仍会报错，
-    /// 需刷新页面——这是公开响应结构变更的已知残留风险，与方案 §6.7 的
-    /// 「旧标签页跨部署兼容性单独评估」一致。
+    /// 编辑 Markdown（公开详情仅返回 [`super::public_note::PublicNote`]）。
+    /// `#[serde(default)]` 保证新客户端仍能反序列化不含此字段的响应。
     #[serde(default)]
     pub content_md: String,
     pub content_html: String,
     pub toc_html: String,
     pub summary: String,
     pub tags: Vec<String>,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
+    #[serde(default)]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
     /// 仅管理接口填充。公开接口不暴露工作稿或知识库版本。
     #[serde(default)]
@@ -88,10 +75,7 @@ pub struct Note {
     #[serde(default)]
     pub knowledge_version: Option<i32>,
     #[serde(default)]
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize_option")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub deleted_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub notebook_ids: Vec<i32>,
@@ -158,10 +142,7 @@ pub struct NotebookNote {
     pub title: String,
     pub summary: String,
     pub sections: u32,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
 }
 
@@ -176,10 +157,7 @@ pub struct NotebookPageEntries {
 pub struct RecentNote {
     pub slug: String,
     pub title: String,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub date: DateTime<Utc>,
 }
 
@@ -207,19 +185,11 @@ pub struct Notebook {
     pub title: String,
     pub description: String,
     pub is_public: bool,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
+    #[serde(default)]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub archived_at: Option<DateTime<Utc>>,
     pub note_count: i64,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
 }
 
@@ -342,10 +312,7 @@ pub struct NotebookAddResult {
 pub struct NoteRevision {
     pub version: i32,
     pub title: String,
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
+    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
 }
 

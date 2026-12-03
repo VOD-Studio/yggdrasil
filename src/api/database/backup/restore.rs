@@ -1,7 +1,7 @@
 //! COPY 感知的 SQL 预处理、原子恢复、临时文件清理与缓存失效。
 
 use super::commands::psql_restore_command;
-use crate::api::database::tasks::{self, TaskStatus};
+use crate::api::database::tasks;
 use std::fs::File;
 use std::path::PathBuf;
 
@@ -162,15 +162,7 @@ pub(super) async fn run_restore(task_id: &str, source: File) {
     let db_url = match std::env::var("DATABASE_URL") {
         Ok(u) if !u.is_empty() => u,
         _ => {
-            tasks::update(
-                task_id,
-                "DATABASE_URL 未配置",
-                100,
-                TaskStatus::Failed,
-                None,
-                Some("恢复需要 DATABASE_URL".to_string()),
-                None,
-            );
+            tasks::fail(task_id, "DATABASE_URL 未配置", "恢复需要 DATABASE_URL");
             return;
         }
     };
@@ -183,26 +175,14 @@ pub(super) async fn run_restore(task_id: &str, source: File) {
     .await
     .unwrap_or(false);
     if !psql_ok {
-        tasks::update(
+        tasks::fail(
             task_id,
             "psql 不可用",
-            100,
-            TaskStatus::Failed,
-            None,
-            Some("恢复需要 psql，但当前环境未安装 psql".to_string()),
-            None,
+            "恢复需要 psql，但当前环境未安装 psql",
         );
         return;
     }
-    tasks::update(
-        task_id,
-        "正在用 psql 恢复",
-        50,
-        TaskStatus::Running,
-        None,
-        None,
-        None,
-    );
+    tasks::progress(task_id, "正在用 psql 恢复", 50);
     // 预处理备份与 psql 恢复均为阻塞文件/子进程操作，整体移出 tokio worker。
     // 临时 SQL 由 RAII 守卫在成功、失败和启动错误路径统一删除。
     let restore_result = tokio::task::spawn_blocking(move || {
@@ -227,30 +207,17 @@ pub(super) async fn run_restore(task_id: &str, source: File) {
             crate::cache::invalidate_log_targets();
             crate::cache::invalidate_all_sessions();
             crate::api::image::invalidate_all_caches().await;
-            tasks::update(task_id, "恢复完成", 100, TaskStatus::Done, None, None, None);
+            tasks::finish(task_id, "恢复完成", None, None);
         }
         Ok(o) => {
-            let stderr = String::from_utf8_lossy(&o.stderr).to_string();
-            tasks::update(
+            tasks::fail(
                 task_id,
                 "恢复失败",
-                100,
-                TaskStatus::Failed,
-                None,
-                Some(stderr),
-                None,
+                String::from_utf8_lossy(&o.stderr).into_owned(),
             );
         }
         Err(e) => {
-            tasks::update(
-                task_id,
-                "psql 启动失败",
-                100,
-                TaskStatus::Failed,
-                None,
-                Some(e.to_string()),
-                None,
-            );
+            tasks::fail(task_id, "psql 启动失败", e.to_string());
         }
     }
 }

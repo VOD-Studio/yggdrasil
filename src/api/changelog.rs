@@ -17,15 +17,10 @@
 //! 分类标签默认中性灰，只有新增（clay）与安全（danger）着色，见 `changelog.css`。
 //! `## [Unreleased]` 不进入页面数据：部署即发版，未发布段落只留在仓库文件里。
 
-// 与 settings 等模块一致：Leptos `#[server]` 宏触发 deprecated/unit 提示，按项目惯例放行。
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
 use leptos::prelude::*;
-
-// ===========================================================================
-// 数据结构（双 target 共享：server 序列化 → WASM 反序列化渲染）
-// ===========================================================================
 
 /// 变更分类。对应 Keep a Changelog 的标准分类 + 本项目扩展的 Internal。
 ///
@@ -114,10 +109,6 @@ pub struct ChangelogData {
     /// 版本列表（按 CHANGELOG.md 出现顺序，通常为最新在前）。
     pub versions: Vec<VersionEntry>,
 }
-
-// ===========================================================================
-// 服务端：解析与渲染
-// ===========================================================================
 
 /// CHANGELOG.md 原文，编译期内嵌。
 #[cfg(feature = "server")]
@@ -270,29 +261,13 @@ fn render_section(md: &str) -> String {
     crate::api::markdown::render_markdown_enhanced(trimmed).html
 }
 
-// ===========================================================================
-// Server function
-// ===========================================================================
-
-/// 获取结构化的更新日志数据。
-///
-/// 公开接口；首次调用解析 + 渲染后永久缓存，之后均为一次 `LazyLock` 读取 + clone。
+/// 获取结构化的更新日志数据（首次解析后 `LazyLock` 缓存）。
 #[server(GetChangelog, endpoint = "get_changelog", input = leptos::server_fn::codec::Json)]
 pub async fn get_changelog() -> Result<ChangelogData, ApiError> {
-    #[cfg(feature = "server")]
-    {
-        let data = tokio::task::spawn_blocking(|| CHANGELOG_PARSED.clone())
-            .await
-            .map_err(|_| crate::api::error::AppError::Internal("更新日志解析任务失败"))?;
-        Ok(data)
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(ChangelogData {
-            versions: Vec::new(),
-        })
-    }
+    let data = tokio::task::spawn_blocking(|| CHANGELOG_PARSED.clone())
+        .await
+        .map_err(|_| crate::api::error::AppError::Internal("更新日志解析任务失败"))?;
+    Ok(data)
 }
 
 /// 最新已发布版本的版本号与日期，供关于页显示。
@@ -305,10 +280,6 @@ pub async fn latest_release() -> Result<Option<(String, Option<String>)>, ApiErr
         .next()
         .map(|v| (v.version, v.date)))
 }
-
-// ===========================================================================
-// 测试
-// ===========================================================================
 
 #[cfg(all(test, feature = "server"))]
 mod tests {
@@ -330,24 +301,15 @@ mod tests {
     }
 
     #[test]
-    fn parse_version_header_with_date() {
-        let (ver, date) = parse_version_header("## [0.8.3] - 2026-08-03");
-        assert_eq!(ver, "0.8.3");
-        assert_eq!(date.as_deref(), Some("2026-08-03"));
-    }
-
-    #[test]
-    fn parse_version_header_unreleased() {
-        let (ver, date) = parse_version_header("## [Unreleased]");
-        assert_eq!(ver, "Unreleased");
-        assert!(date.is_none());
-    }
-
-    #[test]
-    fn parse_version_header_no_brackets() {
-        let (ver, date) = parse_version_header("## Some Title");
-        assert_eq!(ver, "Some Title");
-        assert!(date.is_none());
+    fn parse_version_header_cases() {
+        for (line, version, date) in [
+            ("## [0.8.3] - 2026-08-03", "0.8.3", Some("2026-08-03")),
+            ("## [Unreleased]", "Unreleased", None),
+            ("## Some Title", "Some Title", None),
+        ] {
+            let (ver, d) = parse_version_header(line);
+            assert_eq!((ver.as_str(), d.as_deref()), (version, date));
+        }
     }
 
     #[test]

@@ -56,6 +56,11 @@ fn join_mcp_url(base_url: &str) -> String {
     format!("{trimmed}/mcp")
 }
 
+/// 包装 `{"mcpServers": { SERVER_NAME: entry }}` 并格式化为 2 空格 JSON。
+fn mcp_servers_json(entry: serde_json::Value) -> String {
+    pretty_json(&serde_json::json!({ "mcpServers": { SERVER_NAME: entry } }))
+}
+
 /// 生成各客户端配置 + CLI 命令。
 ///
 /// - `base_url`：站点根 URL（形如 `https://rua.plus`），不带 `/mcp` 后缀。
@@ -63,84 +68,50 @@ fn join_mcp_url(base_url: &str) -> String {
 pub fn generate_client_configs(base_url: &str, token: &str) -> ClientConfigs {
     let mcp_url = join_mcp_url(base_url);
     let auth_header = format!("Bearer {token}");
+    let headers = serde_json::json!({ "Authorization": auth_header });
 
-    // --- Claude Code：type = "http"（非 "streamable-http"，否则静默连接失败） ---
-    let claude_code_json = serde_json::json!({
-        "mcpServers": {
-            SERVER_NAME: {
-                "type": "http",
-                "url": mcp_url,
-                "headers": { "Authorization": auth_header }
-            }
-        }
-    });
-
-    // --- Cursor：不带 type 字段，按 URL 自动识别 streamable-http ---
-    let cursor_json = serde_json::json!({
-        "mcpServers": {
-            SERVER_NAME: {
-                "url": mcp_url,
-                "headers": { "Authorization": auth_header }
-            }
-        }
-    });
-
-    // --- Cline：type = "streamableHttp"（驼峰），带 disabled / autoApprove ---
-    let cline_json = serde_json::json!({
-        "mcpServers": {
-            SERVER_NAME: {
-                "type": "streamableHttp",
-                "url": mcp_url,
-                "headers": { "Authorization": auth_header },
-                "disabled": false,
-                "autoApprove": []
-            }
-        }
-    });
-    // --- Oh-My-Pi：type = "http"（与 Claude Code 同形）。omp 不识别 transport/streamable-http，
-    //     遇未知字段会退化为 stdio 并因缺 command 报错丢弃。与 Claude Code 的 JSON 体相同，
-    //     差异仅在配置文件路径（见上方字段文档）。
-    let omp_json = serde_json::json!({
-        "mcpServers": {
-            SERVER_NAME: {
-                "type": "http",
-                "url": mcp_url,
-                "headers": { "Authorization": auth_header }
-            }
-        }
-    });
-
-    // --- OpenCode：根键 mcp（非 mcpServers），remote 端点用 type: "remote"（非 streamable-http） ---
-    // 带 $schema 与 enabled 字段（opencode.ai 官方文档要求）。
-    let opencode_json = serde_json::json!({
+    // Claude Code 与 Oh-My-Pi 同形：type = "http"（写 streamable-http 会静默失败/退化为 stdio）。
+    let claude_code_json = mcp_servers_json(serde_json::json!({
+        "type": "http",
+        "url": mcp_url,
+        "headers": headers
+    }));
+    // Cursor 不带 type 字段，按 URL 自动识别 streamable-http。
+    let cursor_json = mcp_servers_json(serde_json::json!({
+        "url": mcp_url,
+        "headers": headers
+    }));
+    // Cline：type = "streamableHttp"（驼峰），附带 disabled / autoApprove。
+    let cline_json = mcp_servers_json(serde_json::json!({
+        "type": "streamableHttp",
+        "url": mcp_url,
+        "headers": headers,
+        "disabled": false,
+        "autoApprove": []
+    }));
+    // OpenCode：根键 mcp（非 mcpServers），remote 端点用 type: "remote"，带 $schema 与 enabled。
+    let opencode_json = pretty_json(&serde_json::json!({
         "$schema": "https://opencode.ai/config.json",
         "mcp": {
             SERVER_NAME: {
                 "type": "remote",
                 "url": mcp_url,
                 "enabled": true,
-                "headers": { "Authorization": auth_header }
+                "headers": headers
             }
         }
-    });
-
-    // Codex 官方文档：https://developers.openai.com/codex/mcp
-    // JSON 字符串的引号与转义也适用于 TOML 基本字符串，复用 serde_json 避免直接插值。
+    }));
+    // JSON 字符串引号与转义同时适用于 TOML 基本字符串，复用 serde_json 避免直接插值。
     let codex_toml = format!(
         "[mcp_servers.{SERVER_NAME}]\nurl = {}\nhttp_headers = {{ Authorization = {} }}",
         serde_json::json!(mcp_url),
         serde_json::json!(auth_header),
     );
-
-    // --- 通用：单个 server entry 的纯净形式 ---
-    let generic_json = serde_json::json!({
+    let generic_json = pretty_json(&serde_json::json!({
         "type": "streamable-http",
         "url": mcp_url,
-        "headers": { "Authorization": auth_header }
-    });
-
-    // --- Claude Code CLI 一行命令 ---
-    // 注意 header 值用双引号包裹（含空格）；shell 安全起见整个 header 用双引号。
+        "headers": headers
+    }));
     let claude_cli = format!(
         "claude mcp add --transport http {SERVER_NAME} {mcp_url} \\\n  --header \"Authorization: Bearer {token}\""
     );
@@ -156,13 +127,13 @@ pub fn generate_client_configs(base_url: &str, token: &str) -> ClientConfigs {
             serde_json::json!(mcp_url),
             serde_json::json!(auth_header),
         ),
-        claude_code_json: pretty_json(&claude_code_json),
-        cursor_json: pretty_json(&cursor_json),
-        cline_json: pretty_json(&cline_json),
-        omp_json: pretty_json(&omp_json),
-        opencode_json: pretty_json(&opencode_json),
+        omp_json: claude_code_json.clone(),
+        claude_code_json,
+        cursor_json,
+        cline_json,
+        opencode_json,
         codex_toml,
-        generic_json: pretty_json(&generic_json),
+        generic_json,
         claude_cli,
     }
 }

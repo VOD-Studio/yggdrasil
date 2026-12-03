@@ -1,10 +1,5 @@
-//! Axum 中间件与启动期纯函数。
-//!
-//! 从 `main.rs` 抽出的、可独立测试的服务端 HTTP 中间件（cache-control、admin
-//! 守卫、上一发布资源保留窗口）。响应压缩在 `crate::compression`。整体 server-only。
-//!
-//! 这些函数此前散落在 `main.rs`，既无法单独测试也使入口职责过载。迁移后
-//! `startup.rs` 的路由组装以全路径 `crate::middleware::xxx` 引用，语义不变。
+//! Axum 中间件（cache-control、admin 守卫、panic 捕获、旧发布资源保留窗口等）。
+//! 响应压缩位于 `crate::compression`。整体 server-only。
 
 #![cfg(feature = "server")]
 
@@ -117,13 +112,9 @@ pub(crate) fn cache_control_for_path(
         return None;
     }
 
-    // /pkg/ 下 cargo-leptos 产物：文件名带内容哈希（`<name>.<22 位哈希>.<扩展名>`）的永不变化，
-    // 可长期缓存；其余（固定文件名）随部署变化。
-    //
-    // 入口 `yggdrasil.<哈希>.{js,wasm}` 只有发布装配按最终内容重命名后才 immutable：cargo-leptos
-    // 先按内容算哈希改名，之后才把分包加载器 `__wasm_split.<哈希>.js` 的文件名写进入口。未经装配
-    // 的产物（dev、回归构建）里，只改懒加载代码会换掉加载器文件名而入口同名；入口若 immutable，
-    // 回访浏览器会一直用旧入口去请求已删除的旧加载器，整页无法水合，所以仍每次校验。
+    // /pkg/ 下带 22 位内容哈希的文件可长期缓存；其余随部署变化。
+    // 入口 `yggdrasil.<哈希>.{js,wasm}` 仅在发布装配按最终内容重命名后才 immutable，
+    // 否则只改懒加载分包时会替换加载器文件名而入口同名，长期缓存会导致水合失败。
     if path.starts_with("/pkg/") {
         let immutable = is_hashed_pkg_file(path)
             && (entry_content_addressed || !path.starts_with(PKG_ENTRY_PREFIX));
@@ -134,8 +125,7 @@ pub(crate) fn cache_control_for_path(
         }));
     }
 
-    // rustdoc 的哈希命名文件（含字体）同样永不变化；此前样式/脚本每次回源校验、字体只缓存 5 分钟，
-    // 而 `/doc/` 占了 CDN 出流量的大头。
+    // rustdoc 与 CodeMirror 的哈希命名产物内容永不变化。
     if is_hashed_doc_file(path) || is_hashed_codemirror_file(path) {
         return Some(HeaderValue::from_static(IMMUTABLE));
     }
@@ -250,18 +240,9 @@ fn panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> axum::respons
 
 /// Axum 中间件：`/admin*` 的 SSR 层认证守卫。
 ///
-/// 未登录访问后台时，服务端**直接 302 跳转 `/login`**，根本不进入前端应用
-/// SSR 渲染器。此前后台鉴权完全在客户端 WASM 完成（SSR 渲染骨架屏 → WASM
-/// 下载/编译 → hydrate → 异步 `get_current_user()` → 客户端 `navigator.push`），
-/// 整条链串行，未登录用户首屏要"空白好久"才跳登录。
-///
-/// - 只匹配 `/admin*`，其它路径（`/login`、公开页、`/api/*`）直接放行。
-/// - 复用 `get_user_by_token`：命中内存缓存 + 校验 `session_generation`
-///   （封禁/降级后旧 session 立即失效），与客户端鉴权同一套语义。
-/// - 无 token、token 无效/过期/世代号不匹配、非管理员：302 跳转 `/login`。
-/// - 仅 DB 错误时 **fail-open**（放行进入 SSR）：避免数据库抖动把已登录的
-///   管理员也踢到登录页；客户端 `AdminLayout` 仍有兜底校验。
-/// - `/admin` 与 `/login` 本就不进 `cache_control_for_path` 缓存，302 不会被缓存。
+/// - 只拦截 `/admin*`；复用 `get_user_by_token`（含 `session_generation` 校验）；
+/// - 无 token、token 无效/过期或非管理员直接 302 跳转 `/login`；
+/// - 仅 DB 错误时 **fail-open** 放行，由客户端 `AdminLayout` 兜底，避免 DB 抖动误踢已登录管理员。
 pub(crate) async fn admin_guard(
     req: axum::extract::Request,
     next: axum::middleware::Next,
@@ -411,15 +392,11 @@ fn previous_asset_file(previous_root: &std::path::Path, path: &str) -> Option<st
     file.is_file().then_some(file)
 }
 
-/// Axum 中间件（由 startup.rs 按需挂载）：旧发布资源保留窗口（plan §6.7）。
+/// Axum 中间件（由 startup.rs 按需挂载）：旧发布资源保留窗口。
 ///
-/// 滚动更新后，已打开标签页与反代/浏览器缓存的旧 HTML 仍引用上一发布的带
-/// hash 资源（含按路由懒加载的 WASM 分包）；新发布未收录这些文件时（404），
-/// 回退到 `YGG_PREVIOUS_PUBLIC_DIR` 同路径文件。语义：
-/// - 只拦截 /pkg/、CodeMirror 的 hash 分包和已移除的固定路径资源的 GET 404；
-/// - 复用 ServeFile 的内容类型推断与 `.br` 旁车协商（release public 自带旁车，
-///   与静态资源服务的预压缩行为一致）；
-/// - 内容寻址资源使用 immutable，旧固定路径每次校验；均带 `x-previous-release` 标记。
+/// 滚动更新后，旧标签页与缓存 HTML 仍可能请求上一发布的 `/pkg/`、CodeMirror 哈希分包
+/// 或已移除的固定路径资源；当前发布 404 时回退到 `YGG_PREVIOUS_PUBLIC_DIR`（支持 `.br`
+/// 预压缩），并附加 `x-previous-release: 1`。
 pub(crate) async fn previous_release_assets(
     previous_root: std::path::PathBuf,
     req: axum::extract::Request,
@@ -488,21 +465,32 @@ pub(crate) async fn previous_release_assets(
 #[cfg(test)]
 mod tests {
     use super::{cache_control_for_path, previous_asset_file};
-    use axum::http::{header, Method, Request};
+    use axum::http::{header, Method, Request, StatusCode};
     use tower::ServiceExt;
+
+    const NO_CACHE: &str = "public, no-cache";
+    const NO_STORE: &str = "no-store";
+    const PRIVATE_NO_STORE: &str = "private, no-store";
+    const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+    const PUBLIC_DEFAULT: &str = "public, max-age=300, stale-while-revalidate=3600";
+
+    fn req_get(uri: &str) -> Request<axum::body::Body> {
+        Request::get(uri).body(axum::body::Body::empty()).unwrap()
+    }
+
+    fn cache_val(path: &str, method: &Method, entry_ca: bool) -> Option<String> {
+        cache_control_for_path(path, None, method, entry_ca).map(|v| v.to_str().unwrap().to_owned())
+    }
 
     #[test]
     fn admin_guard_redirects_invalid_session_and_fails_open_only_on_db_error() {
         use super::admin_guard_allows;
         use crate::models::user::UserRole;
 
-        // 无 cookie、token 无效/过期/世代号不匹配、非管理员：拦截。
         assert!(!admin_guard_allows::<()>(None));
         assert!(!admin_guard_allows::<()>(Some(Ok(None))));
         assert!(!admin_guard_allows::<()>(Some(Ok(Some(UserRole::Blocked)))));
-        // 有效管理员会话：放行。
         assert!(admin_guard_allows::<()>(Some(Ok(Some(UserRole::Admin)))));
-        // 仅 DB 错误 fail-open。
         let db_error: Result<Option<UserRole>, &str> = Err("db down");
         assert!(admin_guard_allows(Some(db_error)));
     }
@@ -520,86 +508,178 @@ mod tests {
         std::fs::create_dir_all(root.join("uploads")).unwrap();
         std::fs::write(root.join("uploads").join("secret.txt"), b"secret").unwrap();
 
-        let get = |path: &str| previous_asset_file(&root, path);
         assert_eq!(
-            get("/pkg/legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"),
+            previous_asset_file(&root, "/pkg/legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"),
             Some(pkg.join("legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"))
         );
-        // 缺失文件与目录外前缀一律 None；非 Normal 分量（含 %2e%2e 编码形态的
-        // 字面量不匹配文件名，../ 形态则被分量检查拒绝）。
-        assert_eq!(get("/pkg/missing.js"), None);
-        assert_eq!(get("/pkg/"), None);
-        assert_eq!(
-            get("/assets/legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"),
-            None
-        );
-        assert_eq!(get("/uploads/secret.txt"), None);
-        assert_eq!(get("/api/posts"), None);
-        assert_eq!(get("/pkg/../uploads/secret.txt"), None);
-        assert_eq!(get("/pkg/%2e%2e/uploads/secret.txt"), None);
+        for blocked in [
+            "/pkg/missing.js",
+            "/pkg/",
+            "/assets/legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm",
+            "/uploads/secret.txt",
+            "/api/posts",
+            "/pkg/../uploads/secret.txt",
+            "/pkg/%2e%2e/uploads/secret.txt",
+        ] {
+            assert_eq!(previous_asset_file(&root, blocked), None, "path: {blocked}");
+        }
         std::fs::remove_dir_all(&root).ok();
     }
 
-    fn cache_value(path: &str, method: Method) -> Option<String> {
-        cache_control_for_path(path, None, &method, false).map(|v| v.to_str().unwrap().to_string())
-    }
-
     #[test]
-    fn public_page_is_cached() {
-        assert_eq!(
-            cache_value("/", Method::GET),
-            Some("public, max-age=300, stale-while-revalidate=3600".to_string())
-        );
-        assert_eq!(
-            cache_value("/post/hello-world", Method::GET),
-            Some("public, max-age=300, stale-while-revalidate=3600".to_string())
-        );
-        assert_eq!(
-            cache_value("/tags/rust", Method::GET),
-            Some("public, max-age=300, stale-while-revalidate=3600".to_string())
-        );
-    }
+    fn cache_control_for_path_cases() {
+        let get_head: &[Method] = &[Method::GET, Method::HEAD];
+        let get_only: &[Method] = &[Method::GET];
+        let post_only: &[Method] = &[Method::POST];
 
-    #[test]
-    fn revocable_notes_never_use_browser_or_cdn_cache() {
-        for path in ["/notes", "/notes/example", "/notes/book/1"] {
-            for method in [Method::GET, Method::HEAD] {
-                assert_eq!(cache_value(path, method).as_deref(), Some("no-store"));
-            }
-        }
-        assert_eq!(
-            cache_value("/admin/notes/edit/1", Method::GET).as_deref(),
-            Some("private, no-store")
-        );
-        assert_eq!(
-            cache_value("/note-media/example", Method::GET).as_deref(),
-            Some("private, no-store")
-        );
-    }
+        // (paths, methods, entry_content_addressed, expected)
+        type Cases<'a> = (&'a [&'a str], &'a [Method], bool, Option<&'a str>);
+        let groups: &[Cases<'_>] = &[
+            (
+                &["/", "/post/hello-world", "/tags/rust"],
+                get_only,
+                false,
+                Some(PUBLIC_DEFAULT),
+            ),
+            (&["/"], &[Method::HEAD], false, Some(PUBLIC_DEFAULT)),
+            (
+                &["/doc/yggdrasil/index.html"],
+                get_only,
+                false,
+                Some(PUBLIC_DEFAULT),
+            ),
+            (
+                &["/notes", "/notes/example", "/notes/book/1"],
+                get_head,
+                false,
+                Some(NO_STORE),
+            ),
+            (
+                &["/admin/notes/edit/1", "/note-media/example"],
+                get_only,
+                false,
+                Some(PRIVATE_NO_STORE),
+            ),
+            (
+                &[
+                    "/style.css",
+                    "/highlight.css",
+                    "/tiptap/editor.css",
+                    "/tiptap/comment.css",
+                    "/xterm/terminal.css",
+                    "/tiptap/editor.js",
+                    "/tiptap/comment.js",
+                    "/codemirror/editor.js",
+                    "/codemirror/editor-module.js",
+                    "/yggdrasil-core/yggdrasil-core.js",
+                    "/yggdrasil-core/yggdrasil-enhance.js",
+                    "/pkg/yggdrasil.wasm",
+                    "/pkg/yggdrasil.js",
+                ],
+                get_head,
+                false,
+                Some(NO_CACHE),
+            ),
+            (
+                &[
+                    "/pkg/__wasm_split.AbCdEfGhIjKlMnOpQrStUv.js",
+                    "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
+                    "/pkg/split___home_route_view_42.A-_dEfGhIjKlMnOpQrStU0.wasm",
+                ],
+                get_head,
+                false,
+                Some(IMMUTABLE),
+            ),
+            // 未内容寻址的入口文件与非法哈希仍须校验。
+            (
+                &[
+                    "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.wasm",
+                    "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
+                    "/pkg/chunk_12.short.wasm",
+                    "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUvX.wasm",
+                    "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrSt!v.wasm",
+                    "/pkg/__wasm_split_manifest.json",
+                    "/admin.css",
+                ],
+                get_only,
+                false,
+                Some(NO_CACHE),
+            ),
+            // 发布装配内容寻址后入口文件可 immutable；无哈希文件仍校验。
+            (
+                &[
+                    "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.wasm",
+                    "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
+                    "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
+                ],
+                get_only,
+                true,
+                Some(IMMUTABLE),
+            ),
+            (
+                &["/pkg/yggdrasil.wasm", "/pkg/__wasm_split_manifest.json"],
+                get_only,
+                true,
+                Some(NO_CACHE),
+            ),
+            // rustdoc 哈希产物 immutable，固定文件名与不合规范路径仍校验。
+            (
+                &[
+                    "/doc/static.files/rustdoc-0c87338a.css",
+                    "/doc/static.files/main-417ebf0a.js",
+                    "/doc/static.files/FiraSans-Regular-0fe48ade.woff2",
+                    "/doc/static.files/SourceSerif4-Regular-6b053e98.ttf.woff2",
+                    "/doc/search.index/type/c76a8883ca.js",
+                    "/doc/search.index/crateNames/69ed7a0c47.js",
+                ],
+                get_only,
+                false,
+                Some(IMMUTABLE),
+            ),
+            (
+                &[
+                    "/doc/search.index/root.js",
+                    "/doc/doc-shell.js",
+                    "/doc/theme.css",
+                    "/doc/static.files/rustdoc.css",
+                    "/doc/static.files/rustdoc-0C87338A.css",
+                    "/doc/static.files/sub/rustdoc-0c87338a.css",
+                    "/doc/search.index/type/latest.js",
+                ],
+                get_only,
+                false,
+                Some(NO_CACHE),
+            ),
+            // API / 后台 / 认证页与非 GET/HEAD 不附加缓存头。
+            (
+                &[
+                    "/api/posts",
+                    "/admin",
+                    "/admin/posts",
+                    "/login",
+                    "/register",
+                ],
+                get_only,
+                false,
+                None,
+            ),
+            (
+                &["/", "/post/hello-world", "/style.css"],
+                post_only,
+                false,
+                None,
+            ),
+        ];
 
-    #[test]
-    fn unversioned_assets_require_revalidation() {
-        for path in [
-            "/style.css",
-            "/highlight.css",
-            "/tiptap/editor.css",
-            "/tiptap/comment.css",
-            "/xterm/terminal.css",
-            "/tiptap/editor.js",
-            "/tiptap/comment.js",
-            "/codemirror/editor.js",
-            "/codemirror/editor-module.js",
-            "/yggdrasil-core/yggdrasil-core.js",
-            "/yggdrasil-core/yggdrasil-enhance.js",
-            "/pkg/yggdrasil.wasm",
-            "/pkg/yggdrasil.js",
-        ] {
-            for method in [Method::GET, Method::HEAD] {
-                assert_eq!(
-                    cache_value(path, method).as_deref(),
-                    Some("public, no-cache"),
-                    "{path}"
-                );
+        for &(paths, methods, entry_ca, expected) in groups {
+            for path in paths {
+                for method in methods {
+                    assert_eq!(
+                        cache_val(path, method, entry_ca).as_deref(),
+                        expected,
+                        "{method} {path} (entry_ca={entry_ca})"
+                    );
+                }
             }
         }
     }
@@ -616,20 +696,16 @@ mod tests {
         let path = crate::static_assets::CORE_JS;
         let url = crate::static_assets::url(path);
         let (_, current) = url.split_once('?').unwrap();
-        let value = |query: Option<&str>| {
-            cache_control_for_path(path, query, &Method::GET, false)
-                .map(|v| v.to_str().unwrap().to_owned())
-        };
-        assert_eq!(
-            value(Some(current)).as_deref(),
-            Some("public, max-age=31536000, immutable")
-        );
-        // 滚动发布期间旧页面带着旧版本号来请求，拿到的是新内容，不能以旧地址长期缓存。
-        assert_eq!(
-            value(Some("v=0123456789abcdef")).as_deref(),
-            Some("public, no-cache")
-        );
-        assert_eq!(value(None).as_deref(), Some("public, no-cache"));
+        for (query, expected) in [
+            (Some(current), IMMUTABLE),
+            // 滚动发布期间旧版本号拿到的是新内容，不得长期缓存。
+            (Some("v=0123456789abcdef"), NO_CACHE),
+            (None, NO_CACHE),
+        ] {
+            let val = cache_control_for_path(path, query, &Method::GET, false)
+                .map(|v| v.to_str().unwrap().to_owned());
+            assert_eq!(val.as_deref(), Some(expected), "query={query:?}");
+        }
 
         match previous {
             Some(value) => std::env::set_var("LEPTOS_SITE_ROOT", value),
@@ -638,170 +714,17 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
-    #[test]
-    fn hashed_pkg_assets_are_immutable() {
-        for path in [
-            "/pkg/__wasm_split.AbCdEfGhIjKlMnOpQrStUv.js",
-            "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
-            "/pkg/split___home_route_view_42.A-_dEfGhIjKlMnOpQrStU0.wasm",
-        ] {
-            for method in [Method::GET, Method::HEAD] {
-                assert_eq!(
-                    cache_value(path, method).as_deref(),
-                    Some("public, max-age=31536000, immutable"),
-                    "{path}"
-                );
-            }
-        }
-        // 未经发布装配的入口文件名不随内嵌的加载器文件名变化，必须校验；哈希长度不对或缺少
-        // 哈希段的 /pkg/ 文件同样需要校验。
-        for path in [
-            "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.wasm",
-            "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
-            "/pkg/chunk_12.short.wasm",
-            "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUvX.wasm",
-            "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrSt!v.wasm",
-            "/pkg/__wasm_split_manifest.json",
-        ] {
-            assert_eq!(
-                cache_value(path, Method::GET).as_deref(),
-                Some("public, no-cache"),
-                "{path}"
-            );
-        }
-    }
-
-    #[test]
-    fn content_addressed_entries_are_immutable() {
-        let value = |path: &str| {
-            cache_control_for_path(path, None, &Method::GET, true)
-                .map(|v| v.to_str().unwrap().to_owned())
-        };
-        for path in [
-            "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.wasm",
-            "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
-            "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
-        ] {
-            assert_eq!(
-                value(path).as_deref(),
-                Some("public, max-age=31536000, immutable"),
-                "{path}"
-            );
-        }
-        // 内容寻址只改变入口的判定，未带哈希的文件仍需校验。
-        for path in ["/pkg/yggdrasil.wasm", "/pkg/__wasm_split_manifest.json"] {
-            assert_eq!(value(path).as_deref(), Some("public, no-cache"), "{path}");
-        }
-    }
-
-    #[test]
-    fn api_and_admin_and_auth_are_not_cached() {
-        assert_eq!(cache_value("/api/posts", Method::GET), None);
-        assert_eq!(cache_value("/admin", Method::GET), None);
-        assert_eq!(cache_value("/admin/posts", Method::GET), None);
-        assert_eq!(cache_value("/login", Method::GET), None);
-        assert_eq!(cache_value("/register", Method::GET), None);
-        // 后台样式是公开静态文件，与后台页面同前缀但走版本化缓存。
-        assert_eq!(
-            cache_value("/admin.css", Method::GET).as_deref(),
-            Some("public, no-cache")
-        );
-    }
-
-    #[test]
-    fn non_get_requests_are_not_cached() {
-        assert_eq!(cache_value("/", Method::POST), None);
-        assert_eq!(cache_value("/post/hello-world", Method::POST), None);
-        assert_eq!(cache_value("/style.css", Method::POST), None);
-    }
-
-    #[test]
-    fn head_requests_are_cached_like_get() {
-        assert_eq!(
-            cache_value("/", Method::HEAD),
-            Some("public, max-age=300, stale-while-revalidate=3600".to_string())
-        );
-    }
-
-    #[test]
-    fn hashed_rustdoc_files_are_immutable() {
-        for path in [
-            "/doc/static.files/rustdoc-0c87338a.css",
-            "/doc/static.files/main-417ebf0a.js",
-            "/doc/static.files/FiraSans-Regular-0fe48ade.woff2",
-            "/doc/static.files/SourceSerif4-Regular-6b053e98.ttf.woff2",
-            "/doc/search.index/type/c76a8883ca.js",
-            "/doc/search.index/crateNames/69ed7a0c47.js",
-        ] {
-            assert_eq!(
-                cache_value(path, Method::GET).as_deref(),
-                Some("public, max-age=31536000, immutable"),
-                "{path}"
-            );
-        }
-        // 固定文件名随部署变化，仍每次校验。
-        for path in [
-            "/doc/search.index/root.js",
-            "/doc/doc-shell.js",
-            "/doc/theme.css",
-            "/doc/static.files/rustdoc.css",
-            "/doc/static.files/rustdoc-0C87338A.css",
-            "/doc/static.files/sub/rustdoc-0c87338a.css",
-            "/doc/search.index/type/latest.js",
-        ] {
-            assert_eq!(
-                cache_value(path, Method::GET).as_deref(),
-                Some("public, no-cache"),
-                "{path}"
-            );
-        }
-        assert_eq!(
-            cache_value("/doc/yggdrasil/index.html", Method::GET).as_deref(),
-            Some("public, max-age=300, stale-while-revalidate=3600")
-        );
-    }
-
     #[tokio::test]
-    async fn missing_hashed_file_is_not_cached_as_immutable() {
-        let app = axum::Router::new()
-            .route(
-                "/doc/static.files/rustdoc-0c87338a.css",
-                axum::routing::get(|| async { "css" }),
-            )
-            .layer(axum::middleware::from_fn(|req, next| {
-                super::add_cache_control(false, req, next)
-            }));
-        let get = |path: &'static str| {
-            let app = app.clone();
-            async move {
-                app.oneshot(Request::get(path).body(axum::body::Body::empty()).unwrap())
-                    .await
-                    .unwrap()
-            }
-        };
-
-        let found = get("/doc/static.files/rustdoc-0c87338a.css").await;
-        assert_eq!(
-            found.headers()[header::CACHE_CONTROL],
-            "public, max-age=31536000, immutable"
-        );
-        for path in [
-            "/doc/static.files/rustdoc-deadbeef.css",
-            "/pkg/chunk_1.AbCdEfGhIjKlMnOpQrStUv.wasm",
-        ] {
-            let missing = get(path).await;
-            assert_eq!(missing.status(), axum::http::StatusCode::NOT_FOUND);
-            assert_eq!(missing.headers()[header::CACHE_CONTROL], "public, no-cache");
-        }
-    }
-
-    #[tokio::test]
-    async fn dynamic_html_is_never_shared_cached_by_default() {
+    async fn add_cache_control_handles_missing_hashed_and_dynamic_html() {
         fn html() -> axum::response::Response {
             use axum::response::IntoResponse;
             axum::response::Html("<p>page</p>").into_response()
         }
         let app = axum::Router::new()
+            .route(
+                "/doc/static.files/rustdoc-0c87338a.css",
+                axum::routing::get(|| async { "css" }),
+            )
             .route("/", axum::routing::get(|| async { html() }))
             .route("/search", axum::routing::get(|| async { html() }))
             .route(
@@ -821,37 +744,37 @@ mod tests {
             .layer(axum::middleware::from_fn(|req, next| {
                 super::add_cache_control(false, req, next)
             }));
-        let cache_control = |uri: &'static str| {
-            let app = app.clone();
-            async move {
-                let response = app
-                    .oneshot(Request::get(uri).body(axum::body::Body::empty()).unwrap())
-                    .await
-                    .unwrap();
-                response.headers()[header::CACHE_CONTROL]
-                    .to_str()
-                    .unwrap()
-                    .to_owned()
-            }
-        };
 
-        // 查询串变体与非白名单页面：CDN 不缓存。
-        assert_eq!(cache_control("/?utm_source=x").await, "public, no-cache");
-        assert_eq!(cache_control("/search?q=rust").await, "public, no-cache");
-        // 白名单页由内层 HTML 缓存设置，不被覆盖。
-        assert_eq!(
-            cache_control("/preset").await,
-            "public, max-age=0, s-maxage=60"
-        );
-        // 静态 rustdoc 页面与非 HTML 资源保持原默认值。
-        assert_eq!(
-            cache_control("/doc/yggdrasil/index.html").await,
-            "public, max-age=300, stale-while-revalidate=3600"
-        );
-        assert_eq!(
-            cache_control("/favicon.svg").await,
-            "public, max-age=300, stale-while-revalidate=3600"
-        );
+        for (uri, status, expected_cc) in [
+            (
+                "/doc/static.files/rustdoc-0c87338a.css",
+                StatusCode::OK,
+                IMMUTABLE,
+            ),
+            (
+                "/doc/static.files/rustdoc-deadbeef.css",
+                StatusCode::NOT_FOUND,
+                NO_CACHE,
+            ),
+            (
+                "/pkg/chunk_1.AbCdEfGhIjKlMnOpQrStUv.wasm",
+                StatusCode::NOT_FOUND,
+                NO_CACHE,
+            ),
+            ("/?utm_source=x", StatusCode::OK, NO_CACHE),
+            ("/search?q=rust", StatusCode::OK, NO_CACHE),
+            ("/preset", StatusCode::OK, "public, max-age=0, s-maxage=60"),
+            ("/doc/yggdrasil/index.html", StatusCode::OK, PUBLIC_DEFAULT),
+            ("/favicon.svg", StatusCode::OK, PUBLIC_DEFAULT),
+        ] {
+            let resp = app.clone().oneshot(req_get(uri)).await.unwrap();
+            assert_eq!(resp.status(), status, "uri: {uri}");
+            assert_eq!(
+                resp.headers()[header::CACHE_CONTROL],
+                expected_cc,
+                "uri: {uri}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -867,20 +790,9 @@ mod tests {
             }))
             .layer(super::catch_panic_layer());
 
-        let response = app
-            .oneshot(
-                Request::get("/post/x")
-                    .body(axum::body::Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-
-        assert_eq!(
-            response.status(),
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR
-        );
-        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        let response = app.oneshot(req_get("/post/x")).await.unwrap();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], NO_STORE);
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();

@@ -20,21 +20,11 @@ use std::borrow::Cow;
 use katex::macros::MacroDefinition;
 use katex::{KatexContext, OutputFormat, Settings};
 
-/// 物理学常用宏表（对齐 LaTeX `physics` 宏包 + 项目文档 8.13 节「项目物理宏表」）。
+/// 物理学常用宏表（对齐 LaTeX `physics` 宏包）。
 ///
-/// `katex-rs` 默认 `Settings` 无物理宏表，导致 `\vu \dv \dd \pdv \divg \curl \grad`
-/// `\qty \RR \ZZ \NN \QQ \CC \bra \ket \braket \expval \abs \norm` 等渲染为红字
-/// （实测正确页面 648 的 137 个公式中 48 处物理宏坏掉）。这里把它们注册为简单
-/// 字符串宏（[`MacroDefinition::StaticStr`]），crate 的 `string_to_expansion` 会自动
-/// 从 `#1`/`#2` 推导参数个数。
-///
-/// 刻意差异：`\divg`（散度）**不**覆写内置 `\div`（除号 ÷）——文档 8.13 明确两者并存。
-/// `\bra`/`\ket`/`\braket` 虽是 katex 内置宏，但内置 `\braket` 只吃 1 个参数
-/// （`\langle{#1}\rangle`），物理语义需 2 个参数（`\langle #1 | #2 \rangle`），
-/// 故覆写为物理版本。
-///
-/// `\qty(...)` / `\qty[...]` 的定界符配对无法用纯字符串宏表达，由渲染前的
-/// [`expand_qty`] 预转译；这里注册的是花括号形式 `\qty{...}`。
+/// - `\divg`（散度）刻意不覆写内置 `\div`（除号 ÷）；
+/// - 覆写内置 `\braket` 为物理 2 参数版本（`\langle #1 | #2 \rangle`）；
+/// - `\qty(...)` / `\qty[...]` 由 [`expand_qty`] 预转译，这里注册花括号形式 `\qty{...}`。
 fn physics_macros() -> &'static [(&'static str, MacroDefinition)] {
     &[
         // 数集
@@ -98,23 +88,11 @@ fn inject_macros(settings: &mut Settings) {
     }
 }
 
-/// 内联公式（`$...$`）渲染配置工厂：`display_mode = false`，含物理宏表。
-fn inline_settings() -> Settings {
+/// 渲染配置工厂（含物理宏与 mhchem 辅助宏）。
+fn make_settings(display_mode: bool) -> Settings {
     let mut s = Settings {
         output: OutputFormat::Html,
-        display_mode: false,
-        throw_on_error: false,
-        ..Settings::default()
-    };
-    inject_macros(&mut s);
-    s
-}
-
-/// 块级公式（`$$...$$`）渲染配置工厂：`display_mode = true`（居中独占一行），含物理宏表。
-fn display_settings() -> Settings {
-    let mut s = Settings {
-        output: OutputFormat::Html,
-        display_mode: true,
+        display_mode,
         throw_on_error: false,
         ..Settings::default()
     };
@@ -123,15 +101,10 @@ fn display_settings() -> Settings {
 }
 
 thread_local! {
-    /// KaTeX 上下文：含全部内置符号 / 宏表，应在多次渲染间复用（README 建议）。
-    /// 用 thread_local 而非全局 static：`KatexContext` 内含 `RefCell<HashMap>`
-    /// 宏表，非 `Sync`，不能放 `LazyLock`。tokio 多线程 runtime 下每线程各持一份。
+    /// 每线程复用 KaTeX 上下文与配置（内含 `RefCell`，非 `Sync`）。
     static KATEX_CTX: KatexContext = KatexContext::default();
-
-    /// 每线程缓存的渲染配置，避免每次渲染都重建宏表 HashMap。
-    /// `Settings` 同样因 `RefCell` 宏表非 `Sync`。
-    static INLINE_SETTINGS: Settings = inline_settings();
-    static DISPLAY_SETTINGS: Settings = display_settings();
+    static INLINE_SETTINGS: Settings = make_settings(false);
+    static DISPLAY_SETTINGS: Settings = make_settings(true);
 }
 
 /// 把公式中的 `\ce{...}` / `\pu{...}` 预转译为标准 LaTeX（mhchem）。
@@ -164,15 +137,11 @@ fn expand_chem(tex: &str) -> String {
                 return out;
             }
             Some((pos, is_pu)) => {
-                // C2 修复：拷贝命令前的原文用 `push_str(&str 切片)`，
-                // 而非旧的逐字节 `bytes[i] as char`（Latin-1 转换会破坏多字节 UTF-8，
-                // 如 `\text{浓度} \ce{H2O}` 里的中文）。
+                // 按 &str 切片拷贝原文，保持多字节 UTF-8 完整。
                 out.push_str(&rest[..pos]);
                 let bytes = rest.as_bytes();
-                // `\ce` 与 `\pu` 均为 3 字节，`{` 紧随其后（C1 修复：旧代码 `\pu` 误用 i+4，
-                // 实际 `{` 在 i+3，导致 `\pu` 永不匹配、mhchem::pu 从不触发）。
+                // `\ce` 与 `\pu` 均为 3 字节，后须紧跟 `{`（避免误匹配 \cellbox 等）。
                 let after_cmd = pos + 3;
-                // 精确匹配命令边界：\ce/\pu 后须紧跟 `{`（否则可能是 \cellbox 之类）。
                 if after_cmd < bytes.len() && bytes[after_cmd] == b'{' {
                     // read_braced 按字节索引扫描，仅计数 ASCII `{`/`}`；
                     // 花括号配对不会跨多字节字符边界，返回的切片落在字符边界上，UTF-8 安全。
@@ -355,11 +324,8 @@ pub fn render_display(tex: &str) -> String {
 
 /// 把 `<svg>` / `<path>` 开标签的属性按名称排序。
 ///
-/// `katex-rs` 用 `HashMap` 存 SVG 属性，同一公式两次渲染的属性顺序不同（实测同一
-/// 输入 10 次中 9 次不同）。顺序不影响显示，但会让「同一正文渲染结果逐字相同」的
-/// 前提失效——富文本往返守卫（`posts::roundtrip`）靠比较渲染 HTML 判断有损，
-/// 含根号 / 矩阵竖线等 SVG 的正文因此永远被误判为有损。KaTeX 产出的这两种标签的
-/// 属性值是不含 `>` 与 `"` 的双引号字符串，可以直接扫描。
+/// `katex-rs` 用 `HashMap` 存 SVG 属性导致输出顺序不确定，会破坏富文本往返守卫
+/// （`posts::roundtrip`）的逐字渲染一致性判定。KaTeX 产出的属性值不含 `>` 与 `"`，可直接扫描。
 fn sort_svg_attributes(html: &str) -> String {
     let mut out = String::with_capacity(html.len());
     let mut rest = html;
@@ -408,175 +374,71 @@ fn sort_svg_attributes(html: &str) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn render_inline_produces_katex_span() {
-        let html = render_inline("E = mc^2");
+    fn assert_renders_ok(tex: &str, display: bool, must_contain: &[&str]) {
+        let html = if display {
+            render_display(tex)
+        } else {
+            render_inline(tex)
+        };
         assert!(
-            html.contains("katex"),
-            "内联公式应产出含 katex class 的 span, got: {html}"
+            !html.contains("katex-error") && !html.contains("#cc0000"),
+            "{tex} 不应渲染为错误或红字, got: {html}"
         );
+        for needle in must_contain {
+            assert!(html.contains(needle), "{tex} 缺少 {needle}, got: {html}");
+        }
     }
 
     #[test]
-    fn render_display_produces_katex_display() {
-        let html = render_display("\\frac{a}{b}");
-        assert!(
-            html.contains("katex-display"),
-            "块级公式应产出含 katex-display class 的结构, got: {html}"
-        );
-    }
-
-    #[test]
-    fn render_inline_does_not_emit_math_tag() {
-        // OutputFormat::Html 不应产出 <math> 标签（那是 HtmlAndMathml / Mathml 模式）。
+    fn basic_render_output_format() {
+        assert_renders_ok("E = mc^2", false, &["katex"]);
+        assert_renders_ok(r"\frac{a}{b}", true, &["katex-display"]);
+        // OutputFormat::Html 不应产出 <math> 标签。
         let html = render_inline("a^2 + b^2 = c^2");
-        assert!(
-            !html.contains("<math"),
-            "Html 输出不应含 <math> 标签, got: {html}"
-        );
-    }
-
-    // ── 物理宏表（Fix 3a） ─────────────────────────────────────────
-    // katex-rs 默认无物理宏，未注册时 \vu \dd \RR 等渲染为 katex-error 红字。
-
-    #[test]
-    fn physics_macro_unit_vector_renders() {
-        // \vu{i} → \hat{\vec{i}}：带帽子单位向量。
-        let html = render_inline(r"\vu{i}");
-        assert!(
-            html.contains("katex") && !html.contains("katex-error"),
-            "\\vu 应正确渲染而非红字, got: {html}"
-        );
+        assert!(!html.contains("<math"), "Html 输出不应含 <math>: {html}");
     }
 
     #[test]
-    fn physics_macro_divergence_does_not_override_division() {
-        // 刻意差异：\divg（散度）与 \div（除号 ÷）并存。
-        let divg = render_inline(r"\divg \vec{F}");
-        let div = render_inline(r"a \div b");
-        assert!(
-            !divg.contains("katex-error"),
-            "\\divg 应正确渲染而非红字, got: {divg}"
-        );
-        assert!(
-            !div.contains("katex-error"),
-            "\\div 应仍是除号而非红字, got: {div}"
-        );
-        // 两者输出不同（\divg 展开为 \nabla \cdot，\div 是除号符号）。
-        assert_ne!(divg, div, "\\divg 与 \\div 输出应不同");
-    }
-
-    #[test]
-    fn physics_macro_number_sets_renders() {
-        for m in [r"\RR", r"\ZZ", r"\NN", r"\QQ", r"\CC"] {
-            let html = render_inline(m);
-            assert!(
-                !html.contains("katex-error"),
-                "{m} 应正确渲染而非红字, got: {html}"
-            );
+    fn physics_macros_render_without_error() {
+        for tex in [
+            r"\vu{i}",
+            r"\RR",
+            r"\ZZ",
+            r"\NN",
+            r"\QQ",
+            r"\CC",
+            r"\dv{f}{x}",
+            r"\pdv{f}{x}",
+            r"\dd{x}",
+            r"\bra{\psi}",
+            r"\ket{\phi}",
+            r"\braket{\psi}{\phi}",
+            r"\expval{A}",
+            r"\abs{x}",
+            r"\norm{v}",
+            r"\qty{a + b}",
+        ] {
+            assert_renders_ok(tex, false, &["katex"]);
         }
-    }
 
-    #[test]
-    fn physics_macro_calculus_renders() {
-        // \dv{f}{x} → d f / d x；\pdv{f}{x} → ∂ f / ∂ x；\dd{x} → dx。
-        for tex in [r"\dv{f}{x}", r"\pdv{f}{x}", r"\dd{x}"] {
-            let html = render_inline(tex);
-            assert!(
-                !html.contains("katex-error"),
-                "{tex} 应正确渲染而非红字, got: {html}"
-            );
-        }
-    }
-
-    #[test]
-    fn physics_macro_bare_dd_renders() {
-        // 文章 48 的麦克斯韦方程组（积分形式）与欧拉-拉格朗日方程：`\frac{\dd}{\dd{t}}`
-        // 里的裸 `\dd` 曾吞掉 `}`，整块公式退化成红色原文。
+        // 裸 `\dd` 不应吞掉后续 `}` 导致报错；带参数时产出直立 d 后紧跟参数。
         for tex in [
             r"\frac{\dd}{\dd{t}}",
             r"\begin{aligned} \oint_{\partial S} \vec{E} \cdot \dd{\vec{l}} &= -\frac{\dd}{\dd{t}} \int_S \vec{B} \cdot \dd{\vec{A}} \end{aligned}",
             r"\frac{\dd}{\dd{t}} \pdv{\mathcal{L}}{\dot{q}_i} - \pdv{\mathcal{L}}{q_i} = 0",
             r"\int f(x) \dd x",
         ] {
-            let html = render_display(tex);
-            assert!(
-                !html.contains("#cc0000"),
-                "{tex} 应正确渲染而非红字, got: {html}"
-            );
+            assert_renders_ok(tex, true, &[]);
         }
-        // 带参数时与原先的 `\mathrm{d}#1` 等价：直立 d 后紧跟参数。
-        let html = render_inline(r"\dd{x}");
-        assert!(html.contains(">d<") && html.contains(">x<"), "got: {html}");
-    }
+        assert_renders_ok(r"\dd{x}", false, &[">d<", ">x<"]);
 
-    #[test]
-    fn physics_macro_dirac_notation_renders() {
-        for tex in [
-            r"\bra{\psi}",
-            r"\ket{\phi}",
-            r"\braket{\psi}{\phi}",
-            r"\expval{A}",
-        ] {
-            let html = render_inline(tex);
-            assert!(
-                !html.contains("katex-error"),
-                "{tex} 应正确渲染而非红字, got: {html}"
-            );
-        }
-    }
+        // `\divg`（散度）与 `\div`（除号 ÷）并存且输出不同。
+        let divg = render_inline(r"\divg \vec{F}");
+        let div = render_inline(r"a \div b");
+        assert!(!divg.contains("katex-error") && !div.contains("katex-error"));
+        assert_ne!(divg, div, "\\divg 与 \\div 输出应不同");
 
-    #[test]
-    fn physics_macro_abs_norm_qty_renders() {
-        for tex in [r"\abs{x}", r"\norm{v}", r"\qty{a + b}"] {
-            let html = render_inline(tex);
-            assert!(
-                !html.contains("katex-error"),
-                "{tex} 应正确渲染而非红字, got: {html}"
-            );
-        }
-    }
-
-    #[test]
-    fn expand_qty_rewrites_delimiter_forms() {
-        for (input, expected) in [
-            (r"\qty(\dfrac{a}{b})", r"\left(\dfrac{a}{b}\right)"),
-            (r"\qty[a, b]", r"\left[a, b\right]"),
-            (r"\qty (x)", r"\left(x\right)"),
-            // 内层普通括号参与配对，不会提前收尾。
-            (r"\qty(f(x) + g(x))^2", r"\left(f(x) + g(x)\right)^2"),
-            (r"\qty(f\qty(x))", r"\left(f\left(x\right)\right)"),
-            // 花括号内的括号、`\{` `\)` 这类控制符都不计数。
-            (r"\qty(\text{)} x)", r"\left(\text{)} x\right)"),
-            (r"\qty(\{x\} \))", r"\left(\{x\} \)\right)"),
-            (r"\qty(\text{浓度})", r"\left(\text{浓度}\right)"),
-            (r"a \qty(b) c \qty[d]", r"a \left(b\right) c \left[d\right]"),
-        ] {
-            assert_eq!(expand_qty(input), expected, "input: {input}");
-        }
-    }
-
-    #[test]
-    fn expand_qty_leaves_other_forms_untouched() {
-        for input in [
-            r"\qty{a + b}",
-            r"\qtyx(a)",
-            r"a \\qty(b)",
-            // 不闭合，或外层花括号先关闭：保留原文。
-            r"\qty(a",
-            r"{\qty(a} )",
-            r"x^2",
-        ] {
-            assert!(
-                matches!(expand_qty(input), Cow::Borrowed(s) if s == input),
-                "{input} 应原样保留"
-            );
-        }
-    }
-
-    #[test]
-    fn physics_macro_qty_parentheses_render_as_left_right() {
-        // 文章 48 的 `$\qty(\dfrac{a}{b})$` 曾渲染成「(()a/b)」：宏表把 `(` 当成参数。
+        // 定界符形式 `\qty(...)` / `\qty[...]` 等价于 `\left...\right`。
         assert_eq!(
             render_inline(r"\qty(\dfrac{a}{b})"),
             render_inline(r"\left(\dfrac{a}{b}\right)")
@@ -587,186 +449,97 @@ mod tests {
         );
     }
 
-    // ── mhchem 化学公式（Fix 3b） ──────────────────────────────────────
-    // \ce/\pu 预转译后渲染，不应出现 katex-error 红字。
-
     #[test]
-    fn mhchem_water_renders() {
-        let html = render_inline(r"\ce{H2O}");
-        assert!(
-            html.contains("katex") && !html.contains("katex-error"),
-            "\\ce{{H2O}} 应正确渲染而非红字, got: {html}"
-        );
-    }
-
-    #[test]
-    fn mhchem_reaction_with_arrow_renders() {
-        let html = render_display(r"\ce{2H2 + O2 -> 2H2O}");
-        assert!(
-            !html.contains("katex-error"),
-            "反应方程式应正确渲染而非红字, got: {html}"
-        );
-    }
-
-    #[test]
-    fn mhchem_gas_arrow_superscript_renders() {
-        // 气体符号 ^ —— 转译后变成 \uparrow，消解原 mhchem 行尾 ^ 解析错误
-        // （文档 8.20 这正是当前唯一 1 个 katex-error 的根因）。
-        let html = render_display(r"\ce{CaCO3 ->[\Delta] CaO + CO2 ^}");
-        assert!(
-            !html.contains("katex-error"),
-            "气体箭头公式应正确渲染而非红字, got: {html}"
-        );
-    }
-
-    #[test]
-    fn mhchem_pu_units_renders() {
-        // C1 回归：`\pu` 旧 off-by-one 使其永不匹配，mhchem::pu 从不触发。
-        // 旧测试只断言 `!contains("katex-error")`，而 katex-rs 对未知命令走 color node
-        // （无 katex-error class），故无论转译与否都通过——等于空测试。这里改为断言
-        // 转译真正发生：产出含 katex 的 HTML，且不再是裸 `\pu{...}` 原文。
-        let html = render_inline(r"\pu{9.8 m/s^2}");
-        assert!(
-            html.contains("katex") && !html.contains("katex-error"),
-            "\\pu 单位应正确渲染而非红字, got: {html}"
-        );
-    }
-
-    #[test]
-    fn expand_chem_pu_is_actually_translated() {
-        // C1 直接回归：expand_chem 必须把 `\pu{...}` 转译掉，不得原样保留命令。
-        let out = expand_chem(r"\pu{9.8 m/s^2}");
-        assert_ne!(
-            out, r"\pu{9.8 m/s^2}",
-            "\\pu 应被 mhchem::pu 转译而非原样保留, got: {out}"
-        );
-        assert!(
-            !out.contains(r"\pu{"),
-            "转译后不应残留 \\pu{{ 命令, got: {out}"
-        );
-    }
-
-    #[test]
-    fn expand_chem_preserves_multibyte_utf8() {
-        // C2 回归：旧的 `out.push(bytes[i] as char)` 按单字节 Latin-1 转 char，
-        // 含 `\ce`/`\pu` 且含非 ASCII（如中文 `\text{浓度}`）的公式会被破坏成乱码。
-        let out = expand_chem(r"\text{浓度} \ce{H2O}");
-        assert!(out.contains("浓度"), "中文应原样保留, got: {out}");
-        assert!(
-            !out.contains(r"\ce{"),
-            "化学公式应被转译、不残留 \\ce{{ 命令, got: {out}"
-        );
-        // 仅含非 ASCII、无化学公式时零成本原样返回。
-        assert_eq!(expand_chem(r"纯中文无公式"), r"纯中文无公式");
-    }
-
-    // issue #13：保留真实渲染回归。katex-rs 0.3 已支持文本模式 U+00B7，
-    // 不再预处理 TeX。未知命令也可能产出 color node，不能只检查 katex-error。
-
-    #[test]
-    fn text_mode_middle_dot_does_not_render_red() {
-        let html = render_inline(r"\text{m·K}");
-        assert!(
-            !html.contains("#cc0000"),
-            "\\text{{m·K}} 不应渲染为红字错误, got: {html}"
-        );
-        // 与 KaTeX JS 一致的 glyph：U+22C5。
-        assert!(html.contains('⋅'), "应渲染 U+22C5 glyph, got: {html}");
-    }
-
-    #[test]
-    fn issue13_wien_law_formula_does_not_render_red() {
-        // issue #13 原始公式（维恩位移定律 b 的单位 m·K）。
-        let html = render_inline(r"b \approx 2.898\times10^{-3}\,\text{m·K}");
-        assert!(
-            !html.contains("#cc0000"),
-            "issue #13 公式不应有红字, got: {html}"
-        );
-    }
-
-    #[test]
-    fn text_family_commands_render_middle_dot() {
-        for cmd in [r"\text", r"\textbf", r"\textit", r"\texttt"] {
-            let html = render_inline(&format!(r"{cmd}{{m·K}}"));
-            assert!(
-                !html.contains("#cc0000"),
-                "{cmd}{{m·K}} 不应渲染为红字错误, got: {html}"
-            );
-        }
-    }
-
-    #[test]
-    fn math_mode_middle_dot_renders_as_punctuation() {
-        // 数学模式 U+00B7 是标点符号，保持 \cdotp 的间距语义。
-        let html = render_inline("a · b");
-        assert!(
-            !html.contains("#cc0000"),
-            "数学模式 · 本就能渲染, got: {html}"
-        );
-        assert!(
-            html.contains("mpunct"),
-            "数学模式 · 应保持 \\cdotp（mpunct）语义, got: {html}"
-        );
-    }
-
-    #[test]
-    fn display_mode_middle_dot_renders() {
-        let html = render_display(r"T = \frac{b}{\lambda}, \text{单位 m·K}");
-        assert!(
-            !html.contains("#cc0000"),
-            "块级公式 \\text{{m·K}} 不应渲染为红字错误, got: {html}"
-        );
-    }
-
-    #[test]
-    fn mhchem_ion_with_nested_braces_renders() {
-        // 嵌套花括号 / 络离子：扫描器必须正确配对 {}。
-        let html = render_inline(r"\ce{[Cu(NH3)4]^2+}");
-        assert!(
-            !html.contains("katex-error"),
-            "络离子公式应正确渲染而非红字, got: {html}"
-        );
-    }
-
-    #[test]
-    fn mhchem_arrows_and_bonds_do_not_render_red() {
-        // MathJax 专有命令（\longrightleftharpoons、\raise、\tripledash 等）在 katex-rs
-        // 下会变成红色 color node（不带 katex-error），必须单独断言 #cc0000。
-        for input in [
-            r"\ce{CO2 + H2O <=> H2CO3}",
-            r"\ce{A <--> B}",
-            r"\ce{A <=>> B}",
-            r"\ce{A <<=> B}",
-            r"\ce{A <-> B}",
-            r"\ce{A <- B}",
-            r"\ce{A ->[H2O][\Delta] B}",
-            r"\ce{A <=>[k_1][k_2] B}",
-            r"\ce{A\bond{~}B}",
-            r"\ce{A\bond{~-}B}",
-            r"\ce{A\bond{~=}B}",
-            r"\ce{A\bond{-~-}B}",
-            r"\ce{^{227}_{90}Th}",
+    fn expand_qty_cases() {
+        for (input, expected) in [
+            (r"\qty(\dfrac{a}{b})", r"\left(\dfrac{a}{b}\right)"),
+            (r"\qty[a, b]", r"\left[a, b\right]"),
+            (r"\qty (x)", r"\left(x\right)"),
+            (r"\qty(f(x) + g(x))^2", r"\left(f(x) + g(x)\right)^2"),
+            (r"\qty(f\qty(x))", r"\left(f\left(x\right)\right)"),
+            (r"\qty(\text{)} x)", r"\left(\text{)} x\right)"),
+            (r"\qty(\{x\} \))", r"\left(\{x\} \)\right)"),
+            (r"\qty(\text{浓度})", r"\left(\text{浓度}\right)"),
+            (r"a \qty(b) c \qty[d]", r"a \left(b\right) c \left[d\right]"),
         ] {
-            let html = render_display(input);
+            assert_eq!(expand_qty(input), expected, "input: {input}");
+        }
+        for untouched in [
+            r"\qty{a + b}",
+            r"\qtyx(a)",
+            r"a \\qty(b)",
+            r"\qty(a",
+            r"{\qty(a} )",
+            r"x^2",
+        ] {
             assert!(
-                !html.contains("#cc0000"),
-                "{input} 不应渲染为红字, got: {html}"
+                matches!(expand_qty(untouched), Cow::Borrowed(s) if s == untouched),
+                "{untouched} 应原样保留"
             );
         }
     }
 
     #[test]
-    fn svg_formulas_render_deterministically() {
-        // 根号带 <svg>/<path>；katex-rs 的 HashMap 属性顺序曾让同一输入每次渲染都不同。
+    fn mhchem_renders_and_expands() {
+        for (tex, display) in [
+            (r"\ce{H2O}", false),
+            (r"\pu{9.8 m/s^2}", false),
+            (r"\ce{[Cu(NH3)4]^2+}", false),
+            (r"\ce{2H2 + O2 -> 2H2O}", true),
+            (r"\ce{CaCO3 ->[\Delta] CaO + CO2 ^}", true),
+            (r"\ce{CO2 + H2O <=> H2CO3}", true),
+            (r"\ce{A <--> B}", true),
+            (r"\ce{A <=>> B}", true),
+            (r"\ce{A <<=> B}", true),
+            (r"\ce{A <-> B}", true),
+            (r"\ce{A <- B}", true),
+            (r"\ce{A ->[H2O][\Delta] B}", true),
+            (r"\ce{A <=>[k_1][k_2] B}", true),
+            (r"\ce{A\bond{~}B}", true),
+            (r"\ce{A\bond{~-}B}", true),
+            (r"\ce{A\bond{~=}B}", true),
+            (r"\ce{A\bond{-~-}B}", true),
+            (r"\ce{^{227}_{90}Th}", true),
+        ] {
+            assert_renders_ok(tex, display, &["katex"]);
+        }
+
+        // `\pu` 必须真正转译，不得原样残留；多字节 UTF-8 原样保留。
+        let pu = expand_chem(r"\pu{9.8 m/s^2}");
+        assert_ne!(pu, r"\pu{9.8 m/s^2}");
+        assert!(!pu.contains(r"\pu{"), "不应残留 \\pu{{: {pu}");
+
+        let utf8 = expand_chem(r"\text{浓度} \ce{H2O}");
+        assert!(
+            utf8.contains("浓度") && !utf8.contains(r"\ce{"),
+            "got: {utf8}"
+        );
+        assert_eq!(expand_chem("纯中文无公式"), "纯中文无公式");
+    }
+
+    #[test]
+    fn middle_dot_rendering_cases() {
+        for (tex, display, must_contain) in [
+            (r"\text{m·K}", false, &["⋅"][..]),
+            (r"b \approx 2.898\times10^{-3}\,\text{m·K}", false, &[]),
+            (r"\textbf{m·K}", false, &[]),
+            (r"\textit{m·K}", false, &[]),
+            (r"\texttt{m·K}", false, &[]),
+            ("a · b", false, &["mpunct"]),
+            (r"T = \frac{b}{\lambda}, \text{单位 m·K}", true, &[]),
+        ] {
+            assert_renders_ok(tex, display, must_contain);
+        }
+    }
+
+    #[test]
+    fn svg_attribute_sorting_and_determinism() {
         let first = render_display(r"\sqrt{\pi} + \sqrt{\frac{a}{b}}");
         assert!(first.contains("<svg"), "应含 svg, got: {first}");
         for _ in 0..20 {
             assert_eq!(first, render_display(r"\sqrt{\pi} + \sqrt{\frac{a}{b}}"));
         }
-    }
 
-    #[test]
-    fn sort_svg_attributes_orders_names_and_keeps_rest() {
         let html = r#"<span class="a"><svg xmlns="x" width="1em" height="2em"><path d="M0 0 L1 1"/></svg></span>"#;
         assert_eq!(
             sort_svg_attributes(html),
