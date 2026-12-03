@@ -22,17 +22,11 @@
   --write-gutter: 2.25rem;
   /* 编辑器内的浮动按钮与菜单只在编辑区里叠放，不越过页头与设置面板。 */
   isolation: isolate;
-  animation: note-edit-in 160ms var(--ease-out-expo) backwards;
+  animation: fade-in 160ms var(--ease-out-expo) backwards;
 }
 
 .note-edit-rail {
-  animation: note-edit-in 160ms var(--ease-out-expo) backwards;
-}
-
-@keyframes note-edit-in {
-  from {
-    opacity: 0;
-  }
+  animation: fade-in 160ms var(--ease-out-expo) backwards;
 }
 
 .note-edit-kicker {
@@ -99,7 +93,6 @@
   outline: 0;
   background: transparent;
   color: var(--color-fg);
-  font: inherit;
 }
 
 .note-edit-tags input::placeholder {
@@ -138,7 +131,6 @@
   gap: 0.5rem;
   margin: 0.75rem 0 0;
   padding: 0 0.625rem;
-  list-style: none;
 }
 
 .note-edit-versions li {
@@ -192,14 +184,7 @@
   border-radius: 14px;
   background-color: var(--color-popover);
   box-shadow: var(--shadow-popover);
-  animation: note-edit-bar-in var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
-}
-
-@keyframes note-edit-bar-in {
-  from {
-    opacity: 0;
-    transform: translateY(12px);
-  }
+  animation: slide-up-12 var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
 }
 
 .note-edit-bar .write-status {
@@ -247,14 +232,7 @@
   overflow: hidden;
   border-radius: var(--radius-dialog);
   box-shadow: var(--shadow-popover);
-  animation: note-edit-drawer-in var(--spring-heavy-duration) var(--ease-spring-heavy) backwards;
-}
-
-@keyframes note-edit-drawer-in {
-  from {
-    opacity: 0;
-    transform: translateX(24px);
-  }
+  animation: slide-right-24 var(--spring-heavy-duration) var(--ease-spring-heavy) backwards;
 }
 
 .note-edit-drawer > .write-drawer {
@@ -301,15 +279,8 @@
 .notes-compose:focus-within .notes-compose-foot,
 .notes-compose[data-filled] .notes-compose-foot {
   display: flex;
-  animation: notes-compose-foot-in var(--spring-snappy-duration) var(--ease-spring-snappy)
+  animation: drop-4 var(--spring-snappy-duration) var(--ease-spring-snappy)
     backwards;
-}
-
-@keyframes notes-compose-foot-in {
-  from {
-    opacity: 0;
-    transform: translateY(-4px);
-  }
 }
 
 .notes-compose-tags {
@@ -341,7 +312,6 @@
   outline: 0;
   background: transparent;
   color: var(--color-fg);
-  font: inherit;
 }
 
 .notes-compose-tags input::placeholder {
@@ -484,7 +454,6 @@
   padding: 0;
   border: 0;
   background: transparent;
-  font: inherit;
   cursor: pointer;
 }
 
@@ -499,18 +468,11 @@
 
 /* 刚发布或刚更新的随记出现一次。 */
 .note-moment[data-fresh] {
-  animation: note-fresh-in var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
+  animation: slide-up-8 var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
 }
 
 .note-moment[data-fresh] .note-moment-time {
   color: var(--color-clay-text);
-}
-
-@keyframes note-fresh-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
 }
 
 /* 宽屏正文栏右侧有留白放源码切换按钮；再窄就让出一行（同 admin-write.css 的手机规则）。 */
@@ -581,17 +543,3 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .note-edit,
-  .note-edit-rail {
-    animation: listbox-fade 120ms linear backwards;
-  }
-
-  .note-edit-bar,
-  .note-edit-drawer,
-  .notes-compose:focus-within .notes-compose-foot,
-  .notes-compose[data-filled] .notes-compose-foot,
-  .note-moment[data-fresh] {
-    animation: listbox-fade 150ms linear both;
-  }
-}

@@ -1,10 +1,60 @@
-/* 已由原生页面过渡处理的本次挂载不再播放独立入场动画。
-   保留 spinner、浮层、展开/收起、状态变更及 hover 的交互动画。 */
-[data-vt-enter-handled] :is(
-  .animate-page-enter,
-  .page-enter,
-  .home-enter
-):not(.animate-modal-panel-enter *, [role="dialog"] *, .animate-popover-enter *, .animate-select-enter *, .popover-panel *, .listbox *, .palette *),
+/* 已由原生页面过渡处理的本次挂载不再播放独立入场动画。 */
+[data-vt-enter-handled] :is(.animate-page-enter, .page-enter, .home-enter):not(
+  .animate-modal-panel-enter *,
+  [role="dialog"] *,
+  .animate-select-enter *,
+  .popover-panel *,
+  .listbox *,
+  .palette *
+),
 [data-vt-enter-handled]:is(.animate-page-enter, .page-enter) {
   animation-name: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  details::details-content,
+  .md-content details > summary::before,
+  .md-content li > input[type="checkbox"],
+  .ygg-radio,
+  .ygg-cb,
+  .ygg-cb-mark,
+  .ygg-cb-check,
+  .palette-option,
+  .palette-option-tile,
+  .about-entry-arrow,
+  .changelog-nav *,
+  .changelog-nav[data-ready] .changelog-nav-indicator { transition: none; }
+  .archive-tags,
+  .archive-tags * { transition: none !important; }
+  .archive-tags-list > li { transform: none !important; }
+  .page-enter,
+  .animate-page-enter,
+  .animate-select-enter,
+  .animate-modal-overlay-enter,
+  .animate-modal-panel-enter,
+  .skeleton,
+  .runner-status.is-live::before,
+  .runner-dirty,
+  .runner-output,
+  .home-enter,
+  .home-pulse { animation: none; }
+  .listbox,
+  .popover-panel,
+  .menu,
+  .toast,
+  .palette { animation: fade-in 120ms linear both; }
+  .modal-overlay,
+  .modal-panel { transition: opacity 200ms ease; }
+  .modal-overlay.is-closing .modal-panel { transform: none; }
+  .palette-progress > span { animation: none; opacity: 0.6; }
+  .tooltip { transform: none; transition: opacity 120ms linear; }
+  .segmented-thumb { transition: opacity 150ms; }
+  .select-trigger > .select-chevron,
+  .switch > .switch-thumb { transition-duration: 0ms; }
+  .friend-go,
+  .note-topic-arrow,
+  .notebook-entry-arrow { transition: opacity 150ms linear; }
+  .home-row-arrow,
+  .home-latest-more > svg { transition: opacity 150ms; transform: none !important; }
 }

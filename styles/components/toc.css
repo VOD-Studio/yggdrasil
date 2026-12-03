@@ -27,7 +27,6 @@
     background-color: var(--color-popover);
     box-shadow: var(--shadow-popover);
     color: var(--color-fg);
-    font: inherit;
     font-size: 0.875rem;
     cursor: pointer;
     transition: transform 150ms var(--ease-press);
@@ -163,7 +162,6 @@
     gap: 0.125rem;
     margin: 0;
     padding: 0;
-    list-style: none;
   }
 
   .toc-sidebar-body ul ul {
@@ -179,7 +177,6 @@
     color: var(--color-fg-2);
     font-size: 0.9375rem;
     line-height: 1.5;
-    text-decoration: none;
     transition:
       background-color 150ms var(--ease-out-expo),
       color 150ms var(--ease-out-expo);
@@ -213,12 +210,6 @@
   .toc-sidebar-body a.active::before {
     background-color: var(--color-clay);
   }
-
-  .toc-sidebar-body a:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   .toc-sidebar-progress {
     margin: 0.75rem 0.75rem 0;
     padding-top: 0.75rem;

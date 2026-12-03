@@ -7,7 +7,6 @@
 
 .admin-trash-settings {
   color: var(--color-clay-text);
-  text-decoration: none;
   border-radius: 3px;
 }
 
@@ -15,12 +14,6 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-
-.admin-trash-settings:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .btn.admin-trash-empty {
   color: var(--color-danger);
 }

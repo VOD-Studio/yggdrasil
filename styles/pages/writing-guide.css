@@ -1,12 +1,5 @@
 /* 写作指南：三步接入（编号竖线串起）、正文功能卡片与可展开的技能全文。 */
-.writing-page { padding-top: 1.5rem; }
-.writing-back:focus-visible,
-.writing-link:focus-visible,
-.writing-toc a:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.writing-header { margin-top: 0.875rem; }
+.writing-page { padding-top: 1.5rem; }.writing-header { margin-top: 0.875rem; }
 .writing-lead {
   max-width: 37.5rem;
   margin: 0.75rem 0 0;
@@ -19,7 +12,6 @@
 .writing-steps {
   margin: 2.75rem 0 0;
   padding: 0;
-  list-style: none;
 }
 .writing-step {
   display: grid;
@@ -83,7 +75,6 @@
   border-radius: 4px;
   color: var(--color-fg-2);
   font-size: 0.8125rem;
-  text-decoration: none;
 }
 .writing-link:hover { color: var(--color-fg); }
 
@@ -174,7 +165,6 @@
   align-items: center;
   gap: 0.25rem;
   color: var(--color-fg-2);
-  text-decoration: none;
 }
 .writing-config-foot a:hover { color: var(--color-fg); }
 .writing-permissions {
@@ -280,7 +270,6 @@
   gap: 0.5625rem;
   margin: 0;
   padding: 0;
-  list-style: none;
 }
 .writing-toc ul ul {
   margin-top: 0.5rem;
@@ -289,7 +278,6 @@
 .writing-toc a {
   border-radius: 4px;
   color: var(--color-fg-2);
-  text-decoration: none;
 }
 .writing-toc a:hover { color: var(--color-fg); }
 .writing-skill-body {

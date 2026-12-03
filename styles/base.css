@@ -11,13 +11,11 @@
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
-    /* 中文与西文、数字相接处自动留 1/8 字宽；行首全角标点去掉前半空白。
-       不支持的浏览器保持原样，内容里不手动补空格。 */
+    /* 中文与西文、数字相接处自动留 1/8 字宽；行首全角标点去掉前半空白。 */
     text-autospace: normal;
     text-spacing-trim: trim-start;
   }
 
-  /* 中文标题不收字距；两行标题均分字数，段尾避开孤字。 */
   h1,
   h2,
   h3 {
@@ -28,7 +26,6 @@
     text-wrap: pretty;
   }
 
-  /* 行内图标与文字的光学对齐。 */
   .icon-inline {
     vertical-align: -0.125em;
   }
@@ -37,105 +34,68 @@
     background-color: var(--color-selection);
   }
 
-  /* 首屏正文只做位移，不以透明度隐藏，避免推迟 LCP。 */
-  @keyframes page-enter {
-    0% {
-      transform: translateY(8px);
-    }
-    100% {
-      transform: none;
-    }
+  :where(a, button, summary, [tabindex], input[type="radio"]):focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
   }
 
+  /* 公共关键帧：供 style.css 与后加载的 admin.css 复用。 */
+  @keyframes fade-in {
+    from { opacity: 0; }
+  }
+  @keyframes page-enter {
+    0% { transform: translateY(8px); }
+    100% { transform: none; }
+  }
+  @keyframes slide-up-8 {
+    from { opacity: 0; transform: translateY(8px); }
+  }
+  @keyframes slide-up-12 {
+    from { opacity: 0; transform: translateY(12px); }
+  }
+  @keyframes slide-right-24 {
+    from { opacity: 0; transform: translateX(24px); }
+  }
+  @keyframes drop-4 {
+    from { opacity: 0; transform: translateY(-4px); }
+  }
+  @keyframes progress-slide {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(250%); }
+  }
+  @keyframes select-enter {
+    0% { opacity: 0; transform: translateX(-50%) translateY(-4px) scale(0.98); }
+    100% { opacity: 1; transform: translateX(-50%); }
+  }
+  @keyframes modal-overlay-enter {
+    from { opacity: 0; }
+  }
+  @keyframes modal-panel-enter {
+    from { opacity: 0; transform: translateY(-8px) scale(0.98); }
+  }
+
+  /* fill 用 backwards：终态即元素自然值，避免 forwards 残留 containing block。 */
   .animate-page-enter {
-    /* fill 用 backwards 而非 both：终态 transform none 本就是元素自然值，
-       无需 forwards 保持；且 forwards 会让动画合成的 transform 以 identity matrix 残留，
-       使本元素成为 fixed 后代的 containing block（toc-sidebar 曾被锚定到 article 中部）。 */
     animation: page-enter var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
   }
 
-  /* 页内分块进场：同一曲线，按 --enter-index 每项错开 40ms；调用方把序号封顶在 5。 */
   .page-enter {
     animation: page-enter var(--spring-snappy-duration) var(--ease-spring-snappy)
       calc(var(--enter-index, 0) * 40ms) backwards;
-  }
-
-  /* Popover / 确认框：spring-snappy 从 0.98 缩放淡入。 */
-  @keyframes popover-enter {
-    0% {
-      opacity: 0;
-      transform: translateX(-50%) scale(0.98);
-    }
-    100% {
-      opacity: 1;
-      transform: translateX(-50%) scale(1);
-    }
-  }
-
-  .animate-popover-enter {
-    animation: popover-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
-  }
-
-  /* Popover 端点对齐变体（align="start"/"end"）：面板不居中于锚点，静态
-     transform 为空，关键帧不得烘 translateX(-50%)——否则 both fill 会让面板
-     水平错位半个宽度（参照 select-enter 注释的同款约束）。 */
-  @keyframes popover-enter-edge {
-    0% {
-      opacity: 0;
-      transform: scale(0.98);
-    }
-    100% {
-      opacity: 1;
-      transform: scale(1);
-    }
-  }
-
-  .animate-popover-enter-edge {
-    animation: popover-enter-edge var(--spring-snappy-duration) var(--ease-spring-snappy) both;
-  }
-
-  /* 下拉面板的静态定位与入场关键帧共用 transform 的水平居中，避免独立的
-     translate 再叠加一次位移。垂直仅微移，展开方向由 transform-origin 控制。 */
-  @keyframes select-enter {
-    0% {
-      opacity: 0;
-      transform: translateX(-50%) translateY(-4px) scale(0.98);
-    }
-    100% {
-      opacity: 1;
-      transform: translateX(-50%);
-    }
   }
 
   .animate-select-enter {
     animation: select-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  /* 弹窗开合动画（进入走 keyframes 挂载即播：遮罩 150ms 淡入，面板 8px 下落加
-     0.98 缩放；关闭走 .is-closing + transition，可逆——重开时平滑反向）。 */
-  @keyframes modal-overlay-enter {
-    from {
-      opacity: 0;
-    }
-  }
-
   .animate-modal-overlay-enter {
     animation: modal-overlay-enter 150ms var(--ease-out-expo) backwards;
-  }
-
-  @keyframes modal-panel-enter {
-    from {
-      opacity: 0;
-      transform: translateY(-8px) scale(0.98);
-    }
   }
 
   .animate-modal-panel-enter {
     animation: modal-panel-enter var(--spring-snappy-duration) var(--ease-spring-snappy) backwards;
   }
 
-  /* 关闭态基类：遮罩淡出 + 面板淡出微缩。fill 用 backwards（与 page-enter 同因：
-     终态即元素自然值，避免 forwards 的 identity-matrix 残留成 fixed 后代 containing block）。 */
   .modal-overlay,
   .modal-panel {
     transition:
@@ -152,27 +112,12 @@
     transform: translateY(8px) scale(0.97);
   }
 
-  /* Minimalist custom scrollbars */
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--color-ink-3) transparent;
   }
-
-  ::-webkit-scrollbar {
-    width: 6px;
-    height: 6px;
-  }
-
-  ::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  ::-webkit-scrollbar-thumb {
-    background-color: var(--color-ink-3);
-    border-radius: 10px;
-  }
-
-  ::-webkit-scrollbar-thumb:hover {
-    background-color: var(--color-ink-4);
-  }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background-color: var(--color-ink-3); border-radius: 10px; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--color-ink-4); }
 }

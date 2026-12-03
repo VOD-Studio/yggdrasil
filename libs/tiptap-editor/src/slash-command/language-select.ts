@@ -4,6 +4,8 @@ export const SVG_NS = 'http://www.w3.org/2000/svg';
 function makeSvgIcon(pathD: string, className: string): SVGSVGElement {
   const svg = document.createElementNS(SVG_NS, 'svg');
   svg.setAttribute('class', className);
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '16');
   svg.setAttribute('viewBox', '0 0 24 24');
   svg.setAttribute('fill', 'none');
   svg.setAttribute('stroke', 'currentColor');
@@ -34,7 +36,7 @@ interface LangSelectWidget {
  * - 键盘：↑↓ 循环高亮、Enter/Space 选中、Esc 关闭（不冒泡到模态框）、
  *   Home/End 跳首尾、Tab 关闭并自然流转焦点；
  * - 视口下方空间不足且上方更宽余时向上展开（FormSelect should_flip 同款判定）；
- * - 面板进出场复用全站 animate-select-enter（input.css）。
+ * - 样式直接复用全站 form-select / select-trigger / field / floating-scrim / listbox（ui.css）。
  */
 export function createLangSelect(
   options: readonly { value: string; label: string }[],
@@ -42,16 +44,17 @@ export function createLangSelect(
   onChange: (value: string) => void,
 ): LangSelectWidget {
   const root = document.createElement('div');
-  root.className = 'tiptap-select';
+  root.className = 'tiptap-select form-select';
 
   const trigger = document.createElement('button');
   trigger.type = 'button';
-  trigger.className = 'tiptap-select-trigger';
+  trigger.className = 'tiptap-select-trigger select-trigger field';
   trigger.setAttribute('aria-haspopup', 'listbox');
   trigger.setAttribute('aria-expanded', 'false');
   const label = document.createElement('span');
+  label.className = 'select-value';
   trigger.appendChild(label);
-  trigger.appendChild(makeSvgIcon('M6 9l6 6 6-6', 'tiptap-select-chevron'));
+  trigger.appendChild(makeSvgIcon('M6 9l6 6 6-6', 'tiptap-select-chevron select-chevron'));
   root.appendChild(trigger);
 
   let open = false;
@@ -80,9 +83,12 @@ export function createLangSelect(
     if (!panel) return;
     const items = panel.querySelectorAll<HTMLElement>('.tiptap-select-option');
     items.forEach((li, i) => {
-      li.classList.toggle('active', i === active);
-      li.classList.toggle('selected', i === selected);
-      li.setAttribute('aria-selected', String(i === selected));
+      const isActive = i === active;
+      const isSelected = i === selected;
+      li.classList.toggle('active', isActive);
+      li.dataset.active = String(isActive);
+      li.classList.toggle('selected', isSelected);
+      li.setAttribute('aria-selected', String(isSelected));
     });
   }
 
@@ -116,21 +122,24 @@ export function createLangSelect(
     root.classList.add('open');
 
     overlay = document.createElement('div');
-    overlay.className = 'tiptap-select-overlay';
+    overlay.className = 'tiptap-select-overlay floating-scrim';
     overlay.addEventListener('click', closePanel);
 
+    const flipped = shouldFlip();
     panel = document.createElement('ul');
-    panel.className = 'tiptap-select-panel animate-select-enter';
+    panel.className = 'tiptap-select-panel listbox listbox-centered';
     panel.setAttribute('role', 'listbox');
-    if (shouldFlip()) panel.classList.add('flip');
+    panel.dataset.placement = flipped ? 'top' : 'bottom';
+    if (flipped) panel.classList.add('flip');
     options.forEach((opt, i) => {
       const li = document.createElement('li');
-      li.className = 'tiptap-select-option';
+      li.className = 'tiptap-select-option listbox-option';
       li.setAttribute('role', 'option');
       const text = document.createElement('span');
+      text.className = 'listbox-option-text';
       text.textContent = opt.label;
       li.appendChild(text);
-      li.appendChild(makeSvgIcon('M20 6L9 17l-5-5', 'tiptap-select-check'));
+      li.appendChild(makeSvgIcon('M20 6L9 17l-5-5', 'tiptap-select-check listbox-check'));
       // 阻止 mousedown 默认行为：点击选项不夺走触发器焦点。
       li.addEventListener('mousedown', (e) => e.preventDefault());
       li.addEventListener('mouseenter', () => {

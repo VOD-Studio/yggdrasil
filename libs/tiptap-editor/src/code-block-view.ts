@@ -328,7 +328,7 @@ export class CodeBlockNodeView {
   /** 创建运行按钮（构造与 update 增删共用）。 */
   private createRunButton(): HTMLButtonElement {
     const btn = document.createElement('button');
-    btn.classList.add('tiptap-codeblock-run');
+    btn.classList.add('tiptap-codeblock-run', 'btn', 'btn-primary', 'btn-xs');
     btn.type = 'button';
     setRunLabel(btn, false);
     btn.setAttribute('contenteditable', 'false');

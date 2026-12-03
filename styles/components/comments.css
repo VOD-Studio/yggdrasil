@@ -109,7 +109,6 @@
     outline: 0;
     background-color: var(--color-ink-1);
     color: var(--color-fg);
-    font: inherit;
     font-size: 0.8125rem;
     transition: box-shadow 150ms var(--ease-out-expo);
   }
@@ -207,7 +206,6 @@
     color: var(--color-fg);
     font-size: 0.9375rem;
     font-weight: 600;
-    text-decoration: none;
   }
 
   .comment.is-child .comment-author {
@@ -275,7 +273,6 @@
     border: 0;
     background: transparent;
     color: var(--color-fg-3);
-    font: inherit;
     font-size: 0.8125rem;
     cursor: pointer;
     transition: color 150ms var(--ease-out-expo);

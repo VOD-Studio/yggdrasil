@@ -19,7 +19,6 @@
   gap: 0.75rem;
   margin: 0;
   padding: 0;
-  list-style: none;
 }
 
 .asset-grid[aria-busy="true"] {
@@ -55,13 +54,13 @@
   border: 0;
   background: transparent;
   color: inherit;
-  font: inherit;
   text-align: left;
   cursor: pointer;
 }
 
 .asset-tile-open:focus-visible {
   outline: none;
+  box-shadow: none;
 }
 
 .asset-tile:has(.asset-tile-open:focus-visible) {
@@ -326,19 +325,12 @@
   background-color: var(--color-surface-2);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
   color: inherit;
-  text-decoration: none;
   transition: box-shadow 150ms var(--ease-out-expo);
 }
 
 a.asset-ref:hover {
   box-shadow: 0 0 0 1px var(--color-ink-3);
 }
-
-a.asset-ref:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .asset-ref-kind {
   display: block;
   color: var(--color-fg-3);
@@ -379,15 +371,10 @@ a.asset-ref:focus-visible {
     max-height: min(80dvh, 44rem);
     background-color: var(--color-popover);
     box-shadow: var(--shadow-popover);
-    animation: asset-detail-in var(--spring-snappy-duration) var(--ease-spring-snappy) both;
+    animation: slide-up-12 var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  @keyframes asset-detail-in {
-    from {
-      opacity: 0;
-      transform: translateY(12px);
-    }
-  }
+  
 }
 
 @media (min-width: 1100px) {
@@ -403,8 +390,3 @@ a.asset-ref:focus-visible {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .asset-detail-slot {
-    animation: none;
-  }
-}

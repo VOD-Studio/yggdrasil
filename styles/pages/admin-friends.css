@@ -19,7 +19,6 @@
   margin: 0;
   padding: 0;
   overflow: clip;
-  list-style: none;
 }
 
 .admin-friends-list[aria-busy="true"] {
@@ -80,12 +79,6 @@
   background-color: var(--color-ink-1);
   color: var(--color-fg-2);
 }
-
-.admin-friend-grip:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .admin-friend-avatar {
   display: grid;
   flex: none;
@@ -138,7 +131,6 @@
   color: var(--color-fg-3);
   font-family: var(--font-mono);
   font-size: 0.75rem;
-  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

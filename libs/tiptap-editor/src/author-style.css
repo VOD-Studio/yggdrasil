@@ -87,7 +87,6 @@
 
 .tiptap-editor table :is(td, th) {
   position: relative;
-  box-sizing: border-box;
   min-width: 80px;
   padding: 0.7em 1em;
   border-right: var(--hairline) solid var(--color-hairline);
@@ -146,27 +145,14 @@
   cursor: col-resize;
 }
 
-/* ---- 斜杠命令：与下拉 listbox 同一浮层 ---- */
+/* ---- 斜杠命令：复用 listbox / listbox-option / listbox-empty（ui.css） ---- */
 .slash-command {
   position: fixed;
   z-index: 9999;
   min-width: 260px;
   max-height: 320px;
-  padding: 4px;
-  overflow-y: auto;
-  border-radius: 10px;
-  background-color: var(--color-popover);
-  box-shadow: var(--shadow-popover);
   color: var(--color-fg);
   font-family: var(--font-sans);
-  animation: tiptap-popover-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
-}
-
-@keyframes tiptap-popover-enter {
-  from {
-    opacity: 0;
-    transform: translateY(-4px) scale(0.98);
-  }
 }
 
 .slash-command-list {
@@ -175,17 +161,10 @@
 }
 
 .slash-command-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
   padding: 6px 8px;
-  border-radius: 7px;
-  cursor: pointer;
-  user-select: none;
 }
 
-.slash-command-item:hover,
-.slash-command-item.is-selected {
+.slash-command-item:hover {
   background-color: var(--color-ink-1);
 }
 
@@ -225,8 +204,6 @@
 
 .slash-command-empty {
   padding: 12px 16px;
-  color: var(--color-fg-3);
-  font-size: 13px;
   text-align: center;
 }
 
@@ -301,39 +278,17 @@
   margin: 0;
 }
 
-/* ---- 源码切换按钮：幽灵图标按钮 ---- */
+/* ---- 源码切换按钮：复用 btn btn-ghost btn-sm btn-icon（ui.css） ---- */
 .tiptap-toggle-btn {
   position: absolute;
   top: 12px;
   right: 12px;
   z-index: 10;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background-color: transparent;
+}
+
+.tiptap-toggle-btn:not(:hover),
+.tiptap-runnable-modal-close:not(:hover) {
   color: var(--color-fg-3);
-  cursor: pointer;
-  transition:
-    background-color 150ms var(--ease-out-expo),
-    color 150ms var(--ease-out-expo);
-}
-
-.tiptap-toggle-btn svg {
-  display: block;
-}
-
-.tiptap-toggle-btn:hover {
-  background-color: var(--color-ink-1);
-  color: var(--color-fg);
-}
-
-.tiptap-toggle-btn:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 /* 源码锁定提示：富文本往返会改动原文时显示 */
@@ -354,7 +309,6 @@
   position: absolute;
   inset: 0;
   z-index: 5;
-  box-sizing: border-box;
   width: 100%;
   height: 100%;
   padding: 24px 32px;
@@ -374,43 +328,20 @@
   color: var(--color-fg-3);
 }
 
-/* ---- 可运行代码块设置弹窗：与站点对话框同一套 ----
-   遮罩、面板、输入框、下拉与按钮分别对齐 ui.css 的 dialog-overlay / dialog-panel /
-   field / select-trigger + listbox / btn；复选框直接复用 .ygg-cb（controls.css）；
+/* ---- 可运行代码块设置弹窗：复用站点 ui.css 与 controls.css 原语 ----
+   遮罩/面板/输入框/下拉/按钮复用 dialog-overlay / dialog-panel / field / form-select +
+   select-trigger + floating-scrim + listbox / btn；复选框复用 .ygg-cb；
    进出场复用 animate-modal-overlay-enter / animate-modal-panel-enter（base.css）。 */
 .tiptap-runnable-modal-mask {
-  position: fixed;
-  inset: 0;
   z-index: 10000;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 16px;
-  background-color: rgb(15 15 14 / 0.38);
-  backdrop-filter: blur(3px);
-  -webkit-backdrop-filter: blur(3px);
-}
-
-.dark .tiptap-runnable-modal-mask {
-  background-color: rgb(0 0 0 / 0.6);
 }
 
 .tiptap-runnable-modal {
-  display: flex;
-  flex-direction: column;
   gap: 18px;
   width: 100%;
   max-width: 28rem;
-  max-height: 85dvh;
   padding: 20px 22px 18px;
   overflow-y: auto;
-  border-radius: var(--radius-dialog);
-  background-color: var(--color-surface-2);
-  box-shadow:
-    0 0 0 var(--hairline) var(--color-hairline),
-    var(--shadow-lg);
-  color: var(--color-fg);
-  font-family: var(--font-sans);
 }
 
 .tiptap-runnable-modal-header {
@@ -427,186 +358,24 @@
 }
 
 .tiptap-runnable-modal-close {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
   margin: -4px -6px -4px 0;
-  padding: 0;
-  border: 0;
-  border-radius: 8px;
-  background-color: transparent;
-  color: var(--color-fg-3);
-  cursor: pointer;
-  transition:
-    background-color 150ms var(--ease-out-expo),
-    color 150ms var(--ease-out-expo);
-}
-
-.tiptap-runnable-modal-close:hover {
-  background-color: var(--color-ink-1);
-  color: var(--color-fg);
-}
-
-.tiptap-runnable-modal-close:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 .tiptap-runnable-field {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-}
-
-.tiptap-runnable-label {
-  color: var(--color-fg-2);
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .tiptap-runnable-input {
-  box-sizing: border-box;
-  width: 100%;
-  height: 36px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background-color: var(--color-surface-1);
-  box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
-  color: var(--color-fg);
-  font: inherit;
-  font-size: 14px;
   font-variant-numeric: tabular-nums;
-  outline: none;
-  transition: box-shadow 200ms var(--ease-out-expo);
-}
-
-.tiptap-runnable-input::placeholder {
-  color: var(--color-fg-3);
-}
-
-.tiptap-runnable-input:hover:not(:focus) {
-  box-shadow: 0 0 0 1px var(--color-ink-3);
-}
-
-.tiptap-runnable-input:focus {
-  box-shadow: var(--shadow-focus);
-}
-
-/* 自定义下拉：触发器同 field + select-trigger，面板同 listbox。
-   面板进出场复用全站 animate-select-enter（关键帧烘了 translateX(-50%)，故此处
-   水平居中同样用 transform: translateX(-50%)，不得叠加其他位移）。 */
-.tiptap-select {
-  position: relative;
-}
-
-.tiptap-select-trigger {
-  position: relative;
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  height: 36px;
-  padding: 0 36px 0 12px;
-  overflow: hidden;
-  border: 0;
-  border-radius: 8px;
-  background-color: var(--color-surface-1);
-  box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
-  color: var(--color-fg);
-  font: inherit;
-  font-size: 14px;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-  user-select: none;
-  outline: none;
-  transition: box-shadow 200ms var(--ease-out-expo);
-}
-
-.tiptap-select-trigger:hover {
-  box-shadow: 0 0 0 1px var(--color-ink-3);
-}
-
-.tiptap-select-trigger:focus-visible,
-.tiptap-select.open .tiptap-select-trigger {
-  box-shadow: var(--shadow-focus);
-}
-
-.tiptap-select-chevron {
-  position: absolute;
-  top: 50%;
-  right: 10px;
-  width: 16px;
-  height: 16px;
-  transform: translateY(-50%);
-  color: var(--color-fg-3);
-  pointer-events: none;
-  transition: transform var(--spring-bouncy-duration) var(--ease-spring-bouncy);
-}
-
-.tiptap-select.open .tiptap-select-chevron {
-  transform: translateY(-50%) rotate(180deg);
-}
-
-/* 打开时的透明遮罩：拦截外部点击关闭（z 40 < 面板 50） */
-.tiptap-select-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 40;
 }
 
 .tiptap-select-panel {
-  position: absolute;
-  top: 100%;
-  left: 50%;
-  z-index: 50;
-  width: max-content;
-  min-width: 100%;
-  max-width: calc(100vw - 2rem);
   max-height: 240px;
-  margin: 6px 0 0;
-  padding: 4px;
-  overflow-y: auto;
-  transform: translateX(-50%);
-  border-radius: 10px;
-  background-color: var(--color-popover);
-  box-shadow: var(--shadow-popover);
-  list-style: none;
-}
-
-/* 视口下方空间不足时向上展开 */
-.tiptap-select-panel.flip {
-  top: auto;
-  bottom: 100%;
-  margin: 0 0 6px;
-  transform-origin: bottom;
-}
-
-.tiptap-select-option {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 7px;
-  color: var(--color-fg);
-  font-size: 13.5px;
-  cursor: pointer;
-  user-select: none;
-}
-
-.tiptap-select-option:hover,
-.tiptap-select-option.active {
-  background-color: var(--color-ink-1);
 }
 
 .tiptap-select-check {
   flex-shrink: 0;
-  width: 16px;
-  height: 16px;
-  color: var(--color-clay-text);
   visibility: hidden;
 }
 
@@ -645,63 +414,6 @@
   justify-content: flex-end;
   gap: 8px;
   padding-top: 2px;
-}
-
-.tiptap-runnable-actions :is(.cancel, .insert) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 34px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 8px;
-  font: inherit;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background-color 150ms var(--ease-out-expo),
-    color 150ms var(--ease-out-expo),
-    box-shadow 200ms var(--ease-out-expo),
-    transform var(--spring-bouncy-duration) var(--ease-spring-bouncy);
-}
-
-.tiptap-runnable-actions :is(.cancel, .insert):focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
-.tiptap-runnable-actions :is(.cancel, .insert):active:not(:disabled) {
-  transform: scale(0.98);
-  transition-duration: 80ms;
-  transition-timing-function: var(--ease-press);
-}
-
-/* 取消：同 btn-ghost */
-.tiptap-runnable-actions .cancel {
-  background-color: transparent;
-  color: var(--color-fg-2);
-}
-
-.tiptap-runnable-actions .cancel:hover {
-  background-color: var(--color-ink-1);
-  color: var(--color-fg);
-}
-
-/* 插入 / 保存：同 btn-primary */
-.tiptap-runnable-actions .insert {
-  background-color: var(--color-clay-fill);
-  color: var(--color-on-clay);
-}
-
-.tiptap-runnable-actions .insert:hover:not(:disabled) {
-  background-color: color-mix(in oklab, var(--color-clay-fill) 90%, var(--color-fg));
-}
-
-.tiptap-runnable-actions .insert:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
 }
 
 .tiptap-codeblock {
@@ -763,32 +475,9 @@
   color: var(--color-clay-text);
 }
 
-/* 运行：同 btn-primary 的 xs 尺寸 */
+/* 运行：复用 btn btn-primary btn-xs（ui.css） */
 .tiptap-codeblock-run {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
   padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background-color: var(--color-clay-fill);
-  color: var(--color-on-clay);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color 150ms var(--ease-out-expo);
-}
-
-.tiptap-codeblock-run:hover:not(:disabled) {
-  background-color: color-mix(in oklab, var(--color-clay-fill) 90%, var(--color-fg));
-}
-
-.tiptap-codeblock-run:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
 }
 
 .tiptap-codeblock-run:disabled {
@@ -796,12 +485,8 @@
   cursor: wait;
 }
 
-.tiptap-codeblock-run svg {
-  display: block;
-}
-
 .tiptap-codeblock-run.is-running svg {
-  animation: upload-spin 0.8s linear infinite;
+  animation: btn-spin 0.8s linear infinite;
 }
 
 .tiptap-codeblock-result {
@@ -851,7 +536,6 @@
 }
 
 .tiptap-editor .tiptap-codeblock-mermaid-preview svg {
-  display: block;
   max-width: 100%;
   height: auto;
   margin-inline: auto;
@@ -975,4 +659,14 @@
 .tiptap-editor .ProseMirror-selectednode .footnote-definition,
 .tiptap-editor .footnote-definition.ProseMirror-selectednode {
   background-color: var(--color-clay-soft);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tiptap-editor ul[data-type='taskList'] li > label input[type='checkbox'] {
+    transition: none;
+  }
+
+  .tiptap-codeblock-run.is-running svg {
+    animation-duration: 2s;
+  }
 }

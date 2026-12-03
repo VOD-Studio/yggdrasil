@@ -39,7 +39,6 @@
   border-radius: 7px;
   color: var(--color-fg-2);
   font-size: 0.8125rem;
-  text-decoration: none;
   transition:
     background-color 150ms var(--ease-out-expo),
     box-shadow 150ms var(--ease-out-expo);
@@ -56,12 +55,6 @@
   color: var(--color-fg);
   font-weight: 500;
 }
-
-.settings-nav a:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 /* 有未保存改动的分区：名称前一个陶土小点。 */
 .settings-nav a[data-dirty]::before {
   content: "";
@@ -313,7 +306,7 @@
   background-color: var(--color-popover);
   box-shadow: var(--shadow-popover);
   white-space: nowrap;
-  animation: batch-bar-in var(--spring-snappy-duration) var(--ease-spring-snappy) both;
+  animation: slide-up-8 var(--spring-snappy-duration) var(--ease-spring-snappy) both;
 }
 
 .settings-savebar-text {
@@ -390,12 +383,3 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .settings-page {
-    scroll-behavior: auto;
-  }
-
-  .settings-savebar {
-    animation: listbox-fade 150ms linear both;
-  }
-}

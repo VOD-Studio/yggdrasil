@@ -266,7 +266,7 @@ class MathNodeView {
   private enterEdit(): void {
     if (this.editEl) return;
     const ta = document.createElement('textarea');
-    ta.className = 'math-node-edit';
+    ta.className = 'math-node-edit field field-mono';
     ta.value = (this.node.attrs.latex as string) ?? '';
     ta.rows = this.displayMode ? 4 : 1;
     ta.spellcheck = false;

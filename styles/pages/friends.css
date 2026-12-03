@@ -25,7 +25,6 @@
   gap: 0.75rem;
   margin: 2.25rem 0 0;
   padding: 0;
-  list-style: none;
 }
 .friend-card {
   display: flex;
@@ -37,15 +36,9 @@
   background-color: var(--color-surface-2);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   color: inherit;
-  text-decoration: none;
   transition: box-shadow 220ms var(--ease-out-expo);
 }
-a.friend-card:hover { box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 8px 28px rgb(0 0 0 / 0.06); }
-.friend-card:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.friend-avatar {
+a.friend-card:hover { box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 8px 28px rgb(0 0 0 / 0.06); }.friend-avatar {
   position: relative;
   display: grid;
   flex-shrink: 0;
@@ -220,7 +213,6 @@ a.friend-card:focus-visible .friend-go {
   border-radius: 7px;
   background: transparent;
   color: var(--color-fg-2);
-  font: inherit;
   font-size: 0.75rem;
   cursor: pointer;
   transition:
@@ -230,12 +222,7 @@ a.friend-card:focus-visible .friend-go {
 .friends-swap-copy:hover {
   background-color: var(--color-ink-1);
   color: var(--color-fg);
-}
-.friends-swap-copy:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.friends-swap-copy[data-state="copied"] {
+}.friends-swap-copy[data-state="copied"] {
   background-color: var(--color-clay-soft);
   color: var(--color-clay-text);
 }
@@ -249,10 +236,6 @@ a.friend-card:focus-visible .friend-go {
   .friends-grid,
   .friends-swap-grid { grid-template-columns: minmax(0, 1fr); }
   .friends-swap { padding: 1.25rem; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .friend-go { transition: opacity 150ms linear; }
 }
 
 .friend-skeleton-copy { flex: 1; }

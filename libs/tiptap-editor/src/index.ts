@@ -56,7 +56,7 @@ class TiptapEditorInstance extends EditorInstance<EditorOptions> {
 
     el.className = 'tiptap-editor';
     this.toggleButton = document.createElement('button');
-    this.toggleButton.className = 'tiptap-toggle-btn';
+    this.toggleButton.className = 'tiptap-toggle-btn btn btn-ghost btn-sm btn-icon';
     this.toggleButton.type = 'button';
     this.toggleButton.title = '切换 Markdown 源码';
     this.toggleButton.innerHTML = CODE_ICON_SVG;

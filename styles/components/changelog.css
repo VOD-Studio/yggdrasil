@@ -3,12 +3,6 @@
      左侧 200px 版本目录卡片（独立滚动、两端渐隐、滑动胶囊标出当前版本），
      1023px 以下改为吸顶的横向版本条。断点与 yggdrasil-core 的 changelog-nav 一致。 */
   .changelog { padding-top: 1.5rem; }
-
-  .changelog-back:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   .changelog-header {
     display: flex;
     flex-wrap: wrap;
@@ -128,7 +122,6 @@
     border-radius: 7px;
     color: var(--color-fg-2);
     font-size: 0.8125rem;
-    text-decoration: none;
     white-space: nowrap;
     transition: color 150ms var(--ease-out-expo);
   }
@@ -145,12 +138,6 @@
     background-color: var(--color-surface-2);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   }
-
-  .changelog-nav-link:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   .changelog-nav-label { font-family: var(--font-mono); }
 
   .changelog-nav-date {
@@ -254,7 +241,6 @@
     gap: 0.75rem;
     margin: 0;
     padding: 0;
-    list-style: none;
   }
 
   .changelog-items li {
@@ -340,10 +326,7 @@
     .changelog-title { font-size: 1.875rem; }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .changelog-nav *,
-    .changelog-nav[data-ready] .changelog-nav-indicator { transition: none; }
-  }
+  
 }
 
 @layer components {

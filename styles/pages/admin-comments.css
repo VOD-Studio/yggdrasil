@@ -120,7 +120,6 @@
   overflow: hidden;
   color: var(--color-fg-3);
   font-size: 0.78125rem;
-  text-decoration: none;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

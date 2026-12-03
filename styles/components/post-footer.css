@@ -2,7 +2,6 @@
 
   .anchor {
     display: none;
-    text-decoration: none;
     color: var(--color-fg-2);
   }
 

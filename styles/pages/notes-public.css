@@ -66,7 +66,6 @@
   outline: 0;
   background: transparent;
   color: var(--color-fg);
-  font: inherit;
   font-size: 0.8125rem;
 }
 .notes-filter input::placeholder { color: var(--color-fg-3); }
@@ -97,10 +96,8 @@
   border-radius: 8px;
   background: transparent;
   color: var(--color-fg-2);
-  font: inherit;
   font-size: 0.875rem;
   text-align: left;
-  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
   transition:
@@ -110,12 +107,7 @@
 .notes-side-item:hover {
   background-color: var(--color-ink-1);
   color: var(--color-fg);
-}
-.notes-side-item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.notes-side-item[aria-pressed="true"] {
+}.notes-side-item[aria-pressed="true"] {
   background-color: var(--color-surface-2);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   color: var(--color-fg);
@@ -145,7 +137,6 @@
   height: 1.5rem;
   padding: 0 0.625rem;
   border: 0;
-  font: inherit;
   font-size: 0.78125rem;
   cursor: pointer;
 }
@@ -204,7 +195,6 @@
   margin-top: 0.375rem;
   color: var(--color-clay-text);
   font-size: 0.8125rem;
-  text-decoration: none;
 }
 .note-moment-body .post-content {
   margin: 0;
@@ -230,7 +220,6 @@
   border-radius: 4px;
   background: transparent;
   color: var(--color-fg-3);
-  font: inherit;
   cursor: pointer;
   transition: color 150ms var(--ease-out-expo);
 }
@@ -243,7 +232,6 @@
   margin-left: auto;
   border-radius: 4px;
   color: var(--color-fg-3);
-  text-decoration: none;
   opacity: 0;
   transition:
     opacity 150ms var(--ease-out-expo),
@@ -251,12 +239,7 @@
 }
 .note-moment:hover .note-moment-link,
 .note-moment-link:focus-visible { opacity: 1; }
-.note-moment-link:hover { color: var(--color-fg); }
-:is(.note-moment-tag, .note-moment-link, .note-moment-more):focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-@media (hover: none) {
+.note-moment-link:hover { color: var(--color-fg); }@media (hover: none) {
   .note-moment-link { opacity: 1; }
 }
 
@@ -297,9 +280,8 @@
 }
 .note-topic-link {
   color: var(--color-fg);
-  text-decoration: none;
 }
-.note-topic-link:focus-visible { outline: none; }
+.note-topic-link:focus-visible { outline: none; box-shadow: none; }
 .note-topic-link::after {
   content: "";
   position: absolute;
@@ -347,13 +329,6 @@
   opacity: 0.55;
   transition: opacity 200ms var(--ease-out-expo) 150ms;
 }
-
-/* ---- 返回链接 ---- */
-.notes-back:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 /* ---- 笔记本目录页 ---- */
 .notebook {
   max-width: 680px;
@@ -394,7 +369,6 @@
 .notebook-entries {
   margin: 2.5rem 0 0;
   padding: 0;
-  list-style: none;
   box-shadow: inset 0 var(--hairline) 0 var(--color-hairline);
 }
 .notebook-entries > li,
@@ -408,15 +382,9 @@
   padding: 1.125rem 0.75rem;
   border-radius: 8px;
   color: inherit;
-  text-decoration: none;
   transition: background-color 150ms var(--ease-out-expo);
 }
-a.notebook-entry:hover { background-color: var(--color-ink-1); }
-.notebook-entry:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.notebook-entry-number {
+a.notebook-entry:hover { background-color: var(--color-ink-1); }.notebook-entry-number {
   color: var(--color-fg-3);
   font-family: var(--font-serif);
   font-size: 1.375rem;
@@ -477,15 +445,9 @@ a.notebook-entry:hover .notebook-entry-arrow {
   background-color: var(--color-surface-2);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   color: inherit;
-  text-decoration: none;
   transition: box-shadow 220ms var(--ease-out-expo);
 }
-.notebook-other:hover { box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 8px 28px rgb(0 0 0 / 0.06); }
-.notebook-other:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.notebook-other-title {
+.notebook-other:hover { box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 8px 28px rgb(0 0 0 / 0.06); }.notebook-other-title {
   font-size: 0.90625rem;
   font-weight: 600;
 }
@@ -509,14 +471,8 @@ a.notebook-entry:hover .notebook-entry-arrow {
   color: var(--color-fg);
   font-size: 0.9375rem;
   font-weight: 600;
-  text-decoration: none;
 }
-.note-rail-book-title:hover { color: var(--color-clay-text); }
-.note-rail-book-title:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.note-rail-book-description {
+.note-rail-book-title:hover { color: var(--color-clay-text); }.note-rail-book-description {
   margin: 0.25rem 0 0;
   color: var(--color-fg-3);
   font-size: 0.8125rem;
@@ -528,7 +484,6 @@ a.notebook-entry:hover .notebook-entry-arrow {
   gap: 2px;
   margin: 1rem 0 0;
   padding: 0;
-  list-style: none;
 }
 .note-directory-item {
   display: flex;
@@ -539,7 +494,6 @@ a.notebook-entry:hover .notebook-entry-arrow {
   color: var(--color-fg-2);
   font-size: 0.875rem;
   line-height: 1.5;
-  text-decoration: none;
   transition:
     background-color 150ms var(--ease-out-expo),
     color 150ms var(--ease-out-expo);
@@ -547,12 +501,7 @@ a.notebook-entry:hover .notebook-entry-arrow {
 .note-directory-item:hover {
   background-color: var(--color-ink-1);
   color: var(--color-fg);
-}
-.note-directory-item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.note-directory-item[aria-current="page"] {
+}.note-directory-item[aria-current="page"] {
   background-color: var(--color-surface-2);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   color: var(--color-fg);
@@ -593,15 +542,9 @@ a.notebook-entry:hover .notebook-entry-arrow {
   color: var(--color-fg-3);
   font-size: 0.8125rem;
   line-height: 1.5;
-  text-decoration: none;
   transition: color 150ms var(--ease-out-expo);
 }
-.note-sections a:hover { color: var(--color-fg); }
-.note-sections a:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.note-sections a::before {
+.note-sections a:hover { color: var(--color-fg); }.note-sections a::before {
   content: "";
   position: absolute;
   margin: 0;
@@ -688,15 +631,9 @@ a.notebook-entry:hover .notebook-entry-arrow {
   border-radius: var(--radius-panel);
   background-color: var(--color-surface-1);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
-  text-decoration: none;
   transition: background-color 150ms var(--ease-out-expo);
 }
-.note-continue-link:hover { background-color: var(--color-surface-2); }
-.note-continue-link:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.note-continue-link.is-next {
+.note-continue-link:hover { background-color: var(--color-surface-2); }.note-continue-link.is-next {
   grid-column: 2;
   align-items: flex-end;
   text-align: right;
@@ -725,16 +662,10 @@ a.notebook-entry:hover .notebook-entry-arrow {
   background-color: var(--color-surface-1);
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
   color: var(--color-fg-2);
-  font: inherit;
   font-size: 0.8125rem;
   text-align: left;
   cursor: pointer;
-}
-.note-mobile-entry:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-.note-mobile-entry > span:nth-child(2) {
+}.note-mobile-entry > span:nth-child(2) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
@@ -783,11 +714,6 @@ a.notebook-entry:hover .notebook-entry-arrow {
   .notebook-others-grid { grid-template-columns: minmax(0, 1fr); }
   .notebook-entry { grid-template-columns: 2.25rem minmax(0, 1fr); }
   .notebook-entry-arrow { display: none; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .note-topic-arrow,
-  .notebook-entry-arrow { transition: opacity 150ms linear; }
 }
 
 .note-body-skeleton-lines { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 2.5rem; }

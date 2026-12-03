@@ -8,7 +8,7 @@
     z-index: 70;
     background-color: rgb(28 26 22 / 0.28);
     backdrop-filter: blur(3px);
-    animation: listbox-fade 150ms var(--ease-out-expo) both;
+    animation: fade-in 150ms var(--ease-out-expo) both;
   }
 
   .dark .palette-scrim {
@@ -29,15 +29,10 @@
     background-color: var(--color-popover);
     box-shadow: var(--shadow-popover), 0 24px 64px rgb(0 0 0 / 0.12);
     translate: -50% 0;
-    animation: palette-in var(--spring-snappy-duration) var(--ease-spring-snappy) both;
+    animation: modal-panel-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  @keyframes palette-in {
-    from {
-      opacity: 0;
-      transform: translateY(-8px) scale(0.98);
-    }
-  }
+  
 
   .palette-input-row {
     display: flex;
@@ -61,7 +56,6 @@
     outline: 0;
     background: transparent;
     color: var(--color-fg);
-    font: inherit;
     font-size: 1rem;
   }
 
@@ -80,12 +74,6 @@
     font-size: 0.6875rem;
     cursor: pointer;
   }
-
-  .palette-esc:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   .palette-esc-cancel {
     display: none;
   }
@@ -156,7 +144,6 @@
     border-radius: 999px;
     background: transparent;
     color: var(--color-fg-2);
-    font: inherit;
     font-size: 0.8125rem;
     cursor: pointer;
   }
@@ -166,12 +153,6 @@
     color: var(--color-fg);
     font-weight: 500;
   }
-
-  .palette-scope:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   .palette-scope-count {
     color: var(--color-fg-3);
     font-weight: 400;
@@ -359,7 +340,6 @@
     border: 0;
     background: transparent;
     color: var(--color-clay-text);
-    font: inherit;
     font-weight: 500;
     white-space: nowrap;
     overflow: hidden;
@@ -367,12 +347,6 @@
     cursor: pointer;
     border-radius: 4px;
   }
-
-  .palette-full-text:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   @media (max-width: 640px) {
     .palette {
       top: 0;
@@ -404,21 +378,7 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .palette {
-      animation: listbox-fade 120ms linear both;
-    }
-
-    .palette-option,
-    .palette-option-tile {
-      transition: none;
-    }
-
-    .palette-progress > span {
-      animation: none;
-      opacity: 0.6;
-    }
-  }
+  
 }
 
 @layer components {

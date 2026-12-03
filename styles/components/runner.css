@@ -89,7 +89,6 @@
     border-radius: 6px;
     background-color: var(--color-ink-1);
     color: var(--color-fg-2);
-    font: inherit;
     font-size: 0.75rem;
     cursor: pointer;
     transition:
@@ -132,12 +131,6 @@
   .runner-vim[aria-pressed="true"]::before {
     background-color: var(--color-clay);
   }
-
-  :is(.runner-revert, .runner-vim, .runner-retry, .runner-output-meta > button):focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   /* 「运行 / 再次运行 / 播放示例」共用最长文案的宽度，切换时标题栏不挪动。 */
   .runner-run-label {
     display: inline-grid;
@@ -223,7 +216,6 @@
     padding-block: 0.75rem;
     background: none;
     box-shadow: none;
-    font: inherit;
     white-space: pre;
   }
 
@@ -286,15 +278,10 @@
   /* ---- 输出区 ---- */
   .runner-output {
     box-shadow: inset 0 var(--hairline) 0 var(--color-hairline);
-    animation: runner-drop var(--spring-snappy-duration) var(--ease-spring-snappy) both;
+    animation: drop-4 var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  @keyframes runner-drop {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-  }
+  
 
   /* 高度固定：表头右侧的等宽中文回退字体可能撑高行盒，导致输出区在出结果时整体下移。 */
   .runner-output-head {
@@ -398,13 +385,7 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .runner-status.is-live::before,
-    .runner-dirty,
-    .runner-output {
-      animation: none;
-    }
-  }
+  
 }
 
 /* CodeMirror 运行时注入的主题样式不分层，会压过 @layer components；

@@ -15,7 +15,6 @@
   border-radius: 4px;
   color: var(--color-fg-3);
   font-size: 0.8125rem;
-  text-decoration: none;
   transition: color 150ms var(--ease-out-expo);
 }
 

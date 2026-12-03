@@ -57,10 +57,11 @@ export function openRunnableModal(editor: Editor, editPos?: number, currentInfo?
   };
 
   const mask = document.createElement('div');
-  mask.className = 'tiptap-runnable-modal-mask animate-modal-overlay-enter';
+  mask.className =
+    'tiptap-runnable-modal-mask dialog-overlay dialog-overlay-compact animate-modal-overlay-enter';
 
   const modal = document.createElement('div');
-  modal.className = 'tiptap-runnable-modal animate-modal-panel-enter';
+  modal.className = 'tiptap-runnable-modal dialog-panel animate-modal-panel-enter';
 
   // 头部：标题 + × 关闭（对齐 admin 弹窗头部契约，如 mcp.rs PlaintextModal）
   const header = document.createElement('div');
@@ -69,7 +70,7 @@ export function openRunnableModal(editor: Editor, editPos?: number, currentInfo?
   title.className = 'tiptap-runnable-modal-title';
   title.textContent = isEdit ? '编辑可运行代码块' : '插入可运行代码块';
   const closeBtn = document.createElement('button');
-  closeBtn.className = 'tiptap-runnable-modal-close';
+  closeBtn.className = 'tiptap-runnable-modal-close btn btn-ghost btn-sm btn-icon';
   closeBtn.type = 'button';
   closeBtn.innerHTML = icon('x');
   closeBtn.setAttribute('aria-label', '关闭');
@@ -82,7 +83,7 @@ export function openRunnableModal(editor: Editor, editPos?: number, currentInfo?
   const langRow = document.createElement('div');
   langRow.className = 'tiptap-runnable-field';
   const langLabel = document.createElement('span');
-  langLabel.className = 'tiptap-runnable-label';
+  langLabel.className = 'tiptap-runnable-label field-label';
   langLabel.textContent = '语言';
   const langSelect = createLangSelect(RUNNABLE_LANGS, state.lang, (value) => {
     state.lang = value;
@@ -104,11 +105,11 @@ export function openRunnableModal(editor: Editor, editPos?: number, currentInfo?
     const row = document.createElement('label');
     row.className = 'tiptap-runnable-field';
     const lab = document.createElement('span');
-    lab.className = 'tiptap-runnable-label';
+    lab.className = 'tiptap-runnable-label field-label';
     lab.textContent = labelText;
     const input = document.createElement('input');
     input.id = inputId;
-    input.className = 'tiptap-runnable-input';
+    input.className = 'tiptap-runnable-input field field-block';
     input.type = 'number';
     input.min = String(range.min);
     input.max = String(range.max);
@@ -189,12 +190,12 @@ export function openRunnableModal(editor: Editor, editPos?: number, currentInfo?
   const actions = document.createElement('div');
   actions.className = 'tiptap-runnable-actions';
   const cancelBtn = document.createElement('button');
-  cancelBtn.className = 'cancel';
+  cancelBtn.className = 'cancel btn btn-ghost';
   cancelBtn.type = 'button';
   cancelBtn.textContent = '取消';
   cancelBtn.addEventListener('click', close);
   const insertBtn = document.createElement('button');
-  insertBtn.className = 'insert';
+  insertBtn.className = 'insert btn btn-primary';
   insertBtn.type = 'button';
   insertBtn.textContent = isEdit ? '保存' : '插入';
   insertBtn.addEventListener('click', insert);

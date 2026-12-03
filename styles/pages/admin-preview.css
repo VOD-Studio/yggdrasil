@@ -25,7 +25,7 @@
   background-color: var(--color-popover);
   box-shadow: var(--shadow-popover);
   pointer-events: auto;
-  animation: batch-bar-in var(--spring-snappy-duration) var(--ease-spring-snappy) both;
+  animation: slide-up-8 var(--spring-snappy-duration) var(--ease-spring-snappy) both;
 }
 
 .preview-bar-state {
@@ -146,12 +146,6 @@
     border-radius: 0;
     background: none;
     box-shadow: none;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .preview-bar {
-    animation: listbox-fade 150ms linear both;
   }
 }
 

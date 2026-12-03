@@ -257,7 +257,7 @@ class FootnoteDefNodeView {
   private enterEdit(): void {
     if (this.editEl) return;
     const ta = document.createElement('textarea');
-    ta.className = 'footnote-definition-edit';
+    ta.className = 'footnote-definition-edit field field-mono';
     ta.value = (this.node.attrs.content as string) ?? '';
     ta.rows = 3;
     ta.spellcheck = false;

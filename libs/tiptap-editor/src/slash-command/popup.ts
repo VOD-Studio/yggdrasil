@@ -12,7 +12,7 @@ export interface SlashPopup {
 
 export function createPopup(props: SuggestionProps<CommandItem>): SlashPopup {
   const component = document.createElement('div');
-  component.classList.add('slash-command');
+  component.classList.add('slash-command', 'listbox');
 
   const list = document.createElement('div');
   list.classList.add('slash-command-list');
@@ -37,7 +37,7 @@ export function createPopup(props: SuggestionProps<CommandItem>): SlashPopup {
     // 空状态：显示提示，不渲染列表项。
     if (items.length === 0) {
       const empty = document.createElement('div');
-      empty.classList.add('slash-command-empty');
+      empty.classList.add('slash-command-empty', 'listbox-empty');
       empty.textContent = '无匹配命令';
       list.appendChild(empty);
       return;
@@ -45,8 +45,11 @@ export function createPopup(props: SuggestionProps<CommandItem>): SlashPopup {
 
     items.forEach((item, index) => {
       const el = document.createElement('div');
-      el.classList.add('slash-command-item');
-      if (index === 0) el.classList.add('is-selected');
+      el.classList.add('slash-command-item', 'listbox-option');
+      if (index === 0) {
+        el.classList.add('is-selected');
+        el.dataset.active = 'true';
+      }
 
       el.innerHTML = `
         <div class="slash-command-item-icon">${item.icon}</div>
@@ -72,11 +75,10 @@ export function createPopup(props: SuggestionProps<CommandItem>): SlashPopup {
   function updateSelection() {
     const children = list.children;
     for (let i = 0; i < children.length; i++) {
-      if (i === selectedIndex) {
-        children[i].classList.add('is-selected');
-      } else {
-        children[i].classList.remove('is-selected');
-      }
+      const el = children[i] as HTMLElement;
+      const selected = i === selectedIndex;
+      el.classList.toggle('is-selected', selected);
+      el.dataset.active = String(selected);
     }
     children[selectedIndex]?.scrollIntoView({ block: 'nearest' });
   }

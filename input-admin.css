@@ -20,3 +20,35 @@
 @import "./styles/pages/admin-system.css";
 @import "./styles/pages/admin-logs.css";
 @import "./styles/pages/admin-runner.css";
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-page { scroll-behavior: auto; }
+  .admin-side-slot { transition: none; }
+  .asset-pick[data-checked] .asset-pick-order,
+  .asset-upload-row,
+  .asset-pick-progress,
+  .asset-detail-slot,
+  .logs-live[data-on] .logs-live-dot,
+  .mcp-ok,
+  .admin-notebook-rows li[data-moved],
+  .sys-live[data-on],
+  .write-status[data-pulse] .write-status-dot,
+  .write-cover[data-state="uploading"] .write-cover-note,
+  .write-cover-loading { animation: none; }
+  .asset-upload-bar span { width: 100%; animation: none; opacity: 0.6; }
+  .note-edit,
+  .note-edit-rail { animation: fade-in 120ms linear backwards; }
+  .batch-bar,
+  .side-sheet,
+  .side-sheet[data-closing="true"],
+  .logs-cleanup,
+  .preview-bar,
+  .settings-savebar,
+  .write-banner,
+  .write-drawer-slot[data-enter] > .write-drawer,
+  .note-edit-bar,
+  .note-edit-drawer,
+  .notes-compose:focus-within .notes-compose-foot,
+  .notes-compose[data-filled] .notes-compose-foot,
+  .note-moment[data-fresh] { animation: fade-in 150ms linear both; }
+}

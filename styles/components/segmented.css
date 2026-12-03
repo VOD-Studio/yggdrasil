@@ -19,7 +19,6 @@
   border-radius: 999px;
   background: transparent;
   color: var(--color-fg-2);
-  font: inherit;
   font-size: 0.8125rem;
   white-space: nowrap;
   cursor: pointer;
@@ -29,12 +28,6 @@
 .segmented-item:hover {
   color: var(--color-fg);
 }
-
-.segmented-item:focus-visible {
-  outline: none;
-  box-shadow: var(--shadow-focus);
-}
-
 .segmented-sm .segmented-item {
   height: 1.75rem;
   padding: 0 0.75rem;

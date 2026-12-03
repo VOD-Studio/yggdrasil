@@ -117,8 +117,8 @@ export class UploadImageNodeView {
         `<div class="upload-error-icon">${icon('triangle-alert', 22)}</div>` +
         '<div class="upload-error-msg"></div>' +
         '<div class="upload-error-actions">' +
-        '<button type="button" class="upload-btn upload-btn-retry">重试</button>' +
-        '<button type="button" class="upload-btn upload-btn-remove">移除</button>' +
+        '<button type="button" class="upload-btn upload-btn-retry btn btn-xs">重试</button>' +
+        '<button type="button" class="upload-btn upload-btn-remove btn btn-xs">移除</button>' +
         '</div>';
       const msgEl = this.overlay.querySelector('.upload-error-msg') as HTMLElement;
       msgEl.textContent = msg;

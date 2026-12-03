@@ -26,22 +26,12 @@
   .ygg-radio:hover:not(:disabled, :checked) {
     box-shadow: inset 0 0 0 1.5px var(--color-ink-4);
   }
-
-  .ygg-radio:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   .ygg-radio:disabled {
     opacity: 0.45;
     cursor: not-allowed;
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .ygg-radio {
-      transition: none;
-    }
-  }
+  
 
   /* ========== Checkbox 组件（描边勾画动画）==========
      配合 ui.rs::Checkbox 组件。原生 input 是替换元素吃不到伪元素，故用
@@ -151,37 +141,6 @@
     stroke: var(--color-on-danger);
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .ygg-cb,
-    .ygg-cb-mark,
-    .ygg-cb-check {
-      transition: none;
-    }
-  }
+  
 
-  /* ========== 设置页提示条过渡 ==========
-     配合 settings/mod.rs 的 toast。grid-template-rows 0fr↔1fr 实现 auto-height
-     过渡，叠加 opacity 淡入淡出、margin-bottom 平滑收放。
-     消息内容由 display 信号在 use_effect 中同步，退出动画期间文本不闪。 */
-  .ygg-toast {
-    display: grid;
-    grid-template-rows: 0fr;
-    opacity: 0;
-    margin-bottom: 0;
-    transition:
-      grid-template-rows 0.28s cubic-bezier(0.22, 1, 0.36, 1),
-      opacity 0.28s ease,
-      margin-bottom 0.28s cubic-bezier(0.22, 1, 0.36, 1);
-  }
-
-  .ygg-toast.is-open {
-    grid-template-rows: 1fr;
-    opacity: 1;
-    margin-bottom: 1rem;
-  }
-
-  .ygg-toast > .ygg-toast-inner {
-    overflow: hidden;
-    min-height: 0;
-  }
 }

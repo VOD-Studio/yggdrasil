@@ -258,12 +258,6 @@
   .md-content details[open] > summary::before {
     transform: rotate(45deg);
   }
-
-  .md-content details > summary:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
-  }
-
   /* 缩进用 margin-inline 而非 padding：代码块、表格、引用等自带外框的子元素，
      用 padding 会把框撑满整行、只把内容往里挤。底部留白放在 details 上，
      否则末尾子元素的 padding-bottom 会让代码块框多出一截。 */
@@ -367,11 +361,6 @@
   .copy-code:focus-visible,
   .copy-code[data-copied] {
     opacity: 1;
-  }
-
-  .copy-code:focus-visible {
-    outline: none;
-    box-shadow: var(--shadow-focus);
   }
 
   /* 触屏没有悬停：按钮常显。 */
@@ -487,10 +476,5 @@
     }
   }
 
-  @media (prefers-reduced-motion: reduce) {
-    .md-content details > summary::before,
-    .md-content li > input[type="checkbox"] {
-      transition: none;
-    }
-  }
+  
 }

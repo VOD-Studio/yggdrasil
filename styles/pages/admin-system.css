@@ -511,8 +511,3 @@ td[data-warn] {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sys-live[data-on] {
-    animation: none;
-  }
-}
