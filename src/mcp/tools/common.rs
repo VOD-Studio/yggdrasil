@@ -36,17 +36,7 @@ pub(super) fn require_scope(
 
 /// admin 作用域守卫：要求 `token.scope >= admin`。
 pub(super) fn require_admin(parts: &http::request::Parts, tool: &str) -> Result<(), McpError> {
-    let principal = parts
-        .extensions
-        .get::<McpPrincipal>()
-        .ok_or_else(|| McpError::invalid_request("missing MCP principal", None))?;
-    if !principal.scope.grants(TokenScope::Admin) {
-        return Err(McpError::invalid_request(
-            format!("insufficient_scope: {tool} requires admin"),
-            None,
-        ));
-    }
-    Ok(())
+    require_scope(parts, tool, TokenScope::Admin).map(|_| ())
 }
 
 /// 记录错误详情并返回脱敏的 internal_error（不向客户端泄露 SQL 细节）。

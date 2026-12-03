@@ -51,59 +51,41 @@ pub(crate) fn upload_error<T: serde::Serialize>(
     (status, Json(json!({ "success": false, "error": msg })))
 }
 
-/// 处理图片上传的 Axum handler（web 端，cookie 鉴权）。
-///
-/// 流程：限流 → 解析 session → 校验 admin → 读取 multipart → 早拒非法声明类型 →
-/// 读取字节 → 交给共享流水线 `process_image_upload`。
-///
-/// `ConnectInfo` 由 `startup` 的 `into_make_service_with_connect_info` 注入；未配置
-/// `TRUSTED_PROXY_COUNT` 时按 TCP 对端地址限流。参数保持可选，以便单元测试直接调用。
-/// 生产环境应在反向代理后部署并配置 `TRUSTED_PROXY_COUNT`，否则对端是代理地址。
 #[cfg(feature = "server")]
-pub async fn upload_image(
+async fn client_ip(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
-    headers: HeaderMap,
-    mut multipart: Multipart,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    // 0. Rate limit check
+    headers: &HeaderMap,
+) -> String {
     let peer = connect_info.map(|Extension(ConnectInfo(addr))| addr);
-    let ip = crate::api::rate_limit::get_client_ip_with_peer(&headers, peer).await;
-    if let Err(msg) = crate::api::rate_limit::check_upload_limit(&ip) {
-        return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
-    }
+    crate::api::rate_limit::get_client_ip_with_peer(headers, peer).await
+}
 
-    // 1-2. cookie session → admin
-    crate::api::auth::require_admin_from_headers(&headers)
-        .await
-        .map_err(|(status, msg)| upload_error(status, msg))?;
-
-    // 3. Read multipart field
+/// Web 端单文件 multipart 读取与入库（admin 与评论上传共用）。
+#[cfg(feature = "server")]
+async fn handle_web_upload(
+    mut multipart: Multipart,
+    log_ctx: &str,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let field = match multipart.next_field().await {
         Ok(Some(f)) => f,
-        Ok(None) => {
-            return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件"));
-        }
+        Ok(None) => return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件")),
         Err(e) => {
-            tracing::error!("Multipart error: {:?}", e);
+            tracing::error!("{log_ctx} multipart error: {:?}", e);
             return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败"));
         }
     };
 
-    // 4. 早拒非法声明类型（快速路径，避免读字节后再判）。
-    //    流水线仍以 magic bytes 为权威——声明 jpeg 但实为 png 会被识别为 png 接受。
-    let declared_mime = field.content_type().unwrap_or("").to_string();
-    if !ALLOWED_MIME_TYPES.contains(&declared_mime.as_str()) {
+    // 早拒非法声明类型（快速路径，避免读字节后再判）；流水线仍以 magic bytes 为权威。
+    if !ALLOWED_MIME_TYPES.contains(&field.content_type().unwrap_or("")) {
         return Err(upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"));
     }
 
     // 原始文件名（客户端提供，仅作 assets 表展示字段）；需在 bytes() 消耗 field 前取出。
-    let original_filename = field.file_name().map(|s| s.to_string());
-
-    // 5. Read file data
+    let original_filename = field.file_name().map(str::to_string);
     let data = match field.bytes().await {
         Ok(d) => d,
         Err(e) => {
-            tracing::error!("Read file error: {:?}", e);
+            tracing::error!("{log_ctx} read file error: {:?}", e);
             return Err(upload_error(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "文件读取失败",
@@ -111,7 +93,6 @@ pub async fn upload_image(
         }
     };
 
-    // 6. 共享入库流水线。
     match process_image_upload(data, original_filename, None).await {
         Ok(out) => Ok(Json(json!({
             "success": true,
@@ -123,6 +104,31 @@ pub async fn upload_image(
             Err(upload_error(status, msg))
         }
     }
+}
+
+/// 处理图片上传的 Axum handler（web 端，cookie 鉴权）。
+///
+/// 流程：限流 → 解析 session → 校验 admin → `handle_web_upload`。
+///
+/// `ConnectInfo` 由 `startup` 的 `into_make_service_with_connect_info` 注入；未配置
+/// `TRUSTED_PROXY_COUNT` 时按 TCP 对端地址限流。参数保持可选，以便单元测试直接调用。
+/// 生产环境应在反向代理后部署并配置 `TRUSTED_PROXY_COUNT`，否则对端是代理地址。
+#[cfg(feature = "server")]
+pub async fn upload_image(
+    connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    multipart: Multipart,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let ip = client_ip(connect_info, &headers).await;
+    if let Err(msg) = crate::api::rate_limit::check_upload_limit(&ip) {
+        return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
+    }
+
+    crate::api::auth::require_admin_from_headers(&headers)
+        .await
+        .map_err(|(status, msg)| upload_error(status, msg))?;
+
+    handle_web_upload(multipart, "Upload").await
 }
 
 // ===========================================================================
@@ -144,59 +150,14 @@ pub async fn upload_image(
 pub async fn comment_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
-    mut multipart: Multipart,
+    multipart: Multipart,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    // 0. 双层限流（先于一切 body 读取）。
-    let peer = connect_info.map(|Extension(ConnectInfo(addr))| addr);
-    let ip = crate::api::rate_limit::get_client_ip_with_peer(&headers, peer).await;
+    let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_comment_upload_limit(&ip) {
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
-    // 1. Read multipart field
-    let field = match multipart.next_field().await {
-        Ok(Some(f)) => f,
-        Ok(None) => {
-            return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件"));
-        }
-        Err(e) => {
-            tracing::error!("Comment multipart error: {:?}", e);
-            return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败"));
-        }
-    };
-
-    // 2. 早拒非法声明类型（快速路径；流水线仍以 magic bytes 为权威）。
-    let declared_mime = field.content_type().unwrap_or("").to_string();
-    if !ALLOWED_MIME_TYPES.contains(&declared_mime.as_str()) {
-        return Err(upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"));
-    }
-
-    let original_filename = field.file_name().map(|s| s.to_string());
-
-    // 3. Read file data
-    let data = match field.bytes().await {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::error!("Comment read file error: {:?}", e);
-            return Err(upload_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "文件读取失败",
-            ));
-        }
-    };
-
-    // 4. 共享入库流水线。
-    match process_image_upload(data, original_filename, None).await {
-        Ok(out) => Ok(Json(json!({
-            "success": true,
-            "url": out.url,
-            "reused": out.reused
-        }))),
-        Err(e) => {
-            let (status, msg) = e.status_and_msg();
-            Err(upload_error(status, msg))
-        }
-    }
+    handle_web_upload(multipart, "Comment").await
 }
 
 // ===========================================================================
@@ -206,7 +167,7 @@ pub async fn comment_upload_image(
 /// MCP bearer 上传错误 → JSON 响应（与 web 端格式一致）。
 #[cfg(feature = "server")]
 fn mcp_upload_error<T: serde::Serialize>(status: StatusCode, msg: T) -> Response {
-    (status, Json(json!({ "success": false, "error": msg }))).into_response()
+    upload_error(status, msg).into_response()
 }
 
 /// 处理图片上传的 Axum handler（MCP 端，bearer token 鉴权）。
@@ -227,8 +188,7 @@ pub async fn mcp_upload_image(
     mut multipart: Multipart,
 ) -> Response {
     // 0. 解析 bearer 要查库：先按 IP 限流，伪造令牌洪泛在此拦下。
-    let peer = connect_info.map(|Extension(ConnectInfo(addr))| addr);
-    let ip = crate::api::rate_limit::get_client_ip_with_peer(&headers, peer).await;
+    let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_mcp_preauth_limit(&ip) {
         return mcp_upload_error(StatusCode::TOO_MANY_REQUESTS, msg);
     }

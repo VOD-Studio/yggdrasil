@@ -1,29 +1,25 @@
 //! 代码运行器 MCP 工具：在容器沙箱内执行代码，同步返回完整输出。
 //!
-//! 与 `src/api/code_runner/execute.rs::start_exec` 的执行链一致（语言白名单 →
-//! 源码大小 → 信号量限并发 → clamp_limits → run_in_container），但 **同步返回**
-//! 完整 stdout/stderr，不引入 task_id / 轮询 / SSE 机制——MCP 工具返回单一结果。
+//! 复用 `src/api/code_runner/execute.rs::execute_once`（语言归一化 → 信号量排队 →
+//! `clamp_limits` → 容器运行 → 错误分类），但同步返回完整 stdout/stderr，不经过
+//! task_id / 轮询 / SSE。
 //!
-//! 鉴权与限流：MCP 走 bearer token → admin 作用域。admin 跳过 IP 速率限制
-//! （与 web 的 `check_rate_limit_for_user` admin 放行一致），但仍受并发槽、
-//! 资源钳制与源码大小校验约束。Docker daemon 不可用时返回明确错误（与
-//! `get_docker()` 的 NotFound 脱敏路径一致）。
+//! 鉴权与限流：MCP 走 bearer token → admin 作用域（跳过 IP 速率限制），仍受并发槽、
+//! 资源钳制与源码大小校验约束。
 
 #![cfg(feature = "server")]
 
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, TextContent};
+use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router, ErrorData as McpError};
-
-use super::common::require_admin;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 
-use crate::api::code_runner::execute::RUNNER_SEMAPHORE;
-use crate::api::code_runner::languages::{is_supported_lang, normalize_lang, LANGUAGES};
-use crate::infra::docker::run_in_container;
-use crate::infra::runner_config::{clamp_limits, RUNNER_CONFIG};
+use super::common::{ok_json, require_admin};
+use crate::api::code_runner::execute::{execute_once, ExecQueueError};
+use crate::api::code_runner::languages::is_supported_lang;
+use crate::api::code_runner::{ExecRequest, ExecStatus};
+use crate::infra::runner_config::RUNNER_CONFIG;
 
 /// `run_code` 入参。
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -85,101 +81,36 @@ impl crate::mcp::server::YggMcpServer {
             ));
         }
 
-        let result = execute_in_container(&language, &source)
-            .await
-            .map_err(|e| McpError::internal_error(format!("code execution failed: {e}"), None))?;
+        let req = ExecRequest {
+            language,
+            source,
+            overrides: None,
+        };
+        let res = execute_once(&req, None, || {}).await.map_err(|e| match e {
+            ExecQueueError::QueueTimeout => McpError::internal_error(
+                "code execution failed: container queue timeout: too many concurrent executions",
+                None,
+            ),
+            ExecQueueError::UnsupportedLanguage(lang) => McpError::internal_error(
+                format!("code execution failed: language not registered: {lang}"),
+                None,
+            ),
+        })?;
 
-        let text = serde_json::to_string_pretty(&result)
-            .map_err(|e| McpError::internal_error(format!("encode failed: {e}"), None))?;
-        Ok(CallToolResult::success(vec![ContentBlock::Text(
-            TextContent::new(text),
-        )]))
-    }
-}
-
-/// 执行一次容器内代码运行（同步收集输出）。
-///
-/// 镜像 start_exec 的后台 spawn 体：排队信号量 → 归一化语言 → clamp_limits →
-/// run_in_container，但把结果直接返回而非写入 EXEC_TASKS。
-async fn execute_in_container(language: &str, source: &str) -> Result<RunResult, String> {
-    let lang_key = normalize_lang(language);
-
-    let lang_def = LANGUAGES
-        .get(&lang_key)
-        .ok_or_else(|| format!("language not registered: {lang_key}"))?;
-
-    // 排队等待可用容器槽（与 start_exec 一致的 queue_timeout_secs）。
-    let ticket = tokio::time::timeout(
-        Duration::from_secs(RUNNER_CONFIG.queue_timeout_secs),
-        RUNNER_SEMAPHORE.acquire(),
-    )
-    .await
-    .map_err(|_| "container queue timeout: too many concurrent executions".to_string())?
-    .map_err(|e| format!("semaphore acquire: {e}"))?;
-
-    let final_limits = clamp_limits(lang_def.default_limits.clone(), lang_def.allow_network);
-
-    let start_time = chrono::Utc::now();
-    let res = run_in_container(
-        &lang_def.image,
-        &lang_def.run_cmd,
-        source,
-        &lang_def.extension,
-        final_limits,
-        lang_def.cache_volume.as_ref(),
-    )
-    .await;
-    let duration_ms = (chrono::Utc::now() - start_time).num_milliseconds().max(0) as u64;
-
-    drop(ticket); // 显式释放信号量
-
-    match res {
-        Ok((exit_code, stdout, stderr, oom_killed)) => {
-            let status = if oom_killed {
-                "oom"
-            } else if exit_code == Some(0) {
-                "success"
-            } else {
-                "error"
-            };
-            Ok(RunResult {
-                status,
-                exit_code,
-                stdout,
-                stderr,
-                duration_ms,
-                language: lang_key,
-            })
-        }
-        Err(e) => {
-            // 脱敏与 start_exec 的失败分支一致：日志记详情，对外给通用消息。
-            let s = e.to_string();
-            let is_timeout = s.contains("TimedOut");
-            tracing::error!(error = ?e, "MCP container execution failed");
-            // bollard IOError{NotFound} = Docker daemon 不可用 → 明确的 unavailable。
-            let is_daemon_down = s.contains("Docker daemon") || s.contains("NotFound");
-            let status = if is_daemon_down {
-                "unavailable"
-            } else if is_timeout {
-                "timeout"
-            } else {
-                "error"
-            };
-            let stderr = if is_daemon_down {
-                "code runner unavailable: Docker daemon not running".to_string()
-            } else if is_timeout {
-                "execution timed out".to_string()
-            } else {
-                "code runner temporarily unavailable".to_string()
-            };
-            Ok(RunResult {
-                status,
-                exit_code: None,
-                stdout: String::new(),
-                stderr,
-                duration_ms,
-                language: lang_key,
-            })
-        }
+        let status = match res.status {
+            ExecStatus::Success => "success",
+            ExecStatus::OomKilled => "oom",
+            ExecStatus::Timeout => "timeout",
+            ExecStatus::Failed if res.stderr.contains("Docker 未运行") => "unavailable",
+            _ => "error",
+        };
+        ok_json(RunResult {
+            status,
+            exit_code: res.exit_code,
+            stdout: res.stdout,
+            stderr: res.stderr,
+            duration_ms: res.duration_ms,
+            language: res.language,
+        })
     }
 }

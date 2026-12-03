@@ -6,10 +6,8 @@
 //! - `get_post`：按 slug 取单篇已发布文章全文；
 //! - `list_tags`：标签 + 关联已发布文章数。
 //!
-//! 本模块只声明工具路由；`server.rs`（Main 装配）把 `read_router()` 合并进
-//! 复合 `ServerHandler`。SQL 与 `src/api/posts/{search,read,tags}.rs` 的
-//! server-fn 一致，但不复用后者（它们走 cookie 鉴权的请求上下文），
-//! 这里直接走 `crate::db::pool::get_conn()`。
+//! 本模块复用 `crate::api::posts::queries` 共享查询；`server.rs` 将 `read_router()`
+//! 合并进复合 `ServerHandler`。
 
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
@@ -17,9 +15,9 @@ use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router, ErrorData as McpError};
 use serde::Deserialize;
 
-use super::common::{internal, ok_json};
+use super::common::{internal, ok_json, require_scope};
+use crate::api::posts::queries;
 use crate::db::pool::get_conn;
-use crate::mcp::auth::McpPrincipal;
 use crate::models::mcp_token::TokenScope;
 
 #[tool_router(router = read_router, vis = "pub")]
@@ -33,7 +31,7 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(SearchPostsParams { query, limit }): Parameters<SearchPostsParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        require_read(&parts, "search_posts")?;
+        require_scope(&parts, "search_posts", TokenScope::Read)?;
 
         let hits = search_published(&query, limit.unwrap_or(50))
             .await
@@ -50,7 +48,7 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(GetPostParams { slug }): Parameters<GetPostParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        require_read(&parts, "get_post")?;
+        require_scope(&parts, "get_post", TokenScope::Read)?;
 
         let post = get_published_by_slug(&slug)
             .await
@@ -64,30 +62,13 @@ impl crate::mcp::server::YggMcpServer {
         &self,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        require_read(&parts, "list_tags")?;
+        require_scope(&parts, "list_tags", TokenScope::Read)?;
 
         let tags = list_all_tags()
             .await
             .map_err(|e| internal(e, "list_tags failed"))?;
         ok_json(tags)
     }
-}
-
-// ── 鉴权辅助 ───────────────────────────────────────────────────────────────
-
-/// 从 request extensions 取 principal 并校验 read 作用域；不足返回 insufficient_scope。
-fn require_read(parts: &http::request::Parts, tool: &str) -> Result<(), McpError> {
-    let principal = parts
-        .extensions
-        .get::<McpPrincipal>()
-        .ok_or_else(|| McpError::invalid_request("missing MCP principal", None))?;
-    if !principal.scope.grants(TokenScope::Read) {
-        return Err(McpError::invalid_request(
-            format!("insufficient_scope: {tool} requires read"),
-            None,
-        ));
-    }
-    Ok(())
 }
 
 // ── 参数 DTO ───────────────────────────────────────────────────────────────
@@ -146,131 +127,75 @@ pub struct TagCount {
     pub post_count: i64,
 }
 
-// ── DB 访问（SQL 镜像 src/api/posts/{search,read,tags}.rs，走连接池） ───────
-
-/// 把行内的标签数组原地清洗（过滤空串），避免二次 Vec 分配。
-fn clean_tags(row: &tokio_postgres::Row) -> Vec<String> {
-    let mut tags: Vec<String> = row.try_get::<_, Vec<String>>("tags").unwrap_or_default();
-    tags.retain(|t| !t.is_empty());
-    tags
-}
+// ── DB 访问（复用 api::posts::queries） ─────────────────────────────────────
 
 /// 站内文章 URL：`/post/{slug}`（MCP 不知晓外部域名，给相对路径；客户端可拼接 APP_BASE_URL）。
 fn post_url(slug: &str) -> String {
     format!("/post/{slug}")
 }
 
-/// 与 `src/api/posts/search.rs` 一致的 pg_trgm word_similarity 查询。
+/// 与 `src/api/posts/search.rs` 共用查询的 pg_trgm word_similarity 搜索。
 ///
 /// 仅返回 `status='published' AND deleted_at IS NULL` 的文章。
-/// SQL 通配符 `%`/`_`/`\` 被转义，防止用户输入注入通配符扩大匹配范围（匹配走 search_text 上的 trigram GIN 索引）。
 pub async fn search_published(query: &str, limit: u32) -> Result<Vec<SearchHit>, String> {
     let q = query.trim();
     if q.is_empty() || q.chars().count() > 200 {
         return Ok(Vec::new());
     }
     // 钳制 limit 到 [1,50]（与 web 端 search 的硬上限一致）。
-    let limit = limit.clamp(1, 50) as i64;
+    let limit = i64::from(limit.clamp(1, 50));
 
     let client = get_conn().await.map_err(|e| format!("db conn: {e}"))?;
-
-    let escaped = crate::utils::server::escape_like_pattern(q);
-
-    let rows = client
-        .query(
-            "SELECT p.id, p.title, p.slug, p.summary,
-                    COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{}') as tags
-             FROM posts p
-             LEFT JOIN post_tags pt ON p.id = pt.post_id
-             LEFT JOIN tags t ON pt.tag_id = t.id
-             WHERE p.status = 'published' AND p.deleted_at IS NULL
-               AND p.search_text ILIKE '%' || $1 || '%' ESCAPE '\\'
-             GROUP BY p.id, p.search_text
-             ORDER BY word_similarity(p.search_text, $2) DESC, p.published_at DESC
-             LIMIT $3",
-            &[&escaped, &q, &limit],
-        )
+    let posts = queries::search_published_posts(&client, q, limit)
         .await
-        .map_err(|e| format!("query: {e}"))?;
+        .map_err(|e| format!("query: {e:?}"))?;
 
-    let hits = rows
-        .iter()
-        .map(|r| {
-            let slug: String = r.get("slug");
-            SearchHit {
-                id: r.get("id"),
-                title: r.get("title"),
-                slug: slug.clone(),
-                summary: r.get("summary"),
-                tags: clean_tags(r),
-                url: post_url(&slug),
-            }
+    Ok(posts
+        .into_iter()
+        .map(|p| SearchHit {
+            id: p.id,
+            title: p.title,
+            url: post_url(&p.slug),
+            slug: p.slug,
+            summary: p.summary,
+            tags: p.tags,
         })
-        .collect();
-    Ok(hits)
+        .collect())
 }
 
 /// 按 slug 取单篇已发布文章（草稿/已删除返回 None）。
-///
-/// SQL 镜像 `src/api/posts/read.rs::get_post_by_slug` 的 published 过滤，
-/// 但省略上下篇导航（MCP 知识库场景不需要），返回 `content_md` 原文。
 pub async fn get_published_by_slug(slug: &str) -> Result<Option<PostResource>, String> {
     let client = get_conn().await.map_err(|e| format!("db conn: {e}"))?;
-
-    let row = client
-        .query_opt(
-            "SELECT p.id, p.title, p.slug, p.summary, p.content_md,
-                    p.created_at, p.published_at,
-                    COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{}') as tags
-             FROM posts p
-             LEFT JOIN post_tags pt ON p.id = pt.post_id
-             LEFT JOIN tags t ON pt.tag_id = t.id
-             WHERE p.slug = $1 AND p.status = 'published' AND p.deleted_at IS NULL
-             GROUP BY p.id",
-            &[&slug],
-        )
+    let post = queries::fetch_post_by_slug(&client, slug, true)
         .await
-        .map_err(|e| format!("query: {e}"))?;
+        .map_err(|e| format!("query: {e:?}"))?;
 
-    Ok(row.map(|r| {
-        let s: String = r.get("slug");
-        PostResource {
-            id: r.get("id"),
-            title: r.get("title"),
-            slug: s.clone(),
-            summary: r.get("summary"),
-            content_md: r.get("content_md"),
-            tags: clean_tags(&r),
-            created_at: r.get("created_at"),
-            published_at: r.get("published_at"),
-            url: post_url(&s),
-        }
+    Ok(post.map(|p| PostResource {
+        id: p.id,
+        title: p.title,
+        url: post_url(&p.slug),
+        slug: p.slug,
+        summary: p.summary,
+        content_md: p.content_md,
+        tags: p.tags,
+        created_at: p.created_at,
+        published_at: p.published_at,
     }))
 }
 
-/// 全部标签 + 各自关联的已发布文章数（镜像 `src/api/posts/tags.rs::list_tags`）。
+/// 全部标签 + 各自关联的已发布文章数（复用 `api::posts::queries::fetch_all_tags`）。
 pub async fn list_all_tags() -> Result<Vec<TagCount>, String> {
     let client = get_conn().await.map_err(|e| format!("db conn: {e}"))?;
-
-    let rows = client
-        .query(
-            "SELECT t.id, t.name, COUNT(p.id) as post_count
-             FROM tags t
-             LEFT JOIN post_tags pt ON t.id = pt.tag_id
-             LEFT JOIN posts p ON pt.post_id = p.id AND p.deleted_at IS NULL AND p.status = 'published'
-             GROUP BY t.id, t.name
-             ORDER BY t.name",
-            &[],
-        )
+    let tags = queries::fetch_all_tags(&client)
         .await
-        .map_err(|e| format!("query: {e}"))?;
+        .map_err(|e| format!("query: {e:?}"))?;
 
-    Ok(rows
-        .iter()
-        .map(|r| TagCount {
-            id: r.get("id"),
-            name: r.get("name"),
-            post_count: r.get("post_count"),
+    Ok(tags
+        .into_iter()
+        .map(|t| TagCount {
+            id: t.id,
+            name: t.name,
+            post_count: t.post_count,
         })
         .collect())
 }

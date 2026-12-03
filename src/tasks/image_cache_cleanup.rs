@@ -6,7 +6,6 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
-use tokio::time::interval;
 
 const CACHE_DIR: &str = "uploads/.cache";
 const BYTES_PER_MB: u64 = 1024 * 1024;
@@ -18,13 +17,12 @@ const MAX_AGE_HOURS_CAP: u64 = 87_600; // 10 年
 
 /// 启动图片磁盘缓存清理循环，每小时触发一次。
 pub async fn run_cleanup() {
-    let mut ticker = interval(Duration::from_secs(SECS_PER_HOUR));
-    loop {
-        if let Err(e) = cleanup_image_cache().await {
-            tracing::error!("Image disk cache cleanup error: {:?}", e);
-        }
-        ticker.tick().await;
-    }
+    super::run_periodic(
+        "image_cache_cleanup",
+        Duration::from_secs(SECS_PER_HOUR),
+        cleanup_image_cache,
+    )
+    .await;
 }
 
 /// 读取环境变量并清理默认磁盘缓存目录。

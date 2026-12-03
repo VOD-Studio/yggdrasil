@@ -30,16 +30,13 @@ pub async fn restore_post(post_id: i32) -> Result<CreatePostResponse, ApiError> 
     restore_post_impl(post_id, None).await
 }
 
-/// 已鉴权入口共用的恢复逻辑；Some(author_id) 将访问限制到指定作者。
+/// 在给定事务内锁定并恢复单篇回收站文章，slug 冲突时自动追加后缀；不在回收站返回 `Ok(None)`。
 #[cfg(feature = "server")]
-pub(crate) async fn restore_post_impl(
+async fn restore_one_in_tx(
+    tx: &deadpool_postgres::Transaction<'_>,
     post_id: i32,
     author_id: Option<i32>,
-) -> Result<CreatePostResponse, ApiError> {
-    let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
-
-    // 在事务内锁定行并检查文章是否确已删除。
+) -> Result<Option<String>, AppError> {
     let row = tx
         .query_opt(
             "SELECT slug FROM posts WHERE id = $1 AND deleted_at IS NOT NULL AND ($2::int IS NULL OR author_id = $2) FOR UPDATE",
@@ -49,29 +46,36 @@ pub(crate) async fn restore_post_impl(
         .map_err(AppError::query)?;
 
     let Some(row) = row else {
-        return Ok(CreatePostResponse::err("文章不在回收站".to_string()));
+        return Ok(None);
     };
 
     let current_slug: String = row.get("slug");
-
     // 恢复时确保 slug 在未删除文章中唯一（自动加后缀）；在事务内检查避免并发竞态。
-    let new_slug = ensure_unique_slug(&tx, &current_slug, Some(post_id)).await?;
-
-    // 置空 deleted_at，并更新 slug（可能已加后缀）。
-    let result = tx
+    let new_slug = ensure_unique_slug(tx, &current_slug, Some(post_id)).await?;
+    let n = tx
         .execute(
             "UPDATE posts SET deleted_at = NULL, slug = $1 WHERE id = $2 AND deleted_at IS NOT NULL",
             &[&new_slug, &post_id],
         )
         .await
         .map_err(AppError::tx)?;
+    Ok((n > 0).then_some(new_slug))
+}
 
-    if result == 0 {
+/// 已鉴权入口共用的恢复逻辑；Some(author_id) 将访问限制到指定作者。
+#[cfg(feature = "server")]
+pub(crate) async fn restore_post_impl(
+    post_id: i32,
+    author_id: Option<i32>,
+) -> Result<CreatePostResponse, ApiError> {
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
+    let tx = client.transaction().await.map_err(AppError::tx)?;
+
+    let Some(new_slug) = restore_one_in_tx(&tx, post_id, author_id).await? else {
         return Ok(CreatePostResponse::err("文章不在回收站".to_string()));
-    }
+    };
 
     tx.commit().await.map_err(AppError::tx)?;
-
     sync_after_write(&client).await;
 
     Ok(CreatePostResponse::ok(
@@ -107,29 +111,10 @@ pub async fn batch_restore_posts(post_ids: Vec<i32>) -> Result<CreatePostRespons
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let tx = client.transaction().await.map_err(AppError::tx)?;
 
-    // 逐条恢复，slug 冲突时自动加后缀。
     let mut restored = 0u64;
-
-    for id in &post_ids {
-        let row = tx
-            .query_opt(
-                "SELECT slug FROM posts WHERE id = $1 AND deleted_at IS NOT NULL FOR UPDATE",
-                &[&id],
-            )
-            .await
-            .map_err(AppError::query)?;
-        if let Some(row) = row {
-            let current_slug: String = row.get("slug");
-            let new_slug = ensure_unique_slug(&tx, &current_slug, Some(*id)).await?;
-
-            let n = tx
-                .execute(
-                    "UPDATE posts SET deleted_at = NULL, slug = $1 WHERE id = $2 AND deleted_at IS NOT NULL",
-                    &[&new_slug, &id],
-                )
-                .await
-                .map_err(AppError::tx)?;
-            restored += n;
+    for &id in &post_ids {
+        if restore_one_in_tx(&tx, id, None).await?.is_some() {
+            restored += 1;
         }
     }
 

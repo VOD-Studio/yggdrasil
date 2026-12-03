@@ -63,33 +63,14 @@ pub(crate) async fn row_to_post_full(row: &tokio_postgres::Row) -> Result<Post, 
     let mut tags: Vec<String> = row.try_get::<_, Vec<String>>("tags").unwrap_or_default();
     tags.retain(|t| !t.is_empty());
 
-    // 解析上一篇文章导航。
-    let prev_post = if let Ok(prev_title) = row.try_get::<_, String>("prev_title") {
-        if let Ok(prev_slug) = row.try_get::<_, String>("prev_slug") {
-            Some(crate::models::post::PostNav {
-                title: prev_title,
-                slug: prev_slug,
-            })
-        } else {
-            None
-        }
-    } else {
-        None
+    // 解析上一篇/下一篇文章导航。
+    let nav = |title_col, slug_col| -> Option<crate::models::post::PostNav> {
+        let title = row.try_get::<_, String>(title_col).ok()?;
+        let slug = row.try_get::<_, String>(slug_col).ok()?;
+        Some(crate::models::post::PostNav { title, slug })
     };
-
-    // 解析下一篇文章导航。
-    let next_post = if let Ok(next_title) = row.try_get::<_, String>("next_title") {
-        if let Ok(next_slug) = row.try_get::<_, String>("next_slug") {
-            Some(crate::models::post::PostNav {
-                title: next_title,
-                slug: next_slug,
-            })
-        } else {
-            None
-        }
-    } else {
-        None
-    };
+    let prev_post = nav("prev_title", "prev_slug");
+    let next_post = nav("next_title", "next_slug");
 
     // 读取正文与已持久化的字数/阅读时长；若列尚未回填（旧数据为 0），则现场计算。
     let content_md = row
@@ -331,18 +312,8 @@ pub(crate) async fn render_post_fields(
     status_str: &str,
     cover_image: Option<&str>,
 ) -> Result<RenderedFields, AppError> {
-    let md_for_render = content_md.to_string();
-    let rendered = tokio::task::spawn_blocking(move || {
-        crate::api::markdown::render_markdown_enhanced(&md_for_render)
-    })
-    .await
-    .map_err(|_| AppError::Internal("Markdown 渲染任务失败"))?;
-
-    let toc_html = if rendered.toc_html.is_empty() {
-        None
-    } else {
-        Some(rendered.toc_html)
-    };
+    let (content_html, toc_html, word_count, reading_time) =
+        render_post_fields_minimal(content_md).await?;
 
     let auto_summary = auto_summary(content_md);
     let status = PostStatus::from_str(status_str).unwrap_or(PostStatus::Draft);
@@ -351,17 +322,14 @@ pub(crate) async fn render_post_fields(
         .filter(|s| !s.is_empty())
         .map(str::to_string);
 
-    let word_count = count_words(content_md);
-    let reading_time = reading_time(word_count);
-
     Ok(RenderedFields {
-        content_html: rendered.html,
+        content_html,
         toc_html,
         auto_summary,
         status,
         cover_image,
-        word_count: word_count as i32,
-        reading_time: reading_time as i32,
+        word_count,
+        reading_time,
     })
 }
 

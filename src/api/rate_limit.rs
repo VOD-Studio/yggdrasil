@@ -33,101 +33,83 @@ pub(crate) fn nz(val: u32) -> NonZeroU32 {
 }
 
 #[cfg(feature = "server")]
-static STRICT_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(Quota::per_second(nz(c.strict_per_sec)).allow_burst(nz(c.strict_burst)))
-});
+type IpLimiter = DefaultKeyedRateLimiter<String>;
 
 #[cfg(feature = "server")]
-static UPLOAD_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(Quota::per_second(nz(c.upload_per_sec)).allow_burst(nz(c.upload_burst)))
-});
+fn per_sec_limiter(per_sec: u32, burst: u32) -> IpLimiter {
+    RateLimiter::keyed(Quota::per_second(nz(per_sec)).allow_burst(nz(burst)))
+}
 
-#[cfg(feature = "server")]
-static IMAGE_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(Quota::per_second(nz(c.image_per_sec)).allow_burst(nz(c.image_burst)))
-});
-
-#[cfg(feature = "server")]
-static COMMENT_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(Quota::per_second(nz(c.comment_per_sec)).allow_burst(nz(c.comment_burst)))
-});
-
-#[cfg(feature = "server")]
-/// 评论图片上传单 IP 每秒限流（默认 1 req/s，突发 5）。
-/// 评论区允许匿名上传图片，与 admin 的 UPLOAD_LIMITER 隔离，避免互占额度。
-static COMMENT_UPLOAD_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(
-        Quota::per_second(nz(c.comment_upload_per_sec)).allow_burst(nz(c.comment_upload_burst)),
-    )
-});
-
-#[cfg(feature = "server")]
-/// 评论图片上传单 IP 每日限额（默认 30 次/天）。
-/// 匿名可传图意味着任何人都能消耗磁盘，需要硬性日上限（模拟方式同
-/// CODE_EXEC_DAILY_LIMITER：24h 补充 1 token、突发上限即日额度）。
-static COMMENT_UPLOAD_DAILY_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> =
-    LazyLock::new(|| {
-        let c = crate::config::rate_limit();
-        RateLimiter::keyed(
-            Quota::with_period(Duration::from_secs(86_400))
-                .expect("with_period 仅在 Duration 为 0 时返回 None；86_400s 必然 Some")
-                .allow_burst(nz(c.comment_upload_daily)),
-        )
-    });
-
-#[cfg(feature = "server")]
-/// 代码执行单 IP 每秒限流（默认 1 req/s，突发 3）。
-/// 防止单个客户端高频提交容器任务，与下方日限额共同构成双层速率限制。
-static CODE_EXEC_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(
-        Quota::per_second(nz(c.code_exec_per_sec)).allow_burst(nz(c.code_exec_burst)),
-    )
-});
-
-#[cfg(feature = "server")]
-/// 代码执行单 IP 每日限额（默认 50 次/天）。
-/// 容器执行成本高（CPU/内存/启动延迟），需要硬性日上限防止资源耗尽。
-///
 /// governor 0.8 无 `Quota::per_day`，用 `with_period(24h)` + `allow_burst(daily)`
 /// 模拟：每 24h 补充 1 token、突发上限即日额度，等效于「每日最多 daily 次」。
-static CODE_EXEC_DAILY_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
+#[cfg(feature = "server")]
+fn daily_limiter(daily: u32) -> IpLimiter {
     RateLimiter::keyed(
         Quota::with_period(Duration::from_secs(86_400))
             .expect("with_period 仅在 Duration 为 0 时返回 None；86_400s 必然 Some")
-            .allow_burst(nz(c.code_exec_daily)),
+            .allow_burst(nz(daily)),
     )
-});
+}
 
-#[cfg(feature = "server")]
-/// 搜索建议（⌘K 面板逐字查询）每 IP 每秒 10 次、突发 30 次：比 strict 宽松，
-/// 正常打字不会被拦，批量抓取仍有上限。额度固定，不随设置表变化。
-static SUGGEST_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> =
-    LazyLock::new(|| RateLimiter::keyed(Quota::per_second(nz(10)).allow_burst(nz(30))));
-
-#[cfg(feature = "server")]
-/// MCP bearer 解析前的每 IP 限流：解析要查库，伪造令牌洪泛先在这里拦下。每 IP 每秒 30 次、
-/// 突发 100 次，高于单令牌配额（10/30），同一出口 IP 的多个 agent 不受影响。额度固定。
-static MCP_PREAUTH_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> =
-    LazyLock::new(|| RateLimiter::keyed(Quota::per_second(nz(30)).allow_burst(nz(100))));
-
-#[cfg(feature = "server")]
-/// 当无法识别真实客户端 IP（"unknown"）时使用的宽松限流桶。
+/// 全部 IP 键控限流器集合：集中构造并向 GC 暴露统一遍历入口。
 ///
-/// TRUSTED_PROXY_COUNT=0（默认）时，Leptos server function 拿不到 TCP 对端地址，
-/// get_client_ip 会返回 "unknown"，导致所有匿名请求共享同一个严格桶
-/// （1 req/s, burst 5），正常用户的高频请求被误杀。此桶阈值更高，
-/// 可通过 settings 表的 ratelimit_unknown_* 配置项调整（重启生效）。
-static UNKNOWN_BUCKET_LIMITER: LazyLock<DefaultKeyedRateLimiter<String>> = LazyLock::new(|| {
-    let c = crate::config::rate_limit();
-    RateLimiter::keyed(Quota::per_second(nz(c.unknown_per_sec)).allow_burst(nz(c.unknown_burst)))
-});
+/// - `comment_upload` / `comment_upload_daily`：匿名评论传图双层桶，与 admin `upload` 隔离；
+/// - `code_exec` / `code_exec_daily`：容器代码执行双层桶；
+/// - `suggest`（10/30）、`mcp_preauth`（30/100）：固定额度，不随 settings 变化；
+/// - `unknown_bucket`：无法识别真实 IP（`"unknown"`）时使用的宽松桶。
+#[cfg(feature = "server")]
+struct Limiters {
+    strict: IpLimiter,
+    upload: IpLimiter,
+    image: IpLimiter,
+    comment: IpLimiter,
+    comment_upload: IpLimiter,
+    comment_upload_daily: IpLimiter,
+    code_exec: IpLimiter,
+    code_exec_daily: IpLimiter,
+    suggest: IpLimiter,
+    mcp_preauth: IpLimiter,
+    unknown_bucket: IpLimiter,
+}
+
+#[cfg(feature = "server")]
+impl Limiters {
+    fn from_config() -> Self {
+        let c = crate::config::rate_limit();
+        Self {
+            strict: per_sec_limiter(c.strict_per_sec, c.strict_burst),
+            upload: per_sec_limiter(c.upload_per_sec, c.upload_burst),
+            image: per_sec_limiter(c.image_per_sec, c.image_burst),
+            comment: per_sec_limiter(c.comment_per_sec, c.comment_burst),
+            comment_upload: per_sec_limiter(c.comment_upload_per_sec, c.comment_upload_burst),
+            comment_upload_daily: daily_limiter(c.comment_upload_daily),
+            code_exec: per_sec_limiter(c.code_exec_per_sec, c.code_exec_burst),
+            code_exec_daily: daily_limiter(c.code_exec_daily),
+            suggest: per_sec_limiter(10, 30),
+            mcp_preauth: per_sec_limiter(30, 100),
+            unknown_bucket: per_sec_limiter(c.unknown_per_sec, c.unknown_burst),
+        }
+    }
+
+    fn all(&self) -> [&IpLimiter; 11] {
+        [
+            &self.strict,
+            &self.upload,
+            &self.image,
+            &self.comment,
+            &self.comment_upload,
+            &self.comment_upload_daily,
+            &self.code_exec,
+            &self.code_exec_daily,
+            &self.suggest,
+            &self.mcp_preauth,
+            &self.unknown_bucket,
+        ]
+    }
+}
+
+#[cfg(feature = "server")]
+static LIMITERS: LazyLock<Limiters> = LazyLock::new(Limiters::from_config);
 
 /// 限流桶 GC 间隔（秒）：周期性调用 governor 的 `retain_recent`，回收已恢复为
 /// 「初始态」的 IP 键，防止 IP 轮换攻击下键空间无限膨胀。
@@ -163,30 +145,27 @@ fn ensure_limiter_gc() {
         crate::tasks::spawn_supervised("rate_limit_gc", async move {
             loop {
                 tokio::time::sleep(interval).await;
-                STRICT_LIMITER.retain_recent();
-                UPLOAD_LIMITER.retain_recent();
-                IMAGE_LIMITER.retain_recent();
-                COMMENT_LIMITER.retain_recent();
-                COMMENT_UPLOAD_LIMITER.retain_recent();
-                COMMENT_UPLOAD_DAILY_LIMITER.retain_recent();
-                CODE_EXEC_LIMITER.retain_recent();
-                CODE_EXEC_DAILY_LIMITER.retain_recent();
-                UNKNOWN_BUCKET_LIMITER.retain_recent();
-                SUGGEST_LIMITER.retain_recent();
-                MCP_PREAUTH_LIMITER.retain_recent();
+                for limiter in LIMITERS.all() {
+                    limiter.retain_recent();
+                }
             }
         });
     });
 }
 
 #[cfg(feature = "server")]
-/// 检查评论请求是否超出限流阈值。
-pub fn check_comment_limit(ip: &str) -> Result<(), String> {
+fn check_key(limiter: &IpLimiter, ip: &str, msg: &'static str) -> Result<(), &'static str> {
     ensure_limiter_gc();
-    COMMENT_LIMITER
+    limiter
         .check_key(&ip.to_string())
         .map(|_| ())
-        .map_err(|_| "评论过于频繁，请稍后再试".to_string())
+        .map_err(|_| msg)
+}
+
+#[cfg(feature = "server")]
+/// 检查评论请求是否超出限流阈值。
+pub fn check_comment_limit(ip: &str) -> Result<(), String> {
+    check_key(&LIMITERS.comment, ip, "评论过于频繁，请稍后再试").map_err(str::to_string)
 }
 
 #[cfg(feature = "server")]
@@ -194,14 +173,13 @@ pub fn check_comment_limit(ip: &str) -> Result<(), String> {
 ///
 /// 两层任一被限即拒绝。评论区允许匿名上传，日限额是防磁盘耗尽的关键防线。
 pub fn check_comment_upload_limit(ip: &str) -> Result<(), String> {
-    ensure_limiter_gc();
-    COMMENT_UPLOAD_LIMITER
-        .check_key(&ip.to_string())
-        .map_err(|_| "上传过于频繁，请稍后再试".to_string())?;
-    COMMENT_UPLOAD_DAILY_LIMITER
-        .check_key(&ip.to_string())
-        .map_err(|_| "今日上传次数已达上限，请明天再试".to_string())?;
-    Ok(())
+    check_key(&LIMITERS.comment_upload, ip, "上传过于频繁，请稍后再试").map_err(str::to_string)?;
+    check_key(
+        &LIMITERS.comment_upload_daily,
+        ip,
+        "今日上传次数已达上限，请明天再试",
+    )
+    .map_err(str::to_string)
 }
 
 #[cfg(feature = "server")]
@@ -212,7 +190,8 @@ pub fn check_comment_upload_limit(ip: &str) -> Result<(), String> {
 /// 客户端可据此安排重试而非盲等。
 pub fn check_image_limit(ip: &str) -> Result<(), Box<Response>> {
     ensure_limiter_gc();
-    IMAGE_LIMITER
+    LIMITERS
+        .image
         .check_key(&ip.to_string())
         .map(|_| ())
         .map_err(|not_until| {
@@ -357,53 +336,35 @@ pub async fn get_client_ip(headers: &http::HeaderMap) -> String {
 /// 严格桶导致正常用户被误杀。生产环境配好 TRUSTED_PROXY_COUNT 后走真实 IP，
 /// 始终命中严格桶。
 pub fn check_strict_limit(ip: &str) -> Result<(), String> {
-    ensure_limiter_gc();
-    if ip == "unknown" {
-        UNKNOWN_BUCKET_LIMITER
-            .check_key(&ip.to_string())
-            .map(|_| ())
-            .map_err(|_| "服务繁忙，请稍后再试".to_string())
+    let (limiter, msg) = if ip == "unknown" {
+        (&LIMITERS.unknown_bucket, "服务繁忙，请稍后再试")
     } else {
-        STRICT_LIMITER
-            .check_key(&ip.to_string())
-            .map(|_| ())
-            .map_err(|_| "请求过于频繁，请稍后再试".to_string())
-    }
+        (&LIMITERS.strict, "请求过于频繁，请稍后再试")
+    };
+    check_key(limiter, ip, msg).map_err(str::to_string)
 }
 
 #[cfg(feature = "server")]
 /// 检查搜索建议请求是否超出限流阈值；无法识别 IP 时与 strict 一样落到 unknown 宽松桶。
 pub fn check_suggest_limit(ip: &str) -> Result<(), String> {
-    ensure_limiter_gc();
     let limiter = if ip == "unknown" {
-        &*UNKNOWN_BUCKET_LIMITER
+        &LIMITERS.unknown_bucket
     } else {
-        &*SUGGEST_LIMITER
+        &LIMITERS.suggest
     };
-    limiter
-        .check_key(&ip.to_string())
-        .map(|_| ())
-        .map_err(|_| "搜索过于频繁，请稍后再试".to_string())
+    check_key(limiter, ip, "搜索过于频繁，请稍后再试").map_err(str::to_string)
 }
 
 #[cfg(feature = "server")]
 /// MCP 令牌解析前的每 IP 限流；"unknown" 作为普通键，不与 strict/unknown 桶共享额度。
 pub fn check_mcp_preauth_limit(ip: &str) -> Result<(), &'static str> {
-    ensure_limiter_gc();
-    MCP_PREAUTH_LIMITER
-        .check_key(&ip.to_string())
-        .map(|_| ())
-        .map_err(|_| "请求过于频繁，请稍后再试")
+    check_key(&LIMITERS.mcp_preauth, ip, "请求过于频繁，请稍后再试")
 }
 
 #[cfg(feature = "server")]
 /// 检查上传请求是否超出限流阈值。
 pub fn check_upload_limit(ip: &str) -> Result<(), String> {
-    ensure_limiter_gc();
-    UPLOAD_LIMITER
-        .check_key(&ip.to_string())
-        .map(|_| ())
-        .map_err(|_| "上传过于频繁，请稍后再试".to_string())
+    check_key(&LIMITERS.upload, ip, "上传过于频繁，请稍后再试").map_err(str::to_string)
 }
 
 #[cfg(feature = "server")]
@@ -411,14 +372,13 @@ pub fn check_upload_limit(ip: &str) -> Result<(), String> {
 ///
 /// 两层任一被限即拒绝。返回中文错误消息，供 server function 直接透传给前端。
 pub fn check_code_exec_limit(ip: &str) -> Result<(), String> {
-    ensure_limiter_gc();
-    CODE_EXEC_LIMITER
-        .check_key(&ip.to_string())
-        .map_err(|_| "请求过于频繁，请稍后再试".to_string())?;
-    CODE_EXEC_DAILY_LIMITER
-        .check_key(&ip.to_string())
-        .map_err(|_| "今日运行次数已达上限，请明天再试".to_string())?;
-    Ok(())
+    check_key(&LIMITERS.code_exec, ip, "请求过于频繁，请稍后再试").map_err(str::to_string)?;
+    check_key(
+        &LIMITERS.code_exec_daily,
+        ip,
+        "今日运行次数已达上限，请明天再试",
+    )
+    .map_err(str::to_string)
 }
 
 #[cfg(all(test, feature = "server"))]

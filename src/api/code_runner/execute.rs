@@ -92,159 +92,181 @@ async fn check_rate_limit_for_user() -> Result<(), ApiError> {
     Ok(())
 }
 
-/// 后台执行容器任务的核心：信号量限并发 → clamp_limits → 调用 runner → 写 EXEC_TASKS。
+/// 排队或语言查表阶段的前置失败（尚未进入容器执行）。
+#[cfg(feature = "server")]
+pub(crate) enum ExecQueueError {
+    QueueTimeout,
+    UnsupportedLanguage(String),
+}
+
+/// 单次容器代码执行核心：语言归一化 → 信号量排队 → `clamp_limits` → 容器运行 → 结果分类。
 ///
-/// [`start_exec`]（轮询路径）与 [`start_exec_stream`]（SSE 路径）共用本函数，
-/// 唯一的行为分叉是 `stream_tx`：
-/// - `None`：走 [`run_in_container`]，输出仅落终态 buffer（轮询路径）。
-/// - `Some(tx)`：走 [`run_in_container_stream`]，逐 chunk 推给 SSE channel（流式路径）。
-///
-/// 其余（并发槽获取、资源钳制、状态映射、超时/失败脱敏、日志前缀）两条路径完全一致。
-/// 两个 runner 返回相同的 4 元组；超时都以 `Err(IOError { kind: TimedOut })` 上报。
+/// 供 web 后台任务（[`spawn_exec_task`]，轮询与 SSE）和 MCP `run_code` 共用：
+/// - `stream_tx = None` 走 [`run_in_container`]，`Some(tx)` 走 [`run_in_container_stream`] 并推送阶段与异常 `Done`；
+/// - `on_acquired` 在拿到并发槽后立即触发（供 web 端更新 `EXEC_TASKS` 阶段）。
+#[cfg(feature = "server")]
+pub(crate) async fn execute_once(
+    req: &ExecRequest,
+    stream_tx: Option<tokio::sync::mpsc::Sender<OutputChunk>>,
+    on_acquired: impl FnOnce(),
+) -> Result<ExecResult, ExecQueueError> {
+    // 归一化为 canonical key（js→node / ts→bun / rs→rust），确保 LANGUAGES.get 命中、
+    // ExecResult.language 回显 canonical（与 markdown 渲染期的 data-lang 一致）。
+    let lang_key = normalize_lang(&req.language);
+    let lang_def = LANGUAGES
+        .get(&lang_key)
+        .ok_or_else(|| ExecQueueError::UnsupportedLanguage(lang_key.clone()))?;
+
+    let sem = &*RUNNER_SEMAPHORE;
+    // 流式路径把阶段推给前端；channel 有缓冲，SSE 连上前的阶段不会丢。
+    let report = |stage: &'static str| {
+        if let Some(tx) = &stream_tx {
+            let _ = tx.try_send(OutputChunk::Stage(stage));
+        }
+    };
+    if sem.available_permits() == 0 {
+        report("queued");
+    }
+
+    // 排队等待可用容器槽
+    let ticket = match tokio::time::timeout(
+        Duration::from_secs(RUNNER_CONFIG.queue_timeout_secs),
+        sem.acquire(),
+    )
+    .await
+    {
+        Ok(Ok(t)) => t,
+        _ => {
+            // 流式路径同样要给出终态，否则前端只看到连接断开。
+            if let Some(tx) = &stream_tx {
+                let _ = tx.try_send(OutputChunk::Done {
+                    exit_code: None,
+                    oom_killed: false,
+                    timed_out: false,
+                    duration_ms: 0,
+                    error: Some("系统繁忙，排队超时".to_string()),
+                });
+            }
+            return Err(ExecQueueError::QueueTimeout);
+        }
+    };
+
+    on_acquired();
+    report("preparing");
+
+    // 资源限制合并与钳制
+    let base_limits = req
+        .overrides
+        .clone()
+        .unwrap_or_else(|| lang_def.default_limits.clone());
+    let final_limits = clamp_limits(base_limits, lang_def.allow_network);
+
+    let start_time = chrono::Utc::now();
+    // 唯一的行为分叉：流式路径逐 chunk 推 SSE，非流式仅落终态 buffer。
+    let stream_suffix = if stream_tx.is_some() { " (stream)" } else { "" };
+    let res = match &stream_tx {
+        Some(tx) => {
+            run_in_container_stream(
+                &lang_def.image,
+                &lang_def.run_cmd,
+                &req.source,
+                &lang_def.extension,
+                final_limits,
+                lang_def.cache_volume.as_ref(),
+                tx.clone(),
+            )
+            .await
+        }
+        None => {
+            run_in_container(
+                &lang_def.image,
+                &lang_def.run_cmd,
+                &req.source,
+                &lang_def.extension,
+                final_limits,
+                lang_def.cache_volume.as_ref(),
+            )
+            .await
+        }
+    };
+    let duration_ms = (chrono::Utc::now() - start_time).num_milliseconds().max(0) as u64;
+
+    drop(ticket); // 显式释放信号量
+
+    Ok(match res {
+        Ok((exit_code, stdout, stderr, oom_killed)) => {
+            let status = if oom_killed {
+                ExecStatus::OomKilled
+            } else if exit_code == Some(0) {
+                ExecStatus::Success
+            } else {
+                ExecStatus::Error
+            };
+            ExecResult {
+                status,
+                stdout,
+                stderr,
+                exit_code,
+                duration_ms,
+                language: lang_key,
+            }
+        }
+        Err(e) => {
+            // 系统内部异常脱敏：日志记完整 error，前端只见分类后的可操作消息。
+            tracing::error!(error = ?e, "container execution failed{}", stream_suffix);
+            let (status, stderr_msg) = classify_runner_error(&e, &lang_def.image);
+
+            // 流式路径：run_in_container_stream 返回 Err 时（执行超时、镜像缺失、
+            // daemon 不可达等）从不推 Done chunk，这里补推唯一一个带 error 的 Done，
+            // 否则 SSE 流静默关闭，前端只能显示笼统的「连接异常」。
+            if let Some(tx) = &stream_tx {
+                let _ = tx
+                    .send(OutputChunk::Done {
+                        exit_code: None,
+                        oom_killed: false,
+                        timed_out: status == ExecStatus::Timeout,
+                        duration_ms,
+                        error: Some(stderr_msg.clone()),
+                    })
+                    .await;
+            }
+
+            ExecResult {
+                status,
+                stdout: String::new(),
+                stderr: stderr_msg,
+                exit_code: None,
+                duration_ms,
+                language: lang_key,
+            }
+        }
+    })
+}
+
+/// 后台执行容器任务：调用 [`execute_once`] 并将阶段与终态写回 `EXEC_TASKS`。
 #[cfg(feature = "server")]
 fn spawn_exec_task(
     task_id: String,
     req: ExecRequest,
     stream_tx: Option<tokio::sync::mpsc::Sender<OutputChunk>>,
 ) {
-    // 归一化为 canonical key（js→node / ts→bun / rs→rust），确保 LANGUAGES.get 命中、
-    // ExecResult.language 回显 canonical（与 markdown 渲染期的 data-lang 一致）。
-    let lang_key = normalize_lang(&req.language);
     tokio::spawn(async move {
-        let sem = &*RUNNER_SEMAPHORE;
-        // 流式路径把阶段推给前端；channel 有缓冲，SSE 连上前的阶段不会丢。
-        let report = |stage: &'static str| {
-            if let Some(tx) = &stream_tx {
-                let _ = tx.try_send(OutputChunk::Stage(stage));
-            }
-        };
-        if sem.available_permits() == 0 {
-            report("queued");
-        }
-
-        // 排队等待可用容器槽
-        let ticket = match tokio::time::timeout(
-            Duration::from_secs(RUNNER_CONFIG.queue_timeout_secs),
-            sem.acquire(),
-        )
+        let tid = task_id.clone();
+        match execute_once(&req, stream_tx, move || {
+            update_task_stage(&tid, ExecStatus::Running, "启动容器");
+        })
         .await
         {
-            Ok(Ok(t)) => t,
-            _ => {
-                update_task_stage(&task_id, ExecStatus::Failed, "系统繁忙，排队超时");
-                // 流式路径同样要给出终态，否则前端只看到连接断开。
-                if let Some(tx) = &stream_tx {
-                    let _ = tx.try_send(OutputChunk::Done {
-                        exit_code: None,
-                        oom_killed: false,
-                        timed_out: false,
-                        duration_ms: 0,
-                        error: Some("系统繁忙，排队超时".to_string()),
-                    });
-                }
-                return;
+            Ok(exec_res) => {
+                let status = exec_res.status.clone();
+                update_task_result(&task_id, status, exec_res);
             }
-        };
-
-        update_task_stage(&task_id, ExecStatus::Running, "启动容器");
-        report("preparing");
-
-        let lang_def = match LANGUAGES.get(&lang_key) {
-            Some(d) => d,
-            None => {
+            Err(ExecQueueError::QueueTimeout) => {
+                update_task_stage(&task_id, ExecStatus::Failed, "系统繁忙，排队超时");
+            }
+            Err(ExecQueueError::UnsupportedLanguage(_)) => {
                 // 理论不可达：入口已校验白名单；防御性兜底。
                 update_task_stage(&task_id, ExecStatus::Failed, "语言未注册");
-                return;
-            }
-        };
-
-        // 资源限制合并与钳制
-        let base_limits = req
-            .overrides
-            .unwrap_or_else(|| lang_def.default_limits.clone());
-        let final_limits = clamp_limits(base_limits, lang_def.allow_network);
-
-        let start_time = chrono::Utc::now();
-        // 唯一的行为分叉：流式路径逐 chunk 推 SSE，非流式仅落终态 buffer。
-        let stream_suffix = if stream_tx.is_some() { " (stream)" } else { "" };
-        let res = match &stream_tx {
-            Some(tx) => {
-                run_in_container_stream(
-                    &lang_def.image,
-                    &lang_def.run_cmd,
-                    &req.source,
-                    &lang_def.extension,
-                    final_limits,
-                    lang_def.cache_volume.as_ref(),
-                    tx.clone(),
-                )
-                .await
-            }
-            None => {
-                run_in_container(
-                    &lang_def.image,
-                    &lang_def.run_cmd,
-                    &req.source,
-                    &lang_def.extension,
-                    final_limits,
-                    lang_def.cache_volume.as_ref(),
-                )
-                .await
-            }
-        };
-        let duration_ms = (chrono::Utc::now() - start_time).num_milliseconds().max(0) as u64;
-
-        drop(ticket); // 显式释放信号量
-
-        match res {
-            Ok((exit_code, stdout, stderr, oom_killed)) => {
-                let status = if oom_killed {
-                    ExecStatus::OomKilled
-                } else if exit_code == Some(0) {
-                    ExecStatus::Success
-                } else {
-                    ExecStatus::Error
-                };
-                let exec_res = ExecResult {
-                    status: status.clone(),
-                    stdout,
-                    stderr,
-                    exit_code,
-                    duration_ms,
-                    language: lang_key,
-                };
-                update_task_result(&task_id, status, exec_res);
-            }
-            Err(e) => {
-                // 系统内部异常脱敏：日志记完整 error，前端只见分类后的可操作消息。
-                tracing::error!(error = ?e, task_id = %task_id, "container execution failed{}", stream_suffix);
-                let (status, stderr_msg) = classify_runner_error(&e, &lang_def.image);
-
-                // 流式路径：run_in_container_stream 返回 Err 时（执行超时、镜像缺失、
-                // daemon 不可达等）从不推 Done chunk，这里补推唯一一个带 error 的 Done，
-                // 否则 SSE 流静默关闭，前端只能显示笼统的「连接异常」。
-                // send 失败（客户端已断开）则忽略——轮询兜底仍兜得住。
-                if let Some(tx) = &stream_tx {
-                    let _ = tx
-                        .send(OutputChunk::Done {
-                            exit_code: None,
-                            oom_killed: false,
-                            timed_out: status == ExecStatus::Timeout,
-                            duration_ms,
-                            error: Some(stderr_msg.clone()),
-                        })
-                        .await;
-                }
-
-                let exec_res = ExecResult {
-                    status: status.clone(),
-                    stdout: String::new(),
-                    stderr: stderr_msg,
-                    exit_code: None,
-                    duration_ms,
-                    language: lang_key,
-                };
-                update_task_result(&task_id, status, exec_res);
             }
         }
     });

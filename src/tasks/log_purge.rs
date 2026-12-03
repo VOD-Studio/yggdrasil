@@ -9,8 +9,8 @@
 
 use std::time::Duration;
 
-use tokio::time::interval;
-
+use crate::api::error::AppError;
+use crate::api::settings::load_setting_values;
 use crate::db::pool::get_conn;
 use crate::models::log::{LogSettings, DEFAULT_LOGS_MAX_ROWS, DEFAULT_LOGS_RETENTION_DAYS};
 
@@ -19,39 +19,23 @@ const PURGE_INTERVAL: Duration = Duration::from_secs(3600);
 
 /// 启动日志保留策略循环（serve() 内 spawn 一次）。
 pub async fn run_purge() {
-    let mut ticker = interval(PURGE_INTERVAL);
-    loop {
-        match get_conn().await {
-            Ok(client) => {
-                if let Err(e) = purge_once(&client).await {
-                    tracing::error!("Log purge error: {:?}", e);
-                }
-            }
-            Err(e) => tracing::error!("Failed to get DB connection for log purge: {:?}", e),
-        }
-        ticker.tick().await;
-    }
+    super::run_periodic("log_purge", PURGE_INTERVAL, purge_once).await;
 }
 
 /// 读取配置并执行一次龄期 + 行数裁剪。
-async fn purge_once(client: &tokio_postgres::Client) -> Result<(), tokio_postgres::Error> {
+async fn purge_once() -> Result<(), AppError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let values = load_setting_values(&client, &["logs_retention_days", "logs_max_rows"]).await?;
+
     // 读取配置，缺键/非法值时回退默认值。
-    let retention_days: i32 = client
-        .query_opt(
-            "SELECT value FROM settings WHERE key = 'logs_retention_days'",
-            &[],
-        )
-        .await?
-        .and_then(|r| r.get::<_, String>("value").parse().ok())
+    let retention_days: i32 = values
+        .get("logs_retention_days")
+        .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_LOGS_RETENTION_DAYS);
 
-    let max_rows: i32 = client
-        .query_opt(
-            "SELECT value FROM settings WHERE key = 'logs_max_rows'",
-            &[],
-        )
-        .await?
-        .and_then(|r| r.get::<_, String>("value").parse().ok())
+    let max_rows: i32 = values
+        .get("logs_max_rows")
+        .and_then(|v| v.parse().ok())
         .unwrap_or(DEFAULT_LOGS_MAX_ROWS);
 
     let retention_days = LogSettings::clamp_retention(retention_days);
@@ -63,7 +47,8 @@ async fn purge_once(client: &tokio_postgres::Client) -> Result<(), tokio_postgre
             "DELETE FROM logs WHERE ts < now() - make_interval(days => $1)",
             &[&retention_days],
         )
-        .await?;
+        .await
+        .map_err(AppError::query)?;
 
     // 2) 按行数裁剪：子查询找到「第 max_rows+1 新」的 id，
     //    删除所有 id <= 它的行。表不足 max_rows 行时子查询返回 NULL，
@@ -75,7 +60,8 @@ async fn purge_once(client: &tokio_postgres::Client) -> Result<(), tokio_postgre
              )",
             &[&max_rows],
         )
-        .await?;
+        .await
+        .map_err(AppError::query)?;
 
     if aged + trimmed > 0 {
         tracing::info!(

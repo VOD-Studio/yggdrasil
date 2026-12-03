@@ -1,16 +1,17 @@
-//! 文章列表查询接口。
+//! 文章列表与标签查询接口。
 //!
-//! 提供已发布文章分页、管理员全量列表、以及按标签筛选三种查询能力，
-//! 均通过缓存层减少重复数据库访问。
+//! 提供已发布文章分页、管理员全量列表、回收站列表、按标签筛选及标签云聚合，
+//! 公开读接口均通过缓存层减少重复数据库访问。
 //! Leptos server function，注册在 `/api` 路径下。
-//! 仅在 `feature = "server"` 启用的服务端构建中查询数据库。
 
 use crate::api::error::ApiError;
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
 use super::helpers::{get_current_admin_user, row_to_post_list_item};
-use super::types::{AdminPostQuery, PostListResponse};
+#[cfg(feature = "server")]
+use super::queries::{self, PostListFilter, POST_LIST_COLS};
+use super::types::{AdminPostQuery, PostListResponse, TagListResponse};
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -80,17 +81,16 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
     let offset = i64::from(page - 1) * limit;
     let rows = client
         .query(
-            "SELECT
-                p.id, p.author_id, p.title, p.slug, p.summary, p.status,
-                p.published_at, p.created_at, p.updated_at, p.cover_image,
-                p.word_count, p.reading_time,
-                ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
-                      WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags
-             FROM (
-                 SELECT * FROM posts WHERE status = 'published' AND deleted_at IS NULL
-                 ORDER BY published_at DESC, id DESC LIMIT $1 OFFSET $2
-             ) p
-             ORDER BY p.published_at DESC, p.id DESC",
+            &format!(
+                "SELECT {POST_LIST_COLS},
+                        ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+                              WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags
+                 FROM (
+                     SELECT * FROM posts WHERE status = 'published' AND deleted_at IS NULL
+                     ORDER BY published_at DESC, id DESC LIMIT $1 OFFSET $2
+                 ) p
+                 ORDER BY p.published_at DESC, p.id DESC"
+            ),
             &[&limit, &offset],
         )
         .await
@@ -111,14 +111,12 @@ pub async fn list_posts(
     per_page: i32,
     query: AdminPostQuery,
 ) -> Result<PostListResponse, ApiError> {
-    // 与公开接口保持一致的分页钳制，避免单次请求拉取过多记录。
     let (page, per_page) = clamp_pagination(page, per_page);
     let _user = get_current_admin_user().await?;
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
-    // 标题搜索词：trim 后为空视为不搜索；限长 200 字符并转义 LIKE 通配符
-    // （% / _ / \），避免用户输入导致模式错配或全表误匹配。
+    // 标题搜索词：trim 后为空视为不搜索；限长 200 字符并转义 LIKE 通配符。
     let title_pattern: Option<String> = query
         .search
         .as_deref()
@@ -131,52 +129,14 @@ pub async fn list_posts(
                 crate::utils::server::escape_like_pattern(&truncated)
             )
         });
-    let status: Option<&str> = query.status.as_ref().map(|s| s.as_str());
-    let tag: Option<&str> = query.tag.as_deref().filter(|t| !t.is_empty());
+    let filter = PostListFilter {
+        title_pattern,
+        status: query.status.as_ref().map(|s| s.as_str()),
+        tag: query.tag.as_deref().filter(|t| !t.is_empty()),
+        ..Default::default()
+    };
 
-    // 条件统一写成「参数为空则不筛选」，参数位置固定，免去拼接 SQL。
-    // posts 表对管理后台属低频访问、行数有限，ILIKE 全表扫可接受，靠 LIMIT 兜底。
-    const FILTER: &str = "p.deleted_at IS NULL
-        AND ($1::text IS NULL OR p.title ILIKE $1 ESCAPE '\\')
-        AND ($2::text IS NULL OR p.status = $2)
-        AND ($3::text IS NULL OR EXISTS (
-            SELECT 1 FROM post_tags fpt JOIN tags ft ON ft.id = fpt.tag_id
-            WHERE fpt.post_id = p.id AND ft.name = $3))";
-
-    let total: i64 = client
-        .query_one(
-            &format!("SELECT COUNT(*) FROM posts p WHERE {FILTER}"),
-            &[&title_pattern, &status, &tag],
-        )
-        .await
-        .map_err(AppError::query)?
-        .get(0);
-
-    let offset = ((page - 1).max(0) as i64) * (per_page as i64);
-    let limit = per_page as i64;
-    let rows = client
-        .query(
-            &format!(
-                "SELECT
-                    p.id, p.author_id, p.title, p.slug, p.summary, p.status,
-                    p.published_at, p.created_at, p.updated_at, p.cover_image,
-                    p.word_count, p.reading_time,
-                    COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{{}}') as tags
-                 FROM posts p
-                 LEFT JOIN post_tags pt ON p.id = pt.post_id
-                 LEFT JOIN tags t ON pt.tag_id = t.id
-                 WHERE {FILTER}
-                 GROUP BY p.id
-                 ORDER BY p.created_at DESC
-                 LIMIT $4 OFFSET $5"
-            ),
-            &[&title_pattern, &status, &tag, &limit, &offset],
-        )
-        .await
-        .map_err(AppError::query)?;
-
-    let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
-
+    let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page).await?;
     Ok(PostListResponse { posts, total })
 }
 
@@ -185,44 +145,15 @@ pub async fn list_posts(
 /// 需要 admin 权限；按删除时间降序，不走缓存。
 #[server(ListDeletedPosts, endpoint = "list_deleted_posts", input = leptos::server_fn::codec::Json)]
 pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResponse, ApiError> {
-    // 与 list_posts 一致的分页钳制。
     let (page, per_page) = clamp_pagination(page, per_page);
     let _user = get_current_admin_user().await?;
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-
-    let count_row = client
-        .query_one(
-            "SELECT COUNT(*) FROM posts WHERE deleted_at IS NOT NULL",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let total: i64 = count_row.get(0);
-
-    let offset = ((page - 1).max(0) as i64) * (per_page as i64);
-    let limit = per_page as i64;
-    let rows = client
-        .query(
-            "SELECT
-                p.id, p.author_id, p.title, p.slug, p.summary, p.status,
-                p.published_at, p.created_at, p.updated_at, p.cover_image, p.deleted_at,
-                p.word_count, p.reading_time,
-                COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{}') as tags
-             FROM posts p
-             LEFT JOIN post_tags pt ON p.id = pt.post_id
-             LEFT JOIN tags t ON pt.tag_id = t.id
-             WHERE p.deleted_at IS NOT NULL
-             GROUP BY p.id
-             ORDER BY p.deleted_at DESC
-             LIMIT $1 OFFSET $2",
-            &[&limit, &offset],
-        )
-        .await
-        .map_err(AppError::query)?;
-
-    let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
-
+    let filter = PostListFilter {
+        trashed: true,
+        ..Default::default()
+    };
+    let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page).await?;
     Ok(PostListResponse { posts, total })
 }
 
@@ -253,20 +184,19 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
 
     let rows = client
         .query(
-            "SELECT
-                p.id, p.author_id, p.title, p.slug, p.summary, p.status,
-                p.published_at, p.created_at, p.updated_at, p.cover_image,
-                p.word_count, p.reading_time,
-                COALESCE(array_agg(t2.name) FILTER (WHERE t2.name IS NOT NULL), '{}') as tags
-             FROM posts p
-             JOIN post_tags pt ON p.id = pt.post_id
-             JOIN tags t ON pt.tag_id = t.id
-             LEFT JOIN post_tags pt2 ON p.id = pt2.post_id
-             LEFT JOIN tags t2 ON pt2.tag_id = t2.id
-             WHERE t.name = $1 AND p.status = 'published' AND p.deleted_at IS NULL
-             GROUP BY p.id
-             ORDER BY p.published_at DESC
-             LIMIT 200",
+            &format!(
+                "SELECT {POST_LIST_COLS},
+                        COALESCE(array_agg(t2.name) FILTER (WHERE t2.name IS NOT NULL), '{{}}') AS tags
+                 FROM posts p
+                 JOIN post_tags pt ON p.id = pt.post_id
+                 JOIN tags t ON pt.tag_id = t.id
+                 LEFT JOIN post_tags pt2 ON p.id = pt2.post_id
+                 LEFT JOIN tags t2 ON pt2.tag_id = t2.id
+                 WHERE t.name = $1 AND p.status = 'published' AND p.deleted_at IS NULL
+                 GROUP BY p.id
+                 ORDER BY p.published_at DESC
+                 LIMIT 200"
+            ),
             &[&tag_name],
         )
         .await
@@ -274,12 +204,25 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
 
     let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
 
-    // total 为真实 COUNT(*)，不再用 posts.len()。
     crate::cache::set_posts_by_tag(&tag_name, posts.clone(), total).await;
     Ok(PostListResponse { posts, total })
 }
 
-#[cfg(test)]
+/// 获取全部标签列表及其关联的已发布文章数量，按标签名升序排列（优先命中缓存）。
+#[server(ListTags, endpoint = "list_tags", input = leptos::server_fn::codec::Json)]
+pub async fn list_tags() -> Result<TagListResponse, ApiError> {
+    if let Some(cached) = crate::cache::get_tag_list().await {
+        return Ok(TagListResponse { tags: cached });
+    }
+
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let tags = queries::fetch_all_tags(&client).await?;
+
+    crate::cache::set_tag_list(tags.clone()).await;
+    Ok(TagListResponse { tags })
+}
+
+#[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
 

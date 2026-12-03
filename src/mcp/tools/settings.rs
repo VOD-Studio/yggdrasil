@@ -12,10 +12,10 @@
 
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{CallToolResult, ContentBlock, TextContent};
+use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router, ErrorData as McpError};
 
-use super::common::require_admin;
+use super::common::{ok_json, require_admin};
 use serde::Deserialize;
 
 use crate::api::error::{ApiError, AppError};
@@ -58,11 +58,7 @@ impl crate::mcp::server::YggMcpServer {
         .await
         .map_err(|e| McpError::internal_error(ApiError::from(e).to_string(), None))?;
 
-        let text = serde_json::to_string_pretty(&settings)
-            .map_err(|e| McpError::internal_error(format!("encode failed: {e}"), None))?;
-        Ok(CallToolResult::success(vec![ContentBlock::Text(
-            TextContent::new(text),
-        )]))
+        ok_json(settings)
     }
 
     /// 更新站点回收站设置。要求 admin 作用域。retention_days 会 clamp 到 [1, 365]。
@@ -92,10 +88,6 @@ impl crate::mcp::server::YggMcpServer {
             updated.retention_days
         );
 
-        let text = serde_json::to_string_pretty(&updated)
-            .map_err(|e| McpError::internal_error(format!("encode failed: {e}"), None))?;
-        Ok(CallToolResult::success(vec![ContentBlock::Text(
-            TextContent::new(text),
-        )]))
+        ok_json(updated)
     }
 }

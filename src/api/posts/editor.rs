@@ -1,4 +1,4 @@
-//! 富文本编辑器往返守卫：比较原文与编辑器往返后的 Markdown 渲染结果。
+//! 后台编辑器辅助接口：Mermaid 服务端预览与富文本往返渲染一致性守卫。
 
 use crate::api::error::ApiError;
 use leptos::prelude::*;
@@ -7,6 +7,25 @@ use leptos::prelude::*;
 use super::helpers::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
+
+/// Mermaid 预览源码长度上限（字节）。
+#[cfg(feature = "server")]
+const MAX_MERMAID_SOURCE_LEN: usize = 20_000;
+
+/// 渲染一张 Mermaid 图表，返回浅色、深色两份 SVG 的 HTML（`mermaid-light` / `mermaid-dark`）。
+#[server(RenderMermaidPreview, endpoint = "render_mermaid_preview", input = leptos::server_fn::codec::Json)]
+pub async fn render_mermaid_preview(source: String) -> Result<String, ApiError> {
+    let _user = get_current_admin_user().await?;
+    if source.len() > MAX_MERMAID_SOURCE_LEN {
+        return Err(AppError::BadRequest("图表源码过长".into()).into());
+    }
+    let rendered = tokio::task::spawn_blocking(move || {
+        crate::api::markdown::mermaid::render_diagram(&source, 0)
+    })
+    .await
+    .map_err(|_| AppError::Internal("图表渲染任务失败"))?;
+    rendered.map_err(|e| AppError::BadRequest(e).into())
+}
 
 /// 富文本编辑器载入正文后比较原文与往返 Markdown：两者渲染出的 HTML 完全相同才返回 true。
 #[server(CheckMarkdownRoundtrip, endpoint = "check_markdown_roundtrip", input = leptos::server_fn::codec::Json)]

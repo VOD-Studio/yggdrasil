@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
-use tokio::sync::{oneshot, OnceCell};
+use tokio::sync::{mpsc, oneshot, OnceCell};
 use tokio::time::timeout;
 
 use crate::infra::runner_config::{ResourceLimits, RUNNER_CONFIG};
@@ -214,6 +214,107 @@ impl Drop for ContainerGuard {
     }
 }
 
+/// 流式输出 chunk：run_in_container_stream 边读日志边推送给 SSE handler。
+///
+/// 序列化后作为 SSE event data；`Done` 同时携带终态信息（退出码 / OOM / 超时 / 耗时）。
+#[derive(Clone, Debug)]
+pub enum OutputChunk {
+    /// 执行阶段：`queued`（等并发槽位）、`preparing`（拉起容器）、`running`（容器已启动）。
+    Stage(&'static str),
+    /// stdout 块（容器逐块产出）。
+    Stdout(String),
+    /// stderr 块（容器逐块产出）。
+    Stderr(String),
+    /// 终态：容器执行结束。exit_code=None 表示拿不到退出码（wait 出错）。
+    /// duration_ms = start_container 到 wait 完成的耗时。
+    Done {
+        exit_code: Option<i64>,
+        oom_killed: bool,
+        timed_out: bool,
+        duration_ms: u64,
+        /// 系统级错误消息（执行超时 / 镜像缺失 / daemon 不可达等）。正常执行时为 None；
+        /// 由 `execute_once` 的 Err 分支推送，让前端 SSE 能拿到可操作消息，
+        /// 而非笼统的「连接异常」。
+        error: Option<String>,
+    },
+}
+
+/// 将单块容器日志按剩余字节配额写入 stdout/stderr 缓冲，并在流式模式下推送 chunk。
+///
+/// 返回 `true` 表示累计输出已达到 `limit_bytes` 上限。
+async fn append_log_chunk(
+    chunk: LogOutput,
+    stdout_buf: &mut Vec<u8>,
+    stderr_buf: &mut Vec<u8>,
+    limit_bytes: usize,
+    stream_tx: Option<&mpsc::Sender<OutputChunk>>,
+    client_disconnected: &mut bool,
+) -> bool {
+    let remaining = limit_bytes.saturating_sub(stdout_buf.len() + stderr_buf.len());
+    if remaining == 0 {
+        return true;
+    }
+    let (buf, message, is_stdout) = match chunk {
+        LogOutput::StdOut { message } => (stdout_buf, message, true),
+        LogOutput::StdErr { message } => (stderr_buf, message, false),
+        _ => return false,
+    };
+    let to_add = message.len().min(remaining);
+    if to_add > 0 {
+        let slice = &message[..to_add];
+        buf.extend_from_slice(slice);
+        if let Some(tx) = stream_tx {
+            if !*client_disconnected {
+                let text = String::from_utf8_lossy(slice).into_owned();
+                let out = if is_stdout {
+                    OutputChunk::Stdout(text)
+                } else {
+                    OutputChunk::Stderr(text)
+                };
+                if tx.send(out).await.is_err() {
+                    *client_disconnected = true;
+                }
+            }
+        }
+    }
+    to_add == remaining
+}
+
+/// 持续消费 attach 输出流，直至流关闭、出错或累计字节数达到上限。
+async fn read_log_stream<S>(
+    stream: &mut S,
+    stdout_buf: &mut Vec<u8>,
+    stderr_buf: &mut Vec<u8>,
+    limit_bytes: usize,
+    stream_tx: Option<&mpsc::Sender<OutputChunk>>,
+    client_disconnected: &mut bool,
+) where
+    S: futures::Stream<Item = Result<LogOutput, bollard::errors::Error>> + Unpin,
+{
+    while let Some(item) = stream.next().await {
+        match item {
+            Ok(chunk) => {
+                if append_log_chunk(
+                    chunk,
+                    stdout_buf,
+                    stderr_buf,
+                    limit_bytes,
+                    stream_tx,
+                    client_disconnected,
+                )
+                .await
+                {
+                    break;
+                }
+            }
+            Err(e) => {
+                tracing::error!("Error reading container log stream: {:?}", e);
+                break;
+            }
+        }
+    }
+}
+
 pub async fn run_in_container(
     image_name: &str,
     run_cmd: &str,
@@ -222,22 +323,61 @@ pub async fn run_in_container(
     limits: ResourceLimits,
     cache_volume: Option<&CacheVolume>,
 ) -> ContainerResult {
-    run_in_container_inner(image_name, run_cmd, source, ext, limits, cache_volume, None).await
+    run_in_container_core(
+        image_name,
+        run_cmd,
+        source,
+        ext,
+        limits,
+        cache_volume,
+        None,
+        None,
+    )
+    .await
 }
 
-async fn run_in_container_inner(
+/// 流式执行：与 [`run_in_container`] 共享容器生命周期与清理（`ContainerGuard`），
+/// 边读日志流边推 chunk 到 `tx`，同时保留完整 buffer 供调用方回填 EXEC_TASKS。
+///
+/// 仅在返回 `Ok` 时推终态 `OutputChunk::Done`；返回 `Err`（含执行超时）时不推，
+/// 由调用方统一补推，保证每次执行恰好一个 `Done`。
+pub async fn run_in_container_stream(
     image_name: &str,
     run_cmd: &str,
     source: &str,
     ext: &str,
     limits: ResourceLimits,
     cache_volume: Option<&CacheVolume>,
+    tx: mpsc::Sender<OutputChunk>,
+) -> ContainerResult {
+    run_in_container_core(
+        image_name,
+        run_cmd,
+        source,
+        ext,
+        limits,
+        cache_volume,
+        Some(tx),
+        None,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_in_container_core(
+    image_name: &str,
+    run_cmd: &str,
+    source: &str,
+    ext: &str,
+    limits: ResourceLimits,
+    cache_volume: Option<&CacheVolume>,
+    stream_tx: Option<mpsc::Sender<OutputChunk>>,
     cleanup_signal: Option<CleanupSignal>,
 ) -> ContainerResult {
     let docker = get_docker().await?;
     let host_config = build_host_config(&limits, cache_volume);
 
-    // Source injection script: use sh -c to first receive stdin and write to file, then exec the actual command
+    // 源码注入脚本：通过 stdin 写入 /code/main.<ext> 再 exec 目标命令。
     let setup_cmd = format!("cat > /code/main.{} && exec {}", ext, run_cmd);
     let cmd = vec!["sh".to_string(), "-c".to_string(), setup_cmd];
 
@@ -266,7 +406,6 @@ async fn run_in_container_inner(
         cleanup_signal,
     };
 
-    // Attach to container to stream stdin, stdout, and stderr
     let attach_res = docker
         .attach_container(
             &container_id,
@@ -279,260 +418,17 @@ async fn run_in_container_inner(
                 ..Default::default()
             }),
         )
-        .await;
-
-    let (mut writer, mut stream) = match attach_res {
-        Ok(res) => (res.input, res.output),
-        Err(e) => return Err(e),
-    };
-
-    // Start container
-    docker
-        .start_container(&container_id, None::<StartContainerOptions>)
         .await?;
 
-    // Write source code to stdin and drop/close the writer
-    use tokio::io::AsyncWriteExt;
-    let write_fut = async {
-        let _ = writer.write_all(source.as_bytes()).await;
-        let _ = writer.flush().await;
-        let _ = writer.shutdown().await;
-    };
-
-    if timeout(Duration::from_secs(5), write_fut).await.is_err() {
-        return Err(bollard::errors::Error::IOError {
-            err: std::io::Error::new(std::io::ErrorKind::TimedOut, "Writing to stdin timed out"),
-        });
-    }
-    drop(writer);
-
-    // Wait for execution with timeout control
-    let wait_future = async {
-        let mut wait_stream = docker.wait_container(&container_id, None::<WaitContainerOptions>);
-        wait_stream.next().await
-    };
-
-    let wait_res = timeout(Duration::from_secs(limits.timeout_secs), wait_future).await;
-
-    let mut timed_out = false;
-    let mut exit_code = None;
-
-    match wait_res {
-        Ok(item) => {
-            exit_code = item.and_then(wait_exit_code);
-            if exit_code.is_none() {
-                // wait 出错或流提前结束：无法确认容器已退出，同样 kill，
-                // 避免容器继续运行导致下方日志流永不结束。
-                let _ = docker.kill_container(&container_id, None).await;
-            }
-        }
-        Err(_) => {
-            // timeout, kill container
-            timed_out = true;
-            let _ = docker.kill_container(&container_id, None).await;
-        }
-    }
-
-    // Collect logs
-    let mut stdout_buf = Vec::new();
-    let mut stderr_buf = Vec::new();
-
-    // 容器已退出或已被 kill，attach 流随后应结束；有界等待兜底 kill 失败等情况，
-    // 保证函数一定返回，调用方的信号量许可与 ContainerGuard 随之释放。
-    let drain_logs = async {
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(chunk) => {
-                    match chunk {
-                        LogOutput::StdOut { message } => {
-                            let remaining = (limits.output_bytes as usize)
-                                .saturating_sub(stdout_buf.len() + stderr_buf.len());
-                            if remaining > 0 {
-                                let to_add = message.len().min(remaining);
-                                stdout_buf.extend_from_slice(&message[..to_add]);
-                            }
-                        }
-                        LogOutput::StdErr { message } => {
-                            let remaining = (limits.output_bytes as usize)
-                                .saturating_sub(stdout_buf.len() + stderr_buf.len());
-                            if remaining > 0 {
-                                let to_add = message.len().min(remaining);
-                                stderr_buf.extend_from_slice(&message[..to_add]);
-                            }
-                        }
-                        _ => {}
-                    }
-                    if stdout_buf.len() + stderr_buf.len() >= limits.output_bytes as usize {
-                        break;
-                    }
-                }
-                Err(e) => {
-                    tracing::error!("Error reading container log stream: {:?}", e);
-                    break;
-                }
-            }
-        }
-    };
-    if timeout(LOG_DRAIN_TIMEOUT, drain_logs).await.is_err() {
-        tracing::warn!(
-            container_id = %container_id,
-            "容器日志流在等待结束后仍未关闭，放弃读取剩余日志"
-        );
-    }
-
-    // Check OOM status
-    let inspect = docker.inspect_container(&container_id, None).await;
-    let oom_killed = inspect
-        .ok()
-        .and_then(|info| info.state.and_then(|s| s.oom_killed))
-        .unwrap_or(false);
-
-    // Truncate output to limits.output_bytes
-    let limit_bytes = limits.output_bytes as usize;
-    let stdout_len = stdout_buf.len().min(limit_bytes);
-    let stderr_len = stderr_buf.len().min(limit_bytes);
-
-    let stdout = String::from_utf8_lossy(&stdout_buf[..stdout_len]).into_owned();
-    let stderr = String::from_utf8_lossy(&stderr_buf[..stderr_len]).into_owned();
-
-    if timed_out {
-        return Err(bollard::errors::Error::IOError {
-            err: std::io::Error::new(std::io::ErrorKind::TimedOut, "Execution timed out"),
-        });
-    }
-
-    Ok((exit_code, stdout, stderr, oom_killed))
-}
-
-#[cfg(test)]
-fn run_in_container_with_cleanup_signal<'a>(
-    image_name: &'a str,
-    run_cmd: &'a str,
-    source: &'a str,
-    ext: &'a str,
-    limits: ResourceLimits,
-    cache_volume: Option<&'a CacheVolume>,
-) -> (
-    impl Future<Output = ContainerResult> + 'a,
-    oneshot::Receiver<bool>,
-) {
-    let (sender, receiver) = oneshot::channel();
-    (
-        run_in_container_inner(
-            image_name,
-            run_cmd,
-            source,
-            ext,
-            limits,
-            cache_volume,
-            Some(sender),
-        ),
-        receiver,
-    )
-}
-
-/// 流式输出 chunk：run_in_container_stream 边读日志边推送给 SSE handler。
-///
-/// 序列化后作为 SSE event data；`Done` 同时携带终态信息（退出码 / OOM / 超时 / 耗时）。
-#[derive(Clone, Debug)]
-pub enum OutputChunk {
-    /// 执行阶段：`queued`（等并发槽位）、`preparing`（拉起容器）、`running`（容器已启动）。
-    Stage(&'static str),
-    /// stdout 块（容器逐块产出）。
-    Stdout(String),
-    /// stderr 块（容器逐块产出）。
-    Stderr(String),
-    /// 终态：容器执行结束。exit_code=None 表示拿不到退出码（wait 出错）。
-    /// duration_ms = start_container 到 wait 完成的耗时。
-    Done {
-        exit_code: Option<i64>,
-        oom_killed: bool,
-        timed_out: bool,
-        duration_ms: u64,
-        /// 系统级错误消息（执行超时 / 镜像缺失 / daemon 不可达等）。正常执行时为 None；
-        /// 由 spawn_exec_task 的 Err 分支推送，让前端 SSE 能拿到可操作消息，
-        /// 而非笼统的「连接异常」。
-        error: Option<String>,
-    },
-}
-
-/// 流式执行：与 [`run_in_container`] 相同的容器生命周期与清理（`ContainerGuard`），
-/// 但边读日志流边推 chunk 到 `tx`，同时保留完整 buffer 供调用方回填 EXEC_TASKS。
-///
-/// 与 `run_in_container` 的差异：
-/// 1. 日志循环里每块 chunk 既 `tx.send` 推流，也 append 到本地 buffer。
-/// 2. 用 `tokio::select!` 在日志读取中并发等待 `tx` 关闭——客户端断开（SSE 关闭）
-///    → `tx` 所有 Sender drop → `rx` 返回 None → 中止读取。
-/// 3. 仅在返回 `Ok` 时推终态 `OutputChunk::Done`；返回 `Err`（含执行超时）时不推，
-///    由调用方统一补推，保证每次执行恰好一个 `Done`。
-///
-/// 返回完整 buffer（exit_code / stdout / stderr / oom），供调用方写 EXEC_TASKS，
-/// 让轮询兜底路径（get_exec_result）也能拿到完整结果。
-pub async fn run_in_container_stream(
-    image_name: &str,
-    run_cmd: &str,
-    source: &str,
-    ext: &str,
-    limits: ResourceLimits,
-    cache_volume: Option<&CacheVolume>,
-    tx: tokio::sync::mpsc::Sender<OutputChunk>,
-) -> Result<(Option<i64>, String, String, bool), bollard::errors::Error> {
-    let docker = get_docker().await?;
-    let host_config = build_host_config(&limits, cache_volume);
-
-    // 与 run_in_container 相同的 stdin 注入脚本。
-    let setup_cmd = format!("cat > /code/main.{} && exec {}", ext, run_cmd);
-    let cmd = vec!["sh".to_string(), "-c".to_string(), setup_cmd];
-
-    let config = ContainerCreateBody {
-        image: Some(image_name.to_string()),
-        cmd: Some(cmd),
-        host_config: Some(host_config),
-        attach_stdin: Some(true),
-        attach_stdout: Some(true),
-        attach_stderr: Some(true),
-        open_stdin: Some(true),
-        stdin_once: Some(true),
-        user: Some("1000:1000".to_string()),
-        working_dir: Some("/code".to_string()),
-        ..Default::default()
-    };
-
-    let container = docker
-        .create_container(None::<CreateContainerOptions>, config)
-        .await?;
-
-    let container_id = container.id;
-    let _guard = ContainerGuard {
-        container_id: container_id.clone(),
-        docker: docker.clone(),
-        cleanup_signal: None,
-    };
-
-    // Attach 到容器的 stdin/stdout/stderr 流。
-    let attach_res = docker
-        .attach_container(
-            &container_id,
-            Some(AttachContainerOptions {
-                stdin: true,
-                stdout: true,
-                stderr: true,
-                stream: true,
-                logs: false,
-                ..Default::default()
-            }),
-        )
-        .await;
-
-    let (mut writer, mut stream) = match attach_res {
-        Ok(res) => (res.input, res.output),
-        Err(e) => return Err(e),
-    };
+    let (mut writer, mut stream) = (attach_res.input, attach_res.output);
 
     docker
         .start_container(&container_id, None::<StartContainerOptions>)
         .await?;
-    let _ = tx.send(OutputChunk::Stage("running")).await;
+    let tx_ref = stream_tx.as_ref();
+    if let Some(tx) = tx_ref {
+        let _ = tx.send(OutputChunk::Stage("running")).await;
+    }
 
     // 容器开始执行的时刻，用于计算 duration_ms（start_container 返回即视为起点）。
     let start_time = std::time::Instant::now();
@@ -552,167 +448,70 @@ pub async fn run_in_container_stream(
     }
     drop(writer);
 
-    // —— 关键：wait_container 与日志读取必须并发，否则流式失效 ——
-    //
-    // 若先 await wait_container（等容器退出）再读日志流，wait 会阻塞到程序结束，
-    // 届时 attach stream 里已缓冲全部输出，stream.next() 一次性快速读完——
-    // 表现为"等完再一次性输出"，流式名存实亡。
-    //
-    // 用 tokio::select! 让两条分支并发：
-    // - log_reader：持续读 attach stream，每块 chunk 立即 tx.send 推流 + 累积 buffer
-    // - wait_with_timeout：等容器退出（带超时），退出后日志流自然结束（stream 返回 None）
-    // 先完成的一方触发 select 返回；若 wait 超时则 kill 容器。
+    // 并发等待容器退出与读取 attach 日志流：
+    // - 保证流式模式下边产边推，同时避免大输出撑满容器 stdout 管道死锁；
+    // - wait 超时或出错则 kill 容器，随后以 LOG_DRAIN_TIMEOUT 有界回收尾部日志；
+    // - 日志流先因输出超限结束时，仍带超时等待容器退出并在超时后 kill（防死循环占槽）。
     let mut stdout_buf = Vec::new();
     let mut stderr_buf = Vec::new();
     let limit_bytes = limits.output_bytes as usize;
     let mut client_disconnected = false;
-    let mut timed_out = false;
-    let mut exit_code = None;
 
-    // 日志读取循环：逐块推流 + 累积 buffer。
-    // 循环正常退出条件：stream 返回 None（容器退出后 Docker 关闭 attach 流），
-    // 或输出超限 break，或 select 被另一分支抢先完成（log_reader 被 drop）。
-    let log_reader = async {
-        while let Some(item) = stream.next().await {
-            match item {
-                Ok(chunk) => match chunk {
-                    LogOutput::StdOut { message } => {
-                        let remaining =
-                            limit_bytes.saturating_sub(stdout_buf.len() + stderr_buf.len());
-                        if remaining > 0 {
-                            let to_add = message.len().min(remaining);
-                            let slice = &message[..to_add];
-                            stdout_buf.extend_from_slice(slice);
-                            if !client_disconnected {
-                                let text = String::from_utf8_lossy(slice).into_owned();
-                                if tx.send(OutputChunk::Stdout(text)).await.is_err() {
-                                    client_disconnected = true;
-                                }
-                            }
-                        }
+    let (exit_code, timed_out) = tokio::select! {
+        wait_res = async {
+            let mut wait_stream =
+                docker.wait_container(&container_id, None::<WaitContainerOptions>);
+            timeout(Duration::from_secs(limits.timeout_secs), wait_stream.next()).await
+        } => {
+            let (status, did_timeout) = match wait_res {
+                Ok(item) => {
+                    let code = item.and_then(wait_exit_code);
+                    if code.is_none() {
+                        // wait 出错或流提前结束：无法确认容器已退出，kill 以免日志流永不结束。
+                        let _ = docker.kill_container(&container_id, None).await;
                     }
-                    LogOutput::StdErr { message } => {
-                        let remaining =
-                            limit_bytes.saturating_sub(stdout_buf.len() + stderr_buf.len());
-                        if remaining > 0 {
-                            let to_add = message.len().min(remaining);
-                            let slice = &message[..to_add];
-                            stderr_buf.extend_from_slice(slice);
-                            if !client_disconnected {
-                                let text = String::from_utf8_lossy(slice).into_owned();
-                                if tx.send(OutputChunk::Stderr(text)).await.is_err() {
-                                    client_disconnected = true;
-                                }
-                            }
-                        }
-                    }
-                    _ => {}
-                },
-                Err(e) => {
-                    tracing::error!("Error reading container log stream: {:?}", e);
-                    break;
+                    (code, false)
                 }
-            }
-            if stdout_buf.len() + stderr_buf.len() >= limit_bytes {
-                break;
-            }
-        }
-    };
-
-    // 带超时地等待容器退出。
-    let wait_future = async {
-        let mut wait_stream = docker.wait_container(&container_id, None::<WaitContainerOptions>);
-        wait_stream.next().await
-    };
-    let wait_with_timeout = async {
-        match timeout(Duration::from_secs(limits.timeout_secs), wait_future).await {
-            Ok(item) => {
-                let code = item.and_then(wait_exit_code);
-                if code.is_none() {
-                    // wait 出错或流提前结束：无法确认容器已退出，kill 以免下方日志流永不结束。
+                Err(_) => {
                     let _ = docker.kill_container(&container_id, None).await;
-                }
-                code
-            }
-            Err(_) => {
-                // 超时，杀容器。kill 后 attach stream 会被 Docker 关闭，log_reader 自然结束。
-                timed_out = true;
-                let _ = docker.kill_container(&container_id, None).await;
-                None
-            }
-        }
-    };
-
-    // 并发：哪边先完成就先用其结果。
-    // 通常 wait 先完成（容器退出 → Docker 关闭 attach stream → log_reader 也很快结束），
-    // 但若日志流先因输出超限 break，wait 会被 select drop 掉（容器仍在跑，后续 _guard 清理）。
-    tokio::select! {
-        status = wait_with_timeout => {
-            exit_code = status;
-            // 容器已退出（或已被 kill），attach stream 可能还有缓冲的尾部日志。
-            // 有界等待兜底 kill 失败等异常，保证函数必然返回并释放信号量许可与 ContainerGuard。
-            let drain = async {
-                while let Some(item) = stream.next().await {
-                    if let Ok(chunk) = item {
-                        match chunk {
-                            LogOutput::StdOut { message } => {
-                                let remaining =
-                                    limit_bytes.saturating_sub(stdout_buf.len() + stderr_buf.len());
-                                let to_add = message.len().min(remaining);
-                                if to_add > 0 {
-                                    let slice = &message[..to_add];
-                                    stdout_buf.extend_from_slice(slice);
-                                    if !client_disconnected {
-                                        let text = String::from_utf8_lossy(slice).into_owned();
-                                        let _ = tx.send(OutputChunk::Stdout(text)).await;
-                                    }
-                                }
-                            }
-                            LogOutput::StdErr { message } => {
-                                let remaining =
-                                    limit_bytes.saturating_sub(stdout_buf.len() + stderr_buf.len());
-                                let to_add = message.len().min(remaining);
-                                if to_add > 0 {
-                                    let slice = &message[..to_add];
-                                    stderr_buf.extend_from_slice(slice);
-                                    if !client_disconnected {
-                                        let text = String::from_utf8_lossy(slice).into_owned();
-                                        let _ = tx.send(OutputChunk::Stderr(text)).await;
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
+                    (None, true)
                 }
             };
+            let drain = read_log_stream(
+                &mut stream,
+                &mut stdout_buf,
+                &mut stderr_buf,
+                limit_bytes,
+                tx_ref,
+                &mut client_disconnected,
+            );
             if timeout(LOG_DRAIN_TIMEOUT, drain).await.is_err() {
                 tracing::warn!(
                     container_id = %container_id,
                     "容器日志流在等待结束后仍未关闭，放弃读取剩余日志"
                 );
             }
+            (status, did_timeout)
         }
-        _ = log_reader => {
-            // 日志流先结束（输出超限 break，或 attach 断开），容器可能仍在运行。
-            // C3 修复：旧代码 wait_container().next().await 无超时无 kill，注释还谎称
-            // "短超时"。`while True: print()` 式程序会永久挂起 → RUNNER_SEMAPHORE 许可
-            // 不释放（默认 4 并发 → 4 个即 DoS 全部代码执行器）+ ContainerGuard 不 drop
-            // → 容器永久运行烧 CPU。与 wait_with_timeout 分支对称：带超时地等退出，超时则 kill。
+        _ = read_log_stream(
+            &mut stream,
+            &mut stdout_buf,
+            &mut stderr_buf,
+            limit_bytes,
+            tx_ref,
+            &mut client_disconnected,
+        ) => {
             let mut wait_stream = docker.wait_container(&container_id, None::<WaitContainerOptions>);
             match timeout(Duration::from_secs(limits.timeout_secs), wait_stream.next()).await {
-                Ok(item) => exit_code = item.and_then(wait_exit_code),
+                Ok(item) => (item.and_then(wait_exit_code), false),
                 Err(_) => {
-                    // 超时：kill 后再等一次回收 exit_code（kill 后 wait 立即返回）。
-                    timed_out = true;
                     let _ = docker.kill_container(&container_id, None).await;
-                    if let Some(item) = wait_stream.next().await {
-                        exit_code = wait_exit_code(item);
-                    }
+                    let _ = timeout(LOG_DRAIN_TIMEOUT, wait_stream.next()).await;
+                    (None, true)
                 }
             }
         }
-    }
+    };
 
     if timed_out {
         return Err(bollard::errors::Error::IOError {
@@ -727,18 +526,20 @@ pub async fn run_in_container_stream(
         .and_then(|info| info.state.and_then(|s| s.oom_killed))
         .unwrap_or(false);
 
-    // 推送终态 chunk（客户端已断开则跳过，send 必然失败）。
-    let duration_ms = start_time.elapsed().as_millis() as u64;
-    if !client_disconnected {
-        let _ = tx
-            .send(OutputChunk::Done {
-                exit_code,
-                oom_killed,
-                timed_out: false,
-                duration_ms,
-                error: None,
-            })
-            .await;
+    // 推送终态 chunk（仅流式模式且客户端未断开；Err/超时由调用方补推，保证唯一 Done）。
+    if let Some(tx) = tx_ref {
+        if !client_disconnected {
+            let duration_ms = start_time.elapsed().as_millis() as u64;
+            let _ = tx
+                .send(OutputChunk::Done {
+                    exit_code,
+                    oom_killed,
+                    timed_out: false,
+                    duration_ms,
+                    error: None,
+                })
+                .await;
+        }
     }
 
     let stdout_len = stdout_buf.len().min(limit_bytes);
@@ -747,6 +548,34 @@ pub async fn run_in_container_stream(
     let stderr = String::from_utf8_lossy(&stderr_buf[..stderr_len]).into_owned();
 
     Ok((exit_code, stdout, stderr, oom_killed))
+}
+
+#[cfg(test)]
+fn run_in_container_with_cleanup_signal<'a>(
+    image_name: &'a str,
+    run_cmd: &'a str,
+    source: &'a str,
+    ext: &'a str,
+    limits: ResourceLimits,
+    cache_volume: Option<&'a CacheVolume>,
+) -> (
+    impl Future<Output = ContainerResult> + 'a,
+    oneshot::Receiver<bool>,
+) {
+    let (sender, receiver) = oneshot::channel();
+    (
+        run_in_container_core(
+            image_name,
+            run_cmd,
+            source,
+            ext,
+            limits,
+            cache_volume,
+            None,
+            Some(sender),
+        ),
+        receiver,
+    )
 }
 
 #[cfg(test)]

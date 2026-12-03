@@ -16,6 +16,7 @@ use rmcp::{schemars, tool, tool_router, ErrorData as McpError};
 use serde::Deserialize;
 
 use super::common::{internal, ok_json, require_scope};
+use crate::api::posts::queries::{self, PostListFilter};
 use crate::api::posts::service::{
     self, FieldChange, PostAction, PostDraft, PostPatch, UpdatePost, WriteError,
 };
@@ -54,20 +55,10 @@ impl crate::mcp::server::YggMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let principal = require_scope(&parts, "get_post_by_id", TokenScope::Write)?;
         let client = get_conn().await.map_err(|e| internal(e, "db connection"))?;
-        let row = client.query_opt(
-            "SELECT p.id, p.author_id, p.title, p.slug, p.summary, p.content_md, p.content_html,
-                p.toc_html, p.status, p.published_at, p.created_at, p.updated_at, p.cover_image,
-                p.word_count, p.reading_time,
-                COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{}') as tags
-                FROM posts p LEFT JOIN post_tags pt ON p.id = pt.post_id
-                LEFT JOIN tags t ON pt.tag_id = t.id
-                WHERE p.id = $1 AND p.author_id = $2 AND p.deleted_at IS NULL GROUP BY p.id",
-            &[&p.post_id, &principal.user_id],
-        ).await.map_err(|e| internal(e, "read post"))?;
-        let row = row.ok_or_else(|| McpError::invalid_request("文章不存在或无权限", None))?;
-        let post = crate::api::posts::helpers::row_to_post_full(&row)
+        let post = queries::fetch_post_by_id(&client, p.post_id, Some(principal.user_id))
             .await
-            .map_err(|e| internal(format!("{e:?}"), "read post"))?;
+            .map_err(|e| internal(format!("{e:?}"), "read post"))?
+            .ok_or_else(|| McpError::invalid_request("文章不存在或无权限", None))?;
         ok_json(post)
     }
 
@@ -199,16 +190,14 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(p): Parameters<PostIdParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        let principal = require_scope(&parts, "publish_post", TokenScope::Write)?;
-        let result = service::act(p.post_id, Some(principal.user_id), PostAction::Publish)
-            .await
-            .map_err(write_error)?;
-        ok_json(PostResult {
-            success: true,
-            message: "发布成功".into(),
-            post_id: Some(result.post_id),
-            slug: Some(result.slug),
-        })
+        run_post_action(
+            &parts,
+            "publish_post",
+            p.post_id,
+            PostAction::Publish,
+            "发布成功",
+        )
+        .await
     }
 
     /// 将指定文章移入回收站（软删除：设置 deleted_at）。要求 write 作用域。
@@ -218,16 +207,14 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(p): Parameters<PostIdParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        let principal = require_scope(&parts, "trash_post", TokenScope::Write)?;
-        let result = service::act(p.post_id, Some(principal.user_id), PostAction::Trash)
-            .await
-            .map_err(write_error)?;
-        ok_json(PostResult {
-            success: true,
-            message: "已移入回收站".into(),
-            post_id: Some(result.post_id),
-            slug: Some(result.slug),
-        })
+        run_post_action(
+            &parts,
+            "trash_post",
+            p.post_id,
+            PostAction::Trash,
+            "已移入回收站",
+        )
+        .await
     }
 
     /// 彻底删除指定文章（物理删除，不可恢复）。要求 write 作用域。
@@ -239,17 +226,34 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(p): Parameters<PostIdParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        let principal = require_scope(&parts, "delete_post", TokenScope::Write)?;
-        let result = service::act(p.post_id, Some(principal.user_id), PostAction::Delete)
-            .await
-            .map_err(write_error)?;
-        ok_json(PostResult {
-            success: true,
-            message: "已彻底删除".into(),
-            post_id: Some(result.post_id),
-            slug: Some(result.slug),
-        })
+        run_post_action(
+            &parts,
+            "delete_post",
+            p.post_id,
+            PostAction::Delete,
+            "已彻底删除",
+        )
+        .await
     }
+}
+
+async fn run_post_action(
+    parts: &http::request::Parts,
+    tool: &str,
+    post_id: i32,
+    action: PostAction,
+    message: &str,
+) -> Result<CallToolResult, McpError> {
+    let principal = require_scope(parts, tool, TokenScope::Write)?;
+    let result = service::act(post_id, Some(principal.user_id), action)
+        .await
+        .map_err(write_error)?;
+    ok_json(PostResult {
+        success: true,
+        message: message.into(),
+        post_id: Some(result.post_id),
+        slug: Some(result.slug),
+    })
 }
 
 /// 把共同业务错误转换为 MCP 错误，数据库细节只写日志。
@@ -423,42 +427,16 @@ async fn list_owned_posts(
 ) -> Result<CallToolResult, McpError> {
     let (page, per_page, pattern) = p.normalize()?;
     let client = get_conn().await.map_err(|e| internal(e, "db connection"))?;
-    let offset = (i64::from(page) - 1) * i64::from(per_page);
-    let limit = i64::from(per_page);
-    let deleted = if trashed { "IS NOT NULL" } else { "IS NULL" };
-    let order = if trashed {
-        "p.deleted_at"
-    } else {
-        "p.created_at"
+    let filter = PostListFilter {
+        author_id: Some(user_id),
+        trashed,
+        title_pattern: (pattern != "%%").then_some(pattern),
+        status: p.status.as_deref(),
+        tag: None,
     };
-    let condition = format!("p.author_id = $1 AND p.deleted_at {deleted} AND ($2::text IS NULL OR p.status = $2) AND p.title ILIKE $3");
-    let total: i64 = client
-        .query_one(
-            &format!("SELECT COUNT(*) FROM posts p WHERE {condition}"),
-            &[&user_id, &p.status, &pattern],
-        )
+    let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page)
         .await
-        .map_err(|e| internal(e, "count posts"))?
-        .get(0);
-    let rows = client
-        .query(
-            &format!(
-                "SELECT p.id, p.author_id, p.title, p.slug, p.summary, p.status,
-                p.published_at, p.created_at, p.updated_at, p.deleted_at, p.cover_image,
-                p.word_count, p.reading_time,
-                COALESCE(array_agg(t.name) FILTER (WHERE t.name IS NOT NULL), '{{}}') as tags
-                FROM posts p LEFT JOIN post_tags pt ON p.id = pt.post_id
-                LEFT JOIN tags t ON pt.tag_id = t.id WHERE {condition}
-                GROUP BY p.id ORDER BY {order} DESC, p.id DESC LIMIT $4 OFFSET $5"
-            ),
-            &[&user_id, &p.status, &pattern, &limit, &offset],
-        )
-        .await
-        .map_err(|e| internal(e, "list posts"))?;
-    let posts: Vec<_> = rows
-        .iter()
-        .map(crate::api::posts::helpers::row_to_post_list_item)
-        .collect();
+        .map_err(|e| internal(format!("{e:?}"), "list posts"))?;
     ok_json(serde_json::json!({"posts": posts, "total": total, "page": page, "per_page": per_page}))
 }
 
