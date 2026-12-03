@@ -46,15 +46,11 @@ pub async fn search_posts(query: String) -> Result<PostListResponse, ApiError> {
         });
     }
 
-    // 先检查短 TTL 的搜索结果缓存。
-    if let Some((posts, total)) = cache::get_search_results(q).await {
-        return Ok(PostListResponse { posts, total });
-    }
-
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let posts = queries::search_published_posts(&client, q, 50).await?;
-
-    let total = posts.len() as i64;
-    cache::set_search_results(q, posts.clone(), total).await;
-    Ok(PostListResponse { posts, total })
+    cache::load_search_results(q, async {
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let posts = queries::search_published_posts(&client, q, 50).await?;
+        let total = posts.len() as i64;
+        Ok(PostListResponse { posts, total })
+    })
+    .await
 }

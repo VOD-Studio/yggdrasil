@@ -16,7 +16,9 @@ use moka::future::Cache;
 
 use crate::api::error::{ApiError, AppError};
 use crate::api::feed::{FeedCache, RenderedFeed};
-use crate::api::posts::{ArchiveResponse, PostOutline, PostSuggestion, YearCount};
+use crate::api::posts::{
+    ArchiveResponse, PostListResponse, PostOutline, PostSuggestion, YearCount,
+};
 use crate::models::comment::PublicComment;
 use crate::models::friend_link::FriendLink;
 use crate::models::note::{NoteStats, Notebook};
@@ -312,9 +314,10 @@ define_caches! {
     // 按键缓存（多参数值读写）
     keyed POST_LIST_CACHE: CacheKey => (Vec<PostListItem>, i64), cap = 100, ttl = 60, stats = Some("文章列表");
     keyed TAG_POSTS_CACHE: String => (Vec<PostListItem>, i64), cap = 100, ttl = 120, stats = Some("标签文章");
-    keyed SEARCH_CACHE: String => (Vec<PostListItem>, i64), cap = 200, ttl = 10, stats = Some("搜索"),
-        invalidate = invalidate_search_results;
+    keyed SEARCH_CACHE: (u64, String) => PostListResponse, cap = 200, ttl = 10, stats = Some("搜索");
 }
+
+static SEARCH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// 全局 Feed 成品单槽，按内容世代失效，不设置周期 TTL。
 static FEED_CACHE: LazyLock<FeedCache> = LazyLock::new(FeedCache::default);
@@ -387,14 +390,28 @@ pub fn normalize_search_key(query: &str) -> String {
     query.trim().to_lowercase().chars().take(200).collect()
 }
 
-pub async fn get_search_results(query: &str) -> Option<(Vec<PostListItem>, i64)> {
-    SEARCH_CACHE.get(&normalize_search_key(query)).await
+/// 同一世代内的并发未命中共用一次查询。旧世代的在途查询完成后只写入原有键。
+pub(crate) async fn load_search_results(
+    query: &str,
+    load: impl std::future::Future<Output = Result<PostListResponse, ApiError>>,
+) -> Result<PostListResponse, ApiError> {
+    let key = (
+        SEARCH_GENERATION.load(Ordering::Acquire),
+        normalize_search_key(query),
+    );
+    if let Some(result) = SEARCH_CACHE.get(&key).await {
+        return Ok(result);
+    }
+    SEARCH_CACHE
+        .inner
+        .try_get_with(key, load)
+        .await
+        .map_err(|error| (*error).clone())
 }
 
-pub async fn set_search_results(query: &str, posts: Vec<PostListItem>, total: i64) {
-    SEARCH_CACHE
-        .insert(normalize_search_key(query), (posts, total))
-        .await;
+pub fn invalidate_search_results() {
+    SEARCH_CACHE.invalidate_all();
+    SEARCH_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
 pub fn get_feed() -> (u64, Option<Arc<RenderedFeed>>) {
@@ -603,12 +620,30 @@ mod tests {
         assert_eq!(get_post_stats().await.expect("post stats hit").total, 10);
 
         set_posts_by_tag("renamed-tag", vec![], 0).await;
-        set_search_results("removed article", vec![], 0).await;
+        load_search_results("removed article", async {
+            Ok(PostListResponse {
+                posts: vec![sample_post_item("Removed Article", "removed-article")],
+                total: 1,
+            })
+        })
+        .await
+        .unwrap();
         invalidate_all_post_caches();
         assert!(get_post_list(&key).await.is_none());
         assert!(get_posts_by_tag("renamed-tag").await.is_none());
         assert!(get_tag_list().await.is_none());
-        assert!(get_search_results("removed article").await.is_none());
+        assert_eq!(
+            load_search_results("removed article", async {
+                Ok(PostListResponse {
+                    posts: vec![],
+                    total: 0,
+                })
+            })
+            .await
+            .unwrap()
+            .total,
+            0
+        );
     }
 
     #[tokio::test]
@@ -660,19 +695,63 @@ mod tests {
         invalidate_session_user("sha256_token_hash").await;
         assert!(get_session_user("sha256_token_hash").await.is_none());
 
-        set_search_results(
-            "Rust",
-            vec![sample_post_item("Search Result", "search-result")],
-            1,
-        )
-        .await;
-        let (posts, total) = get_search_results(" rust ").await.expect("search hit");
+        load_search_results("Rust", async {
+            Ok(PostListResponse {
+                posts: vec![sample_post_item("Search Result", "search-result")],
+                total: 1,
+            })
+        })
+        .await
+        .unwrap();
+        let PostListResponse { posts, total } =
+            load_search_results(" rust ", async { panic!("同一搜索词应该命中") })
+                .await
+                .unwrap();
         assert_eq!(
             (posts.len(), posts[0].title.as_str(), total),
             (1, "Search Result", 1)
         );
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn concurrent_searches_share_only_the_current_generation() {
+        use tokio::sync::oneshot;
+
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let query = "search fill race";
+        let first = tokio::spawn(load_search_results(query, async {
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            Ok(PostListResponse {
+                posts: vec![sample_post_item("Old", "old")],
+                total: 1,
+            })
+        }));
+        started_rx.await.unwrap();
+        let mut joined = std::pin::pin!(load_search_results(" SEARCH FILL RACE ", async {
+            panic!("并发搜索应共用旧世代查询")
+        }));
+        assert!(futures::poll!(joined.as_mut()).is_pending());
+
         invalidate_search_results();
-        assert!(get_search_results("Rust").await.is_none());
+        let current = load_search_results(query, async {
+            Ok(PostListResponse {
+                posts: vec![sample_post_item("New", "new")],
+                total: 1,
+            })
+        })
+        .await
+        .unwrap();
+        assert_eq!(current.posts[0].slug, "new");
+        release_tx.send(()).unwrap();
+        assert_eq!(first.await.unwrap().unwrap().posts[0].slug, "old");
+        assert_eq!(joined.await.unwrap().posts[0].slug, "old");
+        let after = load_search_results(query, async { panic!("旧世代不能覆盖新结果") })
+            .await
+            .unwrap();
+        assert_eq!(after.posts[0].slug, "new");
     }
 
     #[test]
