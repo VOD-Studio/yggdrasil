@@ -59,6 +59,8 @@ export const WORKLOADS = [
     reverse: false,
   },
   { name: 'search /api/search_posts', kind: 'search', route: SEARCH_ROUTE },
+  { name: 'search burst /api/search_posts', kind: 'search-burst', route: SEARCH_ROUTE },
+  { name: 'markdown edit /api/update_post', kind: 'markdown', route: UPDATE_ROUTE },
   { name: 'write /api/update_post unchanged', kind: 'write', route: UPDATE_ROUTE, changed: false },
   { name: 'write /api/update_post changed', kind: 'write', route: UPDATE_ROUTE, changed: true },
   { name: 'cold /post/bench-refill', kind: 'cold', route: REFILL_ROUTE },
@@ -70,12 +72,14 @@ export const FIXTURE_SCALE = {
   notebookReorderSizes: [REORDER_SMALL, REORDER_LARGE, REORDER_LARGEST],
   searchPosts: SEARCH_POSTS,
   searchGroups: SEARCH_GROUPS,
+  searchBurstConcurrency: BURST_SIZE,
   refillConcurrency: BURST_SIZE,
   tagWriteSamples: SAVE_SAMPLES,
 };
 
 export function workloadFixtures(workloads: Workload[], browser: boolean) {
   const has = (kind: Workload['kind']) => workloads.some((item) => item.kind === kind);
+  const hasSearch = has('search') || has('search-burst');
   const notes =
     (browser || has('notes')) &&
     `INSERT INTO notebooks(id, owner_id, title, is_public) VALUES(1, 1, '${NOTE_MARKER}', TRUE);
@@ -105,10 +109,10 @@ export function workloadFixtures(workloads: Workload[], browser: boolean) {
        FROM (VALUES (2, ${REORDER_SMALL}), (3, ${REORDER_LARGE}), (4, ${REORDER_LARGEST})) b(id, size)
        CROSS JOIN LATERAL generate_series(1, b.size) g;`;
   const tags =
-    (has('search') || has('write')) &&
+    (hasSearch || has('write')) &&
     `INSERT INTO tags(id, name) SELECT 100+g, 'bench-tag-'||g FROM generate_series(1, 100) g;`;
   const search =
-    has('search') &&
+    hasSearch &&
     `INSERT INTO posts(id, author_id, title, slug, summary, content_md, content_html, status, published_at)
        SELECT 10000+g, 1, '基准搜索 benchsearch'||(g%${SEARCH_GROUPS})||' '||g, 'bench-search-'||g,
          '搜索摘要', repeat('代表性的正文检索语料与标点。', 24), '<p>搜索正文</p>',
@@ -268,6 +272,77 @@ async function sampleSearch(target: Target, samples: Sample[]) {
   return calls;
 }
 
+async function sampleSearchBurst(target: Target, samples: Sample[]) {
+  // 串行搜索基准使用带数字后缀的词。这个词本轮首次查询，能命中全部检索语料。
+  const pattern = 'word_similarity';
+  const before = await countQueries(target, pattern);
+  const start = performance.now();
+  const responses = await Promise.all(
+    Array.from({ length: BURST_SIZE }, () =>
+      request(target, SEARCH_ROUTE, { query: 'benchsearch' }),
+    ),
+  );
+  const burstMs = performance.now() - start;
+  const calls = (await countQueries(target, pattern)) - before;
+  const payload = responses[0].text();
+  const body = JSON.parse(payload);
+  assert.equal(body.total, 50, SEARCH_ROUTE);
+  assert.equal(body.posts.length, body.total, SEARCH_ROUTE);
+  for (const response of responses) {
+    assert.equal(response.status, 200, SEARCH_ROUTE);
+    assert.equal(response.text(), payload, '并发搜索结果应一致');
+    samples.push(response.sample);
+  }
+  return { sqlCalls: calls, burstMs };
+}
+
+async function sampleMarkdownEdit(target: Target, samples: Sample[]) {
+  const slug = 'bench-all-features';
+  const fixture = await Bun.file(
+    new URL('../benches/fixtures/all-features.md', import.meta.url),
+  ).text();
+  const [postId, diagramCount] = (
+    await target.sql(
+      `SELECT id, regexp_count(content_html, 'class="mermaid-diagram"')
+       FROM posts WHERE slug='${slug}';`,
+    )
+  )
+    .split('|')
+    .map(Number);
+  assert(postId > 0 && diagramCount > 0, '基准文章应含已渲染的图表');
+  const edit = async (revision: number) => {
+    const response = await request(
+      target,
+      UPDATE_ROUTE,
+      {
+        post_id: postId,
+        title: '基准：all-features',
+        slug,
+        content_md: `${fixture}\n\n基准正文改动 ${revision}\n`,
+        status: 'published',
+        tags: ['bench'],
+        summary: null,
+        cover_image: null,
+      },
+      true,
+    );
+    assert.equal(response.status, 200, UPDATE_ROUTE);
+    assert.equal(JSON.parse(response.text()).success, true, UPDATE_ROUTE);
+    return response.sample;
+  };
+  await edit(0);
+  const pattern = '^UPDATE posts SET';
+  const before = await countQueries(target, pattern);
+  for (let i = 1; i <= SAVE_SAMPLES; i++) samples.push(await edit(i));
+  const calls = (await countQueries(target, pattern)) - before;
+  const stored = await target.sql(
+    `SELECT regexp_count(content_html, 'class="mermaid-diagram"'), content_html LIKE '%基准正文改动 ${SAVE_SAMPLES}%'
+     FROM posts WHERE id=${postId};`,
+  );
+  assert.equal(stored, `${diagramCount}|t`);
+  return calls;
+}
+
 async function sampleReorder(
   target: Target,
   { book, size, reverse }: Extract<Workload, { kind: 'reorder' }>,
@@ -368,6 +443,12 @@ export async function measureWorkload(
       break;
     case 'search':
       sqlCalls = await sampleSearch(target, samples);
+      break;
+    case 'search-burst':
+      ({ sqlCalls, burstMs } = await sampleSearchBurst(target, samples));
+      break;
+    case 'markdown':
+      sqlCalls = await sampleMarkdownEdit(target, samples);
       break;
     case 'reorder':
       sqlCalls = await sampleReorder(target, workload, samples);
