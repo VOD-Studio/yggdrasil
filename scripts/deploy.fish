@@ -133,6 +133,8 @@ ready() {
   return 1
 }
 
+[[ "$(cat ROLE)" == primary ]]
+if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
 podman compose --env-file .env up -d --no-deps --force-recreate app </dev/null || echo "  compose up 失败"
 expected="$(podman image inspect "$REF" --format "{{.Id}}")"
 running="$(podman inspect yggdrasil-app --format "{{.Image}}" 2>/dev/null || true)"
@@ -144,6 +146,8 @@ fi
 echo "  新版本未就绪或运行版本不是 $HASH，回滚"
 if [[ -n "${prev:-}" ]] && podman image inspect "$prev" >/dev/null 2>&1; then
   podman tag "$prev" localhost/yggdrasil:latest
+  [[ "$(cat ROLE)" == primary ]]
+  if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
   podman compose --env-file .env up -d --no-deps --force-recreate app </dev/null || true
   if ready ""; then echo "  已回滚到 $prev"; else echo "  回滚后 /readyz 仍未就绪"; fi
 else
@@ -166,8 +170,7 @@ set -l standbys
 set -l failed
 for host in $hosts
     set -l role (ssh $host cat $deploy_dir/ROLE 2>/dev/null </dev/null | string trim)
-    test -n "$role"; or set role primary
-    switch $role
+    switch "$role"
         case primary
             set -a primaries $host
         case standby

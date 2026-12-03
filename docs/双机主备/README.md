@@ -11,7 +11,7 @@
 - 后台任务没有选主：每日备份、清理孤儿素材等会在两台同时运行。
 - 上传文件、备份在本地磁盘；代码运行的 SSE 流、备份进度、限流器都在进程内存里，请求落到另一台会 404 或计数翻倍。
 
-所以平时只有 xun 跑 app，rua 只跑热备库；xun 不可恢复时人工把 rua 提升为主。
+所以平时只有 xun 跑 app，rua 只跑热备库。人工切换见下面的手册。自动接管使用 [双机控制器](ha/README.md)。
 
 ## 拓扑
 
@@ -92,9 +92,11 @@ systemctl disable --now ygg-network-recover.timer
 
 ## 故障切换（xun → rua）
 
+已接入自动控制器的节点走 [停机确认与接续流程](ha/README.md#启用自动接管)。下列步骤用于人工管理的节点。
+
 1. 判断：xun 整机或主库不可恢复，不是 app 短暂重启。
-2. xun 还能登录时，先停掉它并改角色，防止恢复后继续写旧库：`docker stop yggdrasil-app yggdrasil-postgres && echo standby > /root/docker/yggdrasil/ROLE`。
-3. rua 上执行 `ygg-failover`：探测到 xun 主库仍可写时拒绝执行；xun 不可达时直接执行；确认 xun 已不再接收流量后可加 `--force`。脚本依次停 `pg-tunnel`、`pg_promote`、清理 rsync 临时文件、在 `.env` 写入 `COMPOSE_PROFILES=failover`、`ROLE=primary`、启动 app 并等待 `/readyz`。
+2. 确认旧主停写。xun 还能登录时，先停应用和数据库并改角色：`docker stop yggdrasil-app yggdrasil-postgres && echo standby > /root/docker/yggdrasil/ROLE`。SSH 不可达时，从云控制台确认实例已关机，恢复后先处理旧库和容器自启动策略。
+3. rua 上执行 `ygg-failover`。脚本依次停 `pg-tunnel`、`pg_promote`、清理 rsync 临时文件、在 `.env` 写入 `COMPOSE_PROFILES=failover`、`ROLE=primary`、启动 app 并等待 `/readyz`。
 4. EdgeOne 源站组：rua 源站权重改 100，xun 源站改 0。
 5. 记录切换时间。复制是异步的，切换前最后几秒的写入可能丢失。
 

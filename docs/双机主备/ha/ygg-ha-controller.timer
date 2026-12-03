@@ -1,0 +1,10 @@
+[Unit]
+Description=Monitor Yggdrasil failover from rua
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target

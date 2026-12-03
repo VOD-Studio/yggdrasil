@@ -956,7 +956,7 @@ jobs:
   # 主应用由 publish-amd64-ghcr 提供当前 commit 的 amd64-only tag；runner 由
   # publish-runners 推入同一个公开 yggdrasil 包的 runner-* 标签。部署前必须确认每个
   # runner 已成功拉取或远端已有可用旧 tag；缺失时阻断 app 重启，避免 CI 绿但运行时报 404。
-  # 两台按部署目录下的 ROLE 文件（primary|standby，缺省 primary）区分角色：primary 拉镜像后
+  # 两台按部署目录下的 ROLE 文件（primary|standby）区分角色：primary 拉镜像后
   # 重建 app 并做健康检查；standby 只预拉并打 tag，不启动 app（热备库只读，app 启动迁移会
   # 直接退出），故障切换脚本改写 ROLE 并启动 app。deploy-rua 排在 deploy-xun 之后。
   deploy-xun:
@@ -1005,7 +1005,7 @@ jobs:
           port="${XUN_PORT:-29888}"
           dir="${XUN_DEPLOY_DIR:-/root/docker/yggdrasil}"
           role="$(ssh -p "$port" -o BatchMode=yes "${XUN_USER}@${XUN_HOST}" 'bash -s' "$dir" \
-            <<<'cat "$1/ROLE" 2>/dev/null || echo primary' | tr -d '[:space:]')"
+            <<<'cat "$1/ROLE"' | tr -d '[:space:]')"
           case "$role" in
             primary|standby) echo "xun role: $role" ;;
             *) echo "::error::xun ROLE 无效：${role:-<空>}"; exit 1 ;;
@@ -1093,6 +1093,8 @@ jobs:
           fi
 
           echo "==> [3/3] force recreate app (postgres 与数据卷不动)"
+          [[ "$(cat ROLE)" == primary ]]
+          if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           docker compose --env-file .env up -d --no-deps --force-recreate app
           expected_id="$(docker image inspect "$REG/yggdrasil:$APP_TAG" --format '{{.Id}}')"
           running_id="$(docker inspect yggdrasil-app --format '{{.Image}}')"
@@ -1159,6 +1161,8 @@ jobs:
           fi
           docker image inspect "$prev" >/dev/null 2>&1 || { echo "::error::上一版本镜像 $prev 已不存在"; exit 1; }
           docker tag "$prev" localhost/yggdrasil:latest
+          [[ "$(cat ROLE)" == primary ]]
+          if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           docker compose --env-file .env up -d --no-deps --force-recreate app
           for i in $(seq 1 12); do
             if docker exec nginx-proxy curl -fsS -o /dev/null http://yggdrasil-app:3000/readyz; then
@@ -1220,7 +1224,7 @@ jobs:
           port="${RUA_PORT:-29888}"
           dir="${RUA_DEPLOY_DIR:-/root/docker/yggdrasil}"
           role="$(ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes "${RUA_USER}@${RUA_HOST}" \
-            'bash -s' "$dir" <<<'cat "$1/ROLE" 2>/dev/null || echo primary' | tr -d '[:space:]')"
+            'bash -s' "$dir" <<<'cat "$1/ROLE"' | tr -d '[:space:]')"
           case "$role" in
             primary|standby) echo "rua role: $role" ;;
             *) echo "::error::rua ROLE 无效：${role:-<空>}"; exit 1 ;;
@@ -1307,6 +1311,8 @@ jobs:
           fi
 
           echo "==> [rua] force recreate app"
+          [[ "$(cat ROLE)" == primary ]]
+          if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           podman compose --env-file .env up -d --no-deps --force-recreate app
           expected_id="$(podman image inspect "$REG/yggdrasil:$APP_TAG" --format '{{.Id}}')"
           running_id="$(podman inspect yggdrasil-app --format '{{.Image}}')"
@@ -1373,6 +1379,8 @@ jobs:
           fi
           podman image inspect "$prev" >/dev/null 2>&1 || { echo "::error::上一版本镜像 $prev 已不存在"; exit 1; }
           podman tag "$prev" localhost/yggdrasil:latest
+          [[ "$(cat ROLE)" == primary ]]
+          if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           podman compose --env-file .env up -d --no-deps --force-recreate app
           for i in $(seq 1 12); do
             if podman exec nginx-proxy curl -fsS -o /dev/null http://yggdrasil-app:3000/readyz; then

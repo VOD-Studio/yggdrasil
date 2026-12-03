@@ -1,0 +1,89 @@
+#!/bin/bash
+# 拦截开机和发版时的写主启动，给 rua 提供 xun 的只读状态。
+set -euo pipefail
+
+cd /root/docker/yggdrasil
+node=$(cat .ha-node)
+role=$(cat ROLE)
+case "$node:$role" in
+  xun:primary|xun:standby) pg=yggdrasil-postgres ;;
+  rua:primary|rua:standby) pg=yggdrasil-pgstandby ;;
+  *) echo '主备节点或角色配置无效' >&2; exit 2 ;;
+esac
+
+policy_configured() {
+  [[ "$(sed -n 's/^YGG_HA_RESTART_POLICY=//p' .env)" == on-failure ]] &&
+    [[ "${YGG_HA_RESTART_POLICY:-on-failure}" == on-failure ]]
+}
+
+guard_installed() {
+  policy_configured && systemctl is-enabled --quiet ygg-ha-start.service || return 1
+  local name policy
+  for name in "$pg" yggdrasil-app; do
+    if [[ "$name" == yggdrasil-app && "$node:$role" == rua:standby ]] && ! podman container exists "$name"; then
+      continue
+    fi
+    policy=$(podman inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$name") || return 1
+    [[ "$policy" == on-failure ]] || return 1
+  done
+}
+
+check_primary() {
+  [[ "$role" == primary ]] && policy_configured || { echo '节点未持有主角色或重启策略未受保护' >&2; return 2; }
+  local owner
+  if [[ "$node" == xun ]]; then
+    owner=$(timeout 8s ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=yes ygg-ha-rua-owner) || return 1
+  else
+    owner=$(/usr/local/sbin/ygg-ha-controller owner) || return 1
+  fi
+  if [[ "$owner" != "$node" ]]; then
+    echo '当前没有启动可写数据库和应用的授权' >&2
+    return 2
+  fi
+}
+
+case "${1:-}" in
+  check) check_primary ;;
+  guard) guard_installed ;;
+  start)
+    if [[ "$role" == standby ]]; then
+      if [[ "$node" == rua ]]; then
+        data=$(podman volume inspect --format '{{.Mountpoint}}' yggdrasil_pgstandby_data)
+        [[ -f "$data/standby.signal" ]] || { echo '缺少 standby.signal，拒绝按只读备库启动' >&2; exit 2; }
+        guard_installed || exit 2
+        podman start "$pg"
+      fi
+      exit 0
+    fi
+    guard_installed || exit 2
+    check_primary
+    podman start "$pg"
+    for _ in $(seq 1 20); do
+      if podman exec "$pg" sh -c 'pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"' >/dev/null; then
+        check_primary
+        podman start yggdrasil-app
+        exit 0
+      fi
+      sleep 2
+    done
+    echo '数据库等待就绪超时' >&2
+    exit 1
+    ;;
+  status)
+    [[ "$node" == xun && -z "${SSH_ORIGINAL_COMMAND:-}" ]] || exit 2
+    # 固定输出两行。SSH 能取到状态时，仍可在 xun 上检查故障范围。
+    image=$(podman inspect --format '{{.Image}}' yggdrasil-app 2>/dev/null || true)
+    lag=$(podman exec "$pg" sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "$1"' _ \
+      "select pg_wal_lsn_diff(pg_current_wal_flush_lsn(), r.replay_lsn)
+       from pg_stat_replication r join pg_replication_slots s on s.active_pid = r.pid
+       where s.slot_name = 'rua_standby' and r.state = 'streaming' and not pg_is_in_recovery()" 2>/dev/null || true)
+    synced=$(cat /run/ygg-standby-sync.success 2>/dev/null || true)
+    if [[ "$role" == primary ]] && guard_installed && check_primary >&2; then
+      printf 'guarded\n'
+    else
+      printf 'unprotected\n'
+    fi
+    printf '%s|%s|%s\n' "${image#sha256:}" "$lag" "$synced"
+    ;;
+  *) echo '用法：ygg-ha-node check|guard|start|status' >&2; exit 2 ;;
+esac

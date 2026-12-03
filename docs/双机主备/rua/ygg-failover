@@ -1,10 +1,11 @@
 #!/bin/bash
 # 故障切换：把 rua 从 standby 提升为 primary 并启动 app。
 #
-# 用法：ygg-failover [--force]
+# 用法：ygg-failover [--force|--automatic]
 #   默认先经 pg-tunnel 探测 xun 主库：xun 仍可写时拒绝执行，避免两个主库同时接受写入。
 #   xun 整机不可达时探测自然失败，直接切换；xun 还活着但需要切走时，先在 xun 上
 #   停掉 yggdrasil-app 与 yggdrasil-postgres，或确认 xun 不会再接收流量后加 --force。
+#   --automatic 由 rua 控制器调用，启动前重新确认云端隔离，可接续上次未完成的升主。
 #
 # 完成后：EdgeOne 源站组把 rua 源站权重改 100、xun 源站改 0。xun 恢复后按 RUNBOOK.md「回切」处理，
 # 不要直接启动 xun 上的 app 或 postgres。
@@ -15,13 +16,31 @@ PG=yggdrasil-pgstandby
 UPLOADS=/var/lib/containers/storage/volumes/yggdrasil_uploads_data/_data
 
 cd "$DIR"
-[[ "$(cat ROLE 2>/dev/null)" == standby ]] || { echo "ROLE 不是 standby，拒绝执行" >&2; exit 1; }
+mode=${1:-}
+case "$mode" in ''|--force|--automatic) ;; *) exit 2 ;; esac
+role=$(cat ROLE)
+exec 9>/run/ygg-failover.lock
+flock -n 9 || { echo "升主操作正在运行" >&2; exit 1; }
+
+if [[ "$mode" == --automatic ]]; then
+  [[ "$(cat .ha-node)" == rua && ( "$role" == standby || "$role" == primary ) ]]
+  [[ "$(sed -n 's/^YGG_HA_RESTART_POLICY=//p' .env)" == on-failure ]]
+  /usr/local/sbin/ygg-ha-controller fenced
+  [[ "$(podman inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$PG")" == on-failure ]]
+  podman start "$PG" >/dev/null
+else
+  [[ ! -e .ha-node ]] || { echo "已接入自动主备，请从控制器接续切换" >&2; exit 1; }
+  [[ "$role" == standby ]] || { echo "ROLE 不是 standby，拒绝执行" >&2; exit 1; }
+fi
 
 psql_local() { podman exec "$PG" sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "$1"' _ "$1"; }
 
-[[ "$(psql_local 'select pg_is_in_recovery()')" == t ]] || { echo "本机库已不是热备，拒绝执行" >&2; exit 1; }
+recovery=$(psql_local 'select pg_is_in_recovery()')
+[[ "$recovery" == t || ( "$mode" == --automatic && "$recovery" == f ) ]] || {
+  echo "本机数据库角色与升主流程不一致" >&2; exit 1;
+}
 
-if [[ "${1:-}" != --force ]]; then
+if [[ -z "$mode" ]]; then
   echo "==> 探测 xun 主库（经 pg-tunnel，5s 超时）"
   if xun_recovery="$(podman exec "$PG" sh -c \
       'PGPASSWORD="$POSTGRES_PASSWORD" PGCONNECT_TIMEOUT=5 psql -h 10.89.0.1 -p 15432 -U "$POSTGRES_USER" -d postgres -Atc "select pg_is_in_recovery()"' \
@@ -38,8 +57,10 @@ psql_local "select coalesce((now() - pg_last_xact_replay_timestamp())::text, 'n/
 echo "==> 停止 pg-tunnel"
 systemctl disable --now pg-tunnel.service
 
-echo "==> pg_promote"
-[[ "$(psql_local 'select pg_promote(true, 60)')" == t ]] || { echo "pg_promote 失败" >&2; exit 1; }
+if [[ "$recovery" == t ]]; then
+  echo "==> pg_promote"
+  [[ "$(psql_local 'select pg_promote(true, 60)')" == t ]] || { echo "pg_promote 失败" >&2; exit 1; }
+fi
 [[ "$(psql_local 'select pg_is_in_recovery()')" == f ]] || { echo "提升后仍处于 recovery" >&2; exit 1; }
 
 echo "==> 清理 rsync 残留临时文件"
@@ -51,9 +72,11 @@ if grep -q '^COMPOSE_PROFILES=' .env; then
 else
   printf 'COMPOSE_PROFILES=failover\n' >> .env
 fi
-echo primary > ROLE
+printf 'primary\n' > ROLE.new
+mv ROLE.new ROLE
 
 echo "==> 启动 app"
+if [[ "$mode" == --automatic ]]; then /usr/local/sbin/ygg-ha-node check; fi
 podman compose --env-file .env up -d --no-deps app
 
 echo "==> 等待 /readyz（最多 120s）"

@@ -1,0 +1,380 @@
+#!/usr/bin/env python3
+"""在 rua 监测 xun，并在腾讯云确认旧主停机后接管。"""
+
+import argparse
+import fcntl
+from ipaddress import IPv4Address
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+
+
+DIRECTORY = Path("/var/lib/ygg-ha")
+DEPLOY = Path("/root/docker/yggdrasil")
+CONFIG = Path("/etc/yggdrasil/ha.json")
+STATE = DIRECTORY / "state.json"
+OWNERS = {"monitoring": "xun", "fencing": "none", "promoting": "rua", "routing": "rua", "complete": "rua"}
+FAILURES_REQUIRED = 8
+MAX_POLL_GAP = 60
+MAX_SAMPLE_AGE = 60
+MAX_OUTAGE_AGE = 300
+MAX_FENCE_AGE = 300
+STOP_RETRY_INTERVAL = 120
+ROUTE_RETRY_INTERVAL = 60
+
+
+class Error(Exception):
+    pass
+
+
+def command(*args, timeout=12):
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired as error:
+        raise Error(f"{args[0]} 超时") from error
+
+
+def checked(*args, timeout=12):
+    result = command(*args, timeout=timeout)
+    if result.returncode:
+        raise Error(f"{args[0]} 执行失败，退出码 {result.returncode}")
+    return result.stdout.strip()
+
+
+def load_config():
+    config = json.loads(CONFIG.read_text())
+    if config["mode"] not in ("observe", "automatic"):
+        raise Error("mode 必须是 observe 或 automatic")
+    if config["stop_type"] not in ("SOFT", "SOFT_FIRST"):
+        raise Error("stop_type 必须是 SOFT 或 SOFT_FIRST")
+    if IPv4Address(config["xun_ip"]) == IPv4Address(config["rua_ip"]):
+        raise Error("主备源站地址必须不同")
+    for key in ("domain", "xun_status_ssh", "cvm_profile", "teo_profile", "cvm_region", "cvm_instance", "edge_zone", "edge_group"):
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]+", config[key]):
+            raise Error(f"{key} 格式无效")
+    for key in ("xun_ca", "rua_ca"):
+        if not Path(config[key]).is_absolute() or not Path(config[key]).is_file():
+            raise Error(f"{key} 必须是本机可信源站证书文件的绝对路径")
+    for key in ("max_wal_gap_bytes", "max_upload_sync_age_sec"):
+        if type(config[key]) is not int or config[key] <= 0:
+            raise Error(f"{key} 必须是正整数")
+    return config
+
+
+def topology(config):
+    keys = ("domain", "xun_ip", "rua_ip", "cvm_region", "cvm_instance", "edge_zone", "edge_group")
+    return {key: config[key] for key in keys}
+
+
+def read_state():
+    state = json.loads(STATE.read_text())
+    if state["phase"] not in OWNERS:
+        raise Error("未知的主备阶段")
+    return state
+
+
+def write_state(state):
+    temporary = STATE.with_suffix(".tmp")
+    with temporary.open("w") as file:
+        json.dump(state, file)
+        file.flush()
+        os.fsync(file.fileno())
+    temporary.replace(STATE)
+    descriptor = os.open(DIRECTORY, os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def psql(sql):
+    return checked(
+        "podman", "exec", "yggdrasil-pgstandby", "sh", "-c",
+        'psql -U "$POSTGRES_USER" -d postgres -Atc "$1"', "_", sql,
+    )
+
+
+def image_id(reference):
+    return checked("podman", "image", "inspect", "--format", "{{.Id}}", reference).removeprefix("sha256:")
+
+
+class Hosts:
+    def __init__(self, config):
+        self.config = config
+
+    def api(self, service, action, **arguments):
+        options = ["--profile", self.config[f"{service}_profile"]]
+        if service == "cvm":
+            options.extend(("--region", self.config["cvm_region"]))
+        for name, value in arguments.items():
+            options.extend((f"--{name}", value if isinstance(value, str) else json.dumps(value)))
+        result = command("tccli", service, action, *options, timeout=20)
+        try:
+            body = json.loads(result.stdout)
+        except json.JSONDecodeError as error:
+            raise Error(f"{action} 未返回 JSON，退出码 {result.returncode}") from error
+        body = body.get("Response", body)
+        if result.returncode or "Error" in body:
+            error_code = body.get("Error", {}).get("Code", result.returncode)
+            raise Error(f"{action} 失败：{error_code}")
+        return body
+
+    def cvm_state(self):
+        instance_id = self.config["cvm_instance"]
+        instances = self.api("cvm", "DescribeInstances", InstanceIds=[instance_id])["InstanceSet"]
+        if len(instances) != 1 or instances[0]["InstanceId"] != instance_id:
+            raise Error("CVM 实例身份不匹配")
+        if self.config["xun_ip"] not in instances[0]["PublicIpAddresses"]:
+            raise Error("CVM 公网地址与 xun 源站不符")
+        return instances[0]["InstanceState"]
+
+    def stop_xun(self):
+        body = self.api("cvm", "StopInstances", InstanceIds=[self.config["cvm_instance"]], StopType=self.config["stop_type"])
+        print(f"已提交 xun 停机请求 {body.get('RequestId', '')}", flush=True)
+
+    def route_records(self):
+        zone, group = self.config["edge_zone"], self.config["edge_group"]
+        domains = self.api("teo", "DescribeAccelerationDomains", ZoneId=zone, Filters=[{
+            "Name": "domain-name", "Values": [self.config["domain"]],
+        }])["AccelerationDomains"]
+        matching = [domain for domain in domains if domain["DomainName"] == self.config["domain"]]
+        if (len(matching) != 1 or matching[0]["OriginDetail"]["Origin"] != group
+                or matching[0]["OriginDetail"]["OriginType"] != "ORIGIN_GROUP"
+                or matching[0]["OriginProtocol"] != "HTTPS" or matching[0]["HttpsOriginPort"] != 443):
+            raise Error("加速域名未使用指定源站组")
+        groups = self.api("teo", "DescribeOriginGroup", ZoneId=zone)["OriginGroups"]
+        matching = [origin for origin in groups if origin["GroupId"] == group and origin["Type"] == "HTTP"]
+        if len(matching) != 1:
+            raise Error("指定 HTTP 源站组不存在")
+        records = matching[0]["Records"]
+        addresses = {self.config["xun_ip"], self.config["rua_ip"]}
+        if len(records) != 2 or {record["Record"] for record in records} != addresses:
+            raise Error("源站组的地址与主备配置不符")
+        if any(record["Type"] != "IP_DOMAIN" for record in records):
+            raise Error("源站记录类型不符")
+        return records
+
+    def desired_route(self, records, primary):
+        return all(record["Weight"] == (100 if record["Record"] == self.config[f"{primary}_ip"] else 0) for record in records)
+
+    def route_to_rua(self, records):
+        updated = [dict(record, Weight=100 if record["Record"] == self.config["rua_ip"] else 0) for record in records]
+        self.api("teo", "ModifyOriginGroup", ZoneId=self.config["edge_zone"], GroupId=self.config["edge_group"], Records=updated)
+
+    def http_ready(self, node=None, path="/readyz"):
+        domain = self.config["domain"]
+        arguments = []
+        if node:
+            arguments.extend(("--resolve", f"{domain}:443:{self.config[f'{node}_ip']}", "--cacert", self.config[f"{node}_ca"]))
+        try:
+            content = checked("curl", "-fsS", "--noproxy", "*", "--connect-timeout", "3", "--max-time", "5",
+                              *arguments, f"https://{domain}{path}")
+            if path != "/readyz":
+                return bool(content)
+            status = json.loads(content)
+            return isinstance(status, dict) and status.get("status") == "ready"
+        except (Error, ValueError):
+            return False
+
+    def xun_status(self):
+        try:
+            result = command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
+                             "-o", "StrictHostKeyChecking=yes", self.config["xun_status_ssh"], timeout=12)
+        except Error:
+            return None
+        if result.returncode == 255:
+            return None
+        lines = result.stdout.splitlines()
+        if result.returncode or len(lines) != 2 or lines[0] != "guarded":
+            return {}
+        try:
+            image, lag, synced = lines[1].split("|")
+            if not re.fullmatch(r"[0-9a-f]{64}", image):
+                return {}
+            return {"image": image, "lag": int(lag), "synced": int(synced)}
+        except ValueError:
+            return {}
+
+    def standby_ok(self, image):
+        return (DEPLOY.joinpath("ROLE").read_text().strip() == "standby"
+                and command("/usr/local/sbin/ygg-ha-node", "guard").returncode == 0
+                and psql("select pg_is_in_recovery() and not pg_is_wal_replay_paused()") == "t"
+                and image_id("localhost/yggdrasil:latest") == image)
+
+    def activate_rua(self):
+        result = command("/usr/local/sbin/ygg-failover", "--automatic", timeout=240)
+        if result.stdout:
+            print(result.stdout.rstrip(), flush=True)
+        if result.stderr:
+            print(result.stderr.rstrip(), file=sys.stderr)
+        if result.returncode:
+            raise Error(f"升主脚本退出码 {result.returncode}")
+
+
+def monitor(hosts, state, now, automatic):
+    status = hosts.xun_status()
+    direct = hosts.http_ready("xun")
+    if status is not None or direct or hosts.http_ready():
+        state.update(failures=0, first_failure=None, last_failure=None, sample=None)
+        if status and direct and 0 <= status["lag"] <= hosts.config["max_wal_gap_bytes"]:
+            sync_age = now - status["synced"]
+            if 0 <= sync_age <= hosts.config["max_upload_sync_age_sec"] and hosts.standby_ok(status["image"]):
+                state["sample"] = {"time": now, "image": status["image"]}
+        return
+
+    previous = state.get("last_failure")
+    if previous is None or not 0 <= now - previous <= MAX_POLL_GAP:
+        state.update(first_failure=now, failures=0)
+    state["last_failure"] = now
+    state["failures"] = min(state.get("failures", 0) + 1, FAILURES_REQUIRED)
+    if state["failures"] < FAILURES_REQUIRED:
+        return
+
+    sample = state.get("sample")
+    start = state["first_failure"]
+    if not sample or not (0 <= start - sample["time"] <= MAX_SAMPLE_AGE and 0 <= now - start <= MAX_OUTAGE_AGE):
+        print("xun 持续不可达，缺少足够新的复制和同步证据，等待人工处理")
+        return
+    if not hosts.standby_ok(sample["image"]):
+        print("rua 的备库、镜像或启动保护未就绪，等待人工处理")
+        return
+    if not hosts.desired_route(hosts.route_records(), "xun"):
+        raise Error("源站权重与 xun 主节点不一致")
+    if automatic:
+        state.update(phase="fencing", image=sample["image"], fence_started=now)
+        print("进入隔离阶段，撤销 xun 的开机与发版授权")
+    else:
+        print("观测模式：当前满足进入隔离阶段的条件")
+
+
+def advance(hosts, state, now):
+    phase = state["phase"]
+    if phase == "fencing":
+        if not hosts.standby_ok(state["image"]):
+            raise Error("rua 未就绪，暂停隔离")
+        if not 0 <= now - state["fence_started"] <= MAX_FENCE_AGE:
+            raise Error("旧主隔离超过等待窗口，等待人工确认复制缺口")
+        power = hosts.cvm_state()
+        if power == "STOPPED":
+            state["phase"] = "promoting"
+            print("云端确认 xun 已关机，授权 rua 接管")
+        elif power == "RUNNING":
+            previous = state.get("stop_requested")
+            if hosts.xun_status() is not None or hosts.http_ready("xun"):
+                if previous is None:
+                    state.update(phase="monitoring", failures=0, first_failure=None, last_failure=None, sample=None)
+                    print("xun 已恢复，结束本次隔离")
+                else:
+                    raise Error("已请求停机后发现 xun 可达，等待确认云端状态")
+            elif previous is None or now - previous >= STOP_RETRY_INTERVAL:
+                state["stop_requested"] = now
+                write_state(state)
+                hosts.stop_xun()
+        elif power != "STOPPING":
+            raise Error(f"xun 云端状态为 {power}，等待人工确认")
+        return
+
+    if phase in ("promoting", "routing") and hosts.cvm_state() != "STOPPED":
+        raise Error("尚无法确认 xun 仍处于停机状态")
+    if phase == "promoting":
+        if image_id("localhost/yggdrasil:latest") != state["image"]:
+            raise Error("rua 镜像与切换前记录不符")
+        hosts.activate_rua()
+        if hosts.http_ready("rua"):
+            state["phase"] = "routing"
+            print("rua 已升主且源站就绪，准备切流")
+    elif phase == "routing":
+        if not hosts.http_ready("rua"):
+            raise Error("rua 源站未就绪")
+        records = hosts.route_records()
+        if hosts.desired_route(records, "rua"):
+            if hosts.http_ready() and hosts.http_ready(path="/"):
+                state["phase"] = "complete"
+                print("源站组已切到 rua，公网 /readyz 和首页复测通过")
+        elif hosts.desired_route(records, "xun"):
+            previous = state.get("route_requested")
+            if previous is None or now - previous >= ROUTE_RETRY_INTERVAL:
+                state["route_requested"] = now
+                write_state(state)
+                hosts.route_to_rua(records)
+                print("已提交 EdgeOne 切流，等待读回和公网复测")
+        else:
+            raise Error("源站组处于未知权重，等待人工处理")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("owner", "initialize", "run", "status", "fenced", "confirm-stopped"))
+    action = parser.parse_args().action
+    if action == "owner":
+        if os.environ.get("SSH_ORIGINAL_COMMAND"):
+            raise Error("主角色查询密钥仅允许无参数连接")
+        print(OWNERS[read_state()["phase"]])
+        return
+    if action == "status":
+        print(json.dumps(read_state(), ensure_ascii=False, indent=2))
+        return
+
+    config = load_config()
+    hosts = Hosts(config)
+    if DEPLOY.joinpath(".ha-node").read_text().strip() != "rua":
+        raise Error("故障切换控制器只运行在 rua")
+    if action == "fenced":
+        state = read_state()
+        if (state["topology"] != topology(config) or state["phase"] != "promoting" or config["mode"] != "automatic"
+                or hosts.cvm_state() != "STOPPED"):
+            raise Error("尚未满足自动升主所需的隔离条件")
+        return
+
+    DIRECTORY.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with DIRECTORY.joinpath("lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        if action == "initialize":
+            if STATE.exists() or config["mode"] != "observe":
+                raise Error("只能在观测模式下初始化不存在的状态")
+            current_image = image_id("localhost/yggdrasil:latest")
+            if not hosts.standby_ok(current_image) or not hosts.http_ready("xun") or hosts.cvm_state() != "RUNNING":
+                raise Error("初始化要求 xun 在线、rua 备库及启动保护就绪")
+            if not hosts.desired_route(hosts.route_records(), "xun"):
+                raise Error("初始化要求 EdgeOne 仍指向 xun")
+            write_state({"phase": "monitoring", "topology": topology(config)})
+            return
+        state = read_state()
+        if state["topology"] != topology(config):
+            raise Error("当前配置与已记录的主备拓扑不同")
+        if action == "confirm-stopped":
+            if config["mode"] != "automatic" or state["phase"] not in ("monitoring", "fencing"):
+                raise Error("人工确认停机只用于切换尚未提升的自动模式")
+            current_image = image_id("localhost/yggdrasil:latest")
+            if not hosts.standby_ok(current_image) or hosts.cvm_state() != "STOPPED":
+                raise Error("rua 备库未就绪，或云端尚未确认 xun 已停机")
+            if not hosts.desired_route(hosts.route_records(), "xun"):
+                raise Error("源站组权重与 xun 主节点不一致")
+            state.update(phase="promoting", image=current_image)
+            write_state(state)
+            print("已确认 xun 停机，下一次运行将提升 rua")
+            return
+        now = int(time.time())
+        automatic = config["mode"] == "automatic"
+        before = state.copy()
+        if state["phase"] == "monitoring":
+            monitor(hosts, state, now, automatic)
+        elif automatic:
+            advance(hosts, state, now)
+        if state != before:
+            write_state(state)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (Error, OSError, ValueError, KeyError, TypeError) as error:
+        print(f"{error}", file=sys.stderr)
+        sys.exit(1)

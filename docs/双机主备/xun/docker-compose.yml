@@ -10,7 +10,7 @@ services:
   postgres:
     image: docker.io/library/postgres:16-alpine
     container_name: yggdrasil-postgres
-    restart: always
+    restart: ${YGG_HA_RESTART_POLICY:-always}
     # 端口不对外暴露,仅内部网络访问
     expose:
       - "5432"
@@ -35,7 +35,7 @@ services:
     # localhost/ 前缀: podman 本地镜像(与 mimo-blog 约定一致)
     image: localhost/yggdrasil:latest
     container_name: yggdrasil-app
-    restart: always
+    restart: ${YGG_HA_RESTART_POLICY:-always}
     # 端口不对外暴露,通过 nginx-proxy 反向代理
     expose:
       - "3000"

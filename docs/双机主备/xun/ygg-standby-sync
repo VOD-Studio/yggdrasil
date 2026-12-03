@@ -12,6 +12,9 @@ REMOTE=root@api.rua.plus
 SSH="ssh -4 -p 29888 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes"
 
 [[ "$(cat "$ROLE_FILE" 2>/dev/null)" == primary ]] || { echo "ROLE 不是 primary，跳过"; exit 0; }
+if [[ -e ${ROLE_FILE%/*}/.ha-node ]]; then
+  ygg-ha-node check
+fi
 
 exec 9>/run/ygg-standby-sync.lock
 flock -n 9 || { echo "上一次同步仍在运行，跳过"; exit 0; }
@@ -24,3 +27,6 @@ rsync -a --numeric-ids --delete --delay-updates --timeout=120 \
 rsync -a --numeric-ids --timeout=300 --exclude='.*' \
   -e "$SSH -i /root/.ssh/id_ygg_sync_backups" \
   "$VOL/yggdrasil_backups_data/_data/" "$REMOTE:"
+
+date +%s > /run/ygg-standby-sync.success.tmp
+mv /run/ygg-standby-sync.success.tmp /run/ygg-standby-sync.success

@@ -1,0 +1,18 @@
+{
+  "mode": "observe",
+  "domain": "rua.plus",
+  "xun_ip": "192.0.2.10",
+  "rua_ip": "192.0.2.20",
+  "xun_status_ssh": "ygg-ha-xun-status",
+  "xun_ca": "/etc/yggdrasil/xun-origin.crt",
+  "rua_ca": "/etc/yggdrasil/rua-origin.crt",
+  "cvm_profile": "ygg-ha-cvm",
+  "cvm_region": "ap-nanjing",
+  "cvm_instance": "ins-example",
+  "stop_type": "SOFT",
+  "teo_profile": "ygg-ha-edgeone",
+  "edge_zone": "zone-example",
+  "edge_group": "og-example",
+  "max_wal_gap_bytes": 1048576,
+  "max_upload_sync_age_sec": 180
+}

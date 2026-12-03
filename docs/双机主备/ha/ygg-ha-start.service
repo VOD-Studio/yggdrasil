@@ -1,0 +1,17 @@
+[Unit]
+Description=Start the authorized Yggdrasil database and application
+Wants=network-online.target
+After=network-online.target nftables.service podman-restart.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/ygg-ha-node start
+RemainAfterExit=yes
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=15s
+TimeoutStartSec=75s
+
+[Install]
+WantedBy=multi-user.target

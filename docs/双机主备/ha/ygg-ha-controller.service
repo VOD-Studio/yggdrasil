@@ -1,0 +1,13 @@
+[Unit]
+Description=Evaluate the Yggdrasil xun to rua failover
+Wants=network-online.target
+After=network-online.target ygg-ha-start.service
+
+[Service]
+Type=oneshot
+UMask=0077
+StateDirectory=ygg-ha
+StateDirectoryMode=0700
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin
+ExecStart=/usr/local/sbin/ygg-ha-controller run
+TimeoutStartSec=300s
