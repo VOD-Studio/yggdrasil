@@ -4,6 +4,7 @@ import { median, summarize } from './bench-statistics';
 export const NOTES_ROUTE = '/notes';
 export const NOTEBOOK_ROUTE = '/notes/book/1';
 const NOTEBOOK_PAGE = '/api/list_notebook_entries';
+const REORDER_ROUTE = '/api/reorder_notebook';
 const SEARCH_ROUTE = '/api/search_posts';
 const UPDATE_ROUTE = '/api/update_post';
 const REFILL_ROUTE = '/post/bench-refill';
@@ -12,6 +13,10 @@ const SEARCH_POSTS = 6_000;
 const NOTE_COUNT = 44;
 const BURST_SIZE = 16;
 const SAVE_SAMPLES = 6;
+const REORDER_OFFSET = 20_000;
+const REORDER_SMALL = 100;
+const REORDER_LARGE = 4_096;
+const REORDER_LARGEST = 8_192;
 const TAG_NAMES = Array.from({ length: 16 }, (_, i) => `bench-tag-${i + 1}`);
 const NOTES_MARKER = '基准笔记正文';
 const REFILL_MARKER = '基准回填正文';
@@ -21,6 +26,38 @@ export const WORKLOADS = [
   { name: 'notes /notes', kind: 'notes', route: NOTES_ROUTE },
   { name: 'notes /notes/book/1', kind: 'notes', route: NOTEBOOK_ROUTE },
   { name: 'notes /api/list_notebook_entries', kind: 'notes', route: NOTEBOOK_PAGE },
+  {
+    name: 'reorder 100 swap',
+    kind: 'reorder',
+    route: REORDER_ROUTE,
+    book: 2,
+    size: REORDER_SMALL,
+    reverse: false,
+  },
+  {
+    name: 'reorder 4096 swap',
+    kind: 'reorder',
+    route: REORDER_ROUTE,
+    book: 3,
+    size: REORDER_LARGE,
+    reverse: false,
+  },
+  {
+    name: 'reorder 4096 reverse',
+    kind: 'reorder',
+    route: REORDER_ROUTE,
+    book: 3,
+    size: REORDER_LARGE,
+    reverse: true,
+  },
+  {
+    name: 'reorder 8192 swap',
+    kind: 'reorder',
+    route: REORDER_ROUTE,
+    book: 4,
+    size: REORDER_LARGEST,
+    reverse: false,
+  },
   { name: 'search /api/search_posts', kind: 'search', route: SEARCH_ROUTE },
   { name: 'write /api/update_post unchanged', kind: 'write', route: UPDATE_ROUTE, changed: false },
   { name: 'write /api/update_post changed', kind: 'write', route: UPDATE_ROUTE, changed: true },
@@ -30,6 +67,7 @@ export type Workload = (typeof WORKLOADS)[number];
 
 export const FIXTURE_SCALE = {
   notes: NOTE_COUNT,
+  notebookReorderSizes: [REORDER_SMALL, REORDER_LARGE, REORDER_LARGEST],
   searchPosts: SEARCH_POSTS,
   searchGroups: SEARCH_GROUPS,
   refillConcurrency: BURST_SIZE,
@@ -53,6 +91,19 @@ export function workloadFixtures(workloads: Workload[], browser: boolean) {
        FROM generate_series(1, ${NOTE_COUNT}) g;
      INSERT INTO notebook_notes(notebook_id, note_id, position)
        SELECT 1, g, g FROM generate_series(1, ${NOTE_COUNT}) g;`;
+  const reorder =
+    has('reorder') &&
+    `INSERT INTO notebooks(id, owner_id, title)
+       VALUES (2, 1, '排序基准 100'), (3, 1, '排序基准 4096'), (4, 1, '排序基准 8192');
+     INSERT INTO notes(id, owner_id, slug, version)
+       SELECT ${REORDER_OFFSET}+g, 1, 'bench-reorder-'||g, 1 FROM generate_series(1, ${REORDER_LARGEST}) g;
+     INSERT INTO note_revisions(note_id, version, kind, title, content_md, content_html, toc_html, summary)
+       SELECT ${REORDER_OFFSET}+g, 1, 'moment', '排序基准 '||g, '正文', '<p>正文</p>', '', '正文'
+       FROM generate_series(1, ${REORDER_LARGEST}) g;
+     INSERT INTO notebook_notes(notebook_id, note_id, position)
+       SELECT b.id, ${REORDER_OFFSET}+g, g-1
+       FROM (VALUES (2, ${REORDER_SMALL}), (3, ${REORDER_LARGE}), (4, ${REORDER_LARGEST})) b(id, size)
+       CROSS JOIN LATERAL generate_series(1, b.size) g;`;
   const tags =
     (has('search') || has('write')) &&
     `INSERT INTO tags(id, name) SELECT 100+g, 'bench-tag-'||g FROM generate_series(1, 100) g;`;
@@ -78,7 +129,7 @@ export function workloadFixtures(workloads: Workload[], browser: boolean) {
     `INSERT INTO posts(id, author_id, title, slug, content_md, content_html, status, published_at)
        VALUES(71, 1, '${REFILL_MARKER}', 'bench-refill', '${REFILL_MARKER}',
          repeat('<p>${REFILL_MARKER}</p>', 15000), 'published', NOW()-INTERVAL '80 days');`;
-  return [notes, tags, search, write, writeTags, refill].filter(Boolean).join('\n');
+  return [notes, reorder, tags, search, write, writeTags, refill].filter(Boolean).join('\n');
 }
 
 interface Sample {
@@ -217,6 +268,43 @@ async function sampleSearch(target: Target, samples: Sample[]) {
   return calls;
 }
 
+async function sampleReorder(
+  target: Target,
+  { book, size, reverse }: Extract<Workload, { kind: 'reorder' }>,
+  samples: Sample[],
+) {
+  const original = Array.from({ length: size }, (_, i) => REORDER_OFFSET + i + 1);
+  const changed = [...original];
+  if (reverse) {
+    changed.reverse();
+  } else {
+    const middle = size >> 1;
+    [changed[middle - 1], changed[middle]] = [changed[middle], changed[middle - 1]];
+  }
+  const save = async (noteIds: number[]) => {
+    const response = await request(target, REORDER_ROUTE, { id: book, note_ids: noteIds }, true);
+    assert.equal(response.status, 200, response.text());
+    return response.sample;
+  };
+  const verify = async (expected: number[]) => {
+    const order = await target.sql(
+      `SELECT json_agg(note_id ORDER BY position)
+       FROM notebook_notes WHERE notebook_id=${book};`,
+    );
+    assert.deepEqual(JSON.parse(order), expected);
+  };
+
+  await save(original);
+  const pattern = 'UPDATE notebook_notes';
+  const before = await countQueries(target, pattern);
+  for (let i = 0; i < 4; i++) {
+    const order = i % 2 === 0 ? changed : original;
+    samples.push(await save(order));
+    await verify(order);
+  }
+  return (await countQueries(target, pattern)) - before;
+}
+
 async function sampleWrites(target: Target, changed: boolean, samples: Sample[]) {
   await saveTags(target, TAG_NAMES);
   const pattern =
@@ -280,6 +368,9 @@ export async function measureWorkload(
       break;
     case 'search':
       sqlCalls = await sampleSearch(target, samples);
+      break;
+    case 'reorder':
+      sqlCalls = await sampleReorder(target, workload, samples);
       break;
     case 'write':
       sqlCalls = await sampleWrites(target, workload.changed, samples);

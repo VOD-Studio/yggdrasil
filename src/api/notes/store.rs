@@ -897,32 +897,31 @@ pub async fn reorder(owner_id: i32, book: i32, ids: Vec<i32>) -> Result<(), AppE
     .await
     .map_err(AppError::query)?
     .ok_or(AppError::NotFound("笔记本不存在"))?;
-    let existing: Vec<i32> = tx
-        .query(
-            "SELECT note_id FROM notebook_notes WHERE notebook_id=$1 ORDER BY position,note_id",
-            &[&book],
+    // 锁内以同一份成员快照校验完整顺序，再批量写入变动的位置。
+    let matches: bool = tx
+        .query_one(
+            "WITH requested AS (
+                 SELECT note_id, (ord - 1)::int AS position
+                 FROM unnest($2::int[]) WITH ORDINALITY AS input(note_id, ord)
+             ), membership AS (
+                 SELECT ARRAY(SELECT note_id FROM notebook_notes WHERE notebook_id=$1 ORDER BY note_id)
+                      = ARRAY(SELECT note_id FROM requested ORDER BY note_id) AS matches
+             ), changed AS (
+                 UPDATE notebook_notes bn SET position=r.position
+                 FROM requested r
+                 WHERE (SELECT matches FROM membership)
+                   AND bn.notebook_id=$1 AND bn.note_id=r.note_id AND bn.position<>r.position
+             )
+             SELECT matches FROM membership",
+            &[&book, &ids],
         )
         .await
-        .map_err(AppError::query)?
-        .iter()
-        .map(|r| r.get(0))
-        .collect();
-    let mut a = existing;
-    a.sort_unstable();
-    let mut b = ids.clone();
-    b.sort_unstable();
-    if a != b {
+        .map_err(AppError::tx)?
+        .get(0);
+    if !matches {
         return Err(AppError::BadRequest(
             "笔记本内容已变化，请刷新后排序".into(),
         ));
-    }
-    for (position, id) in ids.iter().enumerate() {
-        tx.execute(
-            "UPDATE notebook_notes SET position=$3 WHERE notebook_id=$1 AND note_id=$2",
-            &[&book, id, &(position as i32)],
-        )
-        .await
-        .map_err(AppError::tx)?;
     }
     tx.commit().await.map_err(AppError::tx)?;
     Ok(())
@@ -1334,7 +1333,7 @@ mod tests {
     #[ignore = "requires disposable DATABASE_URL database ygg_notes_test"]
     fn notes_database_context_workflow() {
         crate::db::TEST_DATABASE_RUNTIME.block_on(async {
-            let (_guard, _client) = crate::db::fresh_db("ygg_notes_test", TWO_USERS_SQL).await;
+            let (_guard, client) = crate::db::fresh_db("ygg_notes_test", TWO_USERS_SQL).await;
             for title in ["甲", "乙", "丙"] {
                 create_book(1, title, true).await;
             }
@@ -1402,6 +1401,28 @@ mod tests {
                 .all(|n| n.sections == 1 && n.toc_html.is_empty()));
             let s = stats(8).await.unwrap();
             assert_eq!((s.moments, s.topics), (0, 3));
+
+            // 旧笔记本的位置可有空档；换序仍须写入从零开始的连续位置。
+            client.execute(
+                "UPDATE notebook_notes SET position=position*2+10 WHERE notebook_id=$1",
+                &[&a],
+            ).await.unwrap();
+            let mut order: Vec<_> = ids.iter().map(|n| n.id).collect();
+            order.swap(0, 2);
+            assert!(matches!(reorder(2, a, order.clone()).await, Err(AppError::NotFound(_))));
+            reorder(1, a, order.clone()).await.unwrap();
+            let mut duplicate = order.clone();
+            duplicate[0] = duplicate[2];
+            assert!(matches!(reorder(1, a, duplicate).await, Err(AppError::BadRequest(_))));
+            assert!(matches!(reorder(1, a, vec![]).await, Err(AppError::BadRequest(_))));
+            let saved: Vec<(i32, i32)> = client.query(
+                "SELECT note_id, position FROM notebook_notes WHERE notebook_id=$1 ORDER BY position",
+                &[&a],
+            ).await.unwrap().iter().map(|r| (r.get(0), r.get(1))).collect();
+            assert_eq!(saved, order.iter().enumerate().map(|(i, &id)| (id, i as i32)).collect::<Vec<_>>());
+            let new_first = context(&slug(2), Some(a)).await.unwrap().unwrap();
+            assert_eq!(new_first.position, 1);
+            assert_eq!(new_first.next.as_ref().unwrap().slug, slug(0));
         });
     }
 }
