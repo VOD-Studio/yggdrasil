@@ -170,6 +170,46 @@ class FailoverTests(unittest.TestCase):
             self.assertIn("rua.plus:443:127.0.0.1", curl.call_args.args)
             self.assertIn("/trust/rua.crt", curl.call_args.args)
 
+    def test_preflight_checks_all_paths_and_needs_no_node_enrollment(self):
+        self.hosts.cvm_state.side_effect = controller.Error("CVM 实例身份不匹配")
+        self.hosts.http_ready.return_value = True
+        with (patch.object(controller, "load_config", return_value=self.hosts.config),
+              patch.object(controller, "Hosts", return_value=self.hosts),
+              patch.object(controller.sys, "argv", ["ygg-ha-controller", "preflight"]),
+              contextlib.redirect_stderr(io.StringIO()) as errors):
+            with self.assertRaisesRegex(controller.Error, "生产观测预检未通过"):
+                controller.main()
+        self.assertIn("CVM 实例身份不匹配", errors.getvalue())
+        self.hosts.route_records.assert_called_once()
+        self.hosts.http_ready.assert_called_once_with("xun")
+        self.hosts.stop_xun.assert_not_called()
+        self.hosts.route_to_rua.assert_not_called()
+
+    def test_preflight_accepts_authenticated_local_origin_without_enrollment(self):
+        self.hosts.cvm_state.return_value = "RUNNING"
+        self.hosts.xun_status.return_value = {"origin_ready": True}
+        controller.preflight(self.hosts)
+        self.hosts.http_ready.assert_called_once_with("xun")
+
+    def test_xun_ssh_status_accepts_local_readiness_and_distinguishes_command_timeout(self):
+        hosts = controller.Hosts({"xun_status_ssh": "xun-status", "xun_status_ssh_config": "/ssh/status.conf"})
+        reachable = subprocess.CompletedProcess([], 0, "unprotected|ready\n||\n", "")
+        with patch.object(controller, "command", return_value=reachable) as ssh:
+            self.assertEqual(hosts.xun_status(), {"origin_ready": True})
+            self.assertIn("/ssh/status.conf", ssh.call_args.args)
+            self.assertIn("-n", ssh.call_args.args)
+            ssh.return_value = subprocess.CompletedProcess([], 255, "", "")
+            self.assertIsNone(hosts.xun_status())
+            ssh.side_effect = controller.Error("ssh 超时")
+            self.assertEqual(hosts.xun_status(), {})
+
+    def test_monitor_can_record_a_sample_from_the_authenticated_origin_probe(self):
+        self.hosts.xun_status.return_value = {"origin_ready": True, "image": IMAGE, "lag": 0, "synced": 900}
+        state = {"phase": "monitoring"}
+        controller.monitor(self.hosts, state, 1000, automatic=True)
+        self.assertEqual(state["sample"], {"time": 1000, "image": IMAGE})
+        self.hosts.http_ready.assert_not_called()
+
     def test_switch_continues_across_controller_invocations(self):
         config = dict(self.hosts.config, mode="automatic", domain="rua.plus", xun_ip="192.0.2.10",
                       rua_ip="192.0.2.20", cvm_region="ap-nanjing", cvm_instance="ins-test",

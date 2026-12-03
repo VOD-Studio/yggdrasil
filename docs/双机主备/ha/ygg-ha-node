@@ -3,8 +3,13 @@
 set -euo pipefail
 
 cd /root/docker/yggdrasil
-node=$(cat .ha-node)
 role=$(cat ROLE)
+action=${1:-}
+if [[ "$action" == status && "$role" == primary && ! -e .ha-node && ! -L .ha-node ]]; then
+  node=xun
+else
+  node=$(cat .ha-node)
+fi
 case "$node:$role" in
   xun:primary|xun:standby) pg=yggdrasil-postgres ;;
   rua:primary|rua:standby) pg=yggdrasil-pgstandby ;;
@@ -17,7 +22,7 @@ policy_configured() {
 }
 
 guard_installed() {
-  policy_configured && systemctl is-enabled --quiet ygg-ha-start.service || return 1
+  [[ -f .ha-node ]] && policy_configured && systemctl is-enabled --quiet ygg-ha-start.service || return 1
   local name policy
   for name in "$pg" yggdrasil-app; do
     if [[ "$name" == yggdrasil-app && "$node:$role" == rua:standby ]] && ! podman container exists "$name"; then
@@ -32,7 +37,11 @@ check_primary() {
   [[ "$role" == primary ]] && policy_configured || { echo '节点未持有主角色或重启策略未受保护' >&2; return 2; }
   local owner
   if [[ "$node" == xun ]]; then
-    owner=$(timeout 8s ssh -T -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=yes ygg-ha-rua-owner) || return 1
+    local -a options=()
+    if [[ -f /etc/yggdrasil/rua-owner.ssh.conf ]]; then
+      options=(-F /etc/yggdrasil/rua-owner.ssh.conf)
+    fi
+    owner=$(timeout 8s ssh -n -T "${options[@]}" -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=yes ygg-ha-rua-owner) || return 1
   else
     owner=$(/usr/local/sbin/ygg-ha-controller owner) || return 1
   fi
@@ -42,7 +51,7 @@ check_primary() {
   fi
 }
 
-case "${1:-}" in
+case "$action" in
   check) check_primary ;;
   guard) guard_installed ;;
   start)
@@ -72,6 +81,11 @@ case "${1:-}" in
   status)
     [[ "$node" == xun && -z "${SSH_ORIGINAL_COMMAND:-}" ]] || exit 2
     # 固定输出两行。SSH 能取到状态时，仍可在 xun 上检查故障范围。
+    ready=unready
+    if curl -fsS --noproxy '*' --connect-timeout 3 --max-time 5 --output /dev/null \
+      --cacert /etc/yggdrasil/xun-origin.crt --resolve rua.plus:443:127.0.0.1 https://rua.plus/readyz; then
+      ready=ready
+    fi
     image=$(podman inspect --format '{{.Image}}' yggdrasil-app 2>/dev/null || true)
     lag=$(podman exec "$pg" sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "$1"' _ \
       "select pg_wal_lsn_diff(pg_current_wal_flush_lsn(), r.replay_lsn)
@@ -79,9 +93,9 @@ case "${1:-}" in
        where s.slot_name = 'rua_standby' and r.state = 'streaming' and not pg_is_in_recovery()" 2>/dev/null || true)
     synced=$(cat /run/ygg-standby-sync.success 2>/dev/null || true)
     if [[ "$role" == primary ]] && guard_installed && check_primary >&2; then
-      printf 'guarded\n'
+      printf 'guarded|%s\n' "$ready"
     else
-      printf 'unprotected\n'
+      printf 'unprotected|%s\n' "$ready"
     fi
     printf '%s|%s|%s\n' "${image#sha256:}" "$lag" "$synced"
     ;;

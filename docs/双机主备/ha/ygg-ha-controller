@@ -33,7 +33,7 @@ class Error(Exception):
 
 def command(*args, timeout=12):
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise Error(f"{args[0]} 超时") from error
 
@@ -59,6 +59,9 @@ def load_config():
     for key in ("xun_ca", "rua_ca"):
         if not Path(config[key]).is_absolute() or not Path(config[key]).is_file():
             raise Error(f"{key} 必须是本机可信源站证书文件的绝对路径")
+    ssh_config = config.get("xun_status_ssh_config")
+    if ssh_config and (not Path(ssh_config).is_absolute() or not Path(ssh_config).is_file()):
+        raise Error("xun_status_ssh_config 必须是本机 SSH 配置文件的绝对路径")
     for key in ("max_wal_gap_bytes", "max_upload_sync_age_sec"):
         if type(config[key]) is not int or config[key] <= 0:
             raise Error(f"{key} 必须是正整数")
@@ -107,7 +110,7 @@ class Hosts:
         self.config = config
 
     def api(self, service, action, **arguments):
-        options = ["--profile", self.config[f"{service}_profile"]]
+        options = ["--profile", self.config[f"{service}_profile"], "--output", "json"]
         if service == "cvm":
             options.extend(("--region", self.config["cvm_region"]))
         for name, value in arguments.items():
@@ -183,23 +186,31 @@ class Hosts:
             return False
 
     def xun_status(self):
+        options = []
+        if self.config.get("xun_status_ssh_config"):
+            options.extend(("-F", self.config["xun_status_ssh_config"]))
         try:
-            result = command("ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
+            result = command("ssh", *options, "-n", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4",
                              "-o", "StrictHostKeyChecking=yes", self.config["xun_status_ssh"], timeout=12)
         except Error:
-            return None
+            # 连接超时由 OpenSSH 自己返回。整个命令超时也可能是已连接后探测过慢。
+            return {}
         if result.returncode == 255:
             return None
         lines = result.stdout.splitlines()
-        if result.returncode or len(lines) != 2 or lines[0] != "guarded":
+        if result.returncode or len(lines) != 2:
             return {}
+        guard, _, origin = lines[0].partition("|")
+        status = {"origin_ready": origin == "ready"}
+        if guard != "guarded":
+            return status
         try:
             image, lag, synced = lines[1].split("|")
-            if not re.fullmatch(r"[0-9a-f]{64}", image):
-                return {}
-            return {"image": image, "lag": int(lag), "synced": int(synced)}
+            if re.fullmatch(r"[0-9a-f]{64}", image):
+                status.update(image=image, lag=int(lag), synced=int(synced))
         except ValueError:
-            return {}
+            pass
+        return status
 
     def standby_ok(self, image):
         return (DEPLOY.joinpath("ROLE").read_text().strip() == "standby"
@@ -217,12 +228,35 @@ class Hosts:
             raise Error(f"升主脚本退出码 {result.returncode}")
 
 
+def preflight(hosts):
+    probes = (
+        ("xun CVM 实例在线", lambda: hosts.cvm_state() == "RUNNING"),
+        ("EdgeOne 源站组指向 xun", lambda: hosts.desired_route(hosts.route_records(), "xun")),
+        ("xun 源站 HTTPS 就绪", lambda: hosts.http_ready("xun") or (hosts.xun_status() or {}).get("origin_ready")),
+    )
+    failed = False
+    for description, probe in probes:
+        try:
+            passed = probe()
+        except (Error, OSError, ValueError, KeyError, TypeError) as error:
+            print(f"{description}：{error}", file=sys.stderr)
+            failed = True
+            continue
+        if passed:
+            print(f"{description}：通过")
+        else:
+            print(f"{description}：未通过", file=sys.stderr)
+            failed = True
+    if failed:
+        raise Error("生产观测预检未通过")
+
+
 def monitor(hosts, state, now, automatic):
     status = hosts.xun_status()
-    direct = hosts.http_ready("xun")
+    direct = (status or {}).get("origin_ready") or hosts.http_ready("xun")
     if status is not None or direct or hosts.http_ready():
         state.update(failures=0, first_failure=None, last_failure=None, sample=None)
-        if status and direct and 0 <= status["lag"] <= hosts.config["max_wal_gap_bytes"]:
+        if status and "image" in status and direct and 0 <= status["lag"] <= hosts.config["max_wal_gap_bytes"]:
             sync_age = now - status["synced"]
             if 0 <= sync_age <= hosts.config["max_upload_sync_age_sec"] and hosts.standby_ok(status["image"]):
                 state["sample"] = {"time": now, "image": status["image"]}
@@ -310,7 +344,7 @@ def advance(hosts, state, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("owner", "initialize", "run", "status", "fenced", "confirm-stopped"))
+    parser.add_argument("action", choices=("owner", "preflight", "initialize", "run", "status", "fenced", "confirm-stopped"))
     action = parser.parse_args().action
     if action == "owner":
         if os.environ.get("SSH_ORIGINAL_COMMAND"):
@@ -323,6 +357,9 @@ def main():
 
     config = load_config()
     hosts = Hosts(config)
+    if action == "preflight":
+        preflight(hosts)
+        return
     if DEPLOY.joinpath(".ha-node").read_text().strip() != "rua":
         raise Error("故障切换控制器只运行在 rua")
     if action == "fenced":
@@ -342,10 +379,9 @@ def main():
             if STATE.exists() or config["mode"] != "observe":
                 raise Error("只能在观测模式下初始化不存在的状态")
             current_image = image_id("localhost/yggdrasil:latest")
-            if not hosts.standby_ok(current_image) or not hosts.http_ready("xun") or hosts.cvm_state() != "RUNNING":
-                raise Error("初始化要求 xun 在线、rua 备库及启动保护就绪")
-            if not hosts.desired_route(hosts.route_records(), "xun"):
-                raise Error("初始化要求 EdgeOne 仍指向 xun")
+            if not hosts.standby_ok(current_image):
+                raise Error("初始化要求 rua 备库及启动保护就绪")
+            preflight(hosts)
             write_state({"phase": "monitoring", "topology": topology(config)})
             return
         state = read_state()

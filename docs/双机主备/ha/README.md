@@ -2,16 +2,16 @@
 
 xun 继续运行本机端口自愈和启动保护。rua 是唯一可以发起接管的节点，平时持续记录主站与热备状态。腾讯云 CVM 的实例状态用于确认旧主停机。切到 rua 后，回切按维护窗口处理。
 
-控制器默认以观测模式运行。它使用直连 xun、经 EdgeOne 访问、SSH 三条路径判断故障。任一路径仍可用时交由现有自愈或人工排查。连续八轮都失败时，从最近一次健康采样检查镜像一致、WAL 差距和上传同步时间，并确认 rua 仍在只读恢复。近一次采样不能保证故障瞬间没有丢写。
+控制器默认以观测模式运行。它使用直连 xun、经 EdgeOne 访问、SSH 三条路径判断故障。若从 rua 直连 xun 公网 IP 被导向边缘，只有 xun 经认证 SSH 返回的本机 `/readyz` 才用作源站就绪证据。任一路径仍可用时交由现有自愈或人工排查。连续八轮都失败时，从最近一次健康采样检查镜像一致、WAL 差距和上传同步时间，并确认 rua 仍在只读恢复。近一次采样不能保证故障瞬间没有丢写。
 
 接管时先将持久状态置为隔离，xun 此时拿不到可写启动授权。rua 通过 CVM 请求停机，读回同一实例为 `STOPPED` 后才调用升主脚本。控制器通过 rua 宿主机的 `127.0.0.1:443` 检查源站 `/readyz`，保留 TLS 域名校验。就绪后调换两个权重并保留其他源站记录字段。读回权重并经公网验证 `/readyz` 和首页后，切换才标记为完成。若提交停机或切流时进程退出，下一次运行按持久阶段和实际云端状态接续。
 
 ## 部署观测模式
 
-1. 在两台的 `/usr/local/sbin/` 安装 `ygg-ha-node`，在 `/etc/systemd/system/` 安装 `ygg-ha-start.service`。按主备手册的文件清单同步两个 Compose 文件、xun 的 `ygg-standby-sync` 和 rua 的 `ygg-failover`。发布工作流和 `scripts/deploy.fish` 要使用带启动授权检查的版本。部署这组配置时暂停发布。
-2. 在两台的部署目录 `/root/docker/yggdrasil/` 分别写入 `.ha-node` 为 `xun`、`rua`，在 `.env` 设置唯一一行 `YGG_HA_RESTART_POLICY=on-failure`。用 `podman update --restart=on-failure` 更新现有容器的重启策略。xun 更新 `yggdrasil-postgres`、`yggdrasil-app`，rua 更新 `yggdrasil-pgstandby` 和可能已有的 `yggdrasil-app`。执行 `systemctl daemon-reload` 和 `systemctl enable ygg-ha-start.service`，再用 `ygg-ha-node guard` 核对。仅启用这个开机单元即可，部署时运行中的容器继续提供服务。
-3. 建立两把用途单一的 SSH 密钥，给两个别名配置 `IdentitiesOnly yes`、对应私钥和已核对的 `known_hosts`。从 rua 连 xun 的 `ygg-ha-xun-status` 密钥在 xun 的 `authorized_keys` 加上 `restrict,command="/usr/local/sbin/ygg-ha-node status"`。从 xun 连 rua 的 `ygg-ha-rua-owner` 密钥在 rua 的 `authorized_keys` 加上 `restrict,command="/usr/local/sbin/ygg-ha-controller owner"`。两个别名都以空远端命令访问。
-4. 在 rua 安装 `ygg-ha-controller` 到 `/usr/local/sbin/`，安装同名服务和定时器，并将 `tccli` 放进服务的 PATH。由 `ha.example.json` 复制 `/etc/yggdrasil/ha.json`，填实际地址和 ID，保持 `"mode": "observe"`。`xun_ca` 和 `rua_ca` 放两台当前源站证书的公开副本，探针按域名和这些证书验证直连 HTTPS。CVM 与 EdgeOne 可以用两个独立 tccli profile。观测阶段使用 `cvm:DescribeInstances`、`teo:DescribeAccelerationDomains`、`teo:DescribeOriginGroup`。
+1. 在 rua 安装 `ygg-ha-controller` 到 `/usr/local/sbin/`，安装同名服务和定时器，并将 `tccli` 放进服务的 PATH。由 `ha.example.json` 复制 `/etc/yggdrasil/ha.json`，填实际地址和 ID，保持 `"mode": "observe"`。`xun_ca` 和 `rua_ca` 放两台当前源站证书的公开副本，同时在 xun 放一份本机的 `/etc/yggdrasil/xun-origin.crt`。分别配置 CVM 与 EdgeOne 的 tccli profile，观测阶段使用 `cvm:DescribeInstances`、`teo:DescribeAccelerationDomains`、`teo:DescribeOriginGroup`。
+2. 在两台的 `/usr/local/sbin/` 安装 `ygg-ha-node`，在 `/etc/systemd/system/` 安装 `ygg-ha-start.service`。建立两把用途单一的 SSH 密钥，给两个别名配置 `IdentitiesOnly yes`、对应私钥和已核对的 `known_hosts`。从 rua 连 xun 的 `ygg-ha-xun-status` 密钥在 xun 的 `authorized_keys` 加上 `restrict,command="/usr/local/sbin/ygg-ha-node status"`。可用 `xun_status_ssh_config` 指定独立的 SSH 配置。从 xun 连 rua 的 `ygg-ha-rua-owner` 密钥在 rua 的 `authorized_keys` 加上 `restrict,command="/usr/local/sbin/ygg-ha-controller owner"`，别名配置可保存在 `/etc/yggdrasil/rua-owner.ssh.conf`。两个别名都以空远端命令访问。
+3. 先运行 `ygg-ha-controller preflight`，通过后再配置启动保护。按主备手册的文件清单同步两个 Compose 文件、xun 的 `ygg-standby-sync` 和 rua 的 `ygg-failover`。发布工作流和 `scripts/deploy.fish` 要使用带启动授权检查的版本。部署这组配置时暂停发布。
+4. 在两台的部署目录 `/root/docker/yggdrasil/` 分别写入 `.ha-node` 为 `xun`、`rua`，在 `.env` 设置唯一一行 `YGG_HA_RESTART_POLICY=on-failure`。用 `podman update --restart=on-failure` 更新现有容器的重启策略。xun 更新 `yggdrasil-postgres`、`yggdrasil-app`，rua 更新 `yggdrasil-pgstandby` 和可能已有的 `yggdrasil-app`。执行 `systemctl daemon-reload` 和 `systemctl enable ygg-ha-start.service`，再用 `ygg-ha-node guard` 核对。仅启用这个开机单元即可，部署时运行中的容器继续提供服务。
 5. rua 执行 `ygg-ha-controller initialize`，再执行 `systemctl daemon-reload`、`systemctl enable --now ygg-ha-controller.timer`。用 `ygg-ha-controller status` 确认 `phase` 为 `monitoring` 且 `sample` 持续更新。从 xun 执行 `ygg-ha-node check` 确认授权。在 rua 确认 `ROLE=standby` 和流复制正常。
 
 状态文件 `/var/lib/ygg-ha/state.json` 由 rua 持久保存。读取失败时，此前已运行的 xun 服务继续提供服务，之后需要重新启动可写服务时会拒绝授权。按回切流程归档状态后才能重新初始化。

@@ -4,6 +4,7 @@
   "xun_ip": "192.0.2.10",
   "rua_ip": "192.0.2.20",
   "xun_status_ssh": "ygg-ha-xun-status",
+  "xun_status_ssh_config": "/etc/yggdrasil/xun-status.ssh.conf",
   "xun_ca": "/etc/yggdrasil/xun-origin.crt",
   "rua_ca": "/etc/yggdrasil/rua-origin.crt",
   "cvm_profile": "ygg-ha-cvm",
