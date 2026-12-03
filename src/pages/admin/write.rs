@@ -6,6 +6,7 @@
 //! 新文章正文为空时给出起步模板。编辑器通过 [`crate::bridges::tiptap`] 在 WASM 前端
 //! 初始化。样式见 styles/pages/admin-write.css。
 
+use crate::pages::note_editor::controls::DraftRecoveryBanner;
 use chrono::{DateTime, Utc};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
@@ -409,45 +410,16 @@ fn WriteEditor(
                 </div>
             </header>
 
-            {move || {
-                recovery
-                    .get()
-                    .map(|local| {
-                        let restore = local.clone();
-                        view! {
-                            <div class="write-banner" role="alert">
-                                <Icon name=IconName::RotateCcwClock size=18/>
-                                <div>
-                                    <p class="write-banner-title">"这个标签页留有未保存的内容"</p>
-                                    <p>
-                                        "本地副本与服务端版本不同。恢复会替换编辑器里的内容，保存后才生效；选择之前编辑器暂停输入。"
-                                    </p>
-                                    <div class="write-banner-actions">
-                                        <button
-                                            class=button_class(ButtonVariant::Primary, ButtonSize::Sm)
-                                            type="button"
-                                            disabled=move || !ready()
-                                            on:click=move |_| {
-                                                form.set(restore.clone());
-                                                state.set_content(&restore.content);
-                                                recovery.set(None);
-                                            }
-                                        >
-                                            "恢复本地副本"
-                                        </button>
-                                        <button
-                                            class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                                            type="button"
-                                            on:click=move |_| recovery.set(None)
-                                        >
-                                            "使用服务端版本"
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        }
-                    })
-            }}
+            <DraftRecoveryBanner
+                recovery=recovery
+                description="本地副本与服务端版本不同。恢复会替换编辑器里的内容，保存后才生效；选择之前编辑器暂停输入。"
+                restore_label="恢复本地副本"
+                disabled=move || !ready()
+                on_restore=move |local: PostDraft| {
+                    form.set(local.clone());
+                    state.set_content(&local.content);
+                }
+            />
 
             <div class="write-body">
                 <main class="write-main" data-vt-scroll="admin-write-content">

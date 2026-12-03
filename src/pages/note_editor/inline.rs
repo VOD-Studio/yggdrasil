@@ -10,6 +10,9 @@
 //! 视图与接口客户端都在 `#[leptos::lazy]` 分包里，访客不会下载；样式在 admin.css
 //! （`styles/pages/notes-edit.css`），站长打开笔记页时随页面声明。
 
+use crate::pages::note_editor::controls::{
+    DraftRecoveryBanner, NoteSaveStatus, NOTE_RECOVERY_DESCRIPTION,
+};
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -243,7 +246,6 @@ fn InlineNoteEditor(
             work.get(),
         )
     });
-    let failed = Memo::new(move |_| status.get() == SaveStatus::Failed);
     let locked = Memo::new(move |_| state.busy() || recovering.get());
     let up_to_date =
         Memo::new(move |_| !dirty.get() && work.get().is_some() && published.get() == work.get());
@@ -374,75 +376,6 @@ fn InlineNoteEditor(
         }
     });
 
-    let indicator = move || {
-        if failed.get() {
-            view! {
-                <button
-                    class="write-status"
-                    type="button"
-                    data-tone=move || status.get().tone()
-                    data-state=move || status.get().key()
-                    title=move || error.get()
-                    on:click=move |_| save_now()
-                >
-                    <span class="write-status-dot" aria-hidden="true"></span>
-                    <span role="status">{move || status.get().label()}</span>
-                </button>
-            }
-            .into_any()
-        } else {
-            view! {
-                <span
-                    class="write-status"
-                    data-tone=move || status.get().tone()
-                    data-state=move || status.get().key()
-                    data-pulse=move || (status.get() == SaveStatus::Saving).then_some("true")
-                >
-                    <span class="write-status-dot" aria-hidden="true"></span>
-                    <span role="status" aria-live="polite">
-                        {move || status.get().label()}
-                    </span>
-                </span>
-            }
-            .into_any()
-        }
-    };
-
-    let banner = move || {
-        recovery.get().map(|local| {
-            view! {
-                <div class="write-banner" role="alert">
-                    <Icon name=IconName::RotateCcwClock size=18/>
-                    <div>
-                        <p class="write-banner-title">"这个标签页留有未保存的内容"</p>
-                        <p>
-                            "恢复只修改工作稿，不会发布；若服务端已有新版本，请先核对内容。选择之前编辑器暂停输入。"
-                        </p>
-                        <div class="write-banner-actions">
-                            <button
-                                class=button_class(ButtonVariant::Primary, ButtonSize::Sm)
-                                type="button"
-                                on:click=move |_| {
-                                    state.restore_local(local.clone());
-                                    recovery.set(None);
-                                }
-                            >
-                                "恢复未保存内容"
-                            </button>
-                            <button
-                                class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                                type="button"
-                                on:click=move |_| recovery.set(None)
-                            >
-                                "使用服务端版本"
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            }
-        })
-    };
-
     let kind_tabs = (variant != InlineVariant::Moment).then(|| {
         view! {
             <div class="note-document-kicker note-edit-kicker">
@@ -515,7 +448,12 @@ fn InlineNoteEditor(
     let tags = state.tags;
 
     let content = view! {
-        {banner}
+        <DraftRecoveryBanner
+            recovery=recovery
+            description=NOTE_RECOVERY_DESCRIPTION
+            restore_label="恢复未保存内容"
+            on_restore=move |local| state.restore_local(local)
+        />
         {move || {
             cache_failed
                 .get()
@@ -592,7 +530,7 @@ fn InlineNoteEditor(
             </div>
         </div>
         <div class="note-edit-bar" role="toolbar" aria-label="编辑操作">
-            {indicator}
+            <NoteSaveStatus status=status error=error retry=move |()| save_now()/>
             <div class="note-edit-bar-actions">
                 <button
                     id="note-edit-settings"

@@ -11,6 +11,7 @@
 //! - [`inline`]：前台就地编辑（分包），阅读页与笔记流使用。
 
 pub(crate) mod composer;
+pub(crate) mod controls;
 pub(crate) mod drafts;
 pub(crate) mod history;
 pub(crate) mod inline;

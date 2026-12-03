@@ -15,6 +15,9 @@ use crate::components::ui::{
 use crate::hooks::query::use_client_query;
 use crate::models::note::*;
 use crate::pages::note_editor::composer::{self, NoteComposer};
+use crate::pages::note_editor::controls::{
+    DraftRecoveryBanner, NoteSaveStatus, NOTE_RECOVERY_DESCRIPTION,
+};
 use crate::pages::note_editor::drafts::{session_owner, use_draft_protection};
 use crate::pages::note_editor::metadata::MetadataPanel;
 use crate::pages::note_editor::save::{self, persist};
@@ -187,7 +190,6 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
             state.saved.with(|n| n.as_ref().map(|n| n.version)),
         )
     });
-    let failed = Memo::new(move |_| status.get() == SaveStatus::Failed);
     let public_url = Memo::new(move |_| {
         state.saved.with(|n| {
             n.as_ref()
@@ -222,39 +224,7 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
                     </a>
                 </div>
                 <div class="write-head-actions">
-                    {move || {
-                        if failed.get() {
-                            view! {
-                                <button
-                                    class="write-status"
-                                    type="button"
-                                    data-tone=move || status.get().tone()
-                                    data-state=move || status.get().key()
-                                    title=move || error.get()
-                                    on:click=move |_| save_now()
-                                >
-                                    <span class="write-status-dot" aria-hidden="true"></span>
-                                    <span role="status">{move || status.get().label()}</span>
-                                </button>
-                            }
-                                .into_any()
-                        } else {
-                            view! {
-                                <span
-                                    class="write-status"
-                                    data-tone=move || status.get().tone()
-                                    data-state=move || status.get().key()
-                                    data-pulse=move || (status.get() == SaveStatus::Saving).then_some("true")
-                                >
-                                    <span class="write-status-dot" aria-hidden="true"></span>
-                                    <span role="status" aria-live="polite">
-                                        {move || status.get().label()}
-                                    </span>
-                                </span>
-                            }
-                                .into_any()
-                        }
-                    }}
+                    <NoteSaveStatus status=status error=error retry=move |()| save_now()/>
                     {move || {
                         public_url
                             .get()
@@ -316,42 +286,12 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
                 </div>
             </header>
 
-            {move || {
-                recovery
-                    .get()
-                    .map(|local| {
-                        view! {
-                            <div class="write-banner" role="alert">
-                                <Icon name=IconName::RotateCcwClock size=18/>
-                                <div>
-                                    <p class="write-banner-title">"这个标签页留有未保存的内容"</p>
-                                    <p>
-                                        "恢复只修改工作稿，不会发布；若服务端已有新版本，请先核对内容。选择之前编辑器暂停输入。"
-                                    </p>
-                                    <div class="write-banner-actions">
-                                        <button
-                                            class=button_class(ButtonVariant::Primary, ButtonSize::Sm)
-                                            type="button"
-                                            on:click=move |_| {
-                                                state.restore_local(local.clone());
-                                                recovery.set(None);
-                                            }
-                                        >
-                                            "恢复未保存内容"
-                                        </button>
-                                        <button
-                                            class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                                            type="button"
-                                            on:click=move |_| recovery.set(None)
-                                        >
-                                            "使用服务端版本"
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        }
-                    })
-            }}
+            <DraftRecoveryBanner
+                recovery=recovery
+                description=NOTE_RECOVERY_DESCRIPTION
+                restore_label="恢复未保存内容"
+                on_restore=move |local| state.restore_local(local)
+            />
 
             <div class="write-body">
                 <main class="write-main" data-vt-scroll="admin-note-content">
