@@ -4,100 +4,36 @@
 //! 评论、会话用户以及搜索结果提供按键缓存与失效能力。
 //! 缓存使用 `std::sync::LazyLock` 全局实例，按不同业务数据设置独立的 TTL。
 
-#[cfg(feature = "server")]
-use moka::future::Cache;
-#[cfg(feature = "server")]
+#![cfg(feature = "server")]
+
+use std::borrow::Borrow;
+use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(feature = "server")]
-use std::sync::LazyLock;
-#[cfg(feature = "server")]
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
-#[cfg(feature = "server")]
-use crate::api::feed::FeedCache;
-#[cfg(feature = "server")]
+use moka::future::Cache;
+
+use crate::api::error::{ApiError, AppError};
+use crate::api::feed::{FeedCache, RenderedFeed};
+use crate::api::posts::{ArchiveResponse, PostOutline, PostSuggestion, YearCount};
 use crate::models::comment::PublicComment;
-#[cfg(feature = "server")]
 use crate::models::friend_link::FriendLink;
-#[cfg(feature = "server")]
 use crate::models::note::{NoteStats, Notebook};
-#[cfg(feature = "server")]
 use crate::models::post::{PostListItem, PostStats, Tag};
-#[cfg(feature = "server")]
 use crate::models::public_post::PublicPost;
-#[cfg(feature = "server")]
 use crate::models::settings::{ImageCacheSettings, SecuritySettings, SiteSettings};
-#[cfg(feature = "server")]
 use crate::models::user::SessionUser;
 
 // ============================================================================
-// 缓存 TTL 配置
+// 笔记世代缓存（避免跨实例失效时在途旧查询回填新世代）
 // ============================================================================
 
-/// 文章列表缓存 TTL：60 秒。
-#[cfg(feature = "server")]
-const TTL_POST_LIST: Duration = Duration::from_secs(60);
-
-/// 标签列表缓存 TTL：300 秒。
-#[cfg(feature = "server")]
-const TTL_TAG_LIST: Duration = Duration::from_secs(300);
-
-/// 单篇文章缓存 TTL：600 秒。
-#[cfg(feature = "server")]
-const TTL_SINGLE_POST: Duration = Duration::from_secs(600);
-
-/// 文章统计缓存 TTL：60 秒。
-#[cfg(feature = "server")]
-const TTL_POST_STATS: Duration = Duration::from_secs(60);
-
-/// 标签下文章列表缓存 TTL：120 秒。
-#[cfg(feature = "server")]
-const TTL_TAG_POSTS: Duration = Duration::from_secs(120);
-
-/// 评论列表缓存 TTL：60 秒。
-#[cfg(feature = "server")]
-const TTL_COMMENTS: Duration = Duration::from_secs(60);
-
-/// 待审核评论数量缓存 TTL：10 秒，因管理后台需要较实时数据。
-#[cfg(feature = "server")]
-const TTL_PENDING_COUNT: Duration = Duration::from_secs(10);
-
-/// 会话用户缓存 TTL：300 秒（5 分钟），短于 DB 会话过期时间。
-#[cfg(feature = "server")]
-const TTL_SESSION: Duration = Duration::from_secs(300);
-
-/// 搜索结果缓存 TTL：10 秒。
-#[cfg(feature = "server")]
-const TTL_SEARCH: Duration = Duration::from_secs(10);
-/// 搜索面板文章建议的缓存时长；文章写操作时整体失效。
-#[cfg(feature = "server")]
-const TTL_SUGGEST: Duration = Duration::from_secs(30);
-
-/// 站点配置缓存 TTL：600 秒。配置极少变更，但前台页脚每页读取，缓存兜底 DB。
-#[cfg(feature = "server")]
-const TTL_SITE_SETTINGS: Duration = Duration::from_secs(600);
-
-/// 安全配置缓存 TTL：15 秒。安全相关（CSRF/cookie/代理/会话），面板修改后
-/// 需尽快全链路生效，TTL 仅作 DB 兜底而非主失效手段（面板保存会主动失效）。
-#[cfg(feature = "server")]
-const TTL_SECURITY_SETTINGS: Duration = Duration::from_secs(15);
-
-/// 图片磁盘缓存配置 TTL：60 秒。仅清理任务每小时读取一次，TTL 纯为 DB 兜底。
-#[cfg(feature = "server")]
-const TTL_IMAGE_CACHE_SETTINGS: Duration = Duration::from_secs(60);
-
-/// 日志 target 去重列表缓存 TTL：60 秒。DISTINCT 全表扫不值得每开页面跑一次。
-#[cfg(feature = "server")]
-const TTL_LOG_TARGETS: Duration = Duration::from_secs(60);
-
-/// 按本机世代填充，跨实例失效时，正在执行的旧查询不会回填到新世代。
-#[cfg(feature = "server")]
 struct PublicNoteCache<T> {
     generation: AtomicU64,
     entries: Cache<u64, T>,
 }
 
-#[cfg(feature = "server")]
 impl<T: Clone + Send + Sync + 'static> PublicNoteCache<T> {
     fn new() -> Self {
         Self {
@@ -111,11 +47,11 @@ impl<T: Clone + Send + Sync + 'static> PublicNoteCache<T> {
 
     async fn get(
         &self,
-        load: impl std::future::Future<Output = Result<T, crate::api::error::AppError>>,
-    ) -> Result<T, crate::api::error::ApiError> {
+        load: impl std::future::Future<Output = Result<T, AppError>>,
+    ) -> Result<T, ApiError> {
         self.entries
             .try_get_with(self.generation.load(Ordering::Acquire), async {
-                load.await.map_err(crate::api::error::ApiError::from)
+                load.await.map_err(ApiError::from)
             })
             .await
             .map_err(|error| (*error).clone())
@@ -126,359 +62,87 @@ impl<T: Clone + Send + Sync + 'static> PublicNoteCache<T> {
     }
 }
 
-#[cfg(feature = "server")]
 static NOTE_STATS_CACHE: LazyLock<PublicNoteCache<NoteStats>> = LazyLock::new(PublicNoteCache::new);
-#[cfg(feature = "server")]
 static PUBLIC_NOTEBOOKS_CACHE: LazyLock<PublicNoteCache<Vec<Notebook>>> =
     LazyLock::new(PublicNoteCache::new);
 
-#[cfg(feature = "server")]
-pub(crate) async fn note_stats() -> Result<NoteStats, crate::api::error::ApiError> {
+pub(crate) async fn note_stats() -> Result<NoteStats, ApiError> {
     NOTE_STATS_CACHE
         .get(crate::api::notes::store::stats(8))
         .await
 }
 
-#[cfg(feature = "server")]
-pub(crate) async fn public_notebooks() -> Result<Vec<Notebook>, crate::api::error::ApiError> {
+pub(crate) async fn public_notebooks() -> Result<Vec<Notebook>, ApiError> {
     use crate::api::notes::store::{notebooks, Access};
     PUBLIC_NOTEBOOKS_CACHE.get(notebooks(Access::Public)).await
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn invalidate_note_stats() {
     NOTE_STATS_CACHE.invalidate();
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn invalidate_public_notebooks() {
     PUBLIC_NOTEBOOKS_CACHE.invalidate();
 }
 
 // ============================================================================
-// 缓存 Key 类型
+// 缓存 Key、统计与通用封装
 // ============================================================================
 
-/// 统一的缓存键枚举，每个变体对应一类可缓存数据。
-#[cfg(feature = "server")]
+/// 文章列表缓存键，区分分页列表与已发布总数。
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub enum CacheKey {
     /// 已发布文章分页列表。
     PublishedPosts { page: i32, per_page: i32 },
     /// 已发布文章总数。
     TotalPublishedPosts,
-    /// 全部标签。
-    AllTags,
-    /// 按 slug 查询的单篇文章。
-    PostBySlug(String),
-    /// 按标签查询的文章列表（不分页，返回全部）。
-    PostsByTag(String),
-    /// 文章统计信息。
-    PostStats,
-    /// 某篇文章下的评论列表。
-    CommentsByPost { post_id: i32 },
-    /// 待审核评论总数。
-    PendingCommentCount,
-    /// 全部友链（前台可见集）。
-    FriendLinks,
-    /// 站点公开配置（页脚 GitHub 链接等，单键）。
-    SiteSettings,
-    /// 安全配置（即时生效层，单键）。
-    SecuritySettings,
-    /// 图片磁盘缓存配置（即时生效层，单键）。
-    ImageCacheSettings,
-    /// 日志 target 去重列表（日志查看器筛选项，单键）。
-    LogTargets,
 }
 
-// ============================================================================
-// 缓存实例
-// ============================================================================
-
-/// 文章列表缓存类型，值为（文章列表，总数）。
-#[cfg(feature = "server")]
-pub type PostListCache = Cache<CacheKey, (Vec<PostListItem>, i64)>;
-
-/// 标签列表缓存类型。
-#[cfg(feature = "server")]
-pub type TagListCache = Cache<CacheKey, Vec<Tag>>;
-
-/// 单篇文章缓存类型。
-#[cfg(feature = "server")]
-pub type SinglePostCache = Cache<CacheKey, PublicPost>;
-
-/// 文章统计缓存类型。
-#[cfg(feature = "server")]
-pub type PostStatsCache = Cache<CacheKey, PostStats>;
-
-/// 全局文章列表缓存实例，最大容量 100。
-#[cfg(feature = "server")]
-static POST_LIST_CACHE: LazyLock<PostListCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(100)
-        .time_to_live(TTL_POST_LIST)
-        .build()
-});
-
-#[cfg(feature = "server")]
-static ARCHIVE_CACHE: LazyLock<Cache<i32, crate::api::posts::ArchiveResponse>> =
-    LazyLock::new(|| {
-        Cache::builder()
-            .max_capacity(100)
-            .time_to_live(TTL_POST_LIST)
-            .build()
-    });
-
-#[cfg(feature = "server")]
-pub async fn get_archive(page: i32) -> Option<crate::api::posts::ArchiveResponse> {
-    ARCHIVE_CACHE.get(&page).await
-}
-
-#[cfg(feature = "server")]
-pub async fn set_archive(page: i32, response: crate::api::posts::ArchiveResponse) {
-    ARCHIVE_CACHE.insert(page, response).await;
-}
-
-/// 全局标签列表缓存实例，最大容量 50。
-#[cfg(feature = "server")]
-static TAG_LIST_CACHE: LazyLock<TagListCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(50)
-        .time_to_live(TTL_TAG_LIST)
-        .build()
-});
-
-/// 友链列表缓存类型。
-#[cfg(feature = "server")]
-pub type FriendLinksCache = Cache<CacheKey, Vec<FriendLink>>;
-
-/// 全局友链列表缓存实例，最大容量 50，TTL 与标签列表一致。
-#[cfg(feature = "server")]
-static FRIEND_LINKS_CACHE: LazyLock<FriendLinksCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(50)
-        .time_to_live(TTL_TAG_LIST)
-        .build()
-});
-
-/// 全局单篇文章缓存实例，最大容量 200。
-#[cfg(feature = "server")]
-static SINGLE_POST_CACHE: LazyLock<SinglePostCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(200)
-        .time_to_live(TTL_SINGLE_POST)
-        .build()
-});
-
-/// 全局文章统计缓存实例，最大容量 10。
-#[cfg(feature = "server")]
-static POST_STATS_CACHE: LazyLock<PostStatsCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(10)
-        .time_to_live(TTL_POST_STATS)
-        .build()
-});
-
-/// 全局 Feed 成品单槽，按内容世代失效，不设置周期 TTL。
-#[cfg(feature = "server")]
-static FEED_CACHE: LazyLock<FeedCache> = LazyLock::new(FeedCache::default);
-
-/// 全局标签文章列表缓存实例，最大容量 100。
-#[cfg(feature = "server")]
-static TAG_POSTS_CACHE: LazyLock<PostListCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(100)
-        .time_to_live(TTL_TAG_POSTS)
-        .build()
-});
-
-/// 评论列表缓存类型。
-#[cfg(feature = "server")]
-pub type CommentListCache = Cache<CacheKey, Vec<PublicComment>>;
-
-/// 全局评论列表缓存实例，最大容量 200。
-#[cfg(feature = "server")]
-static COMMENT_CACHE: LazyLock<CommentListCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(200)
-        .time_to_live(TTL_COMMENTS)
-        .build()
-});
-
-/// 全局待审核评论数量缓存实例，最大容量 10。
-#[cfg(feature = "server")]
-static PENDING_COUNT_CACHE: LazyLock<Cache<CacheKey, i64>> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(10)
-        .time_to_live(TTL_PENDING_COUNT)
-        .build()
-});
-
-/// 全局站点配置缓存实例（单键 `SiteSettings`），最大容量 2。
-#[cfg(feature = "server")]
-static SITE_SETTINGS_CACHE: LazyLock<Cache<CacheKey, SiteSettings>> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(2)
-        .time_to_live(TTL_SITE_SETTINGS)
-        .build()
-});
-
-/// 全局安全配置缓存实例（单键 `SecuritySettings`），最大容量 2。
-#[cfg(feature = "server")]
-static SECURITY_SETTINGS_CACHE: LazyLock<Cache<CacheKey, SecuritySettings>> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(2)
-        .time_to_live(TTL_SECURITY_SETTINGS)
-        .build()
-});
-
-/// 全局图片磁盘缓存配置实例（单键 `ImageCacheSettings`），最大容量 2。
-#[cfg(feature = "server")]
-static IMAGE_CACHE_SETTINGS_CACHE: LazyLock<Cache<CacheKey, ImageCacheSettings>> =
-    LazyLock::new(|| {
-        Cache::builder()
-            .max_capacity(2)
-            .time_to_live(TTL_IMAGE_CACHE_SETTINGS)
-            .build()
-    });
-
-/// 全局日志 target 去重列表缓存实例（单键 `LogTargets`），最大容量 2。
-#[cfg(feature = "server")]
-static LOG_TARGETS_CACHE: LazyLock<Cache<CacheKey, Vec<String>>> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(2)
-        .time_to_live(TTL_LOG_TARGETS)
-        .build()
-});
-
-/// 会话用户缓存类型。
-#[cfg(feature = "server")]
-pub type SessionCache = Cache<String, SessionUser>;
-
-/// 搜索结果缓存类型。
-#[cfg(feature = "server")]
-pub type SearchCache = Cache<String, (Vec<PostListItem>, i64)>;
-
-/// 全局会话用户缓存实例，最大容量 1000，TTL 5 分钟。
-#[cfg(feature = "server")]
-pub static SESSION_CACHE: LazyLock<SessionCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(1000)
-        .time_to_live(TTL_SESSION)
-        .build()
-});
-
-/// 全局搜索结果缓存实例，最大容量 200，TTL 10 秒。
-#[cfg(feature = "server")]
-static SEARCH_CACHE: LazyLock<SearchCache> = LazyLock::new(|| {
-    Cache::builder()
-        .max_capacity(200)
-        .time_to_live(TTL_SEARCH)
-        .build()
-});
-
-/// 搜索面板文章建议缓存：键为规范化查询，最大 500 条，TTL 30 秒。
-#[cfg(feature = "server")]
-static SUGGEST_CACHE: LazyLock<Cache<String, Vec<crate::api::posts::PostSuggestion>>> =
-    LazyLock::new(|| {
-        Cache::builder()
-            .max_capacity(500)
-            .time_to_live(TTL_SUGGEST)
-            .build()
-    });
-
-/// 关于页每年篇数缓存：单键，随文章列表一起失效。
-#[cfg(feature = "server")]
-static YEAR_COUNTS_CACHE: LazyLock<Cache<(), Vec<crate::api::posts::YearCount>>> =
-    LazyLock::new(|| {
-        Cache::builder()
-            .max_capacity(1)
-            .time_to_live(TTL_POST_LIST)
-            .build()
-    });
-
-#[cfg(feature = "server")]
-pub async fn get_year_counts() -> Option<Vec<crate::api::posts::YearCount>> {
-    YEAR_COUNTS_CACHE.get(&()).await
-}
-
-#[cfg(feature = "server")]
-pub async fn set_year_counts(counts: Vec<crate::api::posts::YearCount>) {
-    YEAR_COUNTS_CACHE.insert((), counts).await;
-}
-
-/// 首页最新一篇目录预览缓存：单键，TTL 与文章列表一致，随文章列表一起失效。
-#[cfg(feature = "server")]
-static OUTLINE_CACHE: LazyLock<Cache<(), Option<crate::api::posts::PostOutline>>> =
-    LazyLock::new(|| {
-        Cache::builder()
-            .max_capacity(1)
-            .time_to_live(TTL_POST_LIST)
-            .build()
-    });
-
-// ============================================================================
-// 命中率统计（供系统状态面板展示）
-// ============================================================================
-
-/// 单个缓存的命中/未命中计数。用 AtomicU64 在 get_* 路径上记录。
-#[cfg(feature = "server")]
+/// 单个缓存的命中/未命中计数。
 pub struct CacheStats {
     pub name: &'static str,
-    hits: std::sync::atomic::AtomicU64,
-    misses: std::sync::atomic::AtomicU64,
+    hits: AtomicU64,
+    misses: AtomicU64,
 }
 
-#[cfg(feature = "server")]
 impl CacheStats {
     pub const fn new(name: &'static str) -> Self {
         Self {
             name,
-            hits: std::sync::atomic::AtomicU64::new(0),
-            misses: std::sync::atomic::AtomicU64::new(0),
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
         }
     }
-    fn record_hit(&self) {
-        self.hits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    fn record<T>(&self, value: Option<T>) -> Option<T> {
+        let counter = if value.is_some() {
+            &self.hits
+        } else {
+            &self.misses
+        };
+        counter.fetch_add(1, Ordering::Relaxed);
+        value
     }
-    fn record_miss(&self) {
-        self.misses
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
+    fn snapshot(&self, entry_count: u64) -> CacheStatSnapshot {
+        let hits = self.hits.load(Ordering::Relaxed);
+        let misses = self.misses.load(Ordering::Relaxed);
+        let total = hits + misses;
+        CacheStatSnapshot {
+            name: self.name,
+            entry_count,
+            hits,
+            misses,
+            hit_rate: if total == 0 {
+                0.0
+            } else {
+                hits as f64 / total as f64
+            },
+        }
     }
 }
 
-// 每个缓存一份统计实例（const，启动时零开销初始化）。
-#[cfg(feature = "server")]
-static POST_LIST_STATS: CacheStats = CacheStats::new("文章列表");
-#[cfg(feature = "server")]
-static TAG_STATS: CacheStats = CacheStats::new("标签");
-#[cfg(feature = "server")]
-static SINGLE_POST_STATS: CacheStats = CacheStats::new("单篇文章");
-#[cfg(feature = "server")]
-static POST_STATS_STATS: CacheStats = CacheStats::new("文章统计");
-#[cfg(feature = "server")]
-static TAG_POSTS_STATS: CacheStats = CacheStats::new("标签文章");
-#[cfg(feature = "server")]
-static COMMENT_STATS: CacheStats = CacheStats::new("评论");
-#[cfg(feature = "server")]
-static PENDING_COUNT_STATS: CacheStats = CacheStats::new("待审评论数");
-#[cfg(feature = "server")]
-static SESSION_STATS: CacheStats = CacheStats::new("会话用户");
-#[cfg(feature = "server")]
-static SEARCH_STATS: CacheStats = CacheStats::new("搜索");
-#[cfg(feature = "server")]
-static SUGGEST_STATS: CacheStats = CacheStats::new("搜索建议");
-#[cfg(feature = "server")]
-static OUTLINE_STATS: CacheStats = CacheStats::new("最新目录");
-#[cfg(feature = "server")]
-static FEED_STATS: CacheStats = CacheStats::new("Feed");
-#[cfg(feature = "server")]
-static FRIEND_STATS: CacheStats = CacheStats::new("友链");
-#[cfg(feature = "server")]
-static SITE_SETTINGS_STATS: CacheStats = CacheStats::new("站点配置");
-
 /// 缓存统计快照项（序列化给前端展示）。
-#[cfg(feature = "server")]
 #[derive(Debug)]
 pub struct CacheStatSnapshot {
     pub name: &'static str,
@@ -488,294 +152,282 @@ pub struct CacheStatSnapshot {
     pub hit_rate: f64,
 }
 
-/// 聚合所有缓存的统计快照（供 get_server_status 调用）。
-#[cfg(feature = "server")]
-pub fn cache_stats() -> Vec<CacheStatSnapshot> {
-    fn snap(stats: &CacheStats, entry_count: u64) -> CacheStatSnapshot {
-        let hits = stats.hits.load(std::sync::atomic::Ordering::Relaxed);
-        let misses = stats.misses.load(std::sync::atomic::Ordering::Relaxed);
-        let total = hits + misses;
-        let hit_rate = if total == 0 {
-            0.0
-        } else {
-            hits as f64 / total as f64
-        };
-        CacheStatSnapshot {
-            name: stats.name,
-            entry_count,
-            hits,
-            misses,
-            hit_rate,
+/// 封装 `moka::future::Cache` 与可选命中率统计。
+pub struct TrackedCache<K, V> {
+    inner: Cache<K, V>,
+    stats: Option<CacheStats>,
+}
+
+type SlotCache<V> = TrackedCache<(), V>;
+
+impl<K, V> TrackedCache<K, V>
+where
+    K: Eq + Hash + Send + Sync + 'static,
+    V: Clone + Send + Sync + 'static,
+{
+    fn new(max_capacity: u64, ttl_secs: u64, stat_name: Option<&'static str>) -> Self {
+        Self {
+            inner: Cache::builder()
+                .max_capacity(max_capacity)
+                .time_to_live(Duration::from_secs(ttl_secs))
+                .build(),
+            stats: stat_name.map(CacheStats::new),
         }
     }
-    vec![
-        snap(&POST_LIST_STATS, POST_LIST_CACHE.entry_count()),
-        snap(&TAG_STATS, TAG_LIST_CACHE.entry_count()),
-        snap(&SINGLE_POST_STATS, SINGLE_POST_CACHE.entry_count()),
-        snap(&POST_STATS_STATS, POST_STATS_CACHE.entry_count()),
-        snap(&TAG_POSTS_STATS, TAG_POSTS_CACHE.entry_count()),
-        snap(&COMMENT_STATS, COMMENT_CACHE.entry_count()),
-        snap(&PENDING_COUNT_STATS, PENDING_COUNT_CACHE.entry_count()),
-        snap(&SESSION_STATS, SESSION_CACHE.entry_count()),
-        snap(&SEARCH_STATS, SEARCH_CACHE.entry_count()),
-        snap(&SUGGEST_STATS, SUGGEST_CACHE.entry_count()),
-        snap(&OUTLINE_STATS, OUTLINE_CACHE.entry_count()),
-        snap(&FEED_STATS, FEED_CACHE.entry_count()),
-        snap(&FRIEND_STATS, FRIEND_LINKS_CACHE.entry_count()),
-        snap(&SITE_SETTINGS_STATS, SITE_SETTINGS_CACHE.entry_count()),
-    ]
-}
 
-// ============================================================================
-// 公共缓存 API
-// ============================================================================
-
-/// 记录缓存命中/未命中统计，返回原值。
-#[cfg(any(feature = "server", test))]
-macro_rules! record_hit_miss {
-    ($v:expr, $stats:expr) => {{
-        let v = $v;
-        if v.is_some() {
-            $stats.record_hit();
-        } else {
-            $stats.record_miss();
+    async fn get<Q>(&self, key: &Q) -> Option<V>
+    where
+        K: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        let value = self.inner.get(key).await;
+        match &self.stats {
+            Some(stats) => stats.record(value),
+            None => value,
         }
-        v
-    }};
+    }
+
+    async fn insert(&self, key: K, value: V) {
+        self.inner.insert(key, value).await;
+    }
+
+    async fn invalidate<Q>(&self, key: &Q)
+    where
+        K: Borrow<Q>,
+        Q: Eq + Hash + ?Sized,
+    {
+        self.inner.invalidate(key).await;
+    }
+
+    pub fn invalidate_all(&self) {
+        self.inner.invalidate_all();
+    }
+
+    fn snapshot(&self) -> Option<CacheStatSnapshot> {
+        self.stats
+            .as_ref()
+            .map(|stats| stats.snapshot(self.inner.entry_count()))
+    }
 }
 
-/// 读取文章分页列表缓存。
-#[cfg(feature = "server")]
+// ============================================================================
+// 缓存实例声明（集中定义容量、TTL、统计名与标准读写 API）
+// ============================================================================
+
+macro_rules! define_caches {
+    () => {};
+    (
+        slot $name:ident : $val:ty, cap = $cap:expr, ttl = $ttl:expr, stats = $stats:expr,
+        get = $get:ident, set = $set:ident $(, invalidate = $inv:ident)? ;
+        $($rest:tt)*
+    ) => {
+        static $name: LazyLock<SlotCache<$val>> =
+            LazyLock::new(|| TrackedCache::new($cap, $ttl, $stats));
+        pub async fn $get() -> Option<$val> {
+            $name.get(&()).await
+        }
+        pub async fn $set(value: $val) {
+            $name.insert((), value).await;
+        }
+        $(pub fn $inv() {
+            $name.invalidate_all();
+        })?
+        define_caches!($($rest)*);
+    };
+    (
+        mapped $vis:vis $name:ident : $key:ty => $val:ty, cap = $cap:expr, ttl = $ttl:expr, stats = $stats:expr,
+        get = $get:ident ($arg:ident : $arg_ty:ty) => $lookup:expr,
+        set = $set:ident => $owned:expr $(, invalidate = $inv:ident)? ;
+        $($rest:tt)*
+    ) => {
+        $vis static $name: LazyLock<TrackedCache<$key, $val>> =
+            LazyLock::new(|| TrackedCache::new($cap, $ttl, $stats));
+        pub async fn $get($arg: $arg_ty) -> Option<$val> {
+            $name.get($lookup).await
+        }
+        pub async fn $set($arg: $arg_ty, value: $val) {
+            $name.insert($owned, value).await;
+        }
+        $(pub fn $inv() {
+            $name.invalidate_all();
+        })?
+        define_caches!($($rest)*);
+    };
+    (
+        keyed $name:ident : $key:ty => $val:ty, cap = $cap:expr, ttl = $ttl:expr, stats = $stats:expr
+        $(, invalidate = $inv:ident)? ;
+        $($rest:tt)*
+    ) => {
+        static $name: LazyLock<TrackedCache<$key, $val>> =
+            LazyLock::new(|| TrackedCache::new($cap, $ttl, $stats));
+        $(pub fn $inv() {
+            $name.invalidate_all();
+        })?
+        define_caches!($($rest)*);
+    };
+}
+
+define_caches! {
+    // 单槽缓存
+    slot TAG_LIST_CACHE: Vec<Tag>, cap = 50, ttl = 300, stats = Some("标签"),
+        get = get_tag_list, set = set_tag_list, invalidate = invalidate_all_tags;
+    slot FRIEND_LINKS_CACHE: Vec<FriendLink>, cap = 50, ttl = 300, stats = Some("友链"),
+        get = get_friend_links, set = set_friend_links, invalidate = invalidate_friend_links;
+    slot POST_STATS_CACHE: PostStats, cap = 10, ttl = 60, stats = Some("文章统计"),
+        get = get_post_stats, set = set_post_stats, invalidate = invalidate_post_stats;
+    // 管理后台需要较实时数据，TTL 仅 10 秒
+    slot PENDING_COUNT_CACHE: i64, cap = 10, ttl = 10, stats = Some("待审评论数"),
+        get = get_pending_count, set = set_pending_count;
+    // 配置极少变更，但前台页脚每页读取，缓存兜底 DB
+    slot SITE_SETTINGS_CACHE: SiteSettings, cap = 2, ttl = 600, stats = Some("站点配置"),
+        get = get_site_settings, set = set_site_settings, invalidate = invalidate_site_settings;
+    // 安全配置（CSRF/cookie/代理/会话）：TTL 仅作 DB 兜底，面板保存会主动失效
+    slot SECURITY_SETTINGS_CACHE: SecuritySettings, cap = 2, ttl = 15, stats = None,
+        get = get_security_settings, set = set_security_settings;
+    slot IMAGE_CACHE_SETTINGS_CACHE: ImageCacheSettings, cap = 2, ttl = 60, stats = None,
+        get = get_image_cache_settings, set = set_image_cache_settings, invalidate = invalidate_image_cache_settings;
+    // 日志 target 去重列表，避免每次打开日志查看器做全表 DISTINCT
+    slot LOG_TARGETS_CACHE: Vec<String>, cap = 2, ttl = 60, stats = None,
+        get = get_log_targets, set = set_log_targets, invalidate = invalidate_log_targets;
+    // 关于页每年篇数与首页最新目录预览，随文章列表一起失效
+    slot YEAR_COUNTS_CACHE: Vec<YearCount>, cap = 1, ttl = 60, stats = None,
+        get = get_year_counts, set = set_year_counts;
+    slot OUTLINE_CACHE: Option<PostOutline>, cap = 1, ttl = 60, stats = Some("最新目录"),
+        get = get_latest_outline, set = set_latest_outline;
+
+    // 按键缓存（标准单值读写）
+    mapped ARCHIVE_CACHE: i32 => ArchiveResponse, cap = 100, ttl = 60, stats = None,
+        get = get_archive(page: i32) => &page, set = set_archive => page;
+    mapped SINGLE_POST_CACHE: String => PublicPost, cap = 200, ttl = 600, stats = Some("单篇文章"),
+        get = get_post_by_slug(slug: &str) => slug, set = set_post_by_slug => slug.to_string();
+    mapped COMMENT_CACHE: i32 => Vec<PublicComment>, cap = 200, ttl = 60, stats = Some("评论"),
+        get = get_comments_by_post(post_id: i32) => &post_id, set = set_comments_by_post => post_id;
+    mapped pub SESSION_CACHE: String => SessionUser, cap = 1000, ttl = 300, stats = Some("会话用户"),
+        get = get_session_user(token_hash: &str) => token_hash, set = set_session_user => token_hash.to_string(),
+        invalidate = invalidate_all_sessions;
+    mapped SUGGEST_CACHE: String => Vec<PostSuggestion>, cap = 500, ttl = 30, stats = Some("搜索建议"),
+        get = get_suggestions(query: &str) => &normalize_search_key(query), set = set_suggestions => normalize_search_key(query),
+        invalidate = invalidate_suggestions;
+
+    // 按键缓存（多参数值读写）
+    keyed POST_LIST_CACHE: CacheKey => (Vec<PostListItem>, i64), cap = 100, ttl = 60, stats = Some("文章列表");
+    keyed TAG_POSTS_CACHE: String => (Vec<PostListItem>, i64), cap = 100, ttl = 120, stats = Some("标签文章");
+    keyed SEARCH_CACHE: String => (Vec<PostListItem>, i64), cap = 200, ttl = 10, stats = Some("搜索"),
+        invalidate = invalidate_search_results;
+}
+
+/// 全局 Feed 成品单槽，按内容世代失效，不设置周期 TTL。
+static FEED_CACHE: LazyLock<FeedCache> = LazyLock::new(FeedCache::default);
+static FEED_STATS: CacheStats = CacheStats::new("Feed");
+
+/// 聚合所有缓存的统计快照（供 `get_server_status` 调用）。
+pub fn cache_stats() -> Vec<CacheStatSnapshot> {
+    [
+        POST_LIST_CACHE.snapshot(),
+        TAG_LIST_CACHE.snapshot(),
+        SINGLE_POST_CACHE.snapshot(),
+        POST_STATS_CACHE.snapshot(),
+        TAG_POSTS_CACHE.snapshot(),
+        COMMENT_CACHE.snapshot(),
+        PENDING_COUNT_CACHE.snapshot(),
+        SESSION_CACHE.snapshot(),
+        SEARCH_CACHE.snapshot(),
+        SUGGEST_CACHE.snapshot(),
+        OUTLINE_CACHE.snapshot(),
+        Some(FEED_STATS.snapshot(FEED_CACHE.entry_count())),
+        FRIEND_LINKS_CACHE.snapshot(),
+        SITE_SETTINGS_CACHE.snapshot(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+// ============================================================================
+// 自定义读写与 Feed API
+// ============================================================================
+
 pub async fn get_post_list(key: &CacheKey) -> Option<(Vec<PostListItem>, i64)> {
-    record_hit_miss!(POST_LIST_CACHE.get(key).await, POST_LIST_STATS)
+    POST_LIST_CACHE.get(key).await
 }
 
-/// 写入文章分页列表缓存。
-#[cfg(feature = "server")]
 pub async fn set_post_list(key: &CacheKey, posts: Vec<PostListItem>, total: i64) {
-    let _ = POST_LIST_CACHE.insert(key.clone(), (posts, total)).await;
+    POST_LIST_CACHE.insert(key.clone(), (posts, total)).await;
 }
 
-/// 读取已发布文章总数缓存。
-#[cfg(feature = "server")]
 pub async fn get_total_published_posts() -> Option<i64> {
-    record_hit_miss!(
-        POST_LIST_CACHE
-            .get(&CacheKey::TotalPublishedPosts)
-            .await
-            .map(|(_, total)| total),
-        POST_LIST_STATS
-    )
+    POST_LIST_CACHE
+        .get(&CacheKey::TotalPublishedPosts)
+        .await
+        .map(|(_, total)| total)
 }
 
-/// 写入已发布文章总数缓存，文章列表部分置空以节省内存。
-#[cfg(feature = "server")]
 pub async fn set_total_published_posts(total: i64) {
-    let _ = POST_LIST_CACHE
+    POST_LIST_CACHE
         .insert(CacheKey::TotalPublishedPosts, (vec![], total))
         .await;
 }
 
-/// 读取全部标签缓存。
-#[cfg(feature = "server")]
-pub async fn get_tag_list() -> Option<Vec<Tag>> {
-    record_hit_miss!(TAG_LIST_CACHE.get(&CacheKey::AllTags).await, TAG_STATS)
-}
-
-/// 写入全部标签缓存。
-#[cfg(feature = "server")]
-pub async fn set_tag_list(tags: Vec<Tag>) {
-    let _ = TAG_LIST_CACHE.insert(CacheKey::AllTags, tags).await;
-}
-
-/// 读取全部友链缓存（前台可见集）。
-#[cfg(feature = "server")]
-pub async fn get_friend_links() -> Option<Vec<FriendLink>> {
-    record_hit_miss!(
-        FRIEND_LINKS_CACHE.get(&CacheKey::FriendLinks).await,
-        FRIEND_STATS
-    )
-}
-
-/// 写入全部友链缓存。
-#[cfg(feature = "server")]
-pub async fn set_friend_links(links: Vec<FriendLink>) {
-    let _ = FRIEND_LINKS_CACHE
-        .insert(CacheKey::FriendLinks, links)
-        .await;
-}
-
-/// 读取站点配置缓存。
-#[cfg(feature = "server")]
-pub async fn get_site_settings() -> Option<SiteSettings> {
-    record_hit_miss!(
-        SITE_SETTINGS_CACHE.get(&CacheKey::SiteSettings).await,
-        SITE_SETTINGS_STATS
-    )
-}
-
-/// 写入站点配置缓存。
-#[cfg(feature = "server")]
-pub async fn set_site_settings(settings: SiteSettings) {
-    let _ = SITE_SETTINGS_CACHE
-        .insert(CacheKey::SiteSettings, settings)
-        .await;
-}
-
-/// 失效站点配置缓存。
-///
-/// 使用同步签名是因为 `moka::Cache::invalidate_all` 为同步操作。
-#[cfg(feature = "server")]
-pub fn invalidate_site_settings() {
-    SITE_SETTINGS_CACHE.invalidate_all();
-}
-
-/// 读取安全配置缓存。
-#[cfg(feature = "server")]
-pub async fn get_security_settings() -> Option<SecuritySettings> {
-    SECURITY_SETTINGS_CACHE
-        .get(&CacheKey::SecuritySettings)
-        .await
-}
-
-/// 写入安全配置缓存。
-#[cfg(feature = "server")]
-pub async fn set_security_settings(settings: SecuritySettings) {
-    let _ = SECURITY_SETTINGS_CACHE
-        .insert(CacheKey::SecuritySettings, settings)
-        .await;
-}
-
-/// 失效安全配置缓存（面板保存后调用）。
-#[cfg(feature = "server")]
-pub fn invalidate_security_settings() {
-    SECURITY_SETTINGS_CACHE.invalidate_all();
-    invalidate_feed();
-}
-
-/// 读取图片磁盘缓存配置缓存。
-#[cfg(feature = "server")]
-pub async fn get_image_cache_settings() -> Option<ImageCacheSettings> {
-    IMAGE_CACHE_SETTINGS_CACHE
-        .get(&CacheKey::ImageCacheSettings)
-        .await
-}
-
-/// 写入图片磁盘缓存配置缓存。
-#[cfg(feature = "server")]
-pub async fn set_image_cache_settings(settings: ImageCacheSettings) {
-    let _ = IMAGE_CACHE_SETTINGS_CACHE
-        .insert(CacheKey::ImageCacheSettings, settings)
-        .await;
-}
-
-/// 失效图片磁盘缓存配置缓存（面板保存后调用）。
-#[cfg(feature = "server")]
-pub fn invalidate_image_cache_settings() {
-    IMAGE_CACHE_SETTINGS_CACHE.invalidate_all();
-}
-
-/// 读取日志 target 去重列表缓存。
-#[cfg(feature = "server")]
-pub async fn get_log_targets() -> Option<Vec<String>> {
-    LOG_TARGETS_CACHE.get(&CacheKey::LogTargets).await
-}
-
-/// 写入日志 target 去重列表缓存。
-#[cfg(feature = "server")]
-pub async fn set_log_targets(targets: Vec<String>) {
-    let _ = LOG_TARGETS_CACHE
-        .insert(CacheKey::LogTargets, targets)
-        .await;
-}
-
-/// 清空日志 target 缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_log_targets() {
-    LOG_TARGETS_CACHE.invalidate_all();
-}
-
-/// 按 slug 读取单篇文章缓存。
-#[cfg(feature = "server")]
-pub async fn get_post_by_slug(slug: &str) -> Option<PublicPost> {
-    record_hit_miss!(
-        SINGLE_POST_CACHE
-            .get(&CacheKey::PostBySlug(slug.to_string()))
-            .await,
-        SINGLE_POST_STATS
-    )
-}
-
-/// 按 slug 缓存公开文章的阅读数据。
-#[cfg(feature = "server")]
-pub async fn set_post_by_slug(slug: &str, post: PublicPost) {
-    let _ = SINGLE_POST_CACHE
-        .insert(CacheKey::PostBySlug(slug.to_string()), post)
-        .await;
-}
-
-/// 按标签读取文章列表缓存。
-#[cfg(feature = "server")]
 pub async fn get_posts_by_tag(tag: &str) -> Option<(Vec<PostListItem>, i64)> {
-    record_hit_miss!(
-        TAG_POSTS_CACHE
-            .get(&CacheKey::PostsByTag(tag.to_string()))
-            .await,
-        TAG_POSTS_STATS
-    )
+    TAG_POSTS_CACHE.get(tag).await
 }
 
-/// 按标签写入文章列表缓存。
-#[cfg(feature = "server")]
 pub async fn set_posts_by_tag(tag: &str, posts: Vec<PostListItem>, total: i64) {
-    let _ = TAG_POSTS_CACHE
-        .insert(CacheKey::PostsByTag(tag.to_string()), (posts, total))
+    TAG_POSTS_CACHE
+        .insert(tag.to_string(), (posts, total))
         .await;
 }
 
-/// 读取文章统计缓存。
-#[cfg(feature = "server")]
-pub async fn get_post_stats() -> Option<PostStats> {
-    record_hit_miss!(
-        POST_STATS_CACHE.get(&CacheKey::PostStats).await,
-        POST_STATS_STATS
-    )
+pub async fn invalidate_session_user(token_hash: &str) {
+    SESSION_CACHE.invalidate(token_hash).await;
 }
 
-/// 写入文章统计缓存。
-#[cfg(feature = "server")]
-pub async fn set_post_stats(stats: PostStats) {
-    let _ = POST_STATS_CACHE.insert(CacheKey::PostStats, stats).await;
+/// 规范化搜索查询键：trim、转小写、截断至 200 字符。
+pub fn normalize_search_key(query: &str) -> String {
+    query.trim().to_lowercase().chars().take(200).collect()
 }
 
-/// 读取 Feed 成品缓存。
-#[cfg(feature = "server")]
-pub fn get_feed() -> (u64, Option<std::sync::Arc<crate::api::feed::RenderedFeed>>) {
+pub async fn get_search_results(query: &str) -> Option<(Vec<PostListItem>, i64)> {
+    SEARCH_CACHE.get(&normalize_search_key(query)).await
+}
+
+pub async fn set_search_results(query: &str, posts: Vec<PostListItem>, total: i64) {
+    SEARCH_CACHE
+        .insert(normalize_search_key(query), (posts, total))
+        .await;
+}
+
+pub fn get_feed() -> (u64, Option<Arc<RenderedFeed>>) {
     let (generation, feed) = FEED_CACHE.snapshot();
-    (generation, record_hit_miss!(feed, FEED_STATS))
+    (generation, FEED_STATS.record(feed))
 }
 
 /// 读取 Feed 世代，不计缓存访问统计。
-#[cfg(feature = "server")]
 pub fn feed_generation() -> u64 {
     FEED_CACHE.generation()
 }
 
 /// 仅在内容世代未变化时发布 Feed 成品。
-#[cfg(feature = "server")]
-pub fn set_feed(
-    expected_generation: u64,
-    feed: std::sync::Arc<crate::api::feed::RenderedFeed>,
-) -> bool {
+pub fn set_feed(expected_generation: u64, feed: Arc<RenderedFeed>) -> bool {
     FEED_CACHE.publish(expected_generation, feed)
 }
 
+/// 清空 Feed 成品并推进世代，阻止在途旧构建重新发布。
+pub fn invalidate_feed() {
+    FEED_CACHE.invalidate();
+}
+
 // ============================================================================
-// 缓存失效
+// 组合缓存失效
 // ============================================================================
 
+/// 失效安全配置缓存并顺带清空依赖 `APP_BASE_URL` 的 Feed 成品。
+pub fn invalidate_security_settings() {
+    SECURITY_SETTINGS_CACHE.invalidate_all();
+    invalidate_feed();
+}
+
 /// 清空所有文章分页列表缓存，以及随列表失效的首页目录预览与每年篇数。
-#[cfg(feature = "server")]
 pub fn invalidate_post_lists() {
     ARCHIVE_CACHE.invalidate_all();
     POST_LIST_CACHE.invalidate_all();
@@ -783,34 +435,7 @@ pub fn invalidate_post_lists() {
     YEAR_COUNTS_CACHE.invalidate_all();
 }
 
-/// 清空所有标签缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_all_tags() {
-    TAG_LIST_CACHE.invalidate_all();
-}
-
-/// 清空友链缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_friend_links() {
-    FRIEND_LINKS_CACHE.invalidate_all();
-}
-
-/// 按 slug 失效单篇文章缓存。
-#[cfg(all(feature = "server", test))]
-async fn invalidate_post_by_slug(slug: &str) {
-    SINGLE_POST_CACHE
-        .invalidate(&CacheKey::PostBySlug(slug.to_string()))
-        .await;
-}
-
-/// 清空文章统计缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_post_stats() {
-    POST_STATS_CACHE.invalidate_all();
-}
-
 /// 清空文章相关缓存，供文章域变更和全库变更复用。
-#[cfg(feature = "server")]
 pub fn invalidate_all_post_caches() {
     invalidate_post_lists();
     invalidate_all_tags();
@@ -822,8 +447,20 @@ pub fn invalidate_all_post_caches() {
     TAG_POSTS_CACHE.invalidate_all();
 }
 
+/// 清空公开评论和待审核计数缓存。
+pub fn invalidate_all_comments() {
+    COMMENT_CACHE.invalidate_all();
+    PENDING_COUNT_CACHE.invalidate_all();
+}
+
+/// 清除由共享设置表派生的运行时缓存。
+pub fn invalidate_shared_settings() {
+    invalidate_site_settings();
+    invalidate_security_settings();
+    invalidate_image_cache_settings();
+}
+
 /// 数据库内容版本变化时清除本节点的派生数据；不再向数据库发通知，避免回路。
-#[cfg(feature = "server")]
 pub fn invalidate_shared_content() {
     invalidate_all_post_caches();
     invalidate_all_comments();
@@ -834,418 +471,87 @@ pub fn invalidate_shared_content() {
     crate::ssr_cache::invalidate_ssr_all_public();
 }
 
-/// 清除由共享设置表派生的运行时缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_shared_settings() {
-    invalidate_site_settings();
-    invalidate_security_settings();
-    invalidate_image_cache_settings();
-}
-
-/// 清空 Feed 成品并推进世代，阻止在途旧构建重新发布。
-#[cfg(feature = "server")]
-pub fn invalidate_feed() {
-    FEED_CACHE.invalidate();
-}
-
-/// 按文章主键读取评论列表缓存。
-#[cfg(feature = "server")]
-pub async fn get_comments_by_post(post_id: i32) -> Option<Vec<PublicComment>> {
-    record_hit_miss!(
-        COMMENT_CACHE
-            .get(&CacheKey::CommentsByPost { post_id })
-            .await,
-        COMMENT_STATS
-    )
-}
-
-/// 按文章主键写入评论列表缓存。
-#[cfg(feature = "server")]
-pub async fn set_comments_by_post(post_id: i32, comments: Vec<PublicComment>) {
-    let _ = COMMENT_CACHE
-        .insert(CacheKey::CommentsByPost { post_id }, comments)
-        .await;
-}
-
-/// 读取待审核评论总数缓存。
-#[cfg(feature = "server")]
-pub async fn get_pending_count() -> Option<i64> {
-    record_hit_miss!(
-        PENDING_COUNT_CACHE
-            .get(&CacheKey::PendingCommentCount)
-            .await,
-        PENDING_COUNT_STATS
-    )
-}
-
-/// 写入待审核评论总数缓存。
-#[cfg(feature = "server")]
-pub async fn set_pending_count(count: i64) {
-    let _ = PENDING_COUNT_CACHE
-        .insert(CacheKey::PendingCommentCount, count)
-        .await;
-}
-
-/// 规范化搜索查询键：trim、转小写、截断至 200 字符。
-#[cfg(feature = "server")]
-pub fn normalize_search_key(query: &str) -> String {
-    query.trim().to_lowercase().chars().take(200).collect()
-}
-
-/// 读取会话用户缓存。
-#[cfg(feature = "server")]
-pub async fn get_session_user(token_hash: &str) -> Option<SessionUser> {
-    record_hit_miss!(SESSION_CACHE.get(token_hash).await, SESSION_STATS)
-}
-
-/// 写入会话用户缓存。
-#[cfg(feature = "server")]
-pub async fn set_session_user(token_hash: &str, user: SessionUser) {
-    let _ = SESSION_CACHE.insert(token_hash.to_string(), user).await;
-}
-
-/// 失效指定会话用户缓存。
-#[cfg(feature = "server")]
-pub async fn invalidate_session_user(token_hash: &str) {
-    SESSION_CACHE.invalidate(token_hash).await;
-}
-
-/// 读取搜索结果缓存。
-#[cfg(feature = "server")]
-pub async fn get_search_results(query: &str) -> Option<(Vec<PostListItem>, i64)> {
-    record_hit_miss!(
-        SEARCH_CACHE.get(&normalize_search_key(query)).await,
-        SEARCH_STATS
-    )
-}
-
-/// 写入搜索结果缓存。
-#[cfg(feature = "server")]
-pub async fn set_search_results(query: &str, posts: Vec<PostListItem>, total: i64) {
-    let _ = SEARCH_CACHE
-        .insert(normalize_search_key(query), (posts, total))
-        .await;
-}
-
-/// 清空所有搜索结果缓存。
-///
-/// 使用同步签名是因为 `moka::Cache::invalidate_all` 为同步操作；
-/// 该函数通常由写路径直接调用，无需额外等待。
-#[cfg(feature = "server")]
-pub fn invalidate_search_results() {
-    SEARCH_CACHE.invalidate_all();
-}
-
-/// 读取搜索面板文章建议缓存。
-#[cfg(feature = "server")]
-pub async fn get_suggestions(query: &str) -> Option<Vec<crate::api::posts::PostSuggestion>> {
-    record_hit_miss!(
-        SUGGEST_CACHE.get(&normalize_search_key(query)).await,
-        SUGGEST_STATS
-    )
-}
-
-/// 写入搜索面板文章建议缓存。
-#[cfg(feature = "server")]
-pub async fn set_suggestions(query: &str, posts: Vec<crate::api::posts::PostSuggestion>) {
-    let _ = SUGGEST_CACHE
-        .insert(normalize_search_key(query), posts)
-        .await;
-}
-
-/// 清空搜索面板文章建议缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_suggestions() {
-    SUGGEST_CACHE.invalidate_all();
-}
-
-/// 读取首页最新一篇目录预览缓存。外层 `None` 表示未命中。
-#[cfg(feature = "server")]
-pub async fn get_latest_outline() -> Option<Option<crate::api::posts::PostOutline>> {
-    record_hit_miss!(OUTLINE_CACHE.get(&()).await, OUTLINE_STATS)
-}
-
-/// 写入首页最新一篇目录预览缓存。
-#[cfg(feature = "server")]
-pub async fn set_latest_outline(outline: Option<crate::api::posts::PostOutline>) {
-    OUTLINE_CACHE.insert((), outline).await;
-}
-
-/// 按文章主键失效评论列表缓存。
-#[cfg(all(feature = "server", test))]
-async fn invalidate_comments_by_post(post_id: i32) {
-    COMMENT_CACHE
-        .invalidate(&CacheKey::CommentsByPost { post_id })
-        .await;
-}
-
-/// 失效待审核评论总数缓存。
-#[cfg(all(feature = "server", test))]
-async fn invalidate_pending_count() {
-    PENDING_COUNT_CACHE
-        .invalidate(&CacheKey::PendingCommentCount)
-        .await;
-}
-
-/// 清空公开评论和待审核计数缓存。
-#[cfg(feature = "server")]
-pub fn invalidate_all_comments() {
-    COMMENT_CACHE.invalidate_all();
-    PENDING_COUNT_CACHE.invalidate_all();
-}
-
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::comment::PublicComment;
     use crate::models::post::PostStatus;
-    use crate::models::user::{SessionUser, UserRole};
+    use crate::models::user::UserRole;
     use serial_test::serial;
 
+    fn sample_post_item(title: &str, slug: &str) -> PostListItem {
+        let now = chrono::Utc::now();
+        PostListItem {
+            id: 1,
+            author_id: 1,
+            title: title.into(),
+            slug: slug.into(),
+            summary: None,
+            status: PostStatus::Published,
+            published_at: None,
+            created_at: now,
+            updated_at: now,
+            deleted_at: None,
+            tags: vec!["rust".into()],
+            cover_image: None,
+            reading_time: 1,
+            word_count: 10,
+        }
+    }
+
+    fn sample_public_post(id: i32, title: &str, slug: &str) -> PublicPost {
+        let now = chrono::Utc::now();
+        PublicPost {
+            id,
+            author_id: 1,
+            title: title.into(),
+            slug: slug.into(),
+            summary: None,
+            content_html: None,
+            published_at: None,
+            created_at: now,
+            updated_at: now,
+            tags: vec![],
+            cover_image: None,
+            reading_time: 1,
+            word_count: 10,
+            toc_html: None,
+            prev_post: None,
+            next_post: None,
+        }
+    }
+
     #[test]
-    #[serial]
-    fn cache_key_equality() {
+    fn cache_key_equality_and_search_normalization() {
         let k1 = CacheKey::PublishedPosts {
             page: 1,
             per_page: 10,
         };
-        let k2 = CacheKey::PublishedPosts {
-            page: 1,
-            per_page: 10,
-        };
-        let k3 = CacheKey::PublishedPosts {
-            page: 2,
-            per_page: 10,
-        };
-        assert_eq!(k1, k2);
-        assert_ne!(k1, k3);
-    }
+        assert_eq!(
+            k1,
+            CacheKey::PublishedPosts {
+                page: 1,
+                per_page: 10
+            }
+        );
+        assert_ne!(
+            k1,
+            CacheKey::PublishedPosts {
+                page: 2,
+                per_page: 10
+            }
+        );
 
-    #[tokio::test]
-    #[serial]
-    async fn post_list_cache_roundtrip() {
-        let key = CacheKey::PublishedPosts {
-            page: 999,
-            per_page: 99,
-        };
-        let posts = vec![PostListItem {
-            id: 1,
-            author_id: 1,
-            title: "List Item".to_string(),
-            slug: "list-item".to_string(),
-            summary: None,
-            status: PostStatus::Published,
-            published_at: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            deleted_at: None,
-            tags: vec!["rust".to_string()],
-            cover_image: None,
-            reading_time: 1,
-            word_count: 10,
-        }];
-
-        set_post_list(&key, posts.clone(), 1).await;
-        let cached = get_post_list(&key).await;
-
-        assert!(cached.is_some());
-        let (cached_posts, cached_total) = cached.unwrap();
-        assert_eq!(cached_posts.len(), 1);
-        assert_eq!(cached_posts[0].title, "List Item");
-        assert_eq!(cached_total, 1);
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn tag_list_cache_roundtrip() {
-        let tags = vec![Tag {
-            id: 1,
-            name: "rust".to_string(),
-            post_count: 5,
-        }];
-
-        set_tag_list(tags.clone()).await;
-        let cached = get_tag_list().await;
-
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap()[0].name, "rust");
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn single_post_cache_roundtrip() {
-        let post = PublicPost {
-            id: 1,
-            author_id: 1,
-            title: "Test".to_string(),
-            slug: "test".to_string(),
-            summary: None,
-            content_html: None,
-            published_at: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            tags: vec![],
-            cover_image: None,
-            reading_time: 1,
-            word_count: 10,
-            toc_html: None,
-            prev_post: None,
-            next_post: None,
-        };
-
-        set_post_by_slug("test", post).await;
-        let cached = get_post_by_slug("test").await;
-
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap().title, "Test");
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn post_stats_cache_roundtrip() {
-        let stats = PostStats {
-            total: 10,
-            drafts: 3,
-            published: 7,
-            trash: 2,
-            recent_30d: 4,
-            monthly_published: Vec::new(),
-        };
-
-        set_post_stats(stats.clone()).await;
-        let cached = get_post_stats().await;
-
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap().total, 10);
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn cache_invalidation_works() {
-        let post = PublicPost {
-            id: 42,
-            author_id: 1,
-            title: "Invalidation Test".to_string(),
-            slug: "invalidation-test".to_string(),
-            summary: None,
-            content_html: None,
-            published_at: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            tags: vec![],
-            cover_image: None,
-            reading_time: 1,
-            word_count: 4,
-            toc_html: None,
-            prev_post: None,
-            next_post: None,
-        };
-
-        set_post_by_slug("invalidation-test", post).await;
-        let cached_before = get_post_by_slug("invalidation-test").await;
-        assert!(cached_before.is_some());
-
-        invalidate_post_by_slug("invalidation-test").await;
-
-        let cached_after = get_post_by_slug("invalidation-test").await;
-        assert!(cached_after.is_none());
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn comment_cache_roundtrip() {
-        let comments = vec![PublicComment {
-            id: 1,
-            parent_id: None,
-            depth: 0,
-            author_name: "Alice".to_string(),
-            author_url: None,
-            avatar_url: "https://example.com/avatar".to_string(),
-            is_author: false,
-            content_html: Some("<p>Hello</p>".to_string()),
-            created_at: "刚刚".to_string(),
-            created_at_iso: "2026-01-01T00:00:00Z".to_string(),
-        }];
-
-        set_comments_by_post(42, comments.clone()).await;
-        let cached = get_comments_by_post(42).await;
-
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap().len(), 1);
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn pending_count_cache_roundtrip() {
-        set_pending_count(7).await;
-        let cached = get_pending_count().await;
-
-        assert!(cached.is_some());
-        assert_eq!(cached.unwrap(), 7);
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn comment_cache_invalidation() {
-        set_comments_by_post(99, vec![]).await;
-        assert!(get_comments_by_post(99).await.is_some());
-
-        invalidate_comments_by_post(99).await;
-        assert!(get_comments_by_post(99).await.is_none());
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn pending_count_invalidation() {
-        set_pending_count(3).await;
-        assert!(get_pending_count().await.is_some());
-
-        invalidate_pending_count().await;
-        assert!(get_pending_count().await.is_none());
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn session_cache_roundtrip() {
-        let user = SessionUser {
-            id: 42,
-            username: "cached_user".to_string(),
-            email: "cached@example.com".to_string(),
-            display_name: None,
-            avatar_url: None,
-            role: UserRole::Admin,
-            created_at: chrono::Utc::now(),
-            session_generation: 0,
-        };
-        let token_hash = "sha256_token_hash";
-
-        set_session_user(token_hash, user.clone()).await;
-        let cached = get_session_user(token_hash).await;
-
-        assert!(cached.is_some());
-        let cached_user = cached.unwrap();
-        assert_eq!(cached_user.id, user.id);
-        assert_eq!(cached_user.username, user.username);
-        assert_eq!(cached_user.email, user.email);
-        assert_eq!(cached_user.role, user.role);
-
-        invalidate_session_user(token_hash).await;
-        assert!(get_session_user(token_hash).await.is_none());
-    }
-
-    #[test]
-    fn search_key_normalization() {
-        assert_eq!(normalize_search_key("  Rust "), "rust");
-        assert_eq!(normalize_search_key("Rust"), "rust");
-        assert_eq!(normalize_search_key("  rust "), "rust");
-        assert_eq!(normalize_search_key(""), "");
-
-        let long = "a".repeat(250);
-        let normalized = normalize_search_key(&long);
+        for (raw, expected) in [
+            ("  Rust ", "rust"),
+            ("Rust", "rust"),
+            ("  rust ", "rust"),
+            ("", ""),
+        ] {
+            assert_eq!(normalize_search_key(raw), expected);
+        }
+        let normalized = normalize_search_key(&"a".repeat(250));
         assert_eq!(normalized.len(), 200);
         assert!(normalized.chars().all(|c| c == 'a'));
-
-        // 大小写与空格差异应映射到同一键。
         assert_eq!(
             normalize_search_key("  Dioxus Fullstack "),
             normalize_search_key("dioxus fullstack")
@@ -1254,73 +560,142 @@ mod tests {
 
     #[tokio::test]
     #[serial]
-    async fn search_cache_roundtrip() {
-        let query = "Rust";
-        let posts = vec![PostListItem {
+    async fn post_domain_caches_roundtrip_and_invalidation() {
+        let key = CacheKey::PublishedPosts {
+            page: 999,
+            per_page: 99,
+        };
+        set_post_list(&key, vec![sample_post_item("List Item", "list-item")], 1).await;
+        let (posts, total) = get_post_list(&key).await.expect("post list hit");
+        assert_eq!(
+            (posts.len(), posts[0].title.as_str(), total),
+            (1, "List Item", 1)
+        );
+
+        set_tag_list(vec![Tag {
             id: 1,
-            author_id: 1,
-            title: "Search Result".to_string(),
-            slug: "search-result".to_string(),
-            summary: None,
-            status: PostStatus::Published,
-            published_at: None,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            deleted_at: None,
-            tags: vec!["rust".to_string()],
-            cover_image: None,
-            reading_time: 1,
-            word_count: 10,
-        }];
+            name: "rust".into(),
+            post_count: 5,
+        }])
+        .await;
+        assert_eq!(get_tag_list().await.expect("tag list hit")[0].name, "rust");
 
-        set_search_results(query, posts.clone(), 1).await;
+        set_post_by_slug("test", sample_public_post(1, "Test", "test")).await;
+        assert_eq!(
+            get_post_by_slug("test")
+                .await
+                .expect("single post hit")
+                .title,
+            "Test"
+        );
+        SINGLE_POST_CACHE.invalidate("test").await;
+        assert!(get_post_by_slug("test").await.is_none());
 
-        // 大小写与空格差异应命中同一缓存条目。
-        let cached = get_search_results(" rust ").await;
-        assert!(cached.is_some());
-        let (cached_posts, cached_total) = cached.unwrap();
-        assert_eq!(cached_posts.len(), 1);
-        assert_eq!(cached_posts[0].title, "Search Result");
-        assert_eq!(cached_total, 1);
+        set_post_stats(PostStats {
+            total: 10,
+            drafts: 3,
+            published: 7,
+            trash: 2,
+            recent_30d: 4,
+            monthly_published: Vec::new(),
+        })
+        .await;
+        assert_eq!(get_post_stats().await.expect("post stats hit").total, 10);
 
-        invalidate_search_results();
-        assert!(get_search_results(query).await.is_none());
-    }
-
-    #[tokio::test]
-    #[serial]
-    async fn full_post_invalidation_also_clears_search_results() {
+        set_posts_by_tag("renamed-tag", vec![], 0).await;
         set_search_results("removed article", vec![], 0).await;
-        assert!(get_search_results("removed article").await.is_some());
         invalidate_all_post_caches();
+        assert!(get_post_list(&key).await.is_none());
+        assert!(get_posts_by_tag("renamed-tag").await.is_none());
+        assert!(get_tag_list().await.is_none());
         assert!(get_search_results("removed article").await.is_none());
     }
 
     #[tokio::test]
     #[serial]
-    async fn post_invalidation_clears_lists_and_tag_posts() {
-        let key = CacheKey::PublishedPosts {
-            page: 998,
-            per_page: 98,
+    async fn comment_session_and_search_caches_roundtrip_and_invalidation() {
+        set_comments_by_post(
+            42,
+            vec![PublicComment {
+                id: 1,
+                parent_id: None,
+                depth: 0,
+                author_name: "Alice".into(),
+                author_url: None,
+                avatar_url: "https://example.com/avatar".into(),
+                is_author: false,
+                content_html: Some("<p>Hello</p>".into()),
+                created_at: "刚刚".into(),
+                created_at_iso: "2026-01-01T00:00:00Z".into(),
+            }],
+        )
+        .await;
+        assert_eq!(
+            get_comments_by_post(42).await.expect("comments hit").len(),
+            1
+        );
+        COMMENT_CACHE.invalidate(&42).await;
+        assert!(get_comments_by_post(42).await.is_none());
+
+        set_pending_count(7).await;
+        assert_eq!(get_pending_count().await, Some(7));
+        PENDING_COUNT_CACHE.invalidate(&()).await;
+        assert!(get_pending_count().await.is_none());
+
+        let user = SessionUser {
+            id: 42,
+            username: "cached_user".into(),
+            email: "cached@example.com".into(),
+            display_name: None,
+            avatar_url: None,
+            role: UserRole::Admin,
+            created_at: chrono::Utc::now(),
+            session_generation: 0,
         };
-        set_post_list(&key, vec![], 0).await;
-        set_posts_by_tag("renamed-tag", vec![], 0).await;
-        set_tag_list(vec![]).await;
+        set_session_user("sha256_token_hash", user.clone()).await;
+        let cached = get_session_user("sha256_token_hash")
+            .await
+            .expect("session hit");
+        assert_eq!(cached, user);
+        invalidate_session_user("sha256_token_hash").await;
+        assert!(get_session_user("sha256_token_hash").await.is_none());
 
-        invalidate_all_post_caches();
-
-        assert!(get_post_list(&key).await.is_none());
-        assert!(get_posts_by_tag("renamed-tag").await.is_none());
-        assert!(get_tag_list().await.is_none());
+        set_search_results(
+            "Rust",
+            vec![sample_post_item("Search Result", "search-result")],
+            1,
+        )
+        .await;
+        let (posts, total) = get_search_results(" rust ").await.expect("search hit");
+        assert_eq!(
+            (posts.len(), posts[0].title.as_str(), total),
+            (1, "Search Result", 1)
+        );
+        invalidate_search_results();
+        assert!(get_search_results("Rust").await.is_none());
     }
 
-    #[tokio::test]
-    #[serial]
-    async fn search_cache_invalidation() {
-        set_search_results("tokio", vec![], 0).await;
-        assert!(get_search_results("tokio").await.is_some());
-
-        invalidate_search_results();
-        assert!(get_search_results("tokio").await.is_none());
+    #[test]
+    fn cache_stats_preserves_all_fourteen_names_in_order() {
+        let names: Vec<&str> = cache_stats().into_iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            [
+                "文章列表",
+                "标签",
+                "单篇文章",
+                "文章统计",
+                "标签文章",
+                "评论",
+                "待审评论数",
+                "会话用户",
+                "搜索",
+                "搜索建议",
+                "最新目录",
+                "Feed",
+                "友链",
+                "站点配置",
+            ]
+        );
     }
 }

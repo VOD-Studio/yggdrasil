@@ -221,18 +221,12 @@ pub(super) async fn run_restore(task_id: &str, source: File) {
     .unwrap_or_else(|join_e| Err(std::io::Error::other(join_e.to_string())));
     match restore_result {
         Ok(o) if o.status.success() => {
-            // 恢复会覆盖文章、评论、用户、设置与素材元数据；所有内存/磁盘缓存
+            // 恢复会覆盖文章、评论、用户、设置、笔记与素材元数据；所有内存/磁盘缓存
             // 必须一起冲刷。generation 仅用于观测，不能替代物理 SSR 删除。
-            crate::cache::invalidate_all_post_caches();
-            crate::cache::invalidate_all_comments();
-            crate::cache::invalidate_friend_links();
-            crate::cache::invalidate_site_settings();
-            crate::cache::invalidate_security_settings();
-            crate::cache::invalidate_image_cache_settings();
+            crate::cache::invalidate_shared_content();
             crate::cache::invalidate_log_targets();
-            crate::cache::SESSION_CACHE.invalidate_all();
+            crate::cache::invalidate_all_sessions();
             crate::api::image::invalidate_all_caches().await;
-            crate::ssr_cache::invalidate_ssr_all_public();
             tasks::update(task_id, "恢复完成", 100, TaskStatus::Done, None, None, None);
         }
         Ok(o) => {
