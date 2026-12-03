@@ -52,42 +52,42 @@ fn base_comment(
     }
 }
 
-fn approved_sample() -> Vec<PublicComment> {
-    [
-        (
+fn sample_root() -> PublicComment {
+    PublicComment {
+        is_author: true,
+        created_at: "昨天 17:30".to_string(),
+        created_at_iso: "2026-09-22T10:00:00Z".to_string(),
+        ..base_comment(
             101,
             None,
             0,
             "青禾",
-            "春天的第一片叶子，总会记得来时的风。",
-            "昨天 17:30",
-        ),
-        (102, Some(101), 1, "阿木", "我也喜欢这句话。", "昨天 18:02"),
-        (
-            103,
-            Some(102),
-            2,
-            "青禾",
-            "谢谢，愿你也有好天气。",
-            "今天 09:15",
-        ),
-    ]
-    .into_iter()
-    .map(
-        |(id, parent_id, depth, author_name, content, created_at)| PublicComment {
-            id,
-            parent_id,
-            depth,
-            author_name: author_name.to_string(),
-            author_url: None,
-            avatar_url: String::new(),
-            is_author: id != 102,
-            content_html: Some(format!("<p>{content}</p>")),
-            created_at: created_at.to_string(),
-            created_at_iso: format!("2026-09-22T{:02}:00:00Z", 10 + depth),
+            "<p>春天的第一片叶子，总会记得来时的风。</p>",
+        )
+    }
+}
+
+const SAMPLE_REPLY_HTML: &str = "<p>我也喜欢这句话。</p>";
+
+fn sample_reply(html: &str) -> PublicComment {
+    PublicComment {
+        created_at: "昨天 18:02".to_string(),
+        created_at_iso: "2026-09-22T11:00:00Z".to_string(),
+        ..base_comment(102, Some(101), 1, "阿木", html)
+    }
+}
+
+fn approved_sample() -> Vec<PublicComment> {
+    vec![
+        sample_root(),
+        sample_reply(SAMPLE_REPLY_HTML),
+        PublicComment {
+            is_author: true,
+            created_at: "今天 09:15".to_string(),
+            created_at_iso: "2026-09-22T12:00:00Z".to_string(),
+            ..base_comment(103, Some(102), 2, "青禾", "<p>谢谢，愿你也有好天气。</p>")
         },
-    )
-    .collect()
+    ]
 }
 
 fn pending_sample() -> PendingComment {
@@ -106,7 +106,7 @@ fn pending_sample() -> PendingComment {
 
 fn initial_approved(slug: &str, detail: bool) -> Vec<PublicComment> {
     match slug {
-        "comment-section" if !detail => approved_sample().into_iter().take(1).collect(),
+        "comment-section" if !detail => vec![sample_root()],
         "comment-form" | "pending-comment-item" => Vec::new(),
         _ => approved_sample(),
     }
@@ -374,26 +374,9 @@ enum CommentItemMode {
 
 /// 标准回复链（顶层 + 一条回复），`reply_html` 为回复正文。
 fn reply_chain(reply_html: &str) -> AnyView {
-    let parent = PublicComment {
-        is_author: true,
-        created_at: "昨天 17:30".to_string(),
-        created_at_iso: "2026-09-22T10:00:00Z".to_string(),
-        ..base_comment(
-            101,
-            None,
-            0,
-            "青禾",
-            "<p>春天的第一片叶子，总会记得来时的风。</p>",
-        )
-    };
-    let reply = PublicComment {
-        created_at: "昨天 18:02".to_string(),
-        created_at_iso: "2026-09-22T11:00:00Z".to_string(),
-        ..base_comment(102, Some(101), 1, "阿木", reply_html)
-    };
     view! {
-        <CommentItem comment=parent post_id=0/>
-        <CommentItem comment=reply post_id=0/>
+        <CommentItem comment=sample_root() post_id=0/>
+        <CommentItem comment=sample_reply(reply_html) post_id=0/>
     }
     .into_any()
 }
@@ -530,27 +513,9 @@ fn CommentItemPreview(detail: bool) -> impl IntoView {
     );
 
     if !detail {
-        let parent = PublicComment {
-            is_author: true,
-            created_at: "昨天 17:30".to_string(),
-            created_at_iso: "2026-09-22T10:00:00Z".to_string(),
-            ..base_comment(
-                101,
-                None,
-                0,
-                "青禾",
-                "<p>春天的第一片叶子，总会记得来时的风。</p>",
-            )
-        };
-        let reply = PublicComment {
-            created_at: "昨天 18:02".to_string(),
-            created_at_iso: "2026-09-22T11:00:00Z".to_string(),
-            ..base_comment(102, Some(101), 1, "阿木", "<p>我也喜欢这句话。</p>")
-        };
         return view! {
             <div class="comment-list showcase-comment-list">
-                <CommentItem comment=parent post_id=0/>
-                <CommentItem comment=reply post_id=0/>
+                {reply_chain(SAMPLE_REPLY_HTML)}
             </div>
         }
         .into_any();
@@ -611,70 +576,30 @@ fn list_mode_data(mode: CommentListMode) -> (Vec<PublicComment>, Vec<PendingComm
         CommentListMode::ApprovedOnly => (approved_sample(), Vec::new()),
         CommentListMode::Empty => (Vec::new(), Vec::new()),
         CommentListMode::ComplexTree => {
-            let tree_approved = vec![
-                PublicComment {
-                    is_author: true,
-                    created_at: "昨天 10:00".to_string(),
-                    created_at_iso: "2026-09-22T10:00:00Z".to_string(),
-                    ..base_comment(201, None, 0, "青禾", "<p>新功能组件图鉴上线，欢迎大家体验！</p>")
-                },
-                PublicComment {
-                    created_at: "昨天 11:30".to_string(),
-                    created_at_iso: "2026-09-22T11:30:00Z".to_string(),
-                    ..base_comment(
-                        202,
-                        Some(201),
-                        1,
-                        "阿木",
-                        "<p>交互非常流畅，尤其细节动画很精致。</p>",
-                    )
-                },
-                PublicComment {
-                    is_author: true,
-                    created_at: "昨天 12:00".to_string(),
-                    created_at_iso: "2026-09-22T12:00:00Z".to_string(),
-                    ..base_comment(
-                        203,
-                        Some(202),
-                        2,
-                        "青禾",
-                        "<p>感谢支持，我们会继续完善体验。</p>",
-                    )
-                },
-                PublicComment {
-                    created_at: "昨天 14:00".to_string(),
-                    created_at_iso: "2026-09-22T14:00:00Z".to_string(),
-                    ..base_comment(
-                        204,
-                        None,
-                        0,
-                        "林间微风",
-                        "<p>请问后台支持自定义主题色配置吗？</p>",
-                    )
-                },
-                PublicComment {
-                    created_at: "昨天 15:00".to_string(),
-                    created_at_iso: "2026-09-22T15:00:00Z".to_string(),
-                    // 孤儿评论：指向不存在的父评论
-                    ..base_comment(
-                        205,
-                        Some(99999),
-                        1,
-                        "探索者",
-                        "<p>这是指向已失效父评论的孤儿评论（parent_id = 99999）。CommentList 自动将其降为顶层展示，确保评论不会静默丢失。</p>",
-                    )
-                },
-            ];
+            let tree_approved = [
+                (201, None, 0, "青禾", true, "10:00", "新功能组件图鉴上线，欢迎大家体验！"),
+                (202, Some(201), 1, "阿木", false, "11:30", "交互非常流畅，尤其细节动画很精致。"),
+                (203, Some(202), 2, "青禾", true, "12:00", "感谢支持，我们会继续完善体验。"),
+                (204, None, 0, "林间微风", false, "14:00", "请问后台支持自定义主题色配置吗？"),
+                (205, Some(99999), 1, "探索者", false, "15:00",
+                    "这是指向已失效父评论的孤儿评论（parent_id = 99999）。CommentList 自动将其降为顶层展示，确保评论不会静默丢失。"),
+            ]
+            .into_iter()
+            .map(|(id, parent_id, depth, author, is_author, time, content)| PublicComment {
+                is_author,
+                created_at: format!("昨天 {time}"),
+                created_at_iso: format!("2026-09-22T{time}:00Z"),
+                ..base_comment(id, parent_id, depth, author, &format!("<p>{content}</p>"))
+            })
+            .collect();
             let tree_pending = vec![PendingComment {
                 id: -20,
                 parent_id: Some(204),
                 depth: 1,
-                author_name: "叶子访客".to_string(),
-                author_url: None,
-                avatar_url: String::new(),
                 content_md: "支持的，可以在系统设置中调整调色板。".to_string(),
                 created_at: "2026-09-22T14:30:00Z".to_string(),
                 stored_at: "2026-09-22T14:30:00Z".to_string(),
+                ..pending_sample()
             }];
             (tree_approved, tree_pending)
         }
@@ -695,28 +620,13 @@ fn CommentListPreview(detail: bool) -> impl IntoView {
     );
 
     if !detail {
-        let comments = vec![PublicComment {
-            is_author: true,
-            created_at: "昨天 17:30".to_string(),
-            created_at_iso: "2026-09-22T10:00:00Z".to_string(),
-            ..base_comment(
-                101,
-                None,
-                0,
-                "青禾",
-                "<p>春天的第一片叶子，总会记得来时的风。</p>",
-            )
-        }];
+        let comments = vec![sample_root()];
         let pending = vec![PendingComment {
-            id: -10,
             parent_id: Some(101),
             depth: 1,
-            author_name: "叶子访客".to_string(),
-            author_url: None,
-            avatar_url: String::new(),
-            content_md: "这条样例评论正在等待审核。".to_string(),
             created_at: "2026-09-22T10:30:00Z".to_string(),
             stored_at: "2026-09-22T10:30:00Z".to_string(),
+            ..pending_sample()
         }];
         return view! {
             <div class="showcase-comment-list">

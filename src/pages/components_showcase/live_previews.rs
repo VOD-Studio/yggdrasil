@@ -37,288 +37,304 @@ pub(super) fn LiveComponentPreview(
     #[prop(optional)] alert_variant: Option<RwSignal<String>>,
     #[prop(optional)] alert_message: Option<RwSignal<String>>,
 ) -> impl IntoView {
-    let checked = checked.unwrap_or_else(|| RwSignal::new(true));
-    let danger = danger.unwrap_or_else(|| RwSignal::new(false));
-    let alert_variant = alert_variant.unwrap_or_else(|| RwSignal::new("success".to_string()));
-    let alert_message =
-        alert_message.unwrap_or_else(|| RwSignal::new("已保存，新的想法正在生长。".to_string()));
-    let switch_on = RwSignal::new(true);
-    let selected_radio = RwSignal::new("public".to_string());
-    let select_value = RwSignal::new("leaf".to_string());
-    let time_value = RwSignal::new("08:30".to_string());
-    let input_value = RwSignal::new(String::new());
-    let textarea_value = RwSignal::new(String::new());
-    let tab_value = RwSignal::new("all".to_string());
-    let seg_mode = RwSignal::new("light".to_string());
-    let page = RwSignal::new(1i32);
-    let number_value = RwSignal::new(14i64);
-    let clicked = RwSignal::new(false);
-    let popover_open = RwSignal::new(false);
-    let popover_x = RwSignal::new(550i32);
-    let popover_y = RwSignal::new(330i32);
-    let modal_open = RwSignal::new(false);
-    let modal_closing = RwSignal::new(false);
-    let confirm_open = RwSignal::new(false);
-    let filter = RwSignal::new(false);
-
     match name.as_str() {
-        "Checkbox" => view! {
-            <div class="showcase-preview-stack">
-                <label class=move || {
-                    if danger.get() { "showcase-check-row danger" } else { "showcase-check-row" }
-                }>
-                    <Checkbox
-                        checked=checked
-                        danger=danger
-                        onchange=move |value: bool| checked.set(value)
-                    />
-                    "记住这个小小的选择"
-                </label>
-                {(!detail)
-                    .then(|| {
-                        view! {
-                            <label class="showcase-check-row">
-                                <Checkbox
-                                    checked=filter
-                                    onchange=move |value: bool| filter.set(value)
-                                />
-                                "接收新的生长消息"
-                            </label>
-                            <label class="showcase-check-row danger">
-                                <Checkbox checked=true danger=true onchange=move |_: bool| {}/>
-                                "确认移除这条记录"
-                            </label>
-                        }
-                    })}
-            </div>
-        }
-        .into_any(),
-        "Radio" => view! {
-            <div class="showcase-preview-stack" role="radiogroup" aria-label="分享范围">
-                {[("public", "公开分享"), ("private", "仅自己可见")]
-                    .into_iter()
-                    .map(|(value, label)| {
-                        view! {
-                            <label class="showcase-check-row">
-                                <Radio
-                                    name="showcase-visibility"
-                                    value=value
-                                    checked=move || selected_radio.get() == value
-                                    onchange=move |value: String| selected_radio.set(value)
-                                />
-                                {label}
-                            </label>
-                        }
-                    })
-                    .collect_view()}
-                <label class="showcase-check-row">
-                    <Radio
-                        name="showcase-visibility"
-                        value="unavailable"
-                        checked=false
-                        disabled=true
-                        onchange=move |_: String| {}
-                    />
-                    "暂不可用"
-                </label>
-            </div>
-        }
-        .into_any(),
-        "ToggleSwitch" => view! {
-            <div class="showcase-preview-stack">
-                <div class="showcase-switch-row">
-                    <span>"接收更新"</span>
-                    <ToggleSwitch
-                        checked=switch_on
-                        ontoggle=move |()| switch_on.update(|on| *on = !*on)
-                    />
+        "Checkbox" => {
+            let checked = checked.unwrap_or_else(|| RwSignal::new(true));
+            let danger = danger.unwrap_or_else(|| RwSignal::new(false));
+            let filter = RwSignal::new(false);
+            view! {
+                <div class="showcase-preview-stack">
+                    <label class=move || {
+                        if danger.get() { "showcase-check-row danger" } else { "showcase-check-row" }
+                    }>
+                        <Checkbox
+                            checked=checked
+                            danger=danger
+                            onchange=move |value: bool| checked.set(value)
+                        />
+                        "记住这个小小的选择"
+                    </label>
+                    {(!detail)
+                        .then(|| {
+                            view! {
+                                <label class="showcase-check-row">
+                                    <Checkbox
+                                        checked=filter
+                                        onchange=move |value: bool| filter.set(value)
+                                    />
+                                    "接收新的生长消息"
+                                </label>
+                                <label class="showcase-check-row danger">
+                                    <Checkbox checked=true danger=true onchange=move |_: bool| {}/>
+                                    "确认移除这条记录"
+                                </label>
+                            }
+                        })}
                 </div>
-                <div class="showcase-switch-row">
-                    <span>"自动备份"</span>
-                    <ToggleSwitch
-                        checked=filter
-                        ontoggle=move |()| filter.update(|on| *on = !*on)
-                    />
+            }
+            .into_any()
+        }
+        "Radio" => {
+            let selected_radio = RwSignal::new("public".to_string());
+            view! {
+                <div class="showcase-preview-stack" role="radiogroup" aria-label="分享范围">
+                    {[("public", "公开分享"), ("private", "仅自己可见")]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            view! {
+                                <label class="showcase-check-row">
+                                    <Radio
+                                        name="showcase-visibility"
+                                        value=value
+                                        checked=move || selected_radio.get() == value
+                                        onchange=move |value: String| selected_radio.set(value)
+                                    />
+                                    {label}
+                                </label>
+                            }
+                        })
+                        .collect_view()}
+                    <label class="showcase-check-row">
+                        <Radio
+                            name="showcase-visibility"
+                            value="unavailable"
+                            checked=false
+                            disabled=true
+                            onchange=move |_: String| {}
+                        />
+                        "暂不可用"
+                    </label>
                 </div>
-            </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "FormSelect" => view! {
-            <div class="showcase-preview-stack">
-                <div class="showcase-preview-field">
-                    <FormLabel label="素材排序" html_for="showcase-sort"/>
-                    <FormSelect
-                        id="showcase-sort"
-                        value=select_value
-                        options=vec![
-                            ("leaf".to_string(), "最新上传"),
-                            ("design".to_string(), "体积最大"),
-                            ("daily".to_string(), "引用最多"),
-                            ("name".to_string(), "按文件名"),
-                        ]
-                        disabled_options=vec![("name".to_string(), "需要先重建索引")]
-                        onchange=move |value: String| select_value.set(value)
-                    />
+        "ToggleSwitch" => {
+            let switch_on = RwSignal::new(true);
+            let filter = RwSignal::new(false);
+            view! {
+                <div class="showcase-preview-stack">
+                    <div class="showcase-switch-row">
+                        <span>"接收更新"</span>
+                        <ToggleSwitch
+                            checked=switch_on
+                            ontoggle=move |()| switch_on.update(|on| *on = !*on)
+                        />
+                    </div>
+                    <div class="showcase-switch-row">
+                        <span>"自动备份"</span>
+                        <ToggleSwitch
+                            checked=filter
+                            ontoggle=move |()| filter.update(|on| *on = !*on)
+                        />
+                    </div>
                 </div>
-                <div class="showcase-preview-field">
-                    <FormLabel label="主题标签（多于 8 项时可筛选）" html_for="showcase-tag"/>
-                    <FormSelect
-                        id="showcase-tag"
-                        value=tab_value
-                        options=vec![
-                            ("all".to_string(), "全部标签"),
-                            ("rust".to_string(), "Rust"),
-                            ("dioxus".to_string(), "Dioxus"),
-                            ("pg".to_string(), "PostgreSQL"),
-                            ("wasm".to_string(), "WebAssembly"),
-                            ("design".to_string(), "设计"),
-                            ("arch".to_string(), "架构"),
-                            ("note".to_string(), "读书笔记"),
-                            ("emu".to_string(), "模拟器"),
-                            ("mcp".to_string(), "MCP"),
-                        ]
-                        onchange=move |value: String| tab_value.set(value)
-                    />
+            }
+            .into_any()
+        }
+        "FormSelect" => {
+            let select_value = RwSignal::new("leaf".to_string());
+            let tab_value = RwSignal::new("all".to_string());
+            view! {
+                <div class="showcase-preview-stack">
+                    <div class="showcase-preview-field">
+                        <FormLabel label="素材排序" html_for="showcase-sort"/>
+                        <FormSelect
+                            id="showcase-sort"
+                            value=select_value
+                            options=vec![
+                                ("leaf".to_string(), "最新上传"),
+                                ("design".to_string(), "体积最大"),
+                                ("daily".to_string(), "引用最多"),
+                                ("name".to_string(), "按文件名"),
+                            ]
+                            disabled_options=vec![("name".to_string(), "需要先重建索引")]
+                            onchange=move |value: String| select_value.set(value)
+                        />
+                    </div>
+                    <div class="showcase-preview-field">
+                        <FormLabel label="主题标签（多于 8 项时可筛选）" html_for="showcase-tag"/>
+                        <FormSelect
+                            id="showcase-tag"
+                            value=tab_value
+                            options=vec![
+                                ("all".to_string(), "全部标签"),
+                                ("rust".to_string(), "Rust"),
+                                ("dioxus".to_string(), "Dioxus"),
+                                ("pg".to_string(), "PostgreSQL"),
+                                ("wasm".to_string(), "WebAssembly"),
+                                ("design".to_string(), "设计"),
+                                ("arch".to_string(), "架构"),
+                                ("note".to_string(), "读书笔记"),
+                                ("emu".to_string(), "模拟器"),
+                                ("mcp".to_string(), "MCP"),
+                            ]
+                            onchange=move |value: String| tab_value.set(value)
+                        />
+                    </div>
                 </div>
-            </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "TimePicker" => view! {
-            <TimePicker
-                value=time_value
-                onchange=move |value: String| time_value.set(value)
-            />
+        "TimePicker" => {
+            let time_value = RwSignal::new("08:30".to_string());
+            view! {
+                <TimePicker
+                    value=time_value
+                    onchange=move |value: String| time_value.set(value)
+                />
+            }
+            .into_any()
         }
-        .into_any(),
-        "FormInput" => view! {
-            <FormInput
-                r#type="text"
-                placeholder="一个新的开始…"
-                value=input_value
-                oninput=move |value: String| input_value.set(value)
-            />
-        }
-        .into_any(),
-        "FormTextarea" => view! {
-            <FormTextarea
-                rows=4
-                placeholder="写下这篇文章想说的事…"
-                value=textarea_value
-                oninput=move |value: String| textarea_value.set(value)
-            />
-        }
-        .into_any(),
-        "FormLabel" => view! {
-            <div class="showcase-preview-field">
-                <FormLabel label="文章标题" html_for="showcase-title"/>
+        "FormInput" => {
+            let input_value = RwSignal::new(String::new());
+            view! {
                 <FormInput
-                    id="showcase-title"
                     r#type="text"
-                    placeholder="点击标签也能聚焦这里"
+                    placeholder="一个新的开始…"
                     value=input_value
                     oninput=move |value: String| input_value.set(value)
                 />
-            </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "Button" => view! {
-            <div class="showcase-button-groups">
-                <div class="showcase-preview-row">
-                    <Button onclick=move |_: MouseEvent| clicked.set(true)>
-                        {move || if clicked.get() { "已发布" } else { "发布文章" }}
-                    </Button>
-                    <Button variant=ButtonVariant::Secondary icon=IconName::Save>
-                        "保存草稿"
-                    </Button>
-                    <Button variant=ButtonVariant::Outline>"预览"</Button>
-                    <Button variant=ButtonVariant::Ghost>"取消"</Button>
-                    <Button variant=ButtonVariant::Danger>"永久删除"</Button>
-                    <Button variant=ButtonVariant::Secondary loading=true>
-                        "处理中"
-                    </Button>
+        "FormTextarea" => {
+            let textarea_value = RwSignal::new(String::new());
+            view! {
+                <FormTextarea
+                    rows=4
+                    placeholder="写下这篇文章想说的事…"
+                    value=textarea_value
+                    oninput=move |value: String| textarea_value.set(value)
+                />
+            }
+            .into_any()
+        }
+        "FormLabel" => {
+            let input_value = RwSignal::new(String::new());
+            view! {
+                <div class="showcase-preview-field">
+                    <FormLabel label="文章标题" html_for="showcase-title"/>
+                    <FormInput
+                        id="showcase-title"
+                        r#type="text"
+                        placeholder="点击标签也能聚焦这里"
+                        value=input_value
+                        oninput=move |value: String| input_value.set(value)
+                    />
                 </div>
-                <div class="showcase-preview-row">
-                    <Button size=ButtonSize::Xs variant=ButtonVariant::Secondary>
-                        "XS"
-                    </Button>
-                    <Button size=ButtonSize::Sm variant=ButtonVariant::Secondary>
-                        "SM"
-                    </Button>
-                    <Button variant=ButtonVariant::Secondary>"MD"</Button>
-                    <Button size=ButtonSize::Lg variant=ButtonVariant::Secondary>
-                        "LG"
-                    </Button>
-                    <Button variant=ButtonVariant::DangerSoft icon=IconName::Trash>
-                        "清空回收站"
-                    </Button>
+            }
+            .into_any()
+        }
+        "Button" => {
+            let clicked = RwSignal::new(false);
+            view! {
+                <div class="showcase-button-groups">
+                    <div class="showcase-preview-row">
+                        <Button onclick=move |_: MouseEvent| clicked.set(true)>
+                            {move || if clicked.get() { "已发布" } else { "发布文章" }}
+                        </Button>
+                        <Button variant=ButtonVariant::Secondary icon=IconName::Save>
+                            "保存草稿"
+                        </Button>
+                        <Button variant=ButtonVariant::Outline>"预览"</Button>
+                        <Button variant=ButtonVariant::Ghost>"取消"</Button>
+                        <Button variant=ButtonVariant::Danger>"永久删除"</Button>
+                        <Button variant=ButtonVariant::Secondary loading=true>
+                            "处理中"
+                        </Button>
+                    </div>
+                    <div class="showcase-preview-row">
+                        <Button size=ButtonSize::Xs variant=ButtonVariant::Secondary>
+                            "XS"
+                        </Button>
+                        <Button size=ButtonSize::Sm variant=ButtonVariant::Secondary>
+                            "SM"
+                        </Button>
+                        <Button variant=ButtonVariant::Secondary>"MD"</Button>
+                        <Button size=ButtonSize::Lg variant=ButtonVariant::Secondary>
+                            "LG"
+                        </Button>
+                        <Button variant=ButtonVariant::DangerSoft icon=IconName::Trash>
+                            "清空回收站"
+                        </Button>
+                    </div>
                 </div>
-            </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "IconButton" => view! {
-            <div class="showcase-preview-row">
-                <IconButton icon=IconName::Copy label="复制链接"/>
-                <IconButton
-                    icon=IconName::Search
-                    label="搜索"
-                    shortcut="⌘K"
-                    variant=ButtonVariant::Secondary
-                />
-                <IconButton
-                    icon=IconName::PanelLeft
-                    label="收起侧栏"
-                    pressed=Signal::derive(move || Some(clicked.get()))
-                    onclick=move |_: MouseEvent| clicked.update(|on| *on = !*on)
-                />
-                <IconButton icon=IconName::Trash label="删除" disabled=true/>
-            </div>
+        "IconButton" => {
+            let clicked = RwSignal::new(false);
+            view! {
+                <div class="showcase-preview-row">
+                    <IconButton icon=IconName::Copy label="复制链接"/>
+                    <IconButton
+                        icon=IconName::Search
+                        label="搜索"
+                        shortcut="⌘K"
+                        variant=ButtonVariant::Secondary
+                    />
+                    <IconButton
+                        icon=IconName::PanelLeft
+                        label="收起侧栏"
+                        pressed=Signal::derive(move || Some(clicked.get()))
+                        onclick=move |_: MouseEvent| clicked.update(|on| *on = !*on)
+                    />
+                    <IconButton icon=IconName::Trash label="删除" disabled=true/>
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "NumberInput" => view! {
-            <div class="showcase-preview-field">
-                <FormLabel label="日志保留" html_for="showcase-retention"/>
-                <NumberInput
-                    id="showcase-retention"
-                    value=number_value
-                    min=1
-                    max=90
-                    unit="天"
-                    hint="超过保留期的日志由后台任务自动清理。".to_string()
-                    onchange=move |value: i64| number_value.set(value)
-                />
-            </div>
+        "NumberInput" => {
+            let number_value = RwSignal::new(14i64);
+            view! {
+                <div class="showcase-preview-field">
+                    <FormLabel label="日志保留" html_for="showcase-retention"/>
+                    <NumberInput
+                        id="showcase-retention"
+                        value=number_value
+                        min=1
+                        max=90
+                        unit="天"
+                        hint="超过保留期的日志由后台任务自动清理。".to_string()
+                        onchange=move |value: i64| number_value.set(value)
+                    />
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "Menu" => view! {
-            <div class="showcase-centered-demo">
-                <Menu
-                    label="更多操作"
-                    items=vec![
-                        MenuItem::new("edit", "编辑").icon(IconName::Pencil),
-                        MenuItem::new("copy", "复制链接").icon(IconName::Link).shortcut("⌘C"),
-                        MenuItem::new("archive", "归档")
-                            .icon(IconName::Archive)
-                            .disabled("已发布的文章不能归档"),
-                        MenuItem::new("trash", "移入回收站")
-                            .icon(IconName::Trash)
-                            .danger()
-                            .separated(),
-                    ]
-                    on_select=move |id: &'static str| input_value.set(id.to_string())
-                />
-                {move || {
-                    (!input_value.get().is_empty())
-                        .then(|| {
-                            view! {
-                                <p class="showcase-demo-readout">
-                                    {move || format!("on_select: {}", input_value.get())}
-                                </p>
-                            }
-                        })
-                }}
-            </div>
+        "Menu" => {
+            let input_value = RwSignal::new(String::new());
+            view! {
+                <div class="showcase-centered-demo">
+                    <Menu
+                        label="更多操作"
+                        items=vec![
+                            MenuItem::new("edit", "编辑").icon(IconName::Pencil),
+                            MenuItem::new("copy", "复制链接").icon(IconName::Link).shortcut("⌘C"),
+                            MenuItem::new("archive", "归档")
+                                .icon(IconName::Archive)
+                                .disabled("已发布的文章不能归档"),
+                            MenuItem::new("trash", "移入回收站")
+                                .icon(IconName::Trash)
+                                .danger()
+                                .separated(),
+                        ]
+                        on_select=move |id: &'static str| input_value.set(id.to_string())
+                    />
+                    {move || {
+                        (!input_value.get().is_empty())
+                            .then(|| {
+                                view! {
+                                    <p class="showcase-demo-readout">
+                                        {move || format!("on_select: {}", input_value.get())}
+                                    </p>
+                                }
+                            })
+                    }}
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
         "ToastRegion" => view! { <ToastDemo/> }.into_any(),
         "BottomSheet" => view! { <BottomSheetDemo/> }.into_any(),
         "Breadcrumb" => view! {
@@ -335,46 +351,50 @@ pub(super) fn LiveComponentPreview(
         "ComposerInput" => view! { <ComposerInputDemo/> }.into_any(),
         "ComposerSend" => view! { <ComposerSendDemo/> }.into_any(),
         "AdminPalette" => view! { <AdminPaletteDemo/> }.into_any(),
-        "SegmentedControl" => view! {
-            <div class="showcase-preview-stack showcase-preview-fill">
-                <SegmentedControl
-                    items=vec![
-                        SegmentedItem::new("all".to_string(), "全部"),
-                        SegmentedItem::new("published".to_string(), "已发布"),
-                        SegmentedItem::new("draft".to_string(), "草稿"),
-                    ]
-                    value=tab_value
-                    aria_label="文章状态示例"
-                    on_change=move |value: String| tab_value.set(value)
-                />
-                {detail
-                    .then(|| {
-                        view! {
-                            <div class="showcase-preview-fill">
-                                <SegmentedControl
-                                    items=segmented_mode_items()
-                                    value=seg_mode
-                                    kind=SegmentedKind::Radio
-                                    size=SegmentedSize::Sm
-                                    aria_label="外观示例（宽）"
-                                    on_change=move |value: String| seg_mode.set(value)
-                                />
-                            </div>
-                            <div style="width: 11rem">
-                                <SegmentedControl
-                                    items=segmented_mode_items()
-                                    value=seg_mode
-                                    kind=SegmentedKind::Radio
-                                    size=SegmentedSize::Sm
-                                    aria_label="外观示例（窄）"
-                                    on_change=move |value: String| seg_mode.set(value)
-                                />
-                            </div>
-                        }
-                    })}
-            </div>
+        "SegmentedControl" => {
+            let tab_value = RwSignal::new("all".to_string());
+            let seg_mode = RwSignal::new("light".to_string());
+            view! {
+                <div class="showcase-preview-stack showcase-preview-fill">
+                    <SegmentedControl
+                        items=vec![
+                            SegmentedItem::new("all".to_string(), "全部"),
+                            SegmentedItem::new("published".to_string(), "已发布"),
+                            SegmentedItem::new("draft".to_string(), "草稿"),
+                        ]
+                        value=tab_value
+                        aria_label="文章状态示例"
+                        on_change=move |value: String| tab_value.set(value)
+                    />
+                    {detail
+                        .then(|| {
+                            view! {
+                                <div class="showcase-preview-fill">
+                                    <SegmentedControl
+                                        items=segmented_mode_items()
+                                        value=seg_mode
+                                        kind=SegmentedKind::Radio
+                                        size=SegmentedSize::Sm
+                                        aria_label="外观示例（宽）"
+                                        on_change=move |value: String| seg_mode.set(value)
+                                    />
+                                </div>
+                                <div style="width: 11rem">
+                                    <SegmentedControl
+                                        items=segmented_mode_items()
+                                        value=seg_mode
+                                        kind=SegmentedKind::Radio
+                                        size=SegmentedSize::Sm
+                                        aria_label="外观示例（窄）"
+                                        on_change=move |value: String| seg_mode.set(value)
+                                    />
+                                </div>
+                            }
+                        })}
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
         "Pagination" => view! {
             <div class="showcase-form-demo" inert="true">
                 <Pagination
@@ -387,18 +407,21 @@ pub(super) fn LiveComponentPreview(
             </div>
         }
         .into_any(),
-        "TablePager" => view! {
-            <div class="admin-panel showcase-form-demo">
-                <TablePager
-                    page=page
-                    total=57_i64
-                    per_page=20
-                    unit="篇"
-                    on_change=move |value: i32| page.set(value)
-                />
-            </div>
+        "TablePager" => {
+            let page = RwSignal::new(1i32);
+            view! {
+                <div class="admin-panel showcase-form-demo">
+                    <TablePager
+                        page=page
+                        total=57_i64
+                        per_page=20
+                        unit="篇"
+                        on_change=move |value: i32| page.set(value)
+                    />
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
         "Tooltip" => view! {
             <div class="showcase-preview-row">
                 <Tooltip tip="复制链接">
@@ -419,96 +442,114 @@ pub(super) fn LiveComponentPreview(
             </div>
         }
         .into_any(),
-        "Popover" => view! {
-            <div class="showcase-popover-example">
-                <button
-                    class="showcase-demo-button secondary"
-                    on:click=move |event: MouseEvent| {
-                        event.stop_propagation();
-                        popover_x.set(event.client_x());
-                        popover_y.set(event.client_y() - event.offset_y());
-                        popover_open.update(|open| *open = !*open);
-                    }
-                >
-                    "试试浮层 ↗"
-                </button>
-                <Popover
-                    open=popover_open
-                    anchor_x=popover_x
-                    anchor_y=popover_y
-                    placement="top"
-                    align="center"
-                    on_close=move |()| popover_open.set(false)
-                >
-                    <div class="showcase-popover-content">
-                        <p>"要保留这片小小的灵感吗？"</p>
-                        <div class="showcase-popover-actions">
-                            <button
-                                class="showcase-demo-button secondary"
-                                on:click=move |_| popover_open.set(false)
-                            >
-                                "取消"
-                            </button>
+        "Popover" => {
+            let popover_open = RwSignal::new(false);
+            let popover_x = RwSignal::new(550i32);
+            let popover_y = RwSignal::new(330i32);
+            view! {
+                <div class="showcase-popover-example">
+                    <button
+                        class="showcase-demo-button secondary"
+                        on:click=move |event: MouseEvent| {
+                            event.stop_propagation();
+                            popover_x.set(event.client_x());
+                            popover_y.set(event.client_y() - event.offset_y());
+                            popover_open.update(|open| *open = !*open);
+                        }
+                    >
+                        "试试浮层 ↗"
+                    </button>
+                    <Popover
+                        open=popover_open
+                        anchor_x=popover_x
+                        anchor_y=popover_y
+                        placement="top"
+                        align="center"
+                        on_close=move |()| popover_open.set(false)
+                    >
+                        <div class="showcase-popover-content">
+                            <p>"要保留这片小小的灵感吗？"</p>
+                            <div class="showcase-popover-actions">
+                                <button
+                                    class="showcase-demo-button secondary"
+                                    on:click=move |_| popover_open.set(false)
+                                >
+                                    "取消"
+                                </button>
+                                <button
+                                    class="showcase-demo-button"
+                                    on:click=move |_| popover_open.set(false)
+                                >
+                                    "保留"
+                                </button>
+                            </div>
+                        </div>
+                    </Popover>
+                </div>
+            }
+            .into_any()
+        }
+        "ModalShell" => {
+            let modal_open = RwSignal::new(false);
+            let modal_closing = RwSignal::new(false);
+            view! {
+                <div>
+                    <button
+                        class="showcase-demo-button secondary"
+                        on:click=move |_| modal_open.set(true)
+                    >
+                        "打开一扇小窗 ↗"
+                    </button>
+                    <ModalShell visible=modal_open closing=modal_closing title="留住一片灵感">
+                        <div class="showcase-demo-modal-content">
+                            <h2>"留住一片灵感。"</h2>
+                            <p>"让内容拥有一点专注的空间。"</p>
                             <button
                                 class="showcase-demo-button"
-                                on:click=move |_| popover_open.set(false)
+                                on:click=move |_| {
+                                    modal_closing.set(true);
+                                    modal_open.set(false);
+                                }
                             >
-                                "保留"
+                                "收好了"
                             </button>
                         </div>
-                    </div>
-                </Popover>
-            </div>
+                    </ModalShell>
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "ModalShell" => view! {
-            <div>
-                <button
-                    class="showcase-demo-button secondary"
-                    on:click=move |_| modal_open.set(true)
-                >
-                    "打开一扇小窗 ↗"
-                </button>
-                <ModalShell visible=modal_open closing=modal_closing title="留住一片灵感">
-                    <div class="showcase-demo-modal-content">
-                        <h2>"留住一片灵感。"</h2>
-                        <p>"让内容拥有一点专注的空间。"</p>
-                        <button
-                            class="showcase-demo-button"
-                            on:click=move |_| {
-                                modal_closing.set(true);
-                                modal_open.set(false);
-                            }
-                        >
-                            "收好了"
-                        </button>
-                    </div>
-                </ModalShell>
-            </div>
+        "ConfirmDialog" => {
+            let confirm_open = RwSignal::new(false);
+            view! {
+                <div>
+                    <button
+                        class="showcase-demo-button secondary"
+                        on:click=move |_| confirm_open.set(true)
+                    >
+                        "清空回收站"
+                    </button>
+                    <ConfirmDialog
+                        visible=confirm_open
+                        title="清空回收站？"
+                        description="3 篇文章会被彻底删除，无法恢复。被这些文章引用的素材会变为未引用。"
+                        confirm_label="彻底删除"
+                        on_confirm=move |()| {}
+                    />
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
-        "ConfirmDialog" => view! {
-            <div>
-                <button
-                    class="showcase-demo-button secondary"
-                    on:click=move |_| confirm_open.set(true)
-                >
-                    "清空回收站"
-                </button>
-                <ConfirmDialog
-                    visible=confirm_open
-                    title="清空回收站？"
-                    description="3 篇文章会被彻底删除，无法恢复。被这些文章引用的素材会变为未引用。"
-                    confirm_label="彻底删除"
-                    on_confirm=move |()| {}
-                />
-            </div>
+        "AlertBox" => {
+            let alert_variant =
+                alert_variant.unwrap_or_else(|| RwSignal::new("success".to_string()));
+            let alert_message = alert_message
+                .unwrap_or_else(|| RwSignal::new("已保存，新的想法正在生长。".to_string()));
+            view! {
+                <AlertBoxDemo detail=detail alert_variant=alert_variant alert_message=alert_message/>
+            }
+            .into_any()
         }
-        .into_any(),
-        "AlertBox" => view! {
-            <AlertBoxDemo detail=detail alert_variant=alert_variant alert_message=alert_message/>
-        }
-        .into_any(),
         "StatusBadge" => view! {
             <div class="showcase-preview-row">
                 <StatusBadge color_class="badge-success" label="已发布"/>
@@ -590,16 +631,19 @@ pub(super) fn LiveComponentPreview(
             </div>
         }
         .into_any(),
-        "LoadError" => view! {
-            <div class="showcase-load-preview">
-                <LoadError
-                    title="文章暂时没能加载"
-                    retrying=clicked
-                    on_retry=move |()| clicked.set(true)
-                />
-            </div>
+        "LoadError" => {
+            let clicked = RwSignal::new(false);
+            view! {
+                <div class="showcase-load-preview">
+                    <LoadError
+                        title="文章暂时没能加载"
+                        retrying=clicked
+                        on_retry=move |()| clicked.set(true)
+                    />
+                </div>
+            }
+            .into_any()
         }
-        .into_any(),
         _ => panic!("基础组件缺少预览: {name}"),
     }
 }
