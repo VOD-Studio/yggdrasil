@@ -12,7 +12,7 @@ use leptos::task::spawn_local;
 
 use super::SettingsSection;
 use crate::api::error::ApiError;
-use crate::components::forms::NumberInput;
+use crate::components::forms::{FormInput, NumberInput};
 use crate::components::ui::use_toast;
 use crate::utils::error::failure_message;
 
@@ -316,12 +316,30 @@ pub(super) fn NumberRow(
     }
 }
 
+/// 有字数上限的文本设置行。
+#[component]
+pub(super) fn TextRow(
+    label: &'static str,
+    id: &'static str,
+    #[prop(into)] value: Signal<String>,
+    maxlength: i32,
+    placeholder: &'static str,
+    #[prop(optional, into)] hint: String,
+    #[prop(into)] oninput: Callback<String>,
+) -> impl IntoView {
+    view! {
+        <SettingRow label=label html_for=id hint=hint>
+            <FormInput id=id value=value maxlength=maxlength placeholder=placeholder oninput=oninput/>
+        </SettingRow>
+    }
+}
+
 /// 标签在左、控件与说明在右的一行。
 #[component]
 pub(super) fn SettingRow(
     #[prop(into)] label: String,
     #[prop(optional, into)] html_for: Option<String>,
-    #[prop(optional, into)] hint: Option<String>,
+    #[prop(optional, into)] hint: String,
     children: Children,
 ) -> impl IntoView {
     let label_view = match html_for {
@@ -331,7 +349,7 @@ pub(super) fn SettingRow(
     view! {
         <div class="settings-row">
             {label_view} <div class="settings-control">
-                {children()} {hint.map(|hint| view! { <p class="settings-hint">{hint}</p> })}
+                {children()} {(!hint.is_empty()).then(|| view! { <p class="settings-hint">{hint}</p> })}
             </div>
         </div>
     }
