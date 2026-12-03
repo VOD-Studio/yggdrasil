@@ -1,10 +1,8 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import path from 'node:path';
-import { loadPlaywright } from './libs-modules.ts';
+import * as path from 'node:path';
+import { createReporter, launchBrowser, openPage, runCli, spaPush } from './lib/pw.ts';
 
-const { chromium } = loadPlaywright();
 type StreamListener =
   | EventListenerOrEventListenerObject
   | ((this: EventSource, event: MessageEvent<unknown>) => unknown)
@@ -20,91 +18,89 @@ type ScriptWindow = Window &
     __runnerStreams: StreamRecord[];
     __runnerFailSSE: boolean;
     __runnerPollOutput: string;
-    __routeTransitions: { push(route: string): void };
     CodeMirrorEditor: { _instances: Map<HTMLElement, { setValue(source: string): void }> };
-    XtermTerminal: { _instances: Map<HTMLElement, { writeAll(stdout: string, stderr: string): void }> };
+    XtermTerminal: {
+      _instances: Map<HTMLElement, { writeAll(stdout: string, stderr: string): void }>;
+    };
   };
+
 const base = process.env.ADMIN_BASE!;
 const artifacts = process.env.REGRESSION_ARTIFACT_DIR!;
-const report: { passed: string[]; errors: string[] } = { passed: [], errors: [] };
-const pass = (name: string) => {
-  report.passed.push(name);
-  console.log('PASS', name);
-};
+
 async function main() {
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  await context.addCookies([{ name: 'session', value: process.env.ADMIN_SESSION!, url: base }]);
-  await context.addInitScript(() => {
-    (window as ScriptWindow).__runnerStreams = [];
-    const Original = (window as ScriptWindow).EventSource;
-    (window as ScriptWindow).EventSource = class extends Original {
-      record: StreamRecord;
-      constructor(url: string | URL, ...args: [EventSourceInit?]) {
-        if ((window as ScriptWindow).__runnerFailSSE && String(url).includes('/api/exec/stream'))
-          throw new Error('Regression SSE constructor failure');
-        super(url, ...args);
-        this.record = { closed: false, listeners: new Set(), stdout: '', stderr: '' };
-        (window as ScriptWindow).__runnerStreams.push(this.record);
-        super.addEventListener(
-          'stdout',
-          (e) => (this.record.stdout += (e as MessageEvent<string>).data),
-        );
-        super.addEventListener(
-          'stderr',
-          (e) => (this.record.stderr += (e as MessageEvent<string>).data),
-        );
-      }
-      override addEventListener(
-        name: string,
-        callback: StreamListener,
-        ...args: [(boolean | AddEventListenerOptions)?]
-      ) {
-        this.record.listeners.add(callback);
-        return super.addEventListener(name, callback as EventListener, ...args);
-      }
-      override removeEventListener(
-        name: string,
-        callback: StreamListener,
-        ...args: [(boolean | EventListenerOptions)?]
-      ) {
-        this.record.listeners.delete(callback);
-        return super.removeEventListener(name, callback as EventListener, ...args);
-      }
-      override close() {
-        this.record.closed = true;
-        return super.close();
-      }
-    };
+  const browser = await launchBrowser();
+  const { report, pass, write } = createReporter(path.join(artifacts, 'runner.json'));
+  const { page } = await openPage(browser, {
+    base,
+    adminSession: process.env.ADMIN_SESSION!,
+    defaultTimeout: 45000,
+    initScript: () => {
+      (window as ScriptWindow).__runnerStreams = [];
+      const Original = (window as ScriptWindow).EventSource;
+      (window as ScriptWindow).EventSource = class extends Original {
+        record: StreamRecord;
+        constructor(url: string | URL, ...args: [EventSourceInit?]) {
+          if (
+            (window as ScriptWindow).__runnerFailSSE &&
+            String(url).includes('/api/exec/stream')
+          ) {
+            throw new Error('Regression SSE constructor failure');
+          }
+          super(url, ...args);
+          this.record = { closed: false, listeners: new Set(), stdout: '', stderr: '' };
+          (window as ScriptWindow).__runnerStreams.push(this.record);
+          super.addEventListener('stdout', (e) => {
+            this.record.stdout += (e as MessageEvent<string>).data;
+          });
+          super.addEventListener('stderr', (e) => {
+            this.record.stderr += (e as MessageEvent<string>).data;
+          });
+        }
+        override addEventListener(
+          name: string,
+          cb: StreamListener,
+          ...args: [(boolean | AddEventListenerOptions)?]
+        ) {
+          this.record.listeners.add(cb);
+          return super.addEventListener(name, cb as EventListener, ...args);
+        }
+        override removeEventListener(
+          name: string,
+          cb: StreamListener,
+          ...args: [(boolean | AddEventListenerOptions)?]
+        ) {
+          this.record.listeners.delete(cb);
+          return super.removeEventListener(name, cb as EventListener, ...args);
+        }
+        override close() {
+          this.record.closed = true;
+          return super.close();
+        }
+      };
+    },
   });
-  const page = await context.newPage();
-  page.setDefaultTimeout(45000);
   page.on('pageerror', (e) => report.errors.push(e.message));
-  await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '' }));
-  async function code(source: string) {
-    await page.evaluate(
-      (source) =>
-        (window as ScriptWindow).CodeMirrorEditor._instances
-          .values()
-          .next()
-          .value!.setValue(source),
+
+  const code = (source: string) =>
+    page.evaluate(
+      (s) =>
+        (window as ScriptWindow).CodeMirrorEditor._instances.values().next().value!.setValue(s),
       source,
     );
-  }
   const closed = () =>
     page.waitForFunction(() =>
       (window as ScriptWindow).__runnerStreams.every((s) => s.closed && s.listeners.size === 0),
     );
-  // 跑完后按钮变成「再次运行」；状态先进入运行中（is-live），再落到结果标签。
   const run = page.getByRole('button', { name: /^(运行|再次运行)$/ });
   const status = page.locator('.runner-status');
-  async function runUntil(label: string) {
+  const runUntil = async (label: string) => {
     await run.click();
     await page.locator('.runner-status.is-live').waitFor();
     await status.filter({ hasText: new RegExp(`^${label}$`) }).waitFor();
-  }
+  };
+
   try {
-    await page.goto(base + '/admin/runner');
+    await page.goto(`${base}/admin/runner`);
     await page.locator('.cm-editor').waitFor();
     await code(
       'print("regression stdout")\nimport sys\nprint("regression stderr", file=sys.stderr)',
@@ -134,12 +130,13 @@ async function main() {
     pass('real container timeout produces a terminal state and releases the stream');
 
     await page.evaluate(() => {
-      (window as ScriptWindow).__runnerFailSSE = true;
-      (window as ScriptWindow).__runnerPollOutput = '';
-      const terminal = (window as ScriptWindow).XtermTerminal._instances.values().next().value!;
+      const w = window as ScriptWindow;
+      w.__runnerFailSSE = true;
+      w.__runnerPollOutput = '';
+      const terminal = w.XtermTerminal._instances.values().next().value!;
       const write = terminal.writeAll.bind(terminal);
       terminal.writeAll = (stdout, stderr) => {
-        (window as ScriptWindow).__runnerPollOutput = stdout + stderr;
+        w.__runnerPollOutput = stdout + stderr;
         write(stdout, stderr);
       };
     });
@@ -161,7 +158,7 @@ async function main() {
     await page.waitForFunction(() =>
       (window as ScriptWindow).__runnerStreams.some((s) => !s.closed),
     );
-    await page.evaluate(() => (window as ScriptWindow).__routeTransitions.push('/admin/notes'));
+    await spaPush(page, '/admin/notes');
     await page.getByLabel('快速记录').waitFor();
     await closed();
     assert.deepEqual(
@@ -174,7 +171,7 @@ async function main() {
     await page.waitForTimeout(3500);
     pass('leaving mid-run closes SSE and destroys editor/terminal without late updates');
 
-    await page.evaluate(() => (window as ScriptWindow).__routeTransitions.push('/admin/runner'));
+    await spaPush(page, '/admin/runner');
     await page.locator('.cm-editor').waitFor();
     await code('print("after re-entry")');
     await runUntil('成功');
@@ -188,16 +185,15 @@ async function main() {
       1,
     );
     pass('re-entry creates one editor and terminal and can execute again');
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.screenshot({ path: path.join(artifacts, 'runner-mobile-dark.png'), fullPage: true });
     assert.deepEqual(report.errors, []);
   } finally {
-    fs.writeFileSync(path.join(artifacts, 'runner.json'), JSON.stringify(report, null, 2));
+    write();
     await browser.close();
   }
 }
-main().catch((e) => {
-  console.error(e);
-  process.exitCode = 1;
-});
+
+runCli(main);

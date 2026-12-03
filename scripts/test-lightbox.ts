@@ -4,16 +4,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import type * as Playwright from 'playwright';
-import { loadPlaywright } from './libs-modules.ts';
+import type { Browser, BrowserContextOptions, Page } from 'playwright';
+import { launchBrowser, openPage, runCli, watchPage } from './lib/pw.ts';
 
-const { chromium } = loadPlaywright();
 type ScriptWindow = Window &
   typeof globalThis & {
     __initLightbox(selectors: string | string[]): void;
     __closeLightboxFor(owner: string): void;
   };
-
+type CloseMode = 'escape' | 'scroll' | 'mid-rotation';
+type Point = { x: number; y: number };
+type Rect = { x: number; y: number; w: number; h: number };
 interface CloseFlightFrame {
   time: number;
   transform: string;
@@ -21,8 +22,8 @@ interface CloseFlightFrame {
   layoutH: number;
   opacity: number;
   originHidden: boolean;
-  origin: { x: number; y: number; w: number; h: number };
-  points: { x: number; y: number }[];
+  origin: Rect;
+  points: Point[];
   angle: number;
   scrollY: number;
 }
@@ -46,40 +47,76 @@ const fixture = `<!doctype html><html><head><meta charset="utf-8"><meta name="vi
 <img src="/uploads/first.svg?w=240" alt="横图"><img src="/uploads/portrait.svg?w=240" alt="竖图">
 </main><script>${script}</script><script>window.__initLightbox('.post-content');</script>
 </body></html>`;
-const svg = (
-  width: number,
-  height: number,
-) => `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">
-<rect width="100%" height="100%" fill="#60a5fa"/><circle cx="50%" cy="50%" r="100" fill="#f59e0b"/>
-</svg>`;
+const svg = (w: number, h: number) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}"><rect width="100%" height="100%" fill="#60a5fa"/><circle cx="50%" cy="50%" r="100" fill="#f59e0b"/></svg>`;
 
-async function waitForImage(page: Playwright.Page) {
-  await page.waitForFunction(() => {
+const PROFILES: [string, BrowserContextOptions][] = [
+  ['desktop-light', { viewport: { width: 1000, height: 800 }, colorScheme: 'light' }],
+  ['desktop-dark', { viewport: { width: 1000, height: 800 }, colorScheme: 'dark' }],
+  [
+    'mobile-dark',
+    { viewport: { width: 390, height: 844 }, colorScheme: 'dark', hasTouch: true, isMobile: true },
+  ],
+  ['reduced-motion', { viewport: { width: 1000, height: 800 }, reducedMotion: 'reduce' }],
+];
+
+const near = (a: number, b: number, eps = 1) => Math.abs(a - b) < eps;
+const angularDelta = (a: number, b: number) => ((b - a + 540) % 360) - 180;
+const pointError = (a: Point[], b: Point[]) =>
+  Math.max(...a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)));
+const rectCorners = (r: Rect): Point[] => [
+  { x: r.x, y: r.y },
+  { x: r.x + r.w, y: r.y },
+  { x: r.x, y: r.y + r.h },
+];
+
+const overlayCount = (page: Page) => page.locator('.lightbox-overlay').count();
+const rotateRight = (page: Page) => page.getByRole('button', { name: '向右旋转', exact: true });
+const scrollTop = (page: Page, top: number) =>
+  page.evaluate((y) => scrollTo({ top: y, behavior: 'instant' }), top);
+const originVisibility = (page: Page) =>
+  page
+    .locator('.post-content img')
+    .evaluateAll((els) => els.map((el) => getComputedStyle(el).visibility));
+
+const waitForImage = (page: Page) =>
+  page.waitForFunction(() => {
     const img = document.querySelector<HTMLImageElement>('.lightbox-img');
     return img?.complete && img.naturalWidth > 0 && Number(getComputedStyle(img).opacity) > 0.99;
   });
-}
 
-async function originVisibility(page: Playwright.Page) {
-  return page
-    .locator('.post-content img')
-    .evaluateAll((els) => els.map((el) => getComputedStyle(el).visibility));
-}
+const waitClosed = (page: Page, timeout?: number) =>
+  page.waitForFunction(
+    () => !document.querySelector('.lightbox-overlay'),
+    null,
+    timeout ? { timeout } : undefined,
+  );
 
-async function open(page: Playwright.Page, index = 0) {
+async function open(page: Page, index = 0) {
   await page.locator('.post-content img').nth(index).click();
   await waitForImage(page);
   await page.waitForTimeout(320);
 }
 
-async function close(page: Playwright.Page) {
+async function openDiagram(page: Page) {
+  await page.locator('figure.mermaid-diagram').click();
+  await page.waitForSelector('.lightbox-overlay svg.lightbox-diagram');
+  await page.waitForTimeout(340);
+}
+
+async function close(page: Page) {
   await page.keyboard.press('Escape');
-  await page.waitForFunction(() => !document.querySelector<HTMLElement>('.lightbox-overlay')!);
+  await waitClosed(page);
+}
+
+async function saveShot(page: Page, dir: string, file: string) {
+  fs.mkdirSync(dir, { recursive: true });
+  await page.screenshot({ path: path.join(dir, file) });
 }
 
 // Fit state keeps the picture inside the stage between the top bar, the bottom
 // caption/thumbnail strip and (on wide screens) the navigation arrows.
-async function assertFitClearsChrome(page: Playwright.Page) {
+async function assertFitClearsChrome(page: Page) {
   const boxes = await page.evaluate(() => {
     const rect = (sel: string): DOMRect | null =>
       document.querySelector<HTMLElement>(sel)?.getBoundingClientRect().toJSON() ?? null;
@@ -101,7 +138,7 @@ async function assertFitClearsChrome(page: Playwright.Page) {
   }
 }
 
-async function assertCenteredRotation(page: Playwright.Page, reduced: boolean) {
+async function assertCenteredRotation(page: Page, reduced: boolean) {
   await assertFitClearsChrome(page);
   // Narrow screens hide the ± buttons (pinch replaces them); the + key steps the same levels.
   const zoomIn = page.getByRole('button', { name: '放大', exact: true });
@@ -120,60 +157,49 @@ async function assertCenteredRotation(page: Playwright.Page, reduced: boolean) {
     }
     return { samples, width: innerWidth, height: innerHeight };
   });
-  for (const center of centers.samples) {
-    assert.ok(Math.abs(center.x - centers.width / 2) < 1, 'rotation center drifted horizontally');
-    assert.ok(Math.abs(center.y - centers.height / 2) < 1, 'rotation center drifted vertically');
+  for (const c of centers.samples) {
+    assert.ok(near(c.x, centers.width / 2), 'rotation center drifted horizontally');
+    assert.ok(near(c.y, centers.height / 2), 'rotation center drifted vertically');
   }
-  const dims = await page.locator('.lightbox-img').evaluate((img) => ({
-    width: img.style.width,
-    height: img.style.height,
-  }));
+  const readDims = () =>
+    page
+      .locator('.lightbox-img')
+      .evaluate((img) => ({ width: img.style.width, height: img.style.height }));
+  const dims = await readDims();
   for (let step = 0; step < 4; step += 1) {
-    await page.getByRole('button', { name: '向右旋转', exact: true }).click();
+    await rotateRight(page).click();
     await page.waitForTimeout(reduced ? 10 : 200);
   }
-  assert.deepEqual(
-    await page.locator('.lightbox-img').evaluate((img) => ({
-      width: img.style.width,
-      height: img.style.height,
-    })),
-    dims,
-    'rotation must preserve its layout box',
-  );
+  assert.deepEqual(await readDims(), dims, 'rotation must preserve its layout box');
   assert.match(
     await page.locator('.lightbox-img').evaluate((img) => img.style.transform),
     /rotate\(450deg\)/,
   );
 }
 
-async function assertGallery(page: Playwright.Page) {
+async function assertGallery(page: Page) {
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(
-    () => document.querySelector<HTMLElement>('.lightbox-counter')?.textContent === '2 / 2',
+    () => document.querySelector('.lightbox-counter')?.textContent === '2 / 2',
   );
   await waitForImage(page);
-  const image = await page.locator('.lightbox-img').evaluate((img: HTMLImageElement) => ({
-    src: img.getAttribute('src'),
-    alt: img.alt,
-    width: Number.parseFloat(img.style.width),
-    height: Number.parseFloat(img.style.height),
+  const img = await page.locator('.lightbox-img').evaluate((el: HTMLImageElement) => ({
+    src: el.getAttribute('src'),
+    alt: el.alt,
+    width: Number.parseFloat(el.style.width),
+    height: Number.parseFloat(el.style.height),
   }));
-  assert.equal(image.src, '/uploads/portrait.svg');
-  assert.equal(image.alt, '竖图');
+  assert.equal(img.src, '/uploads/portrait.svg');
+  assert.equal(img.alt, '竖图');
   await assertFitClearsChrome(page);
   assert.equal(
     await page.locator('.lightbox-thumb[aria-current="true"]').getAttribute('aria-label'),
     '第 2 张',
   );
-  assert.ok(Math.abs(image.width / image.height - 900 / 1600) < 0.001);
-  assert.equal(
-    await page.getByRole('link', { name: '下载原图' }).getAttribute('href'),
-    '/uploads/portrait.svg',
-  );
-  assert.equal(
-    await page.getByRole('link', { name: '下载原图' }).getAttribute('download'),
-    'portrait.svg',
-  );
+  assert.ok(near(img.width / img.height, 900 / 1600, 0.001));
+  const dl = page.getByRole('link', { name: '下载原图' });
+  assert.equal(await dl.getAttribute('href'), '/uploads/portrait.svg');
+  assert.equal(await dl.getAttribute('download'), 'portrait.svg');
   assert.deepEqual(
     await originVisibility(page),
     ['visible', 'visible'],
@@ -181,7 +207,7 @@ async function assertGallery(page: Playwright.Page) {
   );
 }
 
-async function assertSpaRefresh(page: Playwright.Page) {
+async function assertSpaRefresh(page: Page) {
   await page.evaluate(() => {
     const root = document.querySelector<HTMLElement>('.post-content')!;
     root.prepend(root.lastElementChild!);
@@ -192,59 +218,54 @@ async function assertSpaRefresh(page: Playwright.Page) {
     (root.children[1] as HTMLElement).click();
   });
   await waitForImage(page);
-  assert.equal(await page.locator('.lightbox-overlay').count(), 1);
+  assert.equal(await overlayCount(page), 1);
   assert.equal(await page.locator('.lightbox-counter').textContent(), '2 / 3');
   await page.keyboard.press('ArrowRight');
   await page.waitForFunction(
-    () =>
-      document.querySelector<HTMLElement>('.lightbox-img')?.getAttribute('src') ===
-      '/uploads/third.svg',
+    () => document.querySelector('.lightbox-img')?.getAttribute('src') === '/uploads/third.svg',
   );
   await waitForImage(page);
   await close(page);
 }
 
-async function assertPinchAndDrag(page: Playwright.Page, openMedia = open) {
+async function assertPinchAndDrag(page: Page, openMedia = open) {
   await openMedia(page);
   const session = await page.context().newCDPSession(page);
   const { width, height } = page.viewportSize()!;
-  const touch = (x: number, y: number, id: number) => ({ x, y, id });
-  const y = height / 2;
-  const x = width / 2;
-  await session.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [touch(x - 30, y, 1), touch(x + 30, y, 2)],
-  });
-  await session.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [touch(x - 70, y, 1), touch(x + 70, y, 2)],
-  });
-  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  assert.equal(await page.locator('.lightbox-img.is-zoomed').count(), 1);
-  await page.locator('.lightbox-zoom-level').click();
-  await page.waitForTimeout(200);
-  await session.send('Input.dispatchTouchEvent', {
-    type: 'touchStart',
-    touchPoints: [touch(x, y, 1)],
-  });
-  await session.send('Input.dispatchTouchEvent', {
-    type: 'touchMove',
-    touchPoints: [touch(x, y + 150, 1)],
-  });
-  await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
-  await page.waitForFunction(() => !document.querySelector<HTMLElement>('.lightbox-overlay')!);
-  await session.detach();
+  const [x, y] = [width / 2, height / 2];
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', pts: [number, number, number][]) =>
+    session.send('Input.dispatchTouchEvent', {
+      type,
+      touchPoints: pts.map(([px, py, id]) => ({ x: px, y: py, id })),
+    });
+  const pair = (dx: number): [number, number, number][] => [
+    [x - dx, y, 1],
+    [x + dx, y, 2],
+  ];
+  try {
+    await touch('touchStart', pair(30));
+    await touch('touchMove', pair(70));
+    await touch('touchEnd', []);
+    assert.equal(await page.locator('.lightbox-img.is-zoomed').count(), 1);
+    await page.locator('.lightbox-zoom-level').click();
+    await page.waitForTimeout(200);
+    await touch('touchStart', [[x, y, 1]]);
+    await touch('touchMove', [[x, y + 150, 1]]);
+    await touch('touchEnd', []);
+    await waitClosed(page);
+  } finally {
+    await session.detach();
+  }
 }
 
 // Mouse drags pan at every scale, including axes where the image is still smaller than the
 // viewport (fit, or 150% of a landscape image vertically); the image stays where it was dropped.
-async function assertMousePan(page: Playwright.Page, openMedia = open) {
+async function assertMousePan(page: Page, openMedia = open) {
   await openMedia(page);
   const imgBox = async () => (await page.locator('.lightbox-img').boundingBox())!;
   const drag = async (dx: number, dy: number) => {
     const b = await imgBox();
-    const x = b.x + b.width / 2;
-    const y = b.y + b.height / 2;
+    const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
     await page.mouse.move(x, y);
     await page.mouse.down();
     await page.mouse.move(x + dx, y + dy, { steps: 8 });
@@ -254,26 +275,53 @@ async function assertMousePan(page: Playwright.Page, openMedia = open) {
   const fit = await imgBox();
   await drag(-60, 40);
   const panned = await imgBox();
-  assert.ok(
-    Math.abs(panned.x - (fit.x - 60)) < 1 && Math.abs(panned.y - (fit.y + 40)) < 1,
-    'fit drag should pan',
-  );
-  assert.equal(await page.locator('.lightbox-overlay').count(), 1, 'mouse drag must not close');
+  assert.ok(near(panned.x, fit.x - 60) && near(panned.y, fit.y + 40), 'fit drag should pan');
+  assert.equal(await overlayCount(page), 1, 'mouse drag must not close');
   await page.keyboard.press('+');
   await page.waitForTimeout(260);
   const zoomed = await imgBox();
   await drag(0, -12);
-  const zoomedPanned = await imgBox();
   assert.ok(
-    Math.abs(zoomedPanned.y - (zoomed.y - 12)) < 1,
+    near((await imgBox()).y, zoomed.y - 12),
     'zoomed drag should pan an axis smaller than the viewport',
   );
   await close(page);
 }
 
+// A short scroll that stops springs back; scrolling past the threshold and stopping closes.
+async function assertScrollClose(page: Page, reduced: boolean) {
+  if (reduced) {
+    await scrollTop(page, 60);
+    await waitClosed(page);
+    return;
+  }
+  const backdropOpacity = () =>
+    page.locator('.lightbox-backdrop').evaluate((el) => Number(getComputedStyle(el).opacity));
+  const fit = await page.locator('.lightbox-img').boundingBox();
+  assert.ok(fit, 'lightbox image should have a box');
+  await scrollTop(page, 30);
+  await page.waitForTimeout(50);
+  const opacity = await backdropOpacity();
+  assert.ok(opacity > 0 && opacity < 1, 'scroll should interpolate backdrop opacity');
+  await page.waitForTimeout(450);
+  const settled = await page.locator('.lightbox-img').boundingBox();
+  assert.ok(
+    (await overlayCount(page)) === 1 &&
+      (await backdropOpacity()) === 1 &&
+      settled &&
+      near(settled.x, fit.x) &&
+      near(settled.y, fit.y) &&
+      near(settled.width, fit.width) &&
+      near(settled.height, fit.height),
+    'a short scroll that stops should spring back open',
+  );
+  await scrollTop(page, 90);
+  await waitClosed(page, 1000);
+}
+
 // Scrolling at 6px/frame must keep the flight glued to the live thumbnail: on the last
 // painted frame before removal the image rect equals the thumbnail rect.
-async function assertScrollCloseTracksOrigin(page: Playwright.Page) {
+async function assertScrollCloseTracksOrigin(page: Page) {
   await open(page);
   const last = await page.evaluate(
     () =>
@@ -286,17 +334,13 @@ async function assertScrollCloseTracksOrigin(page: Playwright.Page) {
             setTimeout(() => {
               const img = document.querySelector('.lightbox-img')?.getBoundingClientRect();
               const origin = document.querySelector('.post-content img')?.getBoundingClientRect();
-              if (img && origin) {
+              if (img && origin)
                 last = {
                   dx: img.left - origin.left,
                   dy: img.top - origin.top,
                   dw: img.width - origin.width,
                 };
-              }
-              if (!document.querySelector('.lightbox-overlay')) {
-                resolve(last);
-                return;
-              }
+              if (!document.querySelector('.lightbox-overlay')) return resolve(last);
               if (frame++ < 50) scrollBy(0, 6);
               tick();
             }, 0);
@@ -306,83 +350,48 @@ async function assertScrollCloseTracksOrigin(page: Playwright.Page) {
       }),
   );
   assert.ok(
-    Math.abs(last.dx) < 2 && Math.abs(last.dy) < 2 && Math.abs(last.dw) < 2,
+    near(last.dx, 0, 2) && near(last.dy, 0, 2) && near(last.dw, 0, 2),
     `scroll-close must land on the live thumbnail: ${JSON.stringify(last)}`,
   );
-  await page.evaluate(() => scrollTo(0, 0));
+  await scrollTop(page, 0);
 }
 
-async function openDiagram(page: Playwright.Page) {
-  await page.locator('figure.mermaid-diagram').click();
-  await page.waitForSelector('.lightbox-overlay svg.lightbox-diagram');
-  await page.waitForTimeout(340);
-}
-
-// 用布局角点而非包围盒辨别方向：180° 的错误姿态也可能具有完全相同的包围盒。
-async function assertCloseContinuity(
-  page: Playwright.Page,
-  openMedia: (page: Playwright.Page) => Promise<void>,
-  originSelector: string,
-  deg: number,
-  mode: 'escape' | 'scroll' | 'mid-rotation',
-  artifactName: string,
-): Promise<void> {
-  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
-  await openMedia(page);
-  const reduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
-  if (mode !== 'mid-rotation') {
-    for (let step = 0; step < deg / 90; step += 1) {
-      await page.getByRole('button', { name: '向右旋转', exact: true }).click();
-      // 等实际 CSS 旋转结束，而不是只等目标 style 已经写入。
-      await page.waitForFunction(() => {
-        const media = document.querySelector<HTMLElement>('.lightbox-img')!;
-        return !media.getAnimations().some((animation) => animation.playState === 'running');
-      });
-    }
-  }
-  const result = await page.evaluate(
+function sampleCloseFlight(page: Page, originSelector: string, mode: CloseMode, reduced: boolean) {
+  return page.evaluate(
     async ({ originSelector, mode, reduced }) => {
       const media = document.querySelector<HTMLElement>('.lightbox-img')!;
       const origin = document.querySelector<HTMLElement | SVGSVGElement>(originSelector)!;
-      const nextFrame = () => {
-        const { promise, resolve } = Promise.withResolvers<number>();
-        requestAnimationFrame(resolve);
-        return promise;
-      };
-      const pause = (milliseconds: number) => {
-        const { promise, resolve } = Promise.withResolvers<void>();
-        setTimeout(resolve, milliseconds);
-        return promise;
-      };
-      const paintChannel = new MessageChannel();
+      const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
+      const pause = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+      const ch = new MessageChannel();
       const paintedFrame = async () => {
         await nextFrame();
         // 在整轮 rAF 写入并绘制后采样；MessageChannel 避免嵌套 timer 钳制造成漏帧。
-        const { promise, resolve } = Promise.withResolvers<void>();
-        paintChannel.port1.onmessage = () => resolve();
-        paintChannel.port2.postMessage(null);
-        await promise;
+        await new Promise<void>((resolve) => {
+          ch.port1.onmessage = () => resolve();
+          ch.port2.postMessage(null);
+        });
       };
       const capture = (): CloseFlightFrame => {
         const style = getComputedStyle(media);
-        const matrix = new DOMMatrixReadOnly(
-          style.transform === 'none' ? undefined : style.transform,
-        );
-        const layoutW = Number.parseFloat(media.style.width);
-        const layoutH = Number.parseFloat(media.style.height);
+        const m = new DOMMatrixReadOnly(style.transform === 'none' ? undefined : style.transform);
+        const [layoutW, layoutH] = [
+          Number.parseFloat(media.style.width),
+          Number.parseFloat(media.style.height),
+        ];
         const points = [
           [0, 0],
           [layoutW, 0],
           [0, layoutH],
         ].map(([x, y]) => {
-          const p = matrix.transformPoint(new DOMPoint(x, y));
+          const p = m.transformPoint(new DOMPoint(x, y));
           return { x: p.x, y: p.y };
         });
-        const rect = origin.getBoundingClientRect();
+        const r = origin.getBoundingClientRect();
         let originHidden = false;
-        for (let node: Element | null = origin; node; node = node.parentElement) {
-          const computed = getComputedStyle(node);
-          originHidden ||= computed.visibility === 'hidden' || Number(computed.opacity) === 0;
+        for (let n: Element | null = origin; n; n = n.parentElement) {
+          const cs = getComputedStyle(n);
+          originHidden ||= cs.visibility === 'hidden' || Number(cs.opacity) === 0;
         }
         return {
           time: performance.now(),
@@ -391,31 +400,29 @@ async function assertCloseContinuity(
           layoutH,
           opacity: Number(style.opacity),
           originHidden,
-          origin: { x: rect.x, y: rect.y, w: rect.width, h: rect.height },
+          origin: { x: r.x, y: r.y, w: r.width, h: r.height },
           points,
-          angle: (Math.atan2(matrix.b, matrix.a) * 180) / Math.PI,
+          angle: (Math.atan2(m.b, m.a) * 180) / Math.PI,
           scrollY,
         };
       };
+
       const frames: CloseFlightFrame[] = [];
       const recovery: { phase: string; sample: CloseFlightFrame }[] = [];
       if (mode === 'scroll' && !reduced) {
         // 同一不可变快照应支持反向归零；短滚动停手回弹后还要再次收回。
         const startY = scrollY;
+        const stepScroll = async (phase: string, top: number) => {
+          scrollTo({ top, behavior: 'instant' });
+          await paintedFrame();
+          await paintedFrame();
+          recovery.push({ phase, sample: capture() });
+        };
         recovery.push({ phase: 'start', sample: capture() });
-        scrollTo({ top: startY + 24, behavior: 'instant' });
-        await paintedFrame();
-        await paintedFrame();
-        recovery.push({ phase: 'outward', sample: capture() });
-        scrollTo({ top: startY, behavior: 'instant' });
-        await paintedFrame();
-        await paintedFrame();
-        recovery.push({ phase: 'reversed', sample: capture() });
+        await stepScroll('outward', startY + 24);
+        await stepScroll('reversed', startY);
         await pause(400);
-        scrollTo({ top: startY + 24, behavior: 'instant' });
-        await paintedFrame();
-        await paintedFrame();
-        recovery.push({ phase: 'short-scroll', sample: capture() });
+        await stepScroll('short-scroll', startY + 24);
         await pause(450);
         recovery.push({ phase: 'rebounded', sample: capture() });
       }
@@ -430,6 +437,7 @@ async function assertCloseContinuity(
           if (performance.now() > deadline) throw new Error('未捕获到首次旋转的 15°–75° 中间帧');
         }
       }
+
       const overlay = document.querySelector('.lightbox-overlay')!;
       const removeChild = Node.prototype.removeChild;
       let terminal: CloseFlightFrame | null = null;
@@ -440,20 +448,18 @@ async function assertCloseContinuity(
       };
       try {
         const before = capture();
-        if (mode === 'scroll') {
-          scrollBy({ top: 6, behavior: 'instant' });
-          // scroll 事件在浏览器下一渲染步骤派发，不把它误称为同步关闭首帧。
-        } else
+        if (mode === 'scroll') scrollBy({ top: 6, behavior: 'instant' });
+        else {
           document.dispatchEvent(
             new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
           );
+        }
         const immediate = document.querySelector('.lightbox-overlay') ? capture() : null;
         const started = performance.now();
         let ticks = 0;
         while (document.querySelector('.lightbox-overlay')) {
           // 普通过渡在 rAF 读取的计算姿态就是本帧绘制值；不能延后到 timer 清理之后漏掉末帧。
-          if (mode === 'scroll') await paintedFrame();
-          else await nextFrame();
+          await (mode === 'scroll' ? paintedFrame : nextFrame)();
           if (document.querySelector('.lightbox-overlay')) frames.push(capture());
           if (performance.now() - started > 2500) throw new Error('连续收回超过 2500ms 未清理');
           if (mode === 'scroll' && document.querySelector('.lightbox-overlay') && ticks++ < 50) {
@@ -474,19 +480,25 @@ async function assertCloseContinuity(
         };
       } finally {
         Node.prototype.removeChild = removeChild;
-        paintChannel.port1.close();
-        paintChannel.port2.close();
+        ch.port1.close();
+        ch.port2.close();
       }
     },
     { originSelector, mode, reduced },
   );
-  const visibleSamples = [
+}
+
+function verifyCloseFlight(
+  result: Awaited<ReturnType<typeof sampleCloseFlight>>,
+  opts: { artifactName: string; deg: number; mode: CloseMode; reduced: boolean },
+) {
+  const { artifactName, deg, mode, reduced } = opts;
+  const visible = [
     result.before,
     ...(result.immediate ? [result.immediate] : []),
     ...result.frames,
   ];
-  const samples = [...visibleSamples, ...(result.terminal ? [result.terminal] : [])];
-  const angularDelta = (a: number, b: number) => ((b - a + 540) % 360) - 180;
+  const samples = [...visible, ...(result.terminal ? [result.terminal] : [])];
   let angle = samples[0].angle;
   let totalAngle = 0;
   const unwrappedAngles = [angle];
@@ -513,11 +525,9 @@ async function assertCloseContinuity(
   if (reduced) {
     if (mode !== 'scroll') assert.equal(result.immediate, null, '减少动态效果应同任务立即关闭');
     assert.equal(result.frames.length, 0, '减少动态效果不得播放收回动画');
-    await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
     return;
   }
-  const pointError = (a: typeof result.before.points, b: typeof result.before.points) =>
-    Math.max(...a.map((point, index) => Math.hypot(point.x - b[index].x, point.y - b[index].y)));
+
   assert.ok(result.immediate, `${artifactName}: 应保留收回副本`);
   if (mode !== 'scroll') {
     assert.ok(
@@ -528,42 +538,38 @@ async function assertCloseContinuity(
   if (mode === 'mid-rotation') {
     assert.ok(result.before.angle >= 15 && result.before.angle <= 75, '应从实际旋转中间帧关闭');
   }
-  const start = result.recovery.find((entry) => entry.phase === 'start')?.sample;
+  const byPhase = new Map(result.recovery.map((e) => [e.phase, e.sample]));
+  const start = byPhase.get('start');
   if (start) {
     for (const phase of ['reversed', 'rebounded']) {
-      const sample = result.recovery.find((entry) => entry.phase === phase)!.sample;
+      const sample = byPhase.get(phase)!;
       assert.ok(
         pointError(start.points, sample.points) < 1,
         `${artifactName}: ${phase} 应恢复起始姿态`,
       );
       assert.ok(Math.abs(angularDelta(start.angle, sample.angle)) < 0.1, '回弹不可永久改写旋转角');
     }
-    const outward = result.recovery.find((entry) => entry.phase === 'outward')!.sample;
-    assert.ok(Math.abs(angularDelta(start.angle, outward.angle)) > 1, '短滚动应真实开始转正');
+    assert.ok(
+      Math.abs(angularDelta(start.angle, byPhase.get('outward')!.angle)) > 1,
+      '短滚动应真实开始转正',
+    );
   }
   assert.ok(totalAngle <= 182, `${artifactName}: 总角程须 ≤180°+2°，实际 ${totalAngle}`);
   assert.ok(result.frames.length > 1, `${artifactName}: 应记录实际动画帧`);
-  for (const sample of [...visibleSamples, ...result.recovery.map((entry) => entry.sample)]) {
-    assert.ok(sample.layoutW > 0 && sample.layoutH > 0, '布局尺寸必须真实有效');
-    assert.equal(sample.opacity, 1, `${artifactName}: 同宽高比副本不可用淡出掩盖旋转`);
-    assert.ok(sample.originHidden, `${artifactName}: 飞行结束前正文原图应隐藏`);
+  for (const s of [...visible, ...result.recovery.map((e) => e.sample)]) {
+    assert.ok(s.layoutW > 0 && s.layoutH > 0, '布局尺寸必须真实有效');
+    assert.equal(s.opacity, 1, `${artifactName}: 同宽高比副本不可用淡出掩盖旋转`);
+    assert.ok(s.originHidden, `${artifactName}: 飞行结束前正文原图应隐藏`);
   }
   const last = result.frames.at(-1)!;
-  const target = [
-    { x: last.origin.x, y: last.origin.y },
-    { x: last.origin.x + last.origin.w, y: last.origin.y },
-    { x: last.origin.x, y: last.origin.y + last.origin.h },
-  ];
-  const error = pointError(last.points, target);
-  assert.ok(error < 2, `${artifactName}: 最后可见帧三个角点须贴合实时原图，误差 ${error}px`);
+  const err = pointError(last.points, rectCorners(last.origin));
+  assert.ok(err < 2, `${artifactName}: 最后可见帧三个角点须贴合实时原图，误差 ${err}px`);
   assert.ok(Math.abs(angularDelta(last.angle, 0)) < 1, `${artifactName}: 最后可见帧方向须转正`);
   assert.ok(result.terminal, `${artifactName}: 必须捕获删除前的同步终点`);
-  const terminalTarget = [
-    { x: result.terminal.origin.x, y: result.terminal.origin.y },
-    { x: result.terminal.origin.x + result.terminal.origin.w, y: result.terminal.origin.y },
-    { x: result.terminal.origin.x, y: result.terminal.origin.y + result.terminal.origin.h },
-  ];
-  assert.ok(pointError(result.terminal.points, terminalTarget) < 0.1, '删除前必须提交精确角点终点');
+  assert.ok(
+    pointError(result.terminal.points, rectCorners(result.terminal.origin)) < 0.1,
+    '删除前必须提交精确角点终点',
+  );
   assert.ok(Math.abs(angularDelta(result.terminal.angle, 0)) < 0.01, '删除前必须精确转正');
   if (mode === 'scroll') {
     assert.ok(
@@ -571,25 +577,139 @@ async function assertCloseContinuity(
       '滚动收尾必须跟随移动中的原图',
     );
   }
-  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
 }
 
-async function assertDiagram(
-  page: Playwright.Page,
-  name: string,
-  options: Playwright.BrowserContextOptions,
+// 用布局角点而非包围盒辨别方向：180° 的错误姿态也可能具有完全相同的包围盒。
+async function assertCloseContinuity(
+  page: Page,
+  openMedia: (page: Page) => Promise<void>,
+  originSelector: string,
+  deg: number,
+  mode: CloseMode,
+  artifactName: string,
 ) {
+  await scrollTop(page, 0);
+  await openMedia(page);
+  const reduced = await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  if (mode !== 'mid-rotation') {
+    for (let step = 0; step < deg / 90; step += 1) {
+      await rotateRight(page).click();
+      // 等实际 CSS 旋转结束，而不是只等目标 style 已经写入。
+      await page.waitForFunction(
+        () =>
+          !document
+            .querySelector('.lightbox-img')!
+            .getAnimations()
+            .some((a) => a.playState === 'running'),
+      );
+    }
+  }
+  verifyCloseFlight(await sampleCloseFlight(page, originSelector, mode, reduced), {
+    artifactName,
+    deg,
+    mode,
+    reduced,
+  });
+  await scrollTop(page, 0);
+}
+
+async function assertContinuitySuite(
+  page: Page,
+  openMedia: (page: Page) => Promise<void>,
+  originSelector: string,
+  prefix: string,
+  full: boolean,
+) {
+  const cases: [number, CloseMode][] = [
+    ...(full ? [90, 270, 450, 900] : [90]).map((deg): [number, CloseMode] => [deg, 'escape']),
+    ...(full
+      ? ([
+          [90, 'mid-rotation'],
+          [90, 'scroll'],
+        ] as [number, CloseMode][])
+      : []),
+  ];
+  for (const [deg, mode] of cases) {
+    await assertCloseContinuity(
+      page,
+      openMedia,
+      originSelector,
+      deg,
+      mode,
+      `${prefix}-${deg}-${mode}`,
+    );
+  }
+}
+
+async function assertDiagramDownload(page: Page, name: string, dark: boolean, artifactDir: string) {
+  const downloadEvent = page.waitForEvent('download');
+  await page.getByRole('link', { name: '下载 SVG', exact: true }).click();
+  const download = await downloadEvent;
+  assert.equal(download.suggestedFilename(), 'diagram.svg');
+  const downloadPath = path.join(artifactDir, `${name}-diagram.svg`);
+  await download.saveAs(downloadPath);
+  // 用独立 SVG 文档打开实际下载文件，避免正文 CSS 替导出文件补齐排版。
+  const exported = await page.context().newPage();
+  try {
+    await exported.route('https://fixture.test/download.svg', (r) =>
+      r.fulfill({ contentType: 'image/svg+xml', body: fs.readFileSync(downloadPath) }),
+    );
+    await exported.goto('https://fixture.test/download.svg');
+    const content = await exported.evaluate(() => {
+      const svgEl = document.documentElement as unknown as SVGSVGElement;
+      const box = document.querySelector('foreignObject')!.getBoundingClientRect();
+      return {
+        ns: svgEl.namespaceURI,
+        viewBox: svgEl.getAttribute('viewBox'),
+        width: svgEl.getAttribute('width'),
+        height: svgEl.getAttribute('height'),
+        transform: svgEl.style.transform,
+        color: getComputedStyle(svgEl).color,
+        labels: [...document.querySelectorAll('foreignObject p')].map((p) => {
+          const r = p.getBoundingClientRect();
+          const range = document.createRange();
+          range.selectNodeContents(p);
+          const t = range.getBoundingClientRect();
+          return {
+            text: p.textContent,
+            visible: r.width > 0 && r.height > 0,
+            fits: t.left >= box.left - 1 && t.right <= box.right + 1 && t.bottom <= box.bottom + 1,
+          };
+        }),
+      };
+    });
+    const { labels, ...meta } = content;
+    assert.deepEqual(meta, {
+      ns: 'http://www.w3.org/2000/svg',
+      viewBox: '10 20 480 160',
+      width: '480',
+      height: '160',
+      transform: '',
+      color: dark ? 'rgb(229, 231, 235)' : 'rgb(23, 37, 84)',
+    });
+    assert.ok(labels.some((l) => l.text?.includes('开始')));
+    assert.ok(labels.some((l) => l.text?.includes('LongEnglish')));
+    assert.ok(
+      labels.every((l) => l.visible && l.fits),
+      '下载标签必须可见且不溢出',
+    );
+    await saveShot(exported, artifactDir, `${name}-download.png`);
+  } finally {
+    await exported.close();
+  }
+}
+
+async function assertDiagram(page: Page, name: string, options: BrowserContextOptions) {
   await page.goto('https://fixture.test/diagrams');
   const dark = options.colorScheme === 'dark';
-  await page.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), dark);
+  await page.evaluate((d) => document.documentElement.classList.toggle('dark', d), dark);
   const source = await page.locator('figure').innerHTML();
   if (options.reducedMotion !== 'reduce') {
-    const firstFrame = await page.evaluate(() => {
+    const first = await page.evaluate(() => {
       const figure = document.querySelector<HTMLElement>('figure')!;
-      const source = [...figure.querySelectorAll('svg')].find(
-        (svg) => svg.getBoundingClientRect().width > 0,
-      )!;
-      const origin = source.getBoundingClientRect();
+      const origin = [...figure.querySelectorAll('svg')]
+        .find((el) => el.getBoundingClientRect().width > 0)!
+        .getBoundingClientRect();
       figure.click();
       const media = document.querySelector<SVGSVGElement>('.lightbox-diagram')!;
       const r = media.getBoundingClientRect();
@@ -601,10 +721,10 @@ async function assertDiagram(
       };
     });
     assert.ok(
-      Math.abs(firstFrame.dx) < 1 && Math.abs(firstFrame.dy) < 1 && Math.abs(firstFrame.dw) < 1,
+      near(first.dx, 0) && near(first.dy, 0) && near(first.dw, 0),
       '流程图首帧应覆盖内部 SVG',
     );
-    assert.equal(firstFrame.opacity, '1');
+    assert.equal(first.opacity, '1');
     await page.waitForTimeout(340);
     await close(page);
   }
@@ -622,9 +742,9 @@ async function assertDiagram(
   // 同 ID 的原图 defs 仍在文档里：必须验证标记实际绘制，而不只检查引用属性。
   const rendered = await page.locator('.lightbox-diagram').screenshot();
   const edge = page.locator('.lightbox-diagram [data-edge]');
-  await edge.evaluate((path) => (path.style.markerEnd = 'none'));
+  await edge.evaluate((p) => (p.style.markerEnd = 'none'));
   const withoutMarker = await page.locator('.lightbox-diagram').screenshot();
-  await edge.evaluate((path) => path.style.removeProperty('marker-end'));
+  await edge.evaluate((p) => p.style.removeProperty('marker-end'));
   assert.notDeepEqual(rendered, withoutMarker, '隐藏原图后，SVG 箭头仍须实际绘制');
   const selectedTitle = await page.locator('.lightbox-diagram title').textContent();
   await page.keyboard.press('ArrowRight');
@@ -632,262 +752,116 @@ async function assertDiagram(
   assert.equal(await page.locator('.lightbox-diagram title').textContent(), selectedTitle);
   await assertCenteredRotation(page, options.reducedMotion === 'reduce');
   const artifactDir =
-    process.env.LIGHTBOX_ARTIFACT_DIR ?? path.join(root, 'target/regressions/mermaid-lightbox');
-  fs.mkdirSync(artifactDir, { recursive: true });
-  await page.screenshot({ path: path.join(artifactDir, `${name}-diagram.png`) });
-  const downloadEvent = page.waitForEvent('download');
-  await page.getByRole('link', { name: '下载 SVG', exact: true }).click();
-  const download = await downloadEvent;
-  assert.equal(download.suggestedFilename(), 'diagram.svg');
-  const downloadPath = path.join(artifactDir, `${name}-diagram.svg`);
-  await download.saveAs(downloadPath);
-  // 用独立 SVG 文档打开实际下载文件，避免正文 CSS 替导出文件补齐排版。
-  const exported = await page.context().newPage();
-  await exported.route('https://fixture.test/download.svg', (route) =>
-    route.fulfill({ contentType: 'image/svg+xml', body: fs.readFileSync(downloadPath) }),
-  );
-  await exported.goto('https://fixture.test/download.svg');
-  const content = await exported.evaluate(() => {
-    const svg = document.documentElement as unknown as SVGSVGElement;
-    const foreign = document.querySelector('foreignObject')!;
-    const box = foreign.getBoundingClientRect();
-    const paragraphs = [...document.querySelectorAll('foreignObject p')];
-    return {
-      ns: svg.namespaceURI,
-      viewBox: svg.getAttribute('viewBox'),
-      width: svg.getAttribute('width'),
-      height: svg.getAttribute('height'),
-      transform: svg.style.transform,
-      color: getComputedStyle(svg).color,
-      labels: paragraphs.map((p) => {
-        const r = p.getBoundingClientRect();
-        const range = document.createRange();
-        range.selectNodeContents(p);
-        const text = range.getBoundingClientRect();
-        return {
-          text: p.textContent,
-          visible: r.width > 0 && r.height > 0,
-          fits:
-            text.left >= box.left - 1 &&
-            text.right <= box.right + 1 &&
-            text.bottom <= box.bottom + 1,
-        };
-      }),
-    };
-  });
-  assert.equal(content.ns, 'http://www.w3.org/2000/svg');
-  assert.equal(content.viewBox, '10 20 480 160');
-  assert.equal(content.width, '480');
-  assert.equal(content.height, '160');
-  assert.equal(content.transform, '');
-  assert.equal(content.color, dark ? 'rgb(229, 231, 235)' : 'rgb(23, 37, 84)');
-  assert.ok(content.labels.some((label) => label.text?.includes('开始')));
-  assert.ok(content.labels.some((label) => label.text?.includes('LongEnglish')));
-  assert.ok(
-    content.labels.every((label) => label.visible && label.fits),
-    '下载标签必须可见且不溢出',
-  );
-  await exported.screenshot({ path: path.join(artifactDir, `${name}-download.png`) });
-  await exported.close();
+    continuityArtifactDir ?? path.join(root, 'target/regressions/mermaid-lightbox');
+  await saveShot(page, artifactDir, `${name}-diagram.png`);
+  await assertDiagramDownload(page, name, dark, artifactDir);
   await close(page);
   assert.equal(await page.locator('figure').innerHTML(), source);
-  if (options.hasTouch) await assertPinchAndDrag(page, openDiagram);
-  else await assertMousePan(page, openDiagram);
-  const diagramOrigin = dark ? '.mermaid-dark svg' : '.mermaid-light svg';
-  const angles = name === 'desktop-light' ? [90, 270, 450, 900] : [90];
-  for (const angle of angles) {
-    await assertCloseContinuity(
-      page,
-      openDiagram,
-      diagramOrigin,
-      angle,
-      'escape',
-      `${name}-svg-${angle}-escape`,
-    );
-  }
-  if (name === 'desktop-light') {
-    await assertCloseContinuity(
-      page,
-      openDiagram,
-      diagramOrigin,
-      90,
-      'mid-rotation',
-      `${name}-svg-90-mid-rotation`,
-    );
-    await assertCloseContinuity(
-      page,
-      openDiagram,
-      diagramOrigin,
-      90,
-      'scroll',
-      `${name}-svg-90-scroll`,
-    );
-  }
+  await (options.hasTouch ? assertPinchAndDrag : assertMousePan)(page, openDiagram);
+  await assertContinuitySuite(
+    page,
+    openDiagram,
+    dark ? '.mermaid-dark svg' : '.mermaid-light svg',
+    `${name}-svg`,
+    name === 'desktop-light',
+  );
   await openDiagram(page);
-  await page.evaluate(() => scrollTo(0, 90));
-  await page.waitForFunction(() => !document.querySelector('.lightbox-overlay'));
-  await page.evaluate(() => scrollTo(0, 0));
+  await scrollTop(page, 90);
+  await waitClosed(page);
+  await scrollTop(page, 0);
   await openDiagram(page);
   await page.evaluate(() => (window as ScriptWindow).__closeLightboxFor('diagram-browser'));
-  assert.equal(await page.locator('.lightbox-overlay').count(), 0);
+  assert.equal(await overlayCount(page), 0);
   assert.notEqual(
     await page.locator('figure').evaluate((el) => getComputedStyle(el).visibility),
     'hidden',
   );
-  await page.screenshot({ path: path.join(artifactDir, `${name}-diagram-owner-cleanup.png`) });
+  await saveShot(page, artifactDir, `${name}-diagram-owner-cleanup.png`);
 }
 
-(async () => {
-  const browser = await chromium.launch({
-    headless: true,
-    ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
+async function runProfile(browser: Browser, name: string, options: BrowserContextOptions) {
+  const { context, page } = await openPage(browser, {
+    ...options,
+    blockFonts: false,
+    ...(continuityArtifactDir
+      ? {
+          recordVideo: {
+            dir: path.join(continuityArtifactDir, name),
+            size: options.viewport ?? undefined,
+          },
+        }
+      : {}),
   });
+  const watch = watchPage(page);
+  let closed = false;
   try {
-    for (const [name, options] of [
-      ['desktop-light', { viewport: { width: 1000, height: 800 }, colorScheme: 'light' }],
-      ['desktop-dark', { viewport: { width: 1000, height: 800 }, colorScheme: 'dark' }],
-      [
-        'mobile-dark',
-        {
-          viewport: { width: 390, height: 844 },
-          colorScheme: 'dark',
-          hasTouch: true,
-          isMobile: true,
-        },
-      ],
-      ['reduced-motion', { viewport: { width: 1000, height: 800 }, reducedMotion: 'reduce' }],
-    ] as [string, Playwright.BrowserContextOptions][]) {
-      const context = await browser.newContext({
-        ...options,
-        ...(continuityArtifactDir
-          ? {
-              recordVideo: {
-                dir: path.join(continuityArtifactDir, name),
-                size: options.viewport ?? undefined,
-              },
-            }
-          : {}),
+    await page.route('https://fixture.test/**', (route) => {
+      const { pathname } = new URL(route.request().url());
+      if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: fixture });
+      if (pathname === '/diagrams')
+        return route.fulfill({ contentType: 'text/html', body: diagramFixture });
+      const portrait = pathname.includes('portrait');
+      return route.fulfill({
+        contentType: 'image/svg+xml',
+        body: svg(portrait ? 900 : 1600, portrait ? 1600 : 900),
       });
-      const page = await context.newPage();
-      const errors: string[] = [];
-      page.on('pageerror', (error) => errors.push(error.message));
-      await page.route('https://fixture.test/**', async (route) => {
-        const url = new URL(route.request().url());
-        if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: fixture });
-        if (url.pathname === '/diagrams')
-          return route.fulfill({ contentType: 'text/html', body: diagramFixture });
-        const portrait = url.pathname.includes('portrait');
-        return route.fulfill({
-          contentType: 'image/svg+xml',
-          body: svg(portrait ? 900 : 1600, portrait ? 1600 : 900),
-        });
-      });
-      await page.goto('https://fixture.test/');
-      if (options.colorScheme === 'dark')
-        await page.evaluate(() => document.documentElement.classList.add('dark'));
-      const reduced = options.reducedMotion === 'reduce';
-      await open(page);
-      assert.deepEqual(
-        await originVisibility(page),
-        reduced ? ['visible', 'visible'] : ['hidden', 'visible'],
-        'matching thumbnail hides its origin while open',
+    });
+    await page.goto('https://fixture.test/');
+    if (options.colorScheme === 'dark')
+      await page.evaluate(() => document.documentElement.classList.add('dark'));
+    const reduced = options.reducedMotion === 'reduce';
+    await open(page);
+    assert.deepEqual(
+      await originVisibility(page),
+      reduced ? ['visible', 'visible'] : ['hidden', 'visible'],
+      'matching thumbnail hides its origin while open',
+    );
+    await assertCenteredRotation(page, reduced);
+    if (continuityArtifactDir) await saveShot(page, continuityArtifactDir, `${name}.png`);
+    await assertGallery(page);
+    await assertScrollClose(page, reduced);
+    assert.deepEqual(await originVisibility(page), ['visible', 'visible']);
+    await scrollTop(page, 0);
+    if (!reduced) await assertScrollCloseTracksOrigin(page);
+    if (name === 'desktop-light' || reduced) {
+      await assertContinuitySuite(
+        page,
+        open,
+        '.post-content img:first-child',
+        `${name}-image`,
+        !reduced,
       );
-      await assertCenteredRotation(page, reduced);
-      if (process.env.LIGHTBOX_ARTIFACT_DIR) {
-        fs.mkdirSync(process.env.LIGHTBOX_ARTIFACT_DIR, { recursive: true });
-        await page.screenshot({
-          path: path.join(process.env.LIGHTBOX_ARTIFACT_DIR, `${name}.png`),
-        });
-      }
-      await assertGallery(page);
-      // A short scroll that stops springs back; scrolling past the threshold and stopping closes.
-      if (reduced) {
-        await page.evaluate(() => scrollTo(0, 60));
-        await page.waitForFunction(
-          () => !document.querySelector<HTMLElement>('.lightbox-overlay')!,
-        );
-      } else {
-        const fit = await page.locator('.lightbox-img').boundingBox();
-        assert.ok(fit, 'lightbox image should have a box');
-        await page.evaluate(() => scrollTo(0, 30));
-        await page.waitForTimeout(50);
-        const opacity = await page
-          .locator('.lightbox-backdrop')
-          .evaluate((el) => Number(getComputedStyle(el).opacity));
-        assert.ok(opacity > 0 && opacity < 1, 'scroll should interpolate backdrop opacity');
-        await page.waitForTimeout(450);
-        const settled = await page.locator('.lightbox-img').boundingBox();
-        const settledOpacity = await page
-          .locator('.lightbox-backdrop')
-          .evaluate((el) => Number(getComputedStyle(el).opacity));
-        assert.ok(
-          (await page.locator('.lightbox-overlay').count()) === 1 &&
-            settledOpacity === 1 &&
-            settled &&
-            Math.abs(settled.x - fit.x) < 1 &&
-            Math.abs(settled.y - fit.y) < 1 &&
-            Math.abs(settled.width - fit.width) < 1 &&
-            Math.abs(settled.height - fit.height) < 1,
-          'a short scroll that stops should spring back open',
-        );
-        await page.evaluate(() => scrollTo(0, 90));
-        await page.waitForFunction(() => !document.querySelector('.lightbox-overlay'), null, {
-          timeout: 1000,
-        });
-      }
-      assert.deepEqual(await originVisibility(page), ['visible', 'visible']);
-      await page.evaluate(() => scrollTo(0, 0));
-      if (!reduced) await assertScrollCloseTracksOrigin(page);
-      if (name === 'desktop-light' || reduced) {
-        for (const angle of reduced ? [90] : [90, 270, 450, 900]) {
-          await assertCloseContinuity(
-            page,
-            open,
-            '.post-content img:first-child',
-            angle,
-            'escape',
-            `${name}-image-${angle}-escape`,
-          );
-        }
-        if (!reduced) {
-          for (const mode of ['mid-rotation', 'scroll'] as const) {
-            await assertCloseContinuity(
-              page,
-              open,
-              '.post-content img:first-child',
-              90,
-              mode,
-              `${name}-image-90-${mode}`,
-            );
-          }
-        }
-      }
-      await assertSpaRefresh(page);
-      if (options.hasTouch) await assertPinchAndDrag(page);
-      else await assertMousePan(page);
-      // A fresh SPA opening immediately replaces a closing overlay.
-      await open(page);
-      await page.keyboard.press('Escape');
-      await page.evaluate(() => document.querySelector<HTMLElement>('.post-content img')!.click());
-      await waitForImage(page);
-      await page.waitForTimeout(320);
-      assert.equal(await page.locator('.lightbox-overlay').count(), 1);
-      await page.evaluate(() => (window as ScriptWindow).__closeLightboxFor('browser-fixture'));
-      await assertDiagram(page, name, options);
-      assert.equal(await page.locator('.lightbox-overlay').count(), 0);
-      assert.deepEqual(errors, []);
-      console.log(
-        `${name}: rotation, gallery, scroll settle, scroll tracking, SPA lifecycle${options.hasTouch ? ', pinch and drag' : ', mouse pan'} passed`,
-      );
-      await context.close();
-      if (continuityArtifactDir) {
-        await page.video()!.saveAs(path.join(continuityArtifactDir, `${name}.webm`));
-      }
     }
+    await assertSpaRefresh(page);
+    await (options.hasTouch ? assertPinchAndDrag : assertMousePan)(page);
+    // A fresh SPA opening immediately replaces a closing overlay.
+    await open(page);
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => document.querySelector<HTMLElement>('.post-content img')!.click());
+    await waitForImage(page);
+    await page.waitForTimeout(320);
+    assert.equal(await overlayCount(page), 1);
+    await page.evaluate(() => (window as ScriptWindow).__closeLightboxFor('browser-fixture'));
+    await assertDiagram(page, name, options);
+    assert.equal(await overlayCount(page), 0);
+    assert.deepEqual(watch.errors, []);
+    console.log(
+      `${name}: rotation, gallery, scroll settle, scroll tracking, SPA lifecycle${options.hasTouch ? ', pinch and drag' : ', mouse pan'} passed`,
+    );
+    await context.close();
+    closed = true;
+    if (continuityArtifactDir)
+      await page.video()!.saveAs(path.join(continuityArtifactDir, `${name}.webm`));
+  } finally {
+    if (!closed) await context.close();
+  }
+}
+
+runCli(async () => {
+  const browser = await launchBrowser();
+  try {
+    for (const [name, options] of PROFILES) await runProfile(browser, name, options);
   } finally {
     await browser.close();
   }
-})().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
 });

@@ -9,59 +9,97 @@
  * Real database saves, with delays/failures injected only where named in the report.
  */
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import type * as Playwright from 'playwright';
-import { loadPlaywright } from './libs-modules.ts';
+import {
+  apiName,
+  attachApiSpy,
+  createReporter,
+  type FaultInjector,
+  launchBrowser,
+  openPage,
+  runCli,
+  spaPush,
+  waitHydrated,
+  withPage,
+} from './lib/pw.ts';
+import { runPsqlSync } from './lib/test-env.ts';
 
-const { chromium } = loadPlaywright();
-type ScriptWindow = Window &
-  typeof globalThis & { __routeTransitions: { push(route: string): void } };
 interface Note {
   id: number;
   version: number;
   published_version: number | null;
   knowledge_version: number | null;
 }
+
 const base = process.env.ADMIN_BASE!;
 const artifacts = process.env.REGRESSION_ARTIFACT_DIR!;
-const report: {
-  passed: string[];
-  errors: string[];
-  requests: { name: string; body: string | null }[];
-} = { passed: [], errors: [], requests: [] };
-const endpoint = (url: string) =>
-  new URL(url).pathname
-    .split('/')
-    .pop()!
-    .replace(/[^a-z]/gi, '')
-    .toLowerCase();
-const sql = (statement: string) =>
-  execFileSync(
-    'psql',
-    ['-d', 'ygg_browser_test', '-At', '-v', 'ON_ERROR_STOP=1', '-c', statement],
-    { encoding: 'utf8' },
-  ).trim();
-const note = (): Note =>
+const { report, pass, write } = createReporter(path.join(artifacts, 'notes.json'));
+const sql = (statement: string) => runPsqlSync('ygg_browser_test', statement);
+const latestNote = (): Note =>
   JSON.parse(sql('SELECT row_to_json(n) FROM notes n ORDER BY id DESC LIMIT 1'));
-const title = (id: number) =>
+const noteTitle = (id: number) =>
   sql(
     `SELECT r.title FROM note_revisions r JOIN notes n ON n.id=r.note_id AND n.version=r.version WHERE n.id=${id}`,
   );
-// 下一次 act_on_note 返回 503（前台发布框的「发布失败、重试只补发布」）。
-let failAct = false;
-const pass = (name: string) => {
-  report.passed.push(name);
-  console.log('PASS', name);
-};
+
+const VIEW_PRESETS = {
+  'desktop-light': { width: 1440, height: 1000, scheme: 'light', motion: 'no-preference' },
+  'desktop-dark': { width: 1440, height: 1000, scheme: 'dark', motion: 'no-preference' },
+  'mobile-light': { width: 390, height: 844, scheme: 'light', motion: 'reduce' },
+  'mobile-dark': { width: 390, height: 844, scheme: 'dark', motion: 'reduce' },
+} as const;
+
+const btn = (scope: Playwright.Page | Playwright.Locator, name: string) =>
+  scope.getByRole('button', { name, exact: true });
+const isApi = (r: Playwright.Request | Playwright.Response, prefix: string) =>
+  apiName(r.url()).startsWith(prefix);
 // 页头保存状态：已保存且没有新的修改。
-async function saved(page: Playwright.Page) {
-  await page.locator('.write-status[data-state="saved"]').waitFor();
+const saved = (page: Playwright.Page) =>
+  page.locator('.write-status[data-state="saved"]').waitFor();
+const shot = (page: Playwright.Page, name: string, opts: Playwright.PageScreenshotOptions = {}) =>
+  page.screenshot({ path: path.join(artifacts, `${name}.png`), ...opts });
+
+async function setView(page: Playwright.Page, preset: keyof typeof VIEW_PRESETS) {
+  const { width, height, scheme, motion } = VIEW_PRESETS[preset];
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ colorScheme: scheme, reducedMotion: motion });
 }
 
+async function gotoHydrated(page: Playwright.Page, route: string) {
+  await page.goto(`${base}${route}`);
+  await waitHydrated(page);
+}
+
+async function apiPost<T = unknown>(
+  page: Playwright.Page,
+  name: string,
+  body: unknown,
+): Promise<T> {
+  const response = await page.request.post(`${base}/api/${name}`, {
+    headers: { Origin: base },
+    data: body,
+  });
+  assert(response.ok(), `${name}: ${response.status()} ${await response.text()}`);
+  return response.json() as Promise<T>;
+}
+
+const delayApiOnce = (page: Playwright.Page, prefix: string, ms = 700) =>
+  page.route(
+    (url) => url.pathname.startsWith('/api/') && apiName(url.href).startsWith(prefix),
+    async (route) => {
+      await Bun.sleep(ms);
+      await route.fallback().catch(() => {});
+    },
+    { times: 1 },
+  );
+
 // 前台就地编辑：访客看不到入口；发布框、随记与阅读页的编辑都写入真实数据库。
-async function frontEditing(page: Playwright.Page, browser: Playwright.Browser) {
+async function frontEditing(
+  page: Playwright.Page,
+  browser: Playwright.Browser,
+  spy: FaultInjector,
+) {
   const prefix = `前台回归-${crypto.randomUUID().slice(0, 8)}`;
   const created = (): Note[] =>
     JSON.parse(
@@ -69,137 +107,121 @@ async function frontEditing(page: Playwright.Page, browser: Playwright.Browser) 
         WHERE EXISTS (SELECT 1 FROM note_revisions r WHERE r.note_id=n.id
           AND (r.content_md LIKE '%${prefix}%' OR r.title LIKE '%${prefix}%'))`),
     );
-  const hydrated = (target: Playwright.Page) => target.locator('html[data-hydrated]').waitFor();
-  const visitorContext = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  const visitor = await visitorContext.newPage();
-  visitor.on('pageerror', (e) => report.errors.push(`visitor: ${e.message}`));
+  const editClosed = () => page.locator('.note-edit').waitFor({ state: 'detached' });
+
   try {
-    await visitor.goto(`${base}/notes`);
-    await hydrated(visitor);
-    assert.equal(await visitor.locator('.notes-compose').count(), 0);
-    assert.equal(await visitor.locator('.note-moment-edit, .note-document-actions').count(), 0);
-    assert.equal(await visitor.locator('link[href*="admin.css"]').count(), 0);
-    pass('visitors get no front-end editing controls or admin styles');
+    await withPage(browser, {}, async ({ page: visitor }) => {
+      visitor.on('pageerror', (e) => report.errors.push(`visitor: ${e.message}`));
+      await gotoHydrated(visitor, '/notes');
+      assert.equal(await visitor.locator('.notes-compose').count(), 0);
+      assert.equal(await visitor.locator('.note-moment-edit, .note-document-actions').count(), 0);
+      assert.equal(await visitor.locator('link[href*="admin.css"]').count(), 0);
+      pass('visitors get no front-end editing controls or admin styles');
 
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
-    await page.goto(`${base}/notes`);
-    await hydrated(page);
-    const box = page.getByLabel('写一条随记');
-    await box.fill(`${prefix} 第一条随记`);
-    await page.getByLabel('随记标签').fill('回归, 前台');
-    await page.screenshot({ path: path.join(artifacts, 'notes-front-compose.png') });
-    failAct = true;
-    await page.getByRole('button', { name: '发布', exact: true }).click();
-    const retry = page.getByRole('button', { name: '重试发布', exact: true });
-    await retry.waitFor();
-    let rows = created();
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0]!.published_version, null);
-    await retry.click();
-    const moment = page.locator('.note-moment').filter({ hasText: `${prefix} 第一条随记` });
-    await moment.waitFor();
-    rows = created();
-    assert.equal(rows.length, 1, '重试不得重复建草稿');
-    assert.equal(rows[0]!.published_version, rows[0]!.version);
-    assert.equal(await box.inputValue(), '');
-    pass('quick publish retries only the publish step after a failure');
+      await setView(page, 'desktop-light');
+      await gotoHydrated(page, '/notes');
+      const box = page.getByLabel('写一条随记');
+      await box.fill(`${prefix} 第一条随记`);
+      await page.getByLabel('随记标签').fill('回归, 前台');
+      await shot(page, 'notes-front-compose');
+      spy.failOnce('actonnote', 503, 'Regression publish failure');
+      await btn(page, '发布').click();
+      const retry = btn(page, '重试发布');
+      await retry.waitFor();
+      let rows = created();
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0]!.published_version, null);
+      await retry.click();
+      const moment = page.locator('.note-moment').filter({ hasText: `${prefix} 第一条随记` });
+      await moment.waitFor();
+      rows = created();
+      assert.equal(rows.length, 1, '重试不得重复建草稿');
+      assert.equal(rows[0]!.published_version, rows[0]!.version);
+      assert.equal(await box.inputValue(), '');
+      pass('quick publish retries only the publish step after a failure');
 
-    await moment.hover();
-    await moment.getByRole('button', { name: '编辑', exact: true }).click();
-    const momentBody = moment.locator('.note-edit .ProseMirror');
-    await momentBody.waitFor();
-    await momentBody.click();
-    await page.keyboard.press('End');
-    await page.keyboard.type('，补充一句');
-    await saved(page);
-    const draft = created()[0]!;
-    assert(draft.version > (draft.published_version ?? 0));
-    await moment.getByRole('button', { name: '发布更新', exact: true }).click();
-    await page.locator('.note-edit').waitFor({ state: 'detached' });
-    await page.locator('.note-moment').filter({ hasText: '补充一句' }).waitFor();
-    const republished = created()[0]!;
-    assert.equal(republished.published_version, republished.version);
-    pass('moments edit in place and republish from the stream');
+      await moment.hover();
+      await btn(moment, '编辑').click();
+      const momentBody = moment.locator('.note-edit .ProseMirror');
+      await momentBody.waitFor();
+      await momentBody.click();
+      await page.keyboard.press('End');
+      await page.keyboard.type('，补充一句');
+      await saved(page);
+      const draft = created()[0]!;
+      assert(draft.version > (draft.published_version ?? 0));
+      await btn(moment, '发布更新').click();
+      await editClosed();
+      await page.locator('.note-moment').filter({ hasText: '补充一句' }).waitFor();
+      const republished = created()[0]!;
+      assert.equal(republished.published_version, republished.version);
+      pass('moments edit in place and republish from the stream');
 
-    const slug = sql(`SELECT slug FROM notes WHERE id=${republished.id}`);
-    const retitled = `${prefix} 改过的标题`;
-    await page.goto(`${base}/notes/${slug}`);
-    await hydrated(page);
-    await page.getByRole('button', { name: '编辑', exact: true }).click();
-    const title = page.getByLabel('笔记标题');
-    await title.waitFor();
-    await title.fill(retitled);
-    await saved(page);
-    await page.screenshot({ path: path.join(artifacts, 'notes-front-reading-edit.png') });
-    await page.getByRole('button', { name: '完成', exact: true }).click();
-    await page.locator('.note-edit').waitFor({ state: 'detached' });
-    await page.getByText('有未发布的修改', { exact: true }).waitFor();
-    assert.notEqual(await page.locator('.note-document-title').textContent(), retitled);
-    await visitor.goto(`${base}/notes/${slug}`);
-    await hydrated(visitor);
-    assert.notEqual(await visitor.locator('.note-document-title').textContent(), retitled);
-    await page.getByRole('button', { name: '编辑', exact: true }).click();
-    await page.getByRole('button', { name: '发布更新', exact: true }).click();
-    await page.locator('.note-edit').waitFor({ state: 'detached' });
-    assert.equal(await page.locator('.note-document-title').textContent(), retitled);
-    assert.equal(await page.getByText('有未发布的修改', { exact: true }).count(), 0);
-    assert.equal(await page.title(), `${retitled} · 笔记`);
-    await visitor.goto(`${base}/notes/${slug}`);
-    await visitor.getByRole('heading', { name: retitled }).waitFor();
-    pass('reading page keeps the public version until the in-place edit is published');
+      const slug = sql(`SELECT slug FROM notes WHERE id=${republished.id}`);
+      const retitled = `${prefix} 改过的标题`;
+      await gotoHydrated(page, `/notes/${slug}`);
+      await btn(page, '编辑').click();
+      const title = page.getByLabel('笔记标题');
+      await title.waitFor();
+      await title.fill(retitled);
+      await saved(page);
+      await shot(page, 'notes-front-reading-edit');
+      await btn(page, '完成').click();
+      await editClosed();
+      await page.getByText('有未发布的修改', { exact: true }).waitFor();
+      assert.notEqual(await page.locator('.note-document-title').textContent(), retitled);
+      await gotoHydrated(visitor, `/notes/${slug}`);
+      assert.notEqual(await visitor.locator('.note-document-title').textContent(), retitled);
+      await btn(page, '编辑').click();
+      await btn(page, '发布更新').click();
+      await editClosed();
+      assert.equal(await page.locator('.note-document-title').textContent(), retitled);
+      assert.equal(await page.getByText('有未发布的修改', { exact: true }).count(), 0);
+      assert.equal(await page.title(), `${retitled} · 笔记`);
+      await visitor.goto(`${base}/notes/${slug}`);
+      await visitor.getByRole('heading', { name: retitled }).waitFor();
+      pass('reading page keeps the public version until the in-place edit is published');
 
-    await page.goto(`${base}/notes`);
-    await hydrated(page);
-    await box.fill(`${prefix} 展开的正文`);
-    await page.getByRole('button', { name: '展开完整编辑器' }).click();
-    const card = page.locator('.note-edit-card');
-    await card.locator('.ProseMirror').waitFor();
-    assert.equal(await card.locator('.ProseMirror').textContent(), `${prefix} 展开的正文`);
-    await card.getByRole('radio', { name: '主题笔记', exact: true }).click();
-    await card.getByLabel('笔记标题').fill(`${prefix} 展开的主题`);
-    await saved(page);
-    await card.getByRole('button', { name: '发布', exact: true }).click();
-    await page.waitForURL(/\/notes\/[0-9a-f]{32}$/);
-    await page.getByRole('heading', { name: `${prefix} 展开的主题` }).waitFor();
-    const topic = created().find((row) => row.id !== republished.id)!;
-    assert.equal(topic.published_version, topic.version);
-    pass('expanded compose publishes a topic note and opens it');
+      await gotoHydrated(page, '/notes');
+      await box.fill(`${prefix} 展开的正文`);
+      await page.getByRole('button', { name: '展开完整编辑器' }).click();
+      const card = page.locator('.note-edit-card');
+      await card.locator('.ProseMirror').waitFor();
+      assert.equal(await card.locator('.ProseMirror').textContent(), `${prefix} 展开的正文`);
+      await card.getByRole('radio', { name: '主题笔记', exact: true }).click();
+      await card.getByLabel('笔记标题').fill(`${prefix} 展开的主题`);
+      await saved(page);
+      await btn(card, '发布').click();
+      await page.waitForURL(/\/notes\/[0-9a-f]{32}$/);
+      await page.getByRole('heading', { name: `${prefix} 展开的主题` }).waitFor();
+      const topic = created().find((row) => row.id !== republished.id)!;
+      assert.equal(topic.published_version, topic.version);
+      pass('expanded compose publishes a topic note and opens it');
 
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-    await page.getByRole('button', { name: '编辑', exact: true }).click();
-    await page.locator('.note-edit .ProseMirror').waitFor();
-    await page.locator('#note-edit-settings').click();
-    await page.locator('#note-edit-sheet').waitFor();
-    await page.screenshot({ path: path.join(artifacts, 'notes-front-mobile-sheet.png') });
-    await page.keyboard.press('Escape');
-    await page.locator('#note-edit-sheet').waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: '完成', exact: true }).click();
-    await page.locator('.note-edit').waitFor({ state: 'detached' });
-    pass('mobile in-place editing opens settings in a bottom sheet');
+      await setView(page, 'mobile-dark');
+      await btn(page, '编辑').click();
+      await page.locator('.note-edit .ProseMirror').waitFor();
+      await page.locator('#note-edit-settings').click();
+      await page.locator('#note-edit-sheet').waitFor();
+      await shot(page, 'notes-front-mobile-sheet');
+      await page.keyboard.press('Escape');
+      await page.locator('#note-edit-sheet').waitFor({ state: 'hidden' });
+      await btn(page, '完成').click();
+      await editClosed();
+      pass('mobile in-place editing opens settings in a bottom sheet');
+    });
   } finally {
-    await visitorContext.close();
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    await setView(page, 'desktop-light');
     const ids = created().map((row) => row.id);
     if (ids.length) sql(`DELETE FROM notes WHERE id IN (${ids.join(',')})`);
   }
 }
 
-async function batchNotes(page: Playwright.Page) {
+async function batchNotes(page: Playwright.Page, spy: FaultInjector) {
   const fixtures: Note[] = [];
   const prefix = `批量回归-${crypto.randomUUID()}`;
   const titles = [`${prefix}-甲`, `${prefix}-乙`];
-  const api = async (name: string, body: unknown) => {
-    const response = await page.request.post(`${base}/api/${name}`, {
-      headers: { Origin: base },
-      data: body,
-    });
-    assert(response.ok(), `${name}: ${response.status()} ${await response.text()}`);
-    return response.json();
-  };
-  const read = async (id: number): Promise<Note> => api('get_owned_note', { id, version: null });
+  const read = (id: number) => apiPost<Note>(page, 'get_owned_note', { id, version: null });
   const selection = (index: number) =>
     page.getByRole('checkbox', { name: `选择笔记「${titles[index]}」`, exact: true });
   const toolbar = page.getByRole('toolbar', { name: '笔记批量操作' });
@@ -212,20 +234,25 @@ async function batchNotes(page: Playwright.Page) {
     assert(await selection(0).isChecked());
     assert(await selection(1).isChecked());
   };
+  const assertStates = async (pub: boolean, know: boolean) => {
+    for (const fixture of fixtures) {
+      const current = await read(fixture.id);
+      assert.equal(current.published_version, pub ? current.version : null);
+      assert.equal(current.knowledge_version, know ? current.version : null);
+    }
+  };
   const act = async (label: string, confirm?: string) => {
-    const response = page.waitForResponse((r) => endpoint(r.url()) === 'batchactonnotes');
-    const refreshed = page.waitForResponse((r) => endpoint(r.url()) === 'listownednotes' && r.ok());
-    await toolbar.getByRole('button', { name: label, exact: true }).click();
+    const writesBefore = spy.count('batchactonnotes');
+    const response = page.waitForResponse((r) => apiName(r.url()) === 'batchactonnotes');
+    const refreshed = page.waitForResponse((r) => apiName(r.url()) === 'listownednotes' && r.ok());
+    await btn(toolbar, label).click();
     if (confirm) {
       const dialog = page.getByRole('alertdialog');
       await dialog.waitFor();
       assert.match(await dialog.innerText(), /当前工作稿/);
       // 打开 ConfirmDialog 不得提前发送批量写入。
-      assert.equal(
-        report.requests.filter((r) => r.name === 'batchactonnotes').length,
-        writesBefore,
-      );
-      await dialog.getByRole('button', { name: confirm, exact: true }).click();
+      assert.equal(spy.count('batchactonnotes'), writesBefore);
+      await btn(dialog, confirm).click();
     }
     assert((await response).ok(), `批量操作失败：${label}`);
     await refreshed;
@@ -233,11 +260,11 @@ async function batchNotes(page: Playwright.Page) {
     assert.equal(await selection(0).isChecked(), false);
     assert.equal(await selection(1).isChecked(), false);
   };
-  let writesBefore = 0;
+
   try {
     for (const fixtureTitle of titles) {
       fixtures.push(
-        await api('save_note', {
+        await apiPost<Note>(page, 'save_note', {
           draft: {
             id: null,
             expected_version: null,
@@ -253,7 +280,7 @@ async function batchNotes(page: Playwright.Page) {
     await page.goto(`${base}/admin/notes`);
     const filtered = page.waitForResponse(
       (r) =>
-        endpoint(r.url()) === 'listownednotes' &&
+        apiName(r.url()) === 'listownednotes' &&
         r.ok() &&
         r.request().postDataJSON().filter.query === prefix,
     );
@@ -264,7 +291,7 @@ async function batchNotes(page: Playwright.Page) {
     // 精确限定本次 fixture，避免全选影响其他笔记。
     assert.equal(await page.getByRole('checkbox', { name: /^选择笔记「/ }).count(), 2);
     await selection(0).check();
-    await toolbar.getByRole('button', { name: '取消选择', exact: true }).click();
+    await btn(toolbar, '取消选择').click();
     assert.equal(await selection(0).isChecked(), false);
     await toolbar.waitFor({ state: 'hidden' });
     pass('batch cancel selection clears checked notes');
@@ -275,45 +302,39 @@ async function batchNotes(page: Playwright.Page) {
     assert.equal(await selection(1).isChecked(), false);
     await toolbar.waitFor({ state: 'hidden' });
     await search.fill(prefix);
-    await selectFixtures();
-    writesBefore = report.requests.filter((r) => r.name === 'batchactonnotes').length;
-    await act('设为公开', '确认公开');
-    for (const fixture of fixtures) {
-      const current = await read(fixture.id);
-      assert.equal(current.published_version, current.version);
-      assert.equal(current.knowledge_version, null);
-    }
-    pass('batch publish confirms current drafts and resets selection');
 
-    await selectFixtures();
-    writesBefore = report.requests.filter((r) => r.name === 'batchactonnotes').length;
-    await act('收录到 AI 知识库', '确认收录');
-    for (const fixture of fixtures) {
-      const current = await read(fixture.id);
-      assert.equal(current.knowledge_version, current.version);
-      assert.equal(current.published_version, current.version);
+    const transitions: {
+      label: string;
+      confirm?: string;
+      expect?: [pub: boolean, know: boolean];
+      passMsg?: string;
+    }[] = [
+      {
+        label: '设为公开',
+        confirm: '确认公开',
+        expect: [true, false],
+        passMsg: 'batch publish confirms current drafts and resets selection',
+      },
+      { label: '收录到 AI 知识库', confirm: '确认收录', expect: [true, true] },
+      {
+        label: '设为私密',
+        expect: [false, true],
+        passMsg: 'batch private leaves knowledge snapshots intact',
+      },
+      // 再公开后移出知识库，以非空公开版本证明两个状态互不影响。
+      { label: '设为公开', confirm: '确认公开' },
+      {
+        label: '移出 AI 知识库',
+        expect: [true, false],
+        passMsg: 'batch exclusion leaves public snapshots intact',
+      },
+    ];
+    for (const step of transitions) {
+      await selectFixtures();
+      await act(step.label, step.confirm);
+      if (step.expect) await assertStates(...step.expect);
+      if (step.passMsg) pass(step.passMsg);
     }
-    await selectFixtures();
-    await act('设为私密');
-    for (const fixture of fixtures) {
-      const current = await read(fixture.id);
-      assert.equal(current.published_version, null);
-      assert.equal(current.knowledge_version, current.version);
-    }
-    pass('batch private leaves knowledge snapshots intact');
-
-    // 再公开后移出知识库，以非空公开版本证明两个状态互不影响。
-    await selectFixtures();
-    writesBefore = report.requests.filter((r) => r.name === 'batchactonnotes').length;
-    await act('设为公开', '确认公开');
-    await selectFixtures();
-    await act('移出 AI 知识库');
-    for (const fixture of fixtures) {
-      const current = await read(fixture.id);
-      assert.equal(current.knowledge_version, null);
-      assert.equal(current.published_version, current.version);
-    }
-    pass('batch exclusion leaves public snapshots intact');
     pass('search filter clears page-local batch selection');
   } finally {
     if (fixtures.length) {
@@ -326,21 +347,17 @@ async function batchNotebooks(page: Playwright.Page) {
   const prefix = `目录回归-${crypto.randomUUID()}`;
   const bookTitle = `${prefix} 笔记本`;
   const title = (index: number) => `${prefix} ${String(index).padStart(2, '0')}`;
-  const open = page.getByRole('button', { name: '添加笔记', exact: true });
+  const open = btn(page, '添加笔记');
   const dialog = page.getByRole('dialog', { name: '添加笔记' });
   const search = dialog.getByRole('searchbox', { name: '搜索标题、正文或标签' });
   const noteRow = (index: number) => dialog.getByText(title(index), { exact: true });
   const pick = (index: number) =>
     dialog.getByRole('checkbox', { name: `选择笔记「${title(index)}」` });
-  const add = dialog.getByRole('button', { name: '加入', exact: true });
-  const response = () => page.waitForResponse((r) => endpoint(r.url()) === 'addnotebooknotes');
-  const api = async (name: string, body: unknown) => {
-    const res = await page.request.post(`${base}/api/${name}`, {
-      data: body,
-      headers: { Origin: base },
-    });
-    assert(res.ok(), `${name}: ${res.status()} ${await res.text()}`);
-    return res.json();
+  const add = btn(dialog, '加入');
+  const addResponse = () => page.waitForResponse((r) => apiName(r.url()) === 'addnotebooknotes');
+  const saveNotebook = async () => {
+    await btn(page, '保存').click();
+    await btn(page, '已保存').waitFor();
   };
 
   try {
@@ -356,7 +373,7 @@ async function batchNotebooks(page: Playwright.Page) {
       sql(`SELECT json_agg(id ORDER BY slug) FROM notes WHERE slug LIKE '${prefix}-%'`),
     );
     const idsFor = (...indices: number[]) => indices.map((index) => ids[index - 1]!);
-    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
+    await setView(page, 'desktop-light');
     await page.goto(`${base}/admin/notebooks`);
     await page.getByRole('heading', { name: '还没有笔记本' }).waitFor();
     await page.locator('.admin-page-actions').getByRole('button', { name: '新建笔记本' }).click();
@@ -364,8 +381,7 @@ async function batchNotebooks(page: Playwright.Page) {
     await page.getByRole('button', { name: '创建笔记本' }).click();
     await page.getByText('这个笔记本还没有笔记。').waitFor();
     await page.getByRole('switch', { name: '公开展示这个笔记本' }).click();
-    await page.getByRole('button', { name: '保存', exact: true }).click();
-    await page.getByRole('button', { name: '已保存', exact: true }).waitFor();
+    await saveNotebook();
     const bookId = Number(sql(`SELECT id FROM notebooks WHERE title='${bookTitle}'`));
     const storedOrder = () =>
       sql(
@@ -387,11 +403,8 @@ async function batchNotebooks(page: Playwright.Page) {
     await selectPage.uncheck();
     await pick(24).check();
     await pick(23).check();
-    await page.screenshot({
-      path: path.join(artifacts, 'notebook-picker-desktop.png'),
-      animations: 'disabled',
-    });
-    const initial = response();
+    await shot(page, 'notebook-picker-desktop', { animations: 'disabled' });
+    const initial = addResponse();
     await add.click();
     assert.equal((await (await initial).json()).added, 2);
     await dialog.waitFor({ state: 'hidden' });
@@ -407,7 +420,7 @@ async function batchNotebooks(page: Playwright.Page) {
     await dialog.getByRole('radio', { name: '未加入', exact: true }).click();
     await pick(22).check();
     assert.equal(await joined.count(), 0);
-    await dialog.getByRole('button', { name: '下一页', exact: true }).click();
+    await btn(dialog, '下一页').click();
     await pick(1).focus();
     await page.keyboard.press('Space');
     assert(await pick(1).isChecked());
@@ -421,12 +434,12 @@ async function batchNotebooks(page: Playwright.Page) {
 
     // 选择后被另一页面移入回收站的笔记让整批失败，恢复后可用原勾选重试。
     const [last, staleEditor] = idsFor(1, 22);
-    const trashed: Note = await api('act_on_note', {
+    const trashed = await apiPost<Note>(page, 'act_on_note', {
       id: last,
       expected_version: 1,
       action: 'trash',
     });
-    const failed = response();
+    const failed = addResponse();
     await add.click();
     assert.equal((await failed).ok(), false);
     await dialog
@@ -436,15 +449,15 @@ async function batchNotebooks(page: Playwright.Page) {
     assert.equal(storedOrder(), idsFor(24, 23).join(','));
     assert(await pick(22).isChecked());
     assert(await pick(1).isChecked());
-    await api('act_on_note', { id: last, expected_version: trashed.version, action: 'restore' });
-
-    await page.setViewportSize({ width: 390, height: 844 });
-    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-    await page.screenshot({
-      path: path.join(artifacts, 'notebook-picker-mobile.png'),
-      animations: 'disabled',
+    await apiPost(page, 'act_on_note', {
+      id: last,
+      expected_version: trashed.version,
+      action: 'restore',
     });
-    const retried = response();
+
+    await setView(page, 'mobile-dark');
+    await shot(page, 'notebook-picker-mobile', { animations: 'disabled' });
+    const retried = addResponse();
     await add.click();
     assert.equal((await (await retried).json()).added, 2);
     await dialog.waitFor({ state: 'hidden' });
@@ -456,11 +469,10 @@ async function batchNotebooks(page: Playwright.Page) {
     ]);
     await page.locator('.admin-notebook-item-meta').filter({ hasText: /4 篇/ }).waitFor();
     assert.equal(storedOrder(), idsFor(24, 23, 22, 1).join(','));
-    await page.getByRole('button', { name: '保存', exact: true }).click();
-    await page.getByRole('button', { name: '已保存', exact: true }).waitFor();
+    await saveNotebook();
     assert.equal(storedOrder(), idsFor(23, 24, 22, 1).join(','));
 
-    const savedNote = await api('save_note', {
+    const savedNote = await apiPost<{ notebook_ids: number[] }>(page, 'save_note', {
       before_notebooks: [],
       draft: {
         id: staleEditor,
@@ -472,7 +484,10 @@ async function batchNotebooks(page: Playwright.Page) {
       },
     });
     assert.deepEqual(savedNote.notebook_ids, [bookId]);
-    const duplicate = await api('add_notebook_notes', { id: bookId, note_ids: idsFor(22, 1) });
+    const duplicate = await apiPost<{ added: number }>(page, 'add_notebook_notes', {
+      id: bookId,
+      note_ids: idsFor(22, 1),
+    });
     assert.equal(duplicate.added, 0);
     assert.equal(storedOrder(), idsFor(23, 24, 22, 1).join(','));
     pass('notebook picker preserves cross-page selection and directory edits on batch add');
@@ -484,53 +499,31 @@ async function batchNotebooks(page: Playwright.Page) {
 }
 
 async function main() {
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
-  await context.addCookies([{ name: 'session', value: process.env.ADMIN_SESSION!, url: base }]);
-  const page = await context.newPage();
-  page.setDefaultTimeout(30000);
+  const browser = await launchBrowser();
+  const { page } = await openPage(browser, {
+    base,
+    adminSession: process.env.ADMIN_SESSION!,
+    defaultTimeout: 30000,
+  });
   page.on('pageerror', (e) => report.errors.push(e.message));
   page.on('dialog', (dialog) => dialog.accept());
-  let delaySave = false,
-    failSave = false,
-    delayHistory = false;
-  await page.route('https://fonts.googleapis.com/**', (r) => r.fulfill({ body: '' }));
-  await page.route('**/api/**', async (route) => {
-    const name = endpoint(route.request().url());
-    report.requests.push({ name, body: route.request().postData() });
-    if (name.startsWith('savenote')) {
-      if (failSave) {
-        failSave = false;
-        await route.fulfill({ status: 503, body: 'Regression save failure' });
-        return;
-      }
-      if (delaySave) {
-        delaySave = false;
-        await new Promise((resolve) => setTimeout(resolve, 700));
-      }
-    }
-    if (name.startsWith('actonnote') && failAct) {
-      failAct = false;
-      await route.fulfill({ status: 503, body: 'Regression publish failure' });
-      return;
-    }
-    if (name.startsWith('getownednote') && delayHistory) {
-      delayHistory = false;
-      await new Promise((resolve) => setTimeout(resolve, 700));
-    }
-    await route.continue();
-  });
+  const spy = await attachApiSpy(page);
+  report.requests = spy.requests;
+  const titleInput = page.getByLabel('笔记标题');
+  const bodyEditor = page.locator('#note-tiptap .ProseMirror');
+
   try {
-    await page.goto(base + '/admin/notes/new');
-    await page.locator('#note-tiptap .ProseMirror').waitFor();
-    await page.getByLabel('笔记标题').fill('第一版');
-    await page.locator('#note-tiptap .ProseMirror').fill('正文保持私密');
+    await page.goto(`${base}/admin/notes/new`);
+    await bodyEditor.waitFor();
+    await titleInput.fill('第一版');
+    await bodyEditor.fill('正文保持私密');
     await saved(page);
-    const id = note().id;
-    const initialVersion = note().version;
-    assert.equal(note().published_version, null);
-    assert.equal(note().knowledge_version, null);
+    const id = latestNote().id;
+    const initialVersion = latestNote().version;
+    assert.equal(latestNote().published_version, null);
+    assert.equal(latestNote().knowledge_version, null);
     pass('autosave creates a private working draft');
+
     // 暂停首次加载，观察笔记标题与正文骨架，再验证失败后的重试。
     const failEditorLoad = Promise.withResolvers<void>();
     await page.route(
@@ -544,74 +537,70 @@ async function main() {
     await page.goto(`${base}/admin/notes/edit/${id}`, { waitUntil: 'domcontentloaded' });
     const loading = page.getByRole('status', { name: '正在加载正文编辑器' });
     await loading.locator('.skeleton').first().waitFor();
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '第一版');
+    assert.equal(await titleInput.inputValue(), '第一版');
     failEditorLoad.resolve();
-    const retryEditor = page.getByRole('button', { name: '重新加载', exact: true });
+    const retryEditor = btn(page, '重新加载');
     await retryEditor.waitFor();
     await loading.waitFor({ state: 'detached' });
     await retryEditor.click();
-    const body = page.locator('#note-tiptap .ProseMirror');
-    await body.waitFor();
+    await bodyEditor.waitFor();
     await loading.waitFor({ state: 'detached' });
-    assert.equal(await body.innerText(), '正文保持私密');
+    assert.equal(await bodyEditor.innerText(), '正文保持私密');
     pass('笔记正文加载时显示骨架，加载失败后可重试并恢复正文');
 
-    delaySave = true;
-    const started = page.waitForRequest((r) => endpoint(r.url()).startsWith('savenote'));
-    await page.getByLabel('笔记标题').fill('提交中的版本');
+    await delayApiOnce(page, 'savenote');
+    const started = page.waitForRequest((r) => isApi(r, 'savenote'));
+    await titleInput.fill('提交中的版本');
     await started;
-    await page.getByLabel('笔记标题').fill('保存期间继续输入');
+    await titleInput.fill('保存期间继续输入');
     await saved(page);
-    assert.equal(title(id), '保存期间继续输入');
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '保存期间继续输入');
+    assert.equal(noteTitle(id), '保存期间继续输入');
+    assert.equal(await titleInput.inputValue(), '保存期间继续输入');
     pass('delayed save preserves new typing and subsequently saves it');
 
-    failSave = true;
-    await page.getByLabel('笔记标题').fill('失败后仍保留');
+    spy.failOnce('savenote', 503, 'Regression save failure');
+    await titleInput.fill('失败后仍保留');
     await page.getByRole('alert').waitFor();
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '失败后仍保留');
-    const retry = page.waitForResponse((r) => endpoint(r.url()).startsWith('savenote') && r.ok());
-    await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+    assert.equal(await titleInput.inputValue(), '失败后仍保留');
+    const retry = page.waitForResponse((r) => isApi(r, 'savenote') && r.ok());
+    await btn(page, '保存草稿').click();
     await retry;
     await saved(page);
-    assert.equal(title(id), '失败后仍保留');
+    assert.equal(noteTitle(id), '失败后仍保留');
     pass('failed save retains content and explicit retry persists it');
 
-    await page.getByRole('button', { name: '发布到前台', exact: true }).click();
-    await page.getByRole('button', { name: '更新公开版', exact: true }).waitFor();
-    const published = note().published_version;
-    await page.getByRole('button', { name: '收录当前版本', exact: true }).click();
-    await page.getByRole('button', { name: '移出', exact: true }).waitFor();
-    const knowledge = note().knowledge_version;
-    await page.getByLabel('笔记标题').fill('只修改工作稿');
-    const modified = page.waitForResponse(
-      (r) => endpoint(r.url()).startsWith('savenote') && r.ok(),
-    );
-    await modified;
+    await btn(page, '发布到前台').click();
+    await btn(page, '更新公开版').waitFor();
+    const published = latestNote().published_version;
+    await btn(page, '收录当前版本').click();
+    await btn(page, '移出').waitFor();
+    const knowledge = latestNote().knowledge_version;
+    await titleInput.fill('只修改工作稿');
+    await page.waitForResponse((r) => isApi(r, 'savenote') && r.ok());
     await saved(page);
-    assert.equal(note().published_version, published);
-    assert.equal(note().knowledge_version, knowledge);
+    assert.equal(latestNote().published_version, published);
+    assert.equal(latestNote().knowledge_version, knowledge);
     pass('autosave leaves public and knowledge snapshots unchanged');
 
-    const restore = page.getByRole('button', { name: `恢复 v${initialVersion}`, exact: true });
+    const restore = btn(page, `恢复 v${initialVersion}`);
     await restore.waitFor();
-    delayHistory = true;
-    const fetching = page.waitForRequest((r) => endpoint(r.url()).startsWith('getownednote'));
+    await delayApiOnce(page, 'getownednote');
+    const fetching = page.waitForRequest((r) => isApi(r, 'getownednote'));
     await restore.click();
     await fetching;
-    await page.getByLabel('笔记标题').fill('历史加载时继续编辑');
+    await titleInput.fill('历史加载时继续编辑');
     await page.getByRole('alert').filter({ hasText: '恢复期间有新的编辑' }).waitFor();
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '历史加载时继续编辑');
+    assert.equal(await titleInput.inputValue(), '历史加载时继续编辑');
     pass('delayed history fetch cannot overwrite newer local edits');
-    await page.getByRole('button', { name: '保存草稿', exact: true }).click();
+    await btn(page, '保存草稿').click();
     await saved(page);
-    const beforeRestore = note().version;
+    const beforeRestore = latestNote().version;
     await restore.click();
     await page.getByText('历史版本已恢复为新草稿', { exact: true }).waitFor();
-    assert.equal(title(id), '第一版');
-    assert(note().version > beforeRestore);
-    assert.equal(note().published_version, published);
-    assert.equal(note().knowledge_version, knowledge);
+    assert.equal(noteTitle(id), '第一版');
+    assert(latestNote().version > beforeRestore);
+    assert.equal(latestNote().published_version, published);
+    assert.equal(latestNote().knowledge_version, knowledge);
     pass('history restoration writes a new draft version without publishing');
 
     // Force a real optimistic-lock conflict by advancing the server revision.
@@ -619,58 +608,48 @@ async function main() {
       SELECT note_id,version+1,kind,'外部修改',content_md,content_html,toc_html,summary,tags FROM note_revisions
       WHERE note_id=${id} AND version=(SELECT version FROM notes WHERE id=${id});
       UPDATE notes SET version=version+1 WHERE id=${id};`);
-    await page.getByLabel('笔记标题').fill('本地冲突内容');
+    await titleInput.fill('本地冲突内容');
     await page.getByRole('alert').filter({ hasText: '笔记已在别处修改' }).waitFor();
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '本地冲突内容');
-    assert.equal(title(id), '外部修改');
+    assert.equal(await titleInput.inputValue(), '本地冲突内容');
+    assert.equal(noteTitle(id), '外部修改');
     pass('real version conflict retains local text and server revision');
-    await page.screenshot({ path: path.join(artifacts, 'notes-conflict.png'), fullPage: true });
+    await shot(page, 'notes-conflict', { fullPage: true });
 
     await page.reload();
-    await page.getByRole('button', { name: '恢复未保存内容', exact: true }).waitFor();
-    await page.getByRole('button', { name: '恢复未保存内容', exact: true }).click();
+    const recover = btn(page, '恢复未保存内容');
+    await recover.waitFor();
+    await recover.click();
     await saved(page);
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '本地冲突内容');
+    assert.equal(await titleInput.inputValue(), '本地冲突内容');
     pass('reload offers and restores the unsaved session draft');
 
-    await page.evaluate(
-      (route) => (window as ScriptWindow).__routeTransitions.push(route),
-      `/admin/notes/edit/${id}`,
-    );
-    await page.locator('#note-tiptap .ProseMirror').waitFor();
-    for (const variant of [
-      { name: 'desktop-dark', width: 1440, height: 1000, scheme: 'dark', motion: 'no-preference' },
-      { name: 'mobile-light', width: 390, height: 844, scheme: 'light', motion: 'reduce' },
-    ] as const) {
-      await page.setViewportSize({ width: variant.width, height: variant.height });
-      await page.emulateMedia({ colorScheme: variant.scheme, reducedMotion: variant.motion });
-      await page.screenshot({
-        path: path.join(artifacts, `notes-${variant.name}.png`),
-        fullPage: true,
-      });
+    await spaPush(page, `/admin/notes/edit/${id}`);
+    await bodyEditor.waitFor();
+    for (const preset of ['desktop-dark', 'mobile-light'] as const) {
+      await setView(page, preset);
+      await shot(page, `notes-${preset}`, { fullPage: true });
     }
-    delaySave = true;
-    const leavingSave = page.waitForRequest((r) => endpoint(r.url()).startsWith('savenote'));
-    await page.getByLabel('笔记标题').fill('离开旧笔记时的请求');
+    await delayApiOnce(page, 'savenote');
+    const leavingSave = page.waitForRequest((r) => isApi(r, 'savenote'));
+    await titleInput.fill('离开旧笔记时的请求');
     await leavingSave;
-    await page.evaluate(() => (window as ScriptWindow).__routeTransitions.push('/admin/notes/new'));
+    await spaPush(page, '/admin/notes/new');
     await page.waitForURL('**/admin/notes/new');
-    await page.locator('#note-tiptap .ProseMirror').waitFor();
+    await bodyEditor.waitFor();
     await page.waitForTimeout(1000);
-    assert.equal(await page.getByLabel('笔记标题').inputValue(), '');
-    assert.equal(await page.locator('#note-tiptap .ProseMirror').textContent(), '');
+    assert.equal(await titleInput.inputValue(), '');
+    assert.equal(await bodyEditor.textContent(), '');
     pass('leaving during save cannot populate the next editor with an old response');
-    await page.setViewportSize({ width: 1440, height: 1000 });
-    await frontEditing(page, browser);
-    await batchNotes(page);
+
+    await setView(page, 'desktop-light');
+    await frontEditing(page, browser, spy);
+    await batchNotes(page, spy);
     await batchNotebooks(page);
     assert.deepEqual(report.errors, []);
   } finally {
-    fs.writeFileSync(path.join(artifacts, 'notes.json'), JSON.stringify(report, null, 2));
+    write();
     await browser.close();
   }
 }
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+
+runCli(main);

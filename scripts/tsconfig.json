@@ -10,5 +10,5 @@
     },
     "allowImportingTsExtensions": true
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "lib/*.ts"]
 }
