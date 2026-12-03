@@ -11,7 +11,6 @@ use chrono::{DateTime, Datelike, FixedOffset};
 use leptos::ev::{KeyboardEvent, SubmitEvent};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::notes::*;
 use crate::components::admin_layout::AdminPageHead;
@@ -23,6 +22,7 @@ use crate::components::ui::{
     ConfirmDialog, Icon, IconName, LoadError, SegmentedControl, SegmentedItem, StatusDot,
     TablePager,
 };
+use crate::hooks::query::use_client_query;
 use crate::models::note::*;
 use crate::pages::note_editor::drafts::{clear_submitted, session_owner, use_draft_protection};
 use crate::pages::note_editor::parse_tags;
@@ -35,19 +35,11 @@ pub mod notebooks;
 /// 输入停顿多久后自动搜索（毫秒）。
 const SEARCH_DEBOUNCE_MS: u32 = 300;
 
-/// `/admin/notes`。数据全部在浏览器鉴权后读取，没有 SSR 数据。
-pub struct AdminNotesRoute;
-
-#[lazy_route]
-impl LazyRoute for AdminNotesRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <AdminNotes/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/notes`。数据全部在浏览器鉴权后读取，没有 SSR 数据。
+    AdminNotesRoute,
+    view! { <AdminNotes/> },
+);
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct NotesHistoryState {
@@ -88,43 +80,39 @@ fn AdminNotes() -> impl IntoView {
     let response = RwSignal::new(None::<Result<NotePage, ()>>);
     let books = RwSignal::new(None::<Result<Vec<Notebook>, ()>>);
     let reload = RwSignal::new(0_u32);
-    let generation = StoredValue::new(0_u64);
     let selected = RwSignal::new(BTreeSet::<i32>::new());
     let loading = RwSignal::new(true);
     let batch_busy = RwSignal::new(false);
     let confirm_publish = RwSignal::new(false);
     let confirm_knowledge = RwSignal::new(false);
 
-    Effect::new(move |_| {
-        reload.track();
-        let current = filter.get();
-        selected.update(BTreeSet::clear);
-        confirm_publish.set(false);
-        confirm_knowledge.set(false);
-        loading.set(true);
-        let Some(id) = generation.try_update_value(|g| {
-            *g += 1;
-            *g
-        }) else {
-            return;
-        };
-        spawn_local(async move {
-            let requested_page = current.page;
-            let result = list_owned_notes(current).await.map_err(|_| ());
-            if generation.try_get_value() == Some(id) {
-                if let Ok(page) = &result {
-                    if page.notes.is_empty() && requested_page > 1 {
-                        let last_page =
-                            ((page.total.max(1) - 1) / i64::from(NOTES_PER_PAGE) + 1) as i32;
-                        let _ = filter.try_update(|f| f.page = last_page);
-                        return;
-                    }
-                }
-                let _ = response.try_set(Some(result));
-                let _ = loading.try_set(false);
+    use_client_query(
+        move || {
+            reload.track();
+            let current = filter.get();
+            selected.update(BTreeSet::clear);
+            confirm_publish.set(false);
+            confirm_knowledge.set(false);
+            loading.set(true);
+            async move {
+                let requested_page = current.page;
+                let result = list_owned_notes(current).await.map_err(|_| ());
+                (requested_page, result)
             }
-        });
-    });
+        },
+        move |(requested_page, result)| {
+            if let Ok(page) = &result {
+                if page.notes.is_empty() && requested_page > 1 {
+                    let last_page =
+                        ((page.total.max(1) - 1) / i64::from(NOTES_PER_PAGE) + 1) as i32;
+                    let _ = filter.try_update(|f| f.page = last_page);
+                    return;
+                }
+            }
+            let _ = response.try_set(Some(result));
+            let _ = loading.try_set(false);
+        },
+    );
     Effect::new(move |_| {
         spawn_local(async move {
             let result = owned_notebooks().await.map_err(|_| ());

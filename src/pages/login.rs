@@ -6,7 +6,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_meta::Title;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::auth::{login, AuthResponse};
 use crate::components::mascot::Mascot;
@@ -170,19 +169,11 @@ pub(crate) fn AuthAlert(#[prop(into)] message: String) -> impl IntoView {
     }
 }
 
-/// 登录页面路由（无 SSR 数据）。
-pub struct LoginRoute;
-
-#[lazy_route]
-impl LazyRoute for LoginRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Login/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 登录页面路由（无 SSR 数据）。
+    LoginRoute,
+    view! { <Login/> },
+);
 
 /// 登录页面组件
 #[component]

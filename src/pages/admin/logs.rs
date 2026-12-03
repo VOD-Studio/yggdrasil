@@ -13,7 +13,6 @@
 use crate::components::admin_layout::AdminPageHead;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::components::forms::{FormSelect, ToggleSwitch, FORM_SELECT_COMPACT_CLASS};
 use crate::components::ui::{button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName};
@@ -30,19 +29,11 @@ use stream::LogsStreamPane;
 /// 全部可选级别（顺序即展示与服务端白名单顺序）。
 const ALL_LEVELS: [&str; 5] = ["ERROR", "WARN", "INFO", "DEBUG", "TRACE"];
 
-/// `/admin/logs` 路由：无 SSR 数据，直接渲染页面。
-pub struct LogsRoute;
-
-#[lazy_route]
-impl LazyRoute for LogsRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Logs/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/logs` 路由：无 SSR 数据，直接渲染页面。
+    LogsRoute,
+    view! { <Logs/> },
+);
 
 /// 运行日志页面。
 #[component]

@@ -27,7 +27,6 @@ mod upload_section;
 
 use crate::components::admin_layout::AdminPageHead;
 use leptos::prelude::*;
-use leptos_router::{lazy_route, LazyRoute};
 
 use backup_section::BackupSection;
 use cache_section::CacheSection;
@@ -212,19 +211,11 @@ fn render_section(section: SettingsSection) -> AnyView {
     }
 }
 
-/// `/admin/settings` 的懒加载路由。
-pub struct SettingsRoute;
-
-#[lazy_route]
-impl LazyRoute for SettingsRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <SiteSettingsPage/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/settings` 的懒加载路由。
+    SettingsRoute,
+    view! { <SiteSettingsPage/> },
+);
 
 /// 管理后台设置页面：左侧分区目录，右侧纵向堆叠全部分区，底部浮起保存条。
 ///

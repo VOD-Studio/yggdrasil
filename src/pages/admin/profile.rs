@@ -10,7 +10,6 @@ use std::sync::Arc;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::components::admin_layout::{AdminActions, AdminPageHead};
 use crate::components::assets::{AssetPickerModal, AssetSelection};
@@ -20,6 +19,7 @@ use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Icon, IconName, LoadError,
 };
 use crate::context::UserContext;
+use crate::hooks::query::use_client_query;
 use crate::models::user::PublicUser;
 use crate::utils::error::failure_message;
 
@@ -53,19 +53,11 @@ fn password_hint(pw: &str) -> String {
     }
 }
 
-/// 个人资料路由（无 SSR 数据，资料在客户端读取）。
-pub struct ProfileRoute;
-
-#[lazy_route]
-impl LazyRoute for ProfileRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Profile/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 个人资料路由（无 SSR 数据，资料在客户端读取）。
+    ProfileRoute,
+    view! { <Profile/> },
+);
 
 /// 后台个人资料页面。
 #[component]
@@ -74,34 +66,24 @@ fn Profile() -> impl IntoView {
     let env_admin = RwSignal::new(false);
     let error = RwSignal::new(false);
     let reload = RwSignal::new(0_u32);
-    let generation = StoredValue::new(0_u64);
     let actions = use_context::<AdminActions>();
 
-    // 仅客户端读取（Effect 不在服务端运行）；世代号丢弃过期响应。
-    Effect::new(move |_| {
-        reload.track();
-        let mut id = 0;
-        generation.update_value(|g| {
-            *g += 1;
-            id = *g;
-        });
-        spawn_local(async move {
-            let result = crate::api::profile::get_profile().await;
-            if generation.try_get_value() != Some(id) {
-                return;
+    use_client_query(
+        move || {
+            reload.track();
+            crate::api::profile::get_profile()
+        },
+        move |result| match result {
+            Ok(value) => {
+                let _ = env_admin.try_set(value.admin_env_active);
+                let _ = user.try_set(Some(value.user));
+                let _ = error.try_set(false);
             }
-            match result {
-                Ok(resp) => {
-                    let _ = env_admin.try_set(resp.admin_env_active);
-                    let _ = user.try_set(Some(resp.user));
-                    let _ = error.try_set(false);
-                }
-                Err(_) => {
-                    let _ = error.try_set(true);
-                }
+            Err(_) => {
+                let _ = error.try_set(true);
             }
-        });
-    });
+        },
+    );
 
     // 按用户 id 重建分区：保存资料后 `user` 更新，但表单与密码输入保持原样。
     let user_id = Memo::new(move |_| user.with(|u| u.as_ref().map(|u| u.id)));

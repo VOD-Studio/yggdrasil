@@ -15,7 +15,6 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_meta::Title;
 use leptos_router::hooks::use_query_map;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::error::ApiError;
 use crate::api::posts::{list_tags, search_posts, PostListResponse};
@@ -107,19 +106,11 @@ fn result_id(index: usize) -> String {
     format!("search-result-{index}")
 }
 
-/// 搜索路由，对应 `/search`（查询参数 `q`）。没有 SSR 数据，请求全部在浏览器发起。
-pub struct SearchRoute;
-
-#[lazy_route]
-impl LazyRoute for SearchRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <SearchPage/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 搜索路由，对应 `/search`（查询参数 `q`）。没有 SSR 数据，请求全部在浏览器发起。
+    SearchRoute,
+    view! { <SearchPage/> },
+);
 
 /// 搜索页。`q` 来自 `/search?q=`：历史记录里没有保存的查询时用它作为初始查询并立即搜索。
 #[component]

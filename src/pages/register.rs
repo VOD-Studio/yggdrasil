@@ -6,7 +6,6 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_meta::Title;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::auth::{register, AuthResponse};
 use crate::components::ui::{Button, ButtonSize, ButtonVariant};
@@ -59,19 +58,11 @@ fn confirm_error(password: &str, confirm: &str) -> Option<String> {
     (password != confirm).then(|| "两次输入的密码不一致".into())
 }
 
-/// 注册页面路由（无 SSR 数据）。
-pub struct RegisterRoute;
-
-#[lazy_route]
-impl LazyRoute for RegisterRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Register/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 注册页面路由（无 SSR 数据）。
+    RegisterRoute,
+    view! { <Register/> },
+);
 
 /// 注册页面组件
 #[component]

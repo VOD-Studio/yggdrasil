@@ -11,7 +11,6 @@ use std::collections::HashSet;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::posts::{
     batch_purge_posts, batch_restore_posts, empty_trash, list_deleted_posts, purge_post,
@@ -39,19 +38,11 @@ const TRASH_PER_PAGE: i32 = 20;
 const URGENT_DAYS: i64 = 5;
 const DAY_MS: i64 = 86_400_000;
 
-/// `/admin/posts/trash` 路由：纯客户端数据，`data()` 不取数。
-pub struct PostsTrashRoute;
-
-#[lazy_route]
-impl LazyRoute for PostsTrashRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <PostsTrash/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/posts/trash` 路由：纯客户端数据，`data()` 不取数。
+    PostsTrashRoute,
+    view! { <PostsTrash/> },
+);
 
 /// 距自动清理还剩几天：向上取整，已到期为 0（后台任务每小时清理一次）。
 fn days_left(deleted_at_ms: i64, retention_days: i32, now_ms: i64) -> i64 {

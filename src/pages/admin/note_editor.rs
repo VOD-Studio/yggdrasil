@@ -12,6 +12,7 @@ use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName, LoadError,
     SegmentedControl, SegmentedItem,
 };
+use crate::hooks::query::use_client_query;
 use crate::models::note::*;
 use crate::pages::note_editor::composer::{self, NoteComposer};
 use crate::pages::note_editor::drafts::{session_owner, use_draft_protection};
@@ -26,19 +27,11 @@ use leptos::task::spawn_local;
 use leptos_router::hooks::use_params_map;
 use leptos_router::{lazy_route, LazyRoute};
 
-/// `/admin/notes/new`。
-pub struct NewNoteRoute;
-
-#[lazy_route]
-impl LazyRoute for NewNoteRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <NoteEditor initial=None/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/notes/new`。
+    NewNoteRoute,
+    view! { <NoteEditor initial=None/> },
+);
 
 /// `/admin/notes/edit/:id`。
 pub struct EditNoteRoute {
@@ -85,28 +78,22 @@ fn LoadNoteEditor(id: i32) -> impl IntoView {
     // 编辑器位于路由的 `<Suspense>` 内，笔记也会重试加载：用 Effect + 镜像信号，不用 Resource。
     let response = RwSignal::new(None::<Result<Note, LoadFailure>>);
     let reload = RwSignal::new(0_u32);
-    let generation = StoredValue::new(0_u64);
-    Effect::new(move |_| {
-        reload.track();
-        let Some(token) = generation.try_update_value(|g| {
-            *g += 1;
-            *g
-        }) else {
-            return;
-        };
-        spawn_local(async move {
-            let result = get_owned_note(id, None).await.map_err(|e| {
+    use_client_query(
+        move || {
+            reload.track();
+            get_owned_note(id, None)
+        },
+        move |result| {
+            let result = result.map_err(|e| {
                 if is_not_found(&e) {
                     LoadFailure::Missing
                 } else {
                     LoadFailure::Failed
                 }
             });
-            if generation.try_get_value() == Some(token) {
-                let _ = response.try_set(Some(result));
-            }
-        });
-    });
+            let _ = response.try_set(Some(result));
+        },
+    );
 
     move || match response.get() {
         Some(Ok(note)) => view! { <NoteEditor initial=Some(note)/> }.into_any(),

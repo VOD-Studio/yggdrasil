@@ -20,30 +20,22 @@ mod tokens;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::mcp_tokens::list_mcp_tokens;
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::forms::{FormSelect, FORM_SELECT_COMPACT_CLASS};
 use crate::components::ui::{button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName};
+use crate::hooks::query::use_client_query;
 use crate::models::mcp_token::{McpTokenSummary, TokenScope};
 use configs::{copy_agent_prompt, TokenDialog};
 use token_editor::{CreateTokenDialog, EditPermissionsDialog};
 use tokens::TokenTable;
 
-/// `/admin/mcp` 的懒加载路由。令牌数据只在客户端请求，`data()` 无需创建资源。
-pub struct McpRoute;
-
-#[lazy_route]
-impl LazyRoute for McpRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Mcp/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/mcp` 的懒加载路由。令牌数据只在客户端请求，`data()` 无需创建资源。
+    McpRoute,
+    view! { <Mcp/> },
+);
 
 /// 文章权限的说明。
 pub(super) fn scope_desc(scope: TokenScope) -> &'static str {
@@ -100,31 +92,21 @@ pub fn Mcp() -> impl IntoView {
     let copied = RwSignal::new(false);
 
     // `reload` 变化时重新取列表；刷新期间保留旧数据。仅客户端执行（Effect 不在 SSR 运行）。
-    let fetch_generation = StoredValue::new(0_u64);
-    Effect::new(move |_| {
-        reload.track();
-        let Some(current) = fetch_generation.try_update_value(|g| {
-            *g += 1;
-            *g
-        }) else {
-            return;
-        };
-        spawn_local(async move {
-            let result = list_mcp_tokens().await;
-            if fetch_generation.try_get_value() != Some(current) {
-                return;
+    use_client_query(
+        move || {
+            reload.track();
+            list_mcp_tokens()
+        },
+        move |result| match result {
+            Ok(value) => {
+                let _ = tokens.try_set(Some(value));
+                let _ = failed.try_set(false);
             }
-            match result {
-                Ok(list) => {
-                    let _ = tokens.try_set(Some(list));
-                    let _ = failed.try_set(false);
-                }
-                Err(_) => {
-                    let _ = failed.try_set(true);
-                }
+            Err(_) => {
+                let _ = failed.try_set(true);
             }
-        });
-    });
+        },
+    );
 
     let active = Memo::new(move |_| {
         tokens.with(|list| {

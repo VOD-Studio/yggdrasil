@@ -7,7 +7,6 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::assets::{AssetPickerModal, AssetSelection};
@@ -17,6 +16,7 @@ use crate::components::skeletons::friends_admin_skeleton::FriendsAdminListSkelet
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconName, LoadError,
 };
+use crate::hooks::query::use_client_query;
 use crate::models::friend_link::FriendLink;
 use crate::utils::error::failure_message;
 
@@ -61,19 +61,11 @@ fn reorder(list: &mut Vec<FriendLink>, from: usize, to: usize) -> Vec<FriendLink
     changed
 }
 
-/// 友链管理路由（无 SSR 数据，列表在客户端读取）。
-pub struct FriendsAdminRoute;
-
-#[lazy_route]
-impl LazyRoute for FriendsAdminRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <FriendsAdmin/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 友链管理路由（无 SSR 数据，列表在客户端读取）。
+    FriendsAdminRoute,
+    view! { <FriendsAdmin/> },
+);
 
 /// 列表行的重建键：内容或位置变化时重建该行，拖动等瞬时状态不在其中。
 fn row_key(index: usize, link: &FriendLink) -> String {
@@ -96,41 +88,32 @@ fn FriendsAdmin() -> impl IntoView {
     let links = RwSignal::new(None::<Vec<FriendLink>>);
     let error = RwSignal::new(false);
     let reload = RwSignal::new(0_u32);
-    let generation = StoredValue::new(0_u64);
     let editing = RwSignal::new(None::<FriendLink>);
     // 拖动中的行与当前悬停的目标行。
     let dragging = RwSignal::new(None::<usize>);
     let drop_at = RwSignal::new(None::<usize>);
     let saving_order = RwSignal::new(false);
 
-    Effect::new(move |_| {
-        reload.track();
-        let mut id = 0;
-        generation.update_value(|g| {
-            *g += 1;
-            id = *g;
-        });
-        spawn_local(async move {
-            let result = crate::api::friends::list_all_friend_links().await;
-            if generation.try_get_value() != Some(id) {
-                return;
-            }
-            match result {
-                Ok(list) => {
-                    // 编辑中的友链若已被删除，退回新建。
-                    let current = editing.with_untracked(|l| l.as_ref().map(|l| l.id));
-                    if current.is_some_and(|id| !list.iter().any(|l| l.id == id)) {
-                        let _ = editing.try_set(None);
-                    }
-                    let _ = links.try_set(Some(list));
-                    let _ = error.try_set(false);
+    use_client_query(
+        move || {
+            reload.track();
+            crate::api::friends::list_all_friend_links()
+        },
+        move |result| match result {
+            Ok(value) => {
+                // 编辑中的友链若已被删除，退回新建。
+                let current = editing.with_untracked(|l| l.as_ref().map(|l| l.id));
+                if current.is_some_and(|id| !value.iter().any(|link| link.id == id)) {
+                    let _ = editing.try_set(None);
                 }
-                Err(_) => {
-                    let _ = error.try_set(true);
-                }
+                let _ = links.try_set(Some(value));
+                let _ = error.try_set(false);
             }
-        });
-    });
+            Err(_) => {
+                let _ = error.try_set(true);
+            }
+        },
+    );
 
     let persist_order = Callback::new(move |(from, to): (usize, usize)| {
         let Some(mut list) = links.get_untracked() else {

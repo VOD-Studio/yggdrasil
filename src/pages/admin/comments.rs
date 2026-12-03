@@ -23,6 +23,7 @@ use crate::components::ui::{
     ComposerSend, ComposerSize, IconButton, IconName, LoadError, SegmentedControl, SegmentedItem,
     TablePager,
 };
+use crate::hooks::query::use_client_query;
 use crate::models::comment::{AdminComment, CommentStatus};
 use crate::utils::error::failure_message;
 use crate::utils::time::{hm, to_local, ymd};
@@ -131,31 +132,28 @@ fn AdminCommentsPage(page: i32) -> impl IntoView {
     let selected = RwSignal::new(HashSet::<i64>::new());
     let busy = RwSignal::new(false);
     let replying = RwSignal::new(None::<i64>);
-    let generation = StoredValue::new(0_u64);
 
-    Effect::new(move |_| {
-        let requested = tab.get();
-        let p = current_page.get();
-        reload.track();
-        let mut id = 0;
-        generation.update_value(|g| {
-            *g += 1;
-            id = *g;
-        });
-        loading.set(true);
-        spawn_local(async move {
-            let status = if requested.is_empty() {
-                "pending".to_string()
-            } else {
-                requested.clone()
-            };
-            let result = crate::api::comments::get_all_comments(p, Some(status)).await;
-            if generation.try_get_value() != Some(id) {
-                return;
+    use_client_query(
+        move || {
+            let requested = tab.get();
+            let page = current_page.get();
+            reload.track();
+            loading.set(true);
+            async move {
+                let use_default_tab = requested.is_empty();
+                let status = if use_default_tab {
+                    "pending".into()
+                } else {
+                    requested
+                };
+                let result = crate::api::comments::get_all_comments(page, Some(status)).await;
+                (use_default_tab, result)
             }
+        },
+        move |(use_default_tab, result)| {
             match result {
                 Ok(resp) => {
-                    if requested.is_empty() {
+                    if use_default_tab {
                         if resp.counts.pending == 0 {
                             let _ = tab.try_set("approved".into());
                             return;
@@ -170,8 +168,8 @@ fn AdminCommentsPage(page: i32) -> impl IntoView {
                 }
             }
             let _ = loading.try_set(false);
-        });
-    });
+        },
+    );
 
     let refresh = move || {
         selected.update(|s| s.clear());

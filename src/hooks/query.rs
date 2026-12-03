@@ -1,13 +1,40 @@
 //! 通用客户端数据加载 hook。
 //!
-//! 封装 `Effect + spawn_local + 多个 RwSignal` 的三件套，统一 loading / data / error
-//! 三态与请求世代号竞态保护。后台 CSR 页面用这套；公共 SSR 页面仍用路由
-//! `LazyRoute::data()` 里创建的 `Resource`（带 Suspense 的真 SSR 预取），二者职责区分明确。
-//!
-//! 当前只提供 `use_paginated`（分页列表）。system tab 的"load_once + 定时轮询"形态、
-//! dashboard 的多源聚合形态保持手写——强行套 hook 反而更复杂。
+//! 请求只在浏览器发起，结果写入镜像信号，避免刷新时 `Suspense` 切回占位。
 
 use leptos::prelude::*;
+
+/// 订阅 `fetch` 同步读取的信号。每次变化发起查询，只接收最近一次查询的结果。
+/// 请求参数在返回 Future 前读取，其中的异步读取不建立订阅。
+pub(crate) fn use_client_query<T, Fut>(
+    fetch: impl Fn() -> Fut + 'static,
+    on_result: impl Fn(T) + Copy + 'static,
+) where
+    Fut: std::future::Future<Output = T> + 'static,
+{
+    let generation = StoredValue::new(0_u64);
+    let advance = move || {
+        generation.try_update_value(|value| {
+            *value = value.wrapping_add(1);
+            *value
+        })
+    };
+    on_cleanup(move || {
+        advance();
+    });
+    Effect::new(move |_| {
+        let Some(id) = advance() else {
+            return;
+        };
+        let future = fetch();
+        leptos::task::spawn_local(async move {
+            let result = future.await;
+            if generation.try_get_value() == Some(id) {
+                on_result(result);
+            }
+        });
+    });
+}
 
 /// 分页列表加载状态。
 ///
@@ -78,26 +105,14 @@ where
     let items = RwSignal::new(Vec::new());
     let total = RwSignal::new(0_i64);
     let error: RwSignal<Option<String>> = RwSignal::new(None);
-    // 请求世代号：快速翻页/切筛选时，只有最后一次请求的响应能落地。
-    let generation = StoredValue::new(0_u64);
-
-    Effect::new(move |_| {
-        let p = page();
-        let future = fetch(p, per_page);
-        let Some(id) = generation.try_update_value(|g| {
-            *g = g.wrapping_add(1);
-            *g
-        }) else {
-            return;
-        };
-        loading.set(true);
-        error.set(None);
-        leptos::task::spawn_local(async move {
-            let result = future.await;
-            // 过期响应（或组件已卸载）直接丢弃，不写任何信号（含 loading）。
-            if generation.try_get_value() != Some(id) {
-                return;
-            }
+    use_client_query(
+        move || {
+            let future = fetch(page(), per_page);
+            loading.set(true);
+            error.set(None);
+            future
+        },
+        move |result| {
             match result {
                 Ok((list, t)) => {
                     items.set(list);
@@ -106,8 +121,8 @@ where
                 Err(e) => error.set(Some(e.to_string())),
             }
             loading.set(false);
-        });
-    });
+        },
+    );
 
     PaginatedState {
         loading,

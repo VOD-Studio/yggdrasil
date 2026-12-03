@@ -11,9 +11,9 @@
 //! 首屏是骨架屏，水合后再加载。
 
 use crate::components::admin_layout::AdminPageHead;
+use crate::hooks::query::use_client_query;
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
-use leptos_router::{lazy_route, LazyRoute};
 use std::collections::HashSet;
 
 use crate::api::assets::{types::ASSETS_PER_PAGE, AssetListResponse};
@@ -40,19 +40,11 @@ use references::AssetDetail;
 /// 搜索输入停顿多久后提交（毫秒）。
 const SEARCH_DEBOUNCE_MS: u32 = 300;
 
-/// 素材管理路由：纯客户端数据，无 SSR 预取。
-pub struct AssetsRoute;
-
-#[lazy_route]
-impl LazyRoute for AssetsRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Assets/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 素材管理路由：纯客户端数据，无 SSR 预取。
+    AssetsRoute,
+    view! { <Assets/> },
+);
 
 fn parse_filter(value: &str) -> AssetFilter {
     match value {
@@ -137,33 +129,17 @@ pub fn Assets() -> impl IntoView {
         });
     });
 
-    // 请求世代号：筛选、翻页、刷新都会递增，只有最后一次请求的响应能落地。
-    let generation = StoredValue::new(0_u64);
-    let bump_generation = move || {
-        generation
-            .try_update_value(|g| {
-                *g = g.wrapping_add(1);
-                *g
-            })
-            .unwrap_or(0)
-    };
-    on_cleanup(move || {
-        bump_generation();
-    });
-
-    Effect::new(move |_| {
-        let f = parse_filter(&filter.get());
-        let q = debounced_query.get();
-        let s = sort.get();
-        let p = page.get();
-        let _ = reload.get();
-        let request_id = bump_generation();
-        leptos::task::spawn_local(async move {
-            loading.try_set(true);
-            let result = crate::api::assets::list_assets(f, q, s, p).await;
-            if generation.try_get_value() != Some(request_id) {
-                return;
-            }
+    use_client_query(
+        move || {
+            let filter = parse_filter(&filter.get());
+            let query = debounced_query.get();
+            let sort = sort.get();
+            let page = page.get();
+            reload.track();
+            loading.set(true);
+            crate::api::assets::list_assets(filter, query, sort, page)
+        },
+        move |result| {
             match result {
                 Ok(resp) => {
                     // 详情里的素材不在本页时，宽屏换成第一张，窄屏收起。
@@ -187,8 +163,8 @@ pub fn Assets() -> impl IntoView {
                 }
             }
             loading.try_set(false);
-        });
-    });
+        },
+    );
 
     // 详情大图换了之后重新绑定灯箱（data-lb-bound 守卫保证幂等）。灯箱脚本
     // P5 §8.2 起按需注入（本页声明 LightboxAssets）。

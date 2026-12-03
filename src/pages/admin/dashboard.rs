@@ -9,7 +9,6 @@ use std::future::Future;
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::admin_stats::AdminNavCounts;
 use crate::api::database::backup::BackupInfo;
@@ -155,19 +154,11 @@ fn comment_preview(md: &str) -> String {
     }
 }
 
-/// 仪表盘路由（无 SSR 数据，各区块在客户端独立加载）。
-pub struct DashboardRoute;
-
-#[lazy_route]
-impl LazyRoute for DashboardRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Admin/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 仪表盘路由（无 SSR 数据，各区块在客户端独立加载）。
+    DashboardRoute,
+    view! { <Admin/> },
+);
 
 #[component]
 fn Admin() -> impl IntoView {

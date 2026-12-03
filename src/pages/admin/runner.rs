@@ -9,7 +9,6 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::code_runner::CodeRunner;
@@ -50,19 +49,11 @@ fn parse_overrides(raw: &str) -> (Option<ResourceLimits>, String) {
     }
 }
 
-/// 代码运行器路由（无 SSR 数据，资源上限在客户端读取）。
-pub struct RunnerRoute;
-
-#[lazy_route]
-impl LazyRoute for RunnerRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Runner/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 代码运行器路由（无 SSR 数据，资源上限在客户端读取）。
+    RunnerRoute,
+    view! { <Runner/> },
+);
 
 /// 管理后台代码试运行页面。
 #[component]

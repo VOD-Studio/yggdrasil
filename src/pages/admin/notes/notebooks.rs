@@ -16,26 +16,18 @@ use crate::components::ui::{
     button_class, use_toast, Button, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton,
     IconName, LoadError,
 };
+use crate::hooks::query::use_client_query;
 use crate::models::note::*;
 use crate::utils::error::failure_message;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 use std::collections::HashMap;
 
-/// `/admin/notebooks`。数据全部在浏览器鉴权后读取，没有 SSR 数据。
-pub struct NotebooksRoute;
-
-#[lazy_route]
-impl LazyRoute for NotebooksRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <AdminNotebooks/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/notebooks`。数据全部在浏览器鉴权后读取，没有 SSR 数据。
+    NotebooksRoute,
+    view! { <AdminNotebooks/> },
+);
 
 /// 右栏正在编辑的对象。
 #[derive(Clone, Copy, PartialEq)]
@@ -63,27 +55,20 @@ fn AdminNotebooks() -> impl IntoView {
     // 列表镜像信号：刷新时保留上一份数据直到新结果到达。
     let books = RwSignal::new(None::<Result<Vec<Notebook>, ()>>);
     let reload = RwSignal::new(0_u32);
-    let generation = StoredValue::new(0_u64);
     let archived = RwSignal::new(false);
     let selection = RwSignal::new(None::<Selection>);
     // 新建时记下已有的笔记本；列表刷新出新的那本后选中它。
     let known = RwSignal::new(None::<Vec<i32>>);
 
-    Effect::new(move |_| {
-        reload.track();
-        let Some(id) = generation.try_update_value(|g| {
-            *g += 1;
-            *g
-        }) else {
-            return;
-        };
-        spawn_local(async move {
-            let result = owned_notebooks().await.map_err(|_| ());
-            if generation.try_get_value() == Some(id) {
-                let _ = books.try_set(Some(result));
-            }
-        });
-    });
+    use_client_query(
+        move || {
+            reload.track();
+            owned_notebooks()
+        },
+        move |result| {
+            let _ = books.try_set(Some(result.map_err(|_| ())));
+        },
+    );
     let restart = Callback::new(move |()| reload.update(|n| *n = n.wrapping_add(1)));
     let update_count = Callback::new(move |(id, count): (i32, i64)| {
         books.update(|value| {

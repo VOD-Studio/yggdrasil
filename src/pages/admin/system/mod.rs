@@ -18,7 +18,6 @@ use backup::BackupTab;
 use db_status::DbStatusTab;
 use export::ExportTab;
 use leptos::prelude::*;
-use leptos_router::{lazy_route, LazyRoute};
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use server_status::ServerStatusTab;
 use sql_console::SqlConsoleTab;
@@ -30,19 +29,11 @@ use crate::components::ui::{
     button_class, ButtonSize, ButtonVariant, Icon, IconName, SegmentedControl, SegmentedItem,
 };
 
-/// 路由：`/admin/system`。数据全部在客户端读取，没有 SSR 数据。
-pub struct SystemRoute;
-
-#[lazy_route]
-impl LazyRoute for SystemRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <System/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 路由：`/admin/system`。数据全部在客户端读取，没有 SSR 数据。
+    SystemRoute,
+    view! { <System/> },
+);
 
 /// 系统页的五个 tab。
 #[derive(Clone, Copy, PartialEq, Debug)]

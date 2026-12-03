@@ -12,7 +12,6 @@ use std::collections::HashSet;
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::posts::{
     batch_posts, delete_post, list_posts, list_tags, rebuild_content_html,
@@ -27,6 +26,7 @@ use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Icon, IconButton, IconName,
     LoadError, Menu, MenuItem, SegmentedControl, SegmentedItem, StatusDot, TablePager,
 };
+use crate::hooks::query::use_client_query;
 use crate::hooks::query::use_paginated;
 use crate::models::post::{PostListItem, PostStats, PostStatus};
 use crate::routes::Route;
@@ -38,19 +38,11 @@ const POSTS_PER_PAGE: i32 = 20;
 /// 输入停顿多久后自动搜索（毫秒）。
 const SEARCH_DEBOUNCE_MS: u32 = 300;
 
-/// `/admin/posts` 路由：纯客户端数据，`data()` 不取数。
-pub struct PostsRoute;
-
-#[lazy_route]
-impl LazyRoute for PostsRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <Posts/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// `/admin/posts` 路由：纯客户端数据，`data()` 不取数。
+    PostsRoute,
+    view! { <Posts/> },
+);
 
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct PostsHistoryState {
@@ -117,24 +109,17 @@ enum EmptyKind {
 fn Posts() -> impl IntoView {
     let stats = RwSignal::new(None::<PostStats>);
     let stats_version = RwSignal::new(0_u32);
-    // 请求世代号：连续刷新篇数时只有最后一次响应落地。
-    let stats_generation = StoredValue::new(0_u64);
-    Effect::new(move |_| {
-        stats_version.track();
-        let Some(id) = stats_generation.try_update_value(|g| {
-            *g = g.wrapping_add(1);
-            *g
-        }) else {
-            return;
-        };
-        spawn_local(async move {
-            if let Ok(res) = crate::api::posts::get_post_stats().await {
-                if stats_generation.try_get_value() == Some(id) {
-                    stats.try_set(Some(res.stats));
-                }
+    use_client_query(
+        move || {
+            stats_version.track();
+            crate::api::posts::get_post_stats()
+        },
+        move |result| {
+            if let Ok(res) = result {
+                stats.try_set(Some(res.stats));
             }
-        });
-    });
+        },
+    );
     let summary = Memo::new(move |_| {
         stats.get().map(|s| {
             let mut parts = vec![format!("{} 篇已发布", s.published)];

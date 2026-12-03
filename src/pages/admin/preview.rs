@@ -35,26 +35,18 @@ use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName, SegmentedControl,
     SegmentedItem, SegmentedKind, SegmentedSize,
 };
+use crate::hooks::query::use_client_query;
 use crate::models::post::{Post, PostFooterData, PostHeaderData, PostStatus};
 use crate::routes::Route;
 use crate::utils::error::failure_message;
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
-use leptos_router::{lazy_route, LazyRoute};
 
-/// 预览路由：纯客户端数据，无 SSR 预取。
-pub struct PreviewRoute;
-
-#[lazy_route]
-impl LazyRoute for PreviewRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <PostPreview/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 预览路由：纯客户端数据，无 SSR 预取。
+    PreviewRoute,
+    view! { <PostPreview/> },
+);
 
 /// 页面主体的互斥状态；用 `Memo` 去重，同一篇文章内的状态刷新不会重建整个预览。
 #[derive(Clone, PartialEq)]
@@ -86,36 +78,25 @@ pub fn PostPreview() -> impl IntoView {
     // 当前 `post` 对应的 slug：路由参数变了而新结果未到时，不能暴露旧文章。
     let loaded_slug = RwSignal::new(String::new());
 
-    // 请求世代号：slug 变化、发布刷新、卸载都会递增，旧响应据此丢弃。
-    let generation = StoredValue::new(0_u64);
-    let bump_generation = move || {
-        generation
-            .try_update_value(|g| {
-                *g = g.wrapping_add(1);
-                *g
-            })
-            .unwrap_or(0)
-    };
-    on_cleanup(move || {
-        bump_generation();
-    });
-
-    Effect::new(move |_| {
-        let current_slug = slug.get();
-        let _ = reload.get();
-        if loaded_slug.with_untracked(|s| s != &current_slug) {
-            post.set(None);
-        }
-        let request_id = bump_generation();
-        leptos::task::spawn_local(async move {
-            let resp = get_post_preview(current_slug.clone()).await;
-            if generation.try_get_value() != Some(request_id) {
-                return;
+    use_client_query(
+        move || {
+            let current_slug = slug.get();
+            reload.track();
+            if loaded_slug.with_untracked(|s| s != &current_slug) {
+                post.set(None);
             }
-            post.try_set(Some(resp.ok().and_then(|SinglePostResponse { post }| post)));
+            async move {
+                let response = get_post_preview(current_slug.clone()).await;
+                (current_slug, response)
+            }
+        },
+        move |(current_slug, response)| {
+            post.try_set(Some(
+                response.ok().and_then(|SinglePostResponse { post }| post),
+            ));
             loaded_slug.try_set(current_slug);
-        });
-    });
+        },
+    );
 
     let branch = Memo::new(move |_| {
         if loaded_slug.with(|l| l != &slug.get()) {

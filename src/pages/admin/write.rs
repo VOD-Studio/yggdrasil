@@ -9,7 +9,6 @@
 use chrono::{DateTime, Utc};
 use leptos::prelude::*;
 use leptos_router::hooks::use_params_map;
-use leptos_router::{lazy_route, LazyRoute};
 
 mod cover;
 mod editor;
@@ -50,34 +49,17 @@ const STARTERS: [(&str, &str, &str); 3] = [
     ("空白", "从零开始", ""),
 ];
 
-/// 新建文章（`/admin/write`）。
-pub struct WriteRoute;
+crate::pages::csr_lazy_route!(
+    /// 新建文章（`/admin/write`）。
+    WriteRoute,
+    view! { <WriteEditor post_id=None initial=PostDraft::default() published_at=None/> },
+);
 
-#[lazy_route]
-impl LazyRoute for WriteRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <WriteEditor post_id=None initial=PostDraft::default() published_at=None/> }
-            .into_any()
-    }
-}
-
-/// 编辑文章（`/admin/write/:id`）。
-pub struct WriteEditRoute;
-
-#[lazy_route]
-impl LazyRoute for WriteEditRoute {
-    fn data() -> Self {
-        Self
-    }
-
-    fn view(_this: Self) -> AnyView {
-        view! { <WriteEdit/> }.into_any()
-    }
-}
+crate::pages::csr_lazy_route!(
+    /// 编辑文章（`/admin/write/:id`）。
+    WriteEditRoute,
+    view! { <WriteEdit/> },
+);
 
 /// 编辑文章：先取文章，再以服务端内容挂载编辑器。
 ///
