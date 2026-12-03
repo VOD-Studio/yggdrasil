@@ -1,8 +1,5 @@
 // mhchem 状态机转移表 + 机器局部动作（由 mhchem.rs `include!`）。
 // 数据机械移植自 mhchemParser 4.2.2 的 `stateMachines`。
-// （被 include 进 mhchem.rs 中部，故不能用 `//!` 内部文档注释。）
-
-// ── Task 构造器 ──────────────────────────────────────────────────────────
 
 fn task(acts: &[(&str, Option<&str>)], next: Option<&str>, revisit: bool, cont: bool) -> Task {
     Task {
@@ -10,10 +7,10 @@ fn task(acts: &[(&str, Option<&str>)], next: Option<&str>, revisit: bool, cont: 
             .iter()
             .map(|(t, o)| ActionRef {
                 type_: (*t).to_string(),
-                option: o.map(|s| s.to_string()),
+                option: o.map(str::to_string),
             })
             .collect(),
-        next_state: next.map(|s| s.to_string()),
+        next_state: next.map(str::to_string),
         revisit,
         to_continue: cont,
     }
@@ -27,7 +24,65 @@ fn raw(patterns: &'static str, states: &'static str, task: Task) -> RawEntry {
     }
 }
 
-// ── 转移表取用 ────────────────────────────────────────────────────────────
+fn node(type_: &str) -> Parsed {
+    Parsed::N(NodeData {
+        type_: type_.into(),
+        ..Default::default()
+    })
+}
+
+fn node_p1(type_: &str, p1: Field) -> Parsed {
+    Parsed::N(NodeData {
+        type_: type_.into(),
+        p1: Some(p1),
+        ..Default::default()
+    })
+}
+
+fn node_p2(type_: &str, p1: Field, p2: Field) -> Parsed {
+    Parsed::N(NodeData {
+        type_: type_.into(),
+        p1: Some(p1),
+        p2: Some(p2),
+        ..Default::default()
+    })
+}
+
+fn node_kind(type_: &str, kind_: &str) -> Parsed {
+    Parsed::N(NodeData {
+        type_: type_.into(),
+        kind_: Some(kind_.into()),
+        ..Default::default()
+    })
+}
+
+macro_rules! mh_act {
+    ($t:literal) => { ($t, None) };
+    ($t:literal : $o:literal) => { ($t, Some($o)) };
+}
+
+macro_rules! mh_opt {
+    () => { None };
+    ($v:literal) => { Some($v) };
+}
+
+macro_rules! mh_bool {
+    () => { false };
+    ($v:literal) => { $v };
+}
+
+macro_rules! r {
+    ($p:literal, $s:literal => [$($t:literal $(: $o:literal)?),* $(,)?] $(-> $n:literal)? $(, rev = $rv:literal)? $(, cont = $ct:literal)?) => {
+        raw($p, $s, task(&[$(mh_act!($t $(: $o)?)),*], mh_opt!($($n)?), mh_bool!($($rv)?), mh_bool!($($ct)?)))
+    };
+}
+
+macro_rules! machine {
+    ($name:ident => [$($e:expr),* $(,)?]) => {
+        static $name: LazyLock<HashMap<String, Vec<Transition>>> =
+            LazyLock::new(|| build_transitions(&[$($e),*]));
+    };
+}
 
 fn transitions_for(machine: &str) -> &'static HashMap<String, Vec<Transition>> {
     match machine {
@@ -48,792 +103,258 @@ fn transitions_for(machine: &str) -> &'static HashMap<String, Vec<Transition>> {
     }
 }
 
-// =========================================================================
-// ce 状态机（主解析器）
-// =========================================================================
+machine!(CE => [
+    r!("empty", "*" => ["output"]),
+    r!("else", "0|1|2" => ["beginsWithBond=false"], rev = true, cont = true),
+    r!("oxidation$", "0" => ["oxidation-output"]),
+    r!("CMT", "r" => ["rdt="] -> "rt"),
+    r!("CMT", "rd" => ["rqt="] -> "rdt"),
+    r!("arrowUpDown", "0|1|2|as" => ["sb=false", "output", "operator"] -> "1"),
+    r!("uprightEntities", "0|1|2" => ["o=", "output"] -> "1"),
+    r!("orbital", "0|1|2|3" => ["o="] -> "o"),
+    r!("->", "0|1|2|3" => ["r="] -> "r"),
+    r!("->", "a|as" => ["output", "r="] -> "r"),
+    r!("->", "*" => ["output", "r="] -> "r"),
+    r!("+", "o" => ["d= kv"] -> "d"),
+    r!("+", "d|D" => ["d="] -> "d"),
+    r!("+", "q" => ["d="] -> "qd"),
+    r!("+", "qd|qD" => ["d="] -> "qd"),
+    r!("+", "dq" => ["output", "d="] -> "d"),
+    r!("+", "3" => ["sb=false", "output", "operator"] -> "0"),
+    r!("amount", "0|2" => ["a="] -> "a"),
+    r!("pm-operator", "0|1|2|a|as" => ["sb=false", "output", "operator": "\\pm"] -> "0"),
+    r!("operator", "0|1|2|a|as" => ["sb=false", "output", "operator"] -> "0"),
+    r!("-$", "o|q" => ["charge or bond", "output"] -> "qd"),
+    r!("-$", "d" => ["d="] -> "d"),
+    r!("-$", "D" => ["output", "bond": "-"] -> "3"),
+    r!("-$", "q" => ["d="] -> "qd"),
+    r!("-$", "qd" => ["d="] -> "qd"),
+    r!("-$", "qD|dq" => ["output", "bond": "-"] -> "3"),
+    r!("-9", "3|o" => ["output", "insert": "hyphen"] -> "3"),
+    r!("- orbital overlap", "o" => ["output", "insert": "hyphen"] -> "2"),
+    r!("- orbital overlap", "d" => ["output", "insert": "hyphen"] -> "2"),
+    r!("-", "0|1|2" => ["output": "1", "beginsWithBond=true", "bond": "-"] -> "3"),
+    r!("-", "3" => ["bond": "-"]),
+    r!("-", "a" => ["output", "insert": "hyphen"] -> "2"),
+    r!("-", "as" => ["output": "2", "bond": "-"] -> "3"),
+    r!("-", "b" => ["b="]),
+    r!("-", "o" => ["- after o/d": "false"] -> "2"),
+    r!("-", "q" => ["- after o/d": "false"] -> "2"),
+    r!("-", "d|qd|dq" => ["- after o/d": "true"] -> "2"),
+    r!("-", "D|qD|p" => ["output", "bond": "-"] -> "3"),
+    r!("amount2", "1|3" => ["a="] -> "a"),
+    r!("letters", "0|1|2|3|a|as|b|p|bp|o" => ["o="] -> "o"),
+    r!("letters", "q|dq" => ["output", "o="] -> "o"),
+    r!("letters", "d|D|qd|qD" => ["o after d"] -> "o"),
+    r!("digits", "o" => ["q="] -> "q"),
+    r!("digits", "d|D" => ["q="] -> "dq"),
+    r!("digits", "q" => ["output", "o="] -> "o"),
+    r!("digits", "a" => ["o="] -> "o"),
+    r!("space A", "b|p|bp" => []),
+    r!("space", "a" => [] -> "as"),
+    r!("space", "0" => ["sb=false"]),
+    r!("space", "1|2" => ["sb=true"]),
+    r!("space", "r|rt|rd|rdt|rdq" => ["output"] -> "0"),
+    r!("space", "*" => ["output", "sb=true"] -> "1"),
+    r!("1st-level escape", "1|2" => ["output", "insert+p1": "1st-level escape"]),
+    r!("1st-level escape", "*" => ["output", "insert+p1": "1st-level escape"] -> "0"),
+    r!("[(...)]", "r|rt" => ["rd="] -> "rd"),
+    r!("[(...)]", "rd|rdt" => ["rq="] -> "rdq"),
+    r!("...", "o|d|D|dq|qd|qD" => ["output", "bond": "..."] -> "3"),
+    r!("...", "*" => ["output": "1", "insert": "ellipsis"] -> "1"),
+    r!(". __* ", "*" => ["output", "insert": "addition compound"] -> "1"),
+    r!("state of aggregation $", "*" => ["output", "state of aggregation"] -> "1"),
+    r!("{[(", "a|as|o" => ["o=", "output", "parenthesisLevel++"] -> "2"),
+    r!("{[(", "0|1|2|3" => ["o=", "output", "parenthesisLevel++"] -> "2"),
+    r!("{[(", "*" => ["output", "o=", "output", "parenthesisLevel++"] -> "2"),
+    r!(")]}", "0|1|2|3|b|p|bp|o" => ["o=", "parenthesisLevel--"] -> "o"),
+    r!(")]}", "a|as|d|D|q|qd|qD|dq" => ["output", "o=", "parenthesisLevel--"] -> "o"),
+    r!(", ", "*" => ["output", "comma"] -> "0"),
+    r!("^_", "*" => []),
+    r!("^{(...)}|^($...$)", "0|1|2|as" => ["b="] -> "b"),
+    r!("^{(...)}|^($...$)", "p" => ["b="] -> "bp"),
+    r!("^{(...)}|^($...$)", "3|o" => ["d= kv"] -> "D"),
+    r!("^{(...)}|^($...$)", "q" => ["d="] -> "qD"),
+    r!("^{(...)}|^($...$)", "d|D|qd|qD|dq" => ["output", "d="] -> "D"),
+    r!("^a|^\\x{}{}|^\\x{}|^\\x|'", "0|1|2|as" => ["b="] -> "b"),
+    r!("^a|^\\x{}{}|^\\x{}|^\\x|'", "p" => ["b="] -> "bp"),
+    r!("^a|^\\x{}{}|^\\x{}|^\\x|'", "3|o" => ["d= kv"] -> "d"),
+    r!("^a|^\\x{}{}|^\\x{}|^\\x|'", "q" => ["d="] -> "qd"),
+    r!("^a|^\\x{}{}|^\\x{}|^\\x|'", "d|qd|D|qD" => ["d="]),
+    r!("^a|^\\x{}{}|^\\x{}|^\\x|'", "dq" => ["output", "d="] -> "d"),
+    r!("_{(state of aggregation)}$", "d|D|q|qd|qD|dq" => ["output", "q="] -> "q"),
+    r!("_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x", "0|1|2|as" => ["p="] -> "p"),
+    r!("_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x", "b" => ["p="] -> "bp"),
+    r!("_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x", "3|o" => ["q="] -> "q"),
+    r!("_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x", "d|D" => ["q="] -> "dq"),
+    r!("_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x", "q|qd|qD|dq" => ["output", "q="] -> "q"),
+    r!("=<>", "0|1|2|3|a|as|o|q|d|D|qd|qD|dq" => ["output": "2", "bond"] -> "3"),
+    r!("#", "0|1|2|3|a|as|o" => ["output": "2", "bond": "#"] -> "3"),
+    r!("{}^", "*" => ["output": "1", "insert": "tinySkip"] -> "1"),
+    r!("{}", "*" => ["output": "1"] -> "1"),
+    r!("{...}", "0|1|2|3|a|as|b|p|bp" => ["o="] -> "o"),
+    r!("{...}", "o|d|D|q|qd|qD|dq" => ["output", "o="] -> "o"),
+    r!("$...$", "a" => ["a="]),
+    r!("$...$", "0|1|2|3|as|b|p|bp|o" => ["o="] -> "o"),
+    r!("$...$", "as|o" => ["o="]),
+    r!("$...$", "q|d|D|qd|qD|dq" => ["output", "o="] -> "o"),
+    r!("\\bond{(...)}", "*" => ["output": "2", "bond"] -> "3"),
+    r!("\\frac{(...)}", "*" => ["output": "1", "frac-output"] -> "3"),
+    r!("\\overset{(...)}", "*" => ["output": "2", "overset-output"] -> "3"),
+    r!("\\underset{(...)}", "*" => ["output": "2", "underset-output"] -> "3"),
+    r!("\\underbrace{(...)}", "*" => ["output": "2", "underbrace-output"] -> "3"),
+    r!("\\color{(...)}{(...)}", "*" => ["output": "2", "color-output"] -> "3"),
+    r!("\\color{(...)}", "*" => ["output": "2", "color0-output"]),
+    r!("\\ce{(...)}", "*" => ["output": "2", "ce"] -> "3"),
+    r!("\\,", "*" => ["output": "1", "copy"] -> "1"),
+    r!("\\pu{(...)}", "*" => ["output", "write": "{", "pu", "write": "}"] -> "3"),
+    r!("\\x{}{}|\\x{}|\\x", "0|1|2|3|a|as|b|p|bp|o|c0" => ["o=", "output"] -> "3"),
+    r!("\\x{}{}|\\x{}|\\x", "*" => ["output", "o=", "output"] -> "3"),
+    r!("others", "*" => ["output": "1", "copy"] -> "3"),
+    r!("else2", "a" => ["a to o"] -> "o", rev = true),
+    r!("else2", "as" => ["output", "sb=true"] -> "1", rev = true),
+    r!("else2", "r|rt|rd|rdt|rdq" => ["output"] -> "0", rev = true),
+    r!("else2", "*" => ["output", "copy"] -> "3", rev = true),
+]);
 
-static CE: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("output", None)], None, false, false)),
-        raw(
-            "else",
-            "0|1|2",
-            task(&[("beginsWithBond=false", None)], None, true, true),
-        ),
-        raw(
-            "oxidation$",
-            "0",
-            task(&[("oxidation-output", None)], None, false, false),
-        ),
-        raw(
-            "CMT",
-            "r",
-            task(&[("rdt=", None)], Some("rt"), false, false),
-        ),
-        raw(
-            "CMT",
-            "rd",
-            task(&[("rqt=", None)], Some("rdt"), false, false),
-        ),
-        raw(
-            "arrowUpDown",
-            "0|1|2|as",
-            task(&[("sb=false", None), ("output", None), ("operator", None)], Some("1"), false, false),
-        ),
-        raw(
-            "uprightEntities",
-            "0|1|2",
-            task(&[("o=", None), ("output", None)], Some("1"), false, false),
-        ),
-        raw("orbital", "0|1|2|3", task(&[("o=", None)], Some("o"), false, false)),
-        raw("->", "0|1|2|3", task(&[("r=", None)], Some("r"), false, false)),
-        raw(
-            "->",
-            "a|as",
-            task(&[("output", None), ("r=", None)], Some("r"), false, false),
-        ),
-        raw(
-            "->",
-            "*",
-            task(&[("output", None), ("r=", None)], Some("r"), false, false),
-        ),
-        raw("+", "o", task(&[("d= kv", None)], Some("d"), false, false)),
-        raw("+", "d|D", task(&[("d=", None)], Some("d"), false, false)),
-        raw("+", "q", task(&[("d=", None)], Some("qd"), false, false)),
-        raw("+", "qd|qD", task(&[("d=", None)], Some("qd"), false, false)),
-        raw(
-            "+",
-            "dq",
-            task(&[("output", None), ("d=", None)], Some("d"), false, false),
-        ),
-        raw(
-            "+",
-            "3",
-            task(&[("sb=false", None), ("output", None), ("operator", None)], Some("0"), false, false),
-        ),
-        raw("amount", "0|2", task(&[("a=", None)], Some("a"), false, false)),
-        raw(
-            "pm-operator",
-            "0|1|2|a|as",
-            task(&[("sb=false", None), ("output", None), ("operator", Some("\\pm"))], Some("0"), false, false),
-        ),
-        raw(
-            "operator",
-            "0|1|2|a|as",
-            task(&[("sb=false", None), ("output", None), ("operator", None)], Some("0"), false, false),
-        ),
-        raw(
-            "-$",
-            "o|q",
-            task(&[("charge or bond", None), ("output", None)], Some("qd"), false, false),
-        ),
-        raw("-$", "d", task(&[("d=", None)], Some("d"), false, false)),
-        raw(
-            "-$",
-            "D",
-            task(&[("output", None), ("bond", Some("-"))], Some("3"), false, false),
-        ),
-        raw("-$", "q", task(&[("d=", None)], Some("qd"), false, false)),
-        raw("-$", "qd", task(&[("d=", None)], Some("qd"), false, false)),
-        raw(
-            "-$",
-            "qD|dq",
-            task(&[("output", None), ("bond", Some("-"))], Some("3"), false, false),
-        ),
-        raw(
-            "-9",
-            "3|o",
-            task(&[("output", None), ("insert", Some("hyphen"))], Some("3"), false, false),
-        ),
-        raw(
-            "- orbital overlap",
-            "o",
-            task(&[("output", None), ("insert", Some("hyphen"))], Some("2"), false, false),
-        ),
-        raw(
-            "- orbital overlap",
-            "d",
-            task(&[("output", None), ("insert", Some("hyphen"))], Some("2"), false, false),
-        ),
-        raw(
-            "-",
-            "0|1|2",
-            task(&[("output", Some("1")), ("beginsWithBond=true", None), ("bond", Some("-"))], Some("3"), false, false),
-        ),
-        raw("-", "3", task(&[("bond", Some("-"))], None, false, false)),
-        raw(
-            "-",
-            "a",
-            task(&[("output", None), ("insert", Some("hyphen"))], Some("2"), false, false),
-        ),
-        raw(
-            "-",
-            "as",
-            task(&[("output", Some("2")), ("bond", Some("-"))], Some("3"), false, false),
-        ),
-        raw("-", "b", task(&[("b=", None)], None, false, false)),
-        raw(
-            "-",
-            "o",
-            task(&[("- after o/d", Some("false"))], Some("2"), false, false),
-        ),
-        raw(
-            "-",
-            "q",
-            task(&[("- after o/d", Some("false"))], Some("2"), false, false),
-        ),
-        raw(
-            "-",
-            "d|qd|dq",
-            task(&[("- after o/d", Some("true"))], Some("2"), false, false),
-        ),
-        raw(
-            "-",
-            "D|qD|p",
-            task(&[("output", None), ("bond", Some("-"))], Some("3"), false, false),
-        ),
-        raw("amount2", "1|3", task(&[("a=", None)], Some("a"), false, false)),
-        raw(
-            "letters",
-            "0|1|2|3|a|as|b|p|bp|o",
-            task(&[("o=", None)], Some("o"), false, false),
-        ),
-        raw(
-            "letters",
-            "q|dq",
-            task(&[("output", None), ("o=", None)], Some("o"), false, false),
-        ),
-        raw(
-            "letters",
-            "d|D|qd|qD",
-            task(&[("o after d", None)], Some("o"), false, false),
-        ),
-        raw("digits", "o", task(&[("q=", None)], Some("q"), false, false)),
-        raw("digits", "d|D", task(&[("q=", None)], Some("dq"), false, false)),
-        raw(
-            "digits",
-            "q",
-            task(&[("output", None), ("o=", None)], Some("o"), false, false),
-        ),
-        raw("digits", "a", task(&[("o=", None)], Some("o"), false, false)),
-        raw("space A", "b|p|bp", task(&[], None, false, false)),
-        raw("space", "a", task(&[], Some("as"), false, false)),
-        raw("space", "0", task(&[("sb=false", None)], None, false, false)),
-        raw("space", "1|2", task(&[("sb=true", None)], None, false, false)),
-        raw(
-            "space",
-            "r|rt|rd|rdt|rdq",
-            task(&[("output", None)], Some("0"), false, false),
-        ),
-        raw(
-            "space",
-            "*",
-            task(&[("output", None), ("sb=true", None)], Some("1"), false, false),
-        ),
-        raw(
-            "1st-level escape",
-            "1|2",
-            task(&[("output", None), ("insert+p1", Some("1st-level escape"))], None, false, false),
-        ),
-        raw(
-            "1st-level escape",
-            "*",
-            task(&[("output", None), ("insert+p1", Some("1st-level escape"))], Some("0"), false, false),
-        ),
-        raw("[(...)]", "r|rt", task(&[("rd=", None)], Some("rd"), false, false)),
-        raw(
-            "[(...)]",
-            "rd|rdt",
-            task(&[("rq=", None)], Some("rdq"), false, false),
-        ),
-        raw(
-            "...",
-            "o|d|D|dq|qd|qD",
-            task(&[("output", None), ("bond", Some("..."))], Some("3"), false, false),
-        ),
-        raw(
-            "...",
-            "*",
-            task(&[("output", Some("1")), ("insert", Some("ellipsis"))], Some("1"), false, false),
-        ),
-        raw(
-            ". __* ",
-            "*",
-            task(&[("output", None), ("insert", Some("addition compound"))], Some("1"), false, false),
-        ),
-        raw(
-            "state of aggregation $",
-            "*",
-            task(&[("output", None), ("state of aggregation", None)], Some("1"), false, false),
-        ),
-        raw(
-            "{[(",
-            "a|as|o",
-            task(&[("o=", None), ("output", None), ("parenthesisLevel++", None)], Some("2"), false, false),
-        ),
-        raw(
-            "{[(",
-            "0|1|2|3",
-            task(&[("o=", None), ("output", None), ("parenthesisLevel++", None)], Some("2"), false, false),
-        ),
-        raw(
-            "{[(",
-            "*",
-            task(&[("output", None), ("o=", None), ("output", None), ("parenthesisLevel++", None)], Some("2"), false, false),
-        ),
-        raw(
-            ")]}",
-            "0|1|2|3|b|p|bp|o",
-            task(&[("o=", None), ("parenthesisLevel--", None)], Some("o"), false, false),
-        ),
-        raw(
-            ")]}",
-            "a|as|d|D|q|qd|qD|dq",
-            task(&[("output", None), ("o=", None), ("parenthesisLevel--", None)], Some("o"), false, false),
-        ),
-        raw(
-            ", ",
-            "*",
-            task(&[("output", None), ("comma", None)], Some("0"), false, false),
-        ),
-        raw("^_", "*", task(&[], None, false, false)),
-        raw(
-            "^{(...)}|^($...$)",
-            "0|1|2|as",
-            task(&[("b=", None)], Some("b"), false, false),
-        ),
-        raw(
-            "^{(...)}|^($...$)",
-            "p",
-            task(&[("b=", None)], Some("bp"), false, false),
-        ),
-        raw(
-            "^{(...)}|^($...$)",
-            "3|o",
-            task(&[("d= kv", None)], Some("D"), false, false),
-        ),
-        raw(
-            "^{(...)}|^($...$)",
-            "q",
-            task(&[("d=", None)], Some("qD"), false, false),
-        ),
-        raw(
-            "^{(...)}|^($...$)",
-            "d|D|qd|qD|dq",
-            task(&[("output", None), ("d=", None)], Some("D"), false, false),
-        ),
-        raw(
-            "^a|^\\x{}{}|^\\x{}|^\\x|'",
-            "0|1|2|as",
-            task(&[("b=", None)], Some("b"), false, false),
-        ),
-        raw(
-            "^a|^\\x{}{}|^\\x{}|^\\x|'",
-            "p",
-            task(&[("b=", None)], Some("bp"), false, false),
-        ),
-        raw(
-            "^a|^\\x{}{}|^\\x{}|^\\x|'",
-            "3|o",
-            task(&[("d= kv", None)], Some("d"), false, false),
-        ),
-        raw(
-            "^a|^\\x{}{}|^\\x{}|^\\x|'",
-            "q",
-            task(&[("d=", None)], Some("qd"), false, false),
-        ),
-        raw(
-            "^a|^\\x{}{}|^\\x{}|^\\x|'",
-            "d|qd|D|qD",
-            task(&[("d=", None)], None, false, false),
-        ),
-        raw(
-            "^a|^\\x{}{}|^\\x{}|^\\x|'",
-            "dq",
-            task(&[("output", None), ("d=", None)], Some("d"), false, false),
-        ),
-        raw(
-            "_{(state of aggregation)}$",
-            "d|D|q|qd|qD|dq",
-            task(&[("output", None), ("q=", None)], Some("q"), false, false),
-        ),
-        raw(
-            "_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x",
-            "0|1|2|as",
-            task(&[("p=", None)], Some("p"), false, false),
-        ),
-        raw(
-            "_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x",
-            "b",
-            task(&[("p=", None)], Some("bp"), false, false),
-        ),
-        raw(
-            "_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x",
-            "3|o",
-            task(&[("q=", None)], Some("q"), false, false),
-        ),
-        raw(
-            "_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x",
-            "d|D",
-            task(&[("q=", None)], Some("dq"), false, false),
-        ),
-        raw(
-            "_{(...)}|_($...$)|_9|_\\x{}{}|_\\x{}|_\\x",
-            "q|qd|qD|dq",
-            task(&[("output", None), ("q=", None)], Some("q"), false, false),
-        ),
-        raw(
-            "=<>",
-            "0|1|2|3|a|as|o|q|d|D|qd|qD|dq",
-            task(&[("output", Some("2")), ("bond", None)], Some("3"), false, false),
-        ),
-        raw(
-            "#",
-            "0|1|2|3|a|as|o",
-            task(&[("output", Some("2")), ("bond", Some("#"))], Some("3"), false, false),
-        ),
-        raw(
-            "{}^",
-            "*",
-            task(&[("output", Some("1")), ("insert", Some("tinySkip"))], Some("1"), false, false),
-        ),
-        raw("{}", "*", task(&[("output", Some("1"))], Some("1"), false, false)),
-        raw(
-            "{...}",
-            "0|1|2|3|a|as|b|p|bp",
-            task(&[("o=", None)], Some("o"), false, false),
-        ),
-        raw(
-            "{...}",
-            "o|d|D|q|qd|qD|dq",
-            task(&[("output", None), ("o=", None)], Some("o"), false, false),
-        ),
-        raw("$...$", "a", task(&[("a=", None)], None, false, false)),
-        raw(
-            "$...$",
-            "0|1|2|3|as|b|p|bp|o",
-            task(&[("o=", None)], Some("o"), false, false),
-        ),
-        raw("$...$", "as|o", task(&[("o=", None)], None, false, false)),
-        raw(
-            "$...$",
-            "q|d|D|qd|qD|dq",
-            task(&[("output", None), ("o=", None)], Some("o"), false, false),
-        ),
-        raw(
-            "\\bond{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("bond", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\frac{(...)}",
-            "*",
-            task(&[("output", Some("1")), ("frac-output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\overset{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("overset-output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\underset{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("underset-output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\underbrace{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("underbrace-output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\color{(...)}{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("color-output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\color{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("color0-output", None)], None, false, false),
-        ),
-        raw(
-            "\\ce{(...)}",
-            "*",
-            task(&[("output", Some("2")), ("ce", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\,",
-            "*",
-            task(&[("output", Some("1")), ("copy", None)], Some("1"), false, false),
-        ),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("output", None), ("write", Some("{")), ("pu", None), ("write", Some("}"))], Some("3"), false, false),
-        ),
-        raw(
-            "\\x{}{}|\\x{}|\\x",
-            "0|1|2|3|a|as|b|p|bp|o|c0",
-            task(&[("o=", None), ("output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "\\x{}{}|\\x{}|\\x",
-            "*",
-            task(&[("output", None), ("o=", None), ("output", None)], Some("3"), false, false),
-        ),
-        raw(
-            "others",
-            "*",
-            task(&[("output", Some("1")), ("copy", None)], Some("3"), false, false),
-        ),
-        raw(
-            "else2",
-            "a",
-            task(&[("a to o", None)], Some("o"), true, false),
-        ),
-        raw(
-            "else2",
-            "as",
-            task(&[("output", None), ("sb=true", None)], Some("1"), true, false),
-        ),
-        raw(
-            "else2",
-            "r|rt|rd|rdt|rdq",
-            task(&[("output", None)], Some("0"), true, false),
-        ),
-        raw(
-            "else2",
-            "*",
-            task(&[("output", None), ("copy", None)], Some("3"), true, false),
-        ),
-    ])
-});
+machine!(A => [
+    r!("empty", "*" => []),
+    r!("1/2$", "0" => ["1/2"]),
+    r!("else", "0" => [] -> "1", rev = true),
+    r!("${(...)}$__$(...)$", "*" => ["tex-math tight"] -> "1"),
+    r!(",", "*" => ["insert": "commaDecimal"]),
+    r!("else2", "*" => ["copy"]),
+]);
 
-// =========================================================================
-// a / o / text / pq / bd / oxidation / tex-math / tex-math tight / 9,9
-// =========================================================================
+machine!(O => [
+    r!("empty", "*" => []),
+    r!("1/2$", "0" => ["1/2"]),
+    r!("else", "0" => [] -> "1", rev = true),
+    r!("letters", "*" => ["rm"]),
+    r!("\\ca", "*" => ["insert": "circa"]),
+    r!("\\pu{(...)}", "*" => ["write": "{", "pu", "write": "}"]),
+    r!("\\x{}{}|\\x{}|\\x", "*" => ["copy"]),
+    r!("${(...)}$__$(...)$", "*" => ["tex-math"]),
+    r!("{(...)}", "*" => ["write": "{", "text", "write": "}"]),
+    r!("else2", "*" => ["copy"]),
+]);
 
-static A: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[], None, false, false)),
-        raw("1/2$", "0", task(&[("1/2", None)], None, false, false)),
-        raw("else", "0", task(&[], Some("1"), true, false)),
-        raw(
-            "${(...)}$__$(...)$",
-            "*",
-            task(&[("tex-math tight", None)], Some("1"), false, false),
-        ),
-        raw(
-            ",",
-            "*",
-            task(&[("insert", Some("commaDecimal"))], None, false, false),
-        ),
-        raw("else2", "*", task(&[("copy", None)], None, false, false)),
-    ])
-});
+machine!(TEXT => [
+    r!("empty", "*" => ["output"]),
+    r!("{...}", "*" => ["text="]),
+    r!("${(...)}$__$(...)$", "*" => ["tex-math"]),
+    r!("\\greek", "*" => ["output", "rm"]),
+    r!("\\pu{(...)}", "*" => ["output", "write": "{", "pu", "write": "}"]),
+    r!("\\,|\\x{}{}|\\x{}|\\x", "*" => ["output", "copy"]),
+    r!("else", "*" => ["text="]),
+]);
 
-static O: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[], None, false, false)),
-        raw("1/2$", "0", task(&[("1/2", None)], None, false, false)),
-        raw("else", "0", task(&[], Some("1"), true, false)),
-        raw("letters", "*", task(&[("rm", None)], None, false, false)),
-        raw(
-            "\\ca",
-            "*",
-            task(&[("insert", Some("circa"))], None, false, false),
-        ),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("write", Some("{")), ("pu", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw("\\x{}{}|\\x{}|\\x", "*", task(&[("copy", None)], None, false, false)),
-        raw(
-            "${(...)}$__$(...)$",
-            "*",
-            task(&[("tex-math", None)], None, false, false),
-        ),
-        raw(
-            "{(...)}",
-            "*",
-            task(&[("write", Some("{")), ("text", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw("else2", "*", task(&[("copy", None)], None, false, false)),
-    ])
-});
+machine!(PQ => [
+    r!("empty", "*" => []),
+    r!("state of aggregation $", "*" => ["state of aggregation"]),
+    r!("i$", "0" => [] -> "!f", rev = true),
+    r!("(KV letters),", "0" => ["rm"] -> "0"),
+    r!("formula$", "0" => [] -> "f", rev = true),
+    r!("1/2$", "0" => ["1/2"]),
+    r!("else", "0" => [] -> "!f", rev = true),
+    r!("${(...)}$__$(...)$", "*" => ["tex-math"]),
+    r!("{(...)}", "*" => ["text"]),
+    r!("a-z", "f" => ["tex-math"]),
+    r!("letters", "*" => ["rm"]),
+    r!("-9.,9", "*" => ["9,9"]),
+    r!(",", "*" => ["insert+p1": "comma enumeration S"]),
+    r!("\\color{(...)}{(...)}", "*" => ["color-output"]),
+    r!("\\color{(...)}", "*" => ["color0-output"]),
+    r!("\\ce{(...)}", "*" => ["ce"]),
+    r!("\\pu{(...)}", "*" => ["write": "{", "pu", "write": "}"]),
+    r!("\\,|\\x{}{}|\\x{}|\\x", "*" => ["copy"]),
+    r!("else2", "*" => ["copy"]),
+]);
 
-static TEXT: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("output", None)], None, false, false)),
-        raw("{...}", "*", task(&[("text=", None)], None, false, false)),
-        raw(
-            "${(...)}$__$(...)$",
-            "*",
-            task(&[("tex-math", None)], None, false, false),
-        ),
-        raw(
-            "\\greek",
-            "*",
-            task(&[("output", None), ("rm", None)], None, false, false),
-        ),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("output", None), ("write", Some("{")), ("pu", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw(
-            "\\,|\\x{}{}|\\x{}|\\x",
-            "*",
-            task(&[("output", None), ("copy", None)], None, false, false),
-        ),
-        raw("else", "*", task(&[("text=", None)], None, false, false)),
-    ])
-});
+machine!(BD => [
+    r!("empty", "*" => []),
+    r!("x$", "0" => [] -> "!f", rev = true),
+    r!("formula$", "0" => [] -> "f", rev = true),
+    r!("else", "0" => [] -> "!f", rev = true),
+    r!("-9.,9 no missing 0", "*" => ["9,9"]),
+    r!(".", "*" => ["insert": "electron dot"]),
+    r!("a-z", "f" => ["tex-math"]),
+    r!("x", "*" => ["insert": "KV x"]),
+    r!("letters", "*" => ["rm"]),
+    r!("'", "*" => ["insert": "prime"]),
+    r!("${(...)}$__$(...)$", "*" => ["tex-math"]),
+    r!("{(...)}", "*" => ["text"]),
+    r!("\\color{(...)}{(...)}", "*" => ["color-output"]),
+    r!("\\color{(...)}", "*" => ["color0-output"]),
+    r!("\\ce{(...)}", "*" => ["ce"]),
+    r!("\\pu{(...)}", "*" => ["write": "{", "pu", "write": "}"]),
+    r!("\\,|\\x{}{}|\\x{}|\\x", "*" => ["copy"]),
+    r!("else2", "*" => ["copy"]),
+]);
 
-static PQ: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[], None, false, false)),
-        raw(
-            "state of aggregation $",
-            "*",
-            task(&[("state of aggregation", None)], None, false, false),
-        ),
-        raw("i$", "0", task(&[], Some("!f"), true, false)),
-        raw("(KV letters),", "0", task(&[("rm", None)], Some("0"), false, false)),
-        raw("formula$", "0", task(&[], Some("f"), true, false)),
-        raw("1/2$", "0", task(&[("1/2", None)], None, false, false)),
-        raw("else", "0", task(&[], Some("!f"), true, false)),
-        raw(
-            "${(...)}$__$(...)$",
-            "*",
-            task(&[("tex-math", None)], None, false, false),
-        ),
-        raw("{(...)}", "*", task(&[("text", None)], None, false, false)),
-        raw("a-z", "f", task(&[("tex-math", None)], None, false, false)),
-        raw("letters", "*", task(&[("rm", None)], None, false, false)),
-        raw("-9.,9", "*", task(&[("9,9", None)], None, false, false)),
-        raw(
-            ",",
-            "*",
-            task(&[("insert+p1", Some("comma enumeration S"))], None, false, false),
-        ),
-        raw(
-            "\\color{(...)}{(...)}",
-            "*",
-            task(&[("color-output", None)], None, false, false),
-        ),
-        raw(
-            "\\color{(...)}",
-            "*",
-            task(&[("color0-output", None)], None, false, false),
-        ),
-        raw("\\ce{(...)}", "*", task(&[("ce", None)], None, false, false)),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("write", Some("{")), ("pu", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw("\\,|\\x{}{}|\\x{}|\\x", "*", task(&[("copy", None)], None, false, false)),
-        raw("else2", "*", task(&[("copy", None)], None, false, false)),
-    ])
-});
+machine!(OXIDATION => [
+    r!("empty", "*" => ["roman-numeral"]),
+    r!("pm-operator", "*" => ["o=+p1": "\\pm"]),
+    r!("else", "*" => ["o="]),
+]);
 
-static BD: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[], None, false, false)),
-        raw("x$", "0", task(&[], Some("!f"), true, false)),
-        raw("formula$", "0", task(&[], Some("f"), true, false)),
-        raw("else", "0", task(&[], Some("!f"), true, false)),
-        raw("-9.,9 no missing 0", "*", task(&[("9,9", None)], None, false, false)),
-        raw(
-            ".",
-            "*",
-            task(&[("insert", Some("electron dot"))], None, false, false),
-        ),
-        raw("a-z", "f", task(&[("tex-math", None)], None, false, false)),
-        raw("x", "*", task(&[("insert", Some("KV x"))], None, false, false)),
-        raw("letters", "*", task(&[("rm", None)], None, false, false)),
-        raw("'", "*", task(&[("insert", Some("prime"))], None, false, false)),
-        raw(
-            "${(...)}$__$(...)$",
-            "*",
-            task(&[("tex-math", None)], None, false, false),
-        ),
-        raw("{(...)}", "*", task(&[("text", None)], None, false, false)),
-        raw(
-            "\\color{(...)}{(...)}",
-            "*",
-            task(&[("color-output", None)], None, false, false),
-        ),
-        raw(
-            "\\color{(...)}",
-            "*",
-            task(&[("color0-output", None)], None, false, false),
-        ),
-        raw("\\ce{(...)}", "*", task(&[("ce", None)], None, false, false)),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("write", Some("{")), ("pu", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw("\\,|\\x{}{}|\\x{}|\\x", "*", task(&[("copy", None)], None, false, false)),
-        raw("else2", "*", task(&[("copy", None)], None, false, false)),
-    ])
-});
+machine!(TEX_MATH => [
+    r!("empty", "*" => ["output"]),
+    r!("\\ce{(...)}", "*" => ["output", "ce"]),
+    r!("\\pu{(...)}", "*" => ["output", "write": "{", "pu", "write": "}"]),
+    r!("{...}|\\,|\\x{}{}|\\x{}|\\x", "*" => ["o="]),
+    r!("else", "*" => ["o="]),
+]);
 
-static OXIDATION: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("roman-numeral", None)], None, false, false)),
-        raw(
-            "pm-operator",
-            "*",
-            task(&[("o=+p1", Some("\\pm"))], None, false, false),
-        ),
-        raw("else", "*", task(&[("o=", None)], None, false, false)),
-    ])
-});
+machine!(TEX_MATH_TIGHT => [
+    r!("empty", "*" => ["output"]),
+    r!("\\ce{(...)}", "*" => ["output", "ce"]),
+    r!("\\pu{(...)}", "*" => ["output", "write": "{", "pu", "write": "}"]),
+    r!("{...}|\\,|\\x{}{}|\\x{}|\\x", "*" => ["o="]),
+    r!("-|+", "*" => ["tight operator"]),
+    r!("else", "*" => ["o="]),
+]);
 
-static TEX_MATH: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("output", None)], None, false, false)),
-        raw(
-            "\\ce{(...)}",
-            "*",
-            task(&[("output", None), ("ce", None)], None, false, false),
-        ),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("output", None), ("write", Some("{")), ("pu", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw("{...}|\\,|\\x{}{}|\\x{}|\\x", "*", task(&[("o=", None)], None, false, false)),
-        raw("else", "*", task(&[("o=", None)], None, false, false)),
-    ])
-});
+machine!(NUM99 => [
+    r!("empty", "*" => []),
+    r!(",", "*" => ["comma"]),
+    r!("else", "*" => ["copy"]),
+]);
 
-static TEX_MATH_TIGHT: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("output", None)], None, false, false)),
-        raw(
-            "\\ce{(...)}",
-            "*",
-            task(&[("output", None), ("ce", None)], None, false, false),
-        ),
-        raw(
-            "\\pu{(...)}",
-            "*",
-            task(&[("output", None), ("write", Some("{")), ("pu", None), ("write", Some("}"))], None, false, false),
-        ),
-        raw("{...}|\\,|\\x{}{}|\\x{}|\\x", "*", task(&[("o=", None)], None, false, false)),
-        raw("-|+", "*", task(&[("tight operator", None)], None, false, false)),
-        raw("else", "*", task(&[("o=", None)], None, false, false)),
-    ])
-});
+machine!(PU => [
+    r!("empty", "*" => ["output"]),
+    r!("space$", "*" => ["output", "space"]),
+    r!("{[(|)]}", "0|a" => ["copy"]),
+    r!("(-)(9)^(-9)", "0" => ["number^"] -> "a"),
+    r!("(-)(9.,9)(e)(99)", "0" => ["enumber"] -> "a"),
+    r!("space", "0|a" => []),
+    r!("pm-operator", "0|a" => ["operator": "\\pm"] -> "0"),
+    r!("operator", "0|a" => ["copy"] -> "0"),
+    r!("//", "d" => ["o="] -> "/"),
+    r!("/", "d" => ["o="] -> "/"),
+    r!("{...}|else", "0|d" => ["d="] -> "d"),
+    r!("{...}|else", "a" => ["space", "d="] -> "d"),
+    r!("{...}|else", "/|q" => ["q="] -> "q"),
+]);
 
-static NUM99: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[], None, false, false)),
-        raw(",", "*", task(&[("comma", None)], None, false, false)),
-        raw("else", "*", task(&[("copy", None)], None, false, false)),
-    ])
-});
+machine!(PU2 => [
+    r!("empty", "*" => ["output"]),
+    r!("*", "*" => ["output", "cdot"] -> "0"),
+    r!("\\x", "*" => ["rm="]),
+    r!("space", "*" => ["output", "space"] -> "0"),
+    r!("^{(...)}|^(-1)", "1" => ["^(-1)"]),
+    r!("-9.,9", "0" => ["rm="] -> "0"),
+    r!("-9.,9", "1" => ["^(-1)"] -> "0"),
+    r!("{...}|else", "*" => ["rm="] -> "1"),
+]);
 
-// =========================================================================
-// pu / pu-2 / pu-9,9 状态机
-// =========================================================================
-
-static PU: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("output", None)], None, false, false)),
-        raw(
-            "space$",
-            "*",
-            task(&[("output", None), ("space", None)], None, false, false),
-        ),
-        raw("{[(|)]}", "0|a", task(&[("copy", None)], None, false, false)),
-        raw(
-            "(-)(9)^(-9)",
-            "0",
-            task(&[("number^", None)], Some("a"), false, false),
-        ),
-        raw(
-            "(-)(9.,9)(e)(99)",
-            "0",
-            task(&[("enumber", None)], Some("a"), false, false),
-        ),
-        raw("space", "0|a", task(&[], None, false, false)),
-        raw(
-            "pm-operator",
-            "0|a",
-            task(&[("operator", Some("\\pm"))], Some("0"), false, false),
-        ),
-        raw("operator", "0|a", task(&[("copy", None)], Some("0"), false, false)),
-        raw("//", "d", task(&[("o=", None)], Some("/"), false, false)),
-        raw("/", "d", task(&[("o=", None)], Some("/"), false, false)),
-        raw(
-            "{...}|else",
-            "0|d",
-            task(&[("d=", None)], Some("d"), false, false),
-        ),
-        raw(
-            "{...}|else",
-            "a",
-            task(&[("space", None), ("d=", None)], Some("d"), false, false),
-        ),
-        raw(
-            "{...}|else",
-            "/|q",
-            task(&[("q=", None)], Some("q"), false, false),
-        ),
-    ])
-});
-
-static PU2: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "*", task(&[("output", None)], None, false, false)),
-        raw(
-            "*",
-            "*",
-            task(&[("output", None), ("cdot", None)], Some("0"), false, false),
-        ),
-        raw("\\x", "*", task(&[("rm=", None)], None, false, false)),
-        raw(
-            "space",
-            "*",
-            task(&[("output", None), ("space", None)], Some("0"), false, false),
-        ),
-        raw(
-            "^{(...)}|^(-1)",
-            "1",
-            task(&[("^(-1)", None)], None, false, false),
-        ),
-        raw("-9.,9", "0", task(&[("rm=", None)], Some("0"), false, false)),
-        raw(
-            "-9.,9",
-            "1",
-            task(&[("^(-1)", None)], Some("0"), false, false),
-        ),
-        raw("{...}|else", "*", task(&[("rm=", None)], Some("1"), false, false)),
-    ])
-});
-
-static PU99: LazyLock<HashMap<String, Vec<Transition>>> = LazyLock::new(|| {
-    build_transitions(&[
-        raw("empty", "0", task(&[("output-0", None)], None, false, false)),
-        raw("empty", "o", task(&[("output-o", None)], None, false, false)),
-        raw(
-            ",",
-            "0",
-            task(&[("output-0", None), ("comma", None)], Some("o"), false, false),
-        ),
-        raw(
-            ".",
-            "0",
-            task(&[("output-0", None), ("copy", None)], Some("o"), false, false),
-        ),
-        raw("else", "*", task(&[("text=", None)], None, false, false)),
-    ])
-});
+machine!(PU99 => [
+    r!("empty", "0" => ["output-0"]),
+    r!("empty", "o" => ["output-o"]),
+    r!(",", "0" => ["output-0", "comma"] -> "o"),
+    r!(".", "0" => ["output-0", "copy"] -> "o"),
+    r!("else", "*" => ["text="]),
+]);
 
 // =========================================================================
 // 机器局部动作分发
@@ -868,11 +389,7 @@ fn gof(opt_str: &Option<String>, m: &str) -> Field {
 fn arrow_sub(buf_field: &Option<String>, rdt: &Option<String>, ce_m: &str) -> Field {
     match rdt.as_deref() {
         Some("M") => Field::Nodes(go(buf_field.as_deref().unwrap_or(""), "tex-math")),
-        Some("T") => Field::Nodes(vec![Parsed::N(NodeData {
-            type_: "text".into(),
-            p1: Some(Field::Str(buf_field.clone().unwrap_or_default())),
-            ..Default::default()
-        })]),
+        Some("T") => Field::Nodes(vec![node_p1("text", Field::Str(buf_field.clone().unwrap_or_default()))]),
         _ => Field::Nodes(go(buf_field.as_deref().unwrap_or(""), ce_m)),
     }
 }
@@ -889,10 +406,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
             if d_is_int {
                 let tmp = buf.d.take();
                 concat(&mut ret, ce_action(buf, m, &None, "output").unwrap_or(Out::None));
-                ret.push(Parsed::N(NodeData {
-                    type_: "tinySkip".into(),
-                    ..Default::default()
-                }));
+                ret.push(node("tinySkip"));
                 buf.b = tmp;
             } else {
                 concat(&mut ret, ce_action(buf, m, &None, "output").unwrap_or(Out::None));
@@ -909,11 +423,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
             if buf.begins_with_bond {
                 let mut ret: Vec<Parsed> = Vec::new();
                 concat(&mut ret, ce_action(buf, m, &None, "output").unwrap_or(Out::None));
-                ret.push(Parsed::N(NodeData {
-                    type_: "bond".into(),
-                    kind_: Some("-".into()),
-                    ..Default::default()
-                }));
+                ret.push(node_kind("bond", "-"));
                 Out::Many(ret)
             } else {
                 buf.d = Some(mval_str(m));
@@ -948,10 +458,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
             let mut ret: Vec<Parsed> = Vec::new();
             if hyphen_follows {
                 concat(&mut ret, ce_action(buf, m, &None, "output").unwrap_or(Out::None));
-                ret.push(Parsed::N(NodeData {
-                    type_: "hyphen".into(),
-                    ..Default::default()
-                }));
+                ret.push(node("hyphen"));
             } else {
                 let d_str = buf.d.clone().unwrap_or_default();
                 let c1d = match_pattern("digits", &d_str);
@@ -960,11 +467,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
                     concat(&mut ret, ce_action(buf, m, &None, "output").unwrap_or(Out::None));
                 } else {
                     concat(&mut ret, ce_action(buf, m, &None, "output").unwrap_or(Out::None));
-                    ret.push(Parsed::N(NodeData {
-                        type_: "bond".into(),
-                        kind_: Some("-".into()),
-                        ..Default::default()
-                    }));
+                    ret.push(node_kind("bond", "-"));
                 }
             }
             Out::Many(ret)
@@ -997,11 +500,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
             buf.parenthesis_level -= 1;
             Out::None
         }
-        "state of aggregation" => Out::One(Parsed::N(NodeData {
-            type_: "state of aggregation".into(),
-            p1: Some(Field::Nodes(go(&mval_str(m), "o"))),
-            ..Default::default()
-        })),
+        "state of aggregation" => Out::One(node_p1("state of aggregation", Field::Nodes(go(&mval_str(m), "o")))),
         "comma" => {
             let raw = mval_str(m);
             let a = raw.trim_end();
@@ -1011,11 +510,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
             } else {
                 "comma enumeration M"
             };
-            Out::One(Parsed::N(NodeData {
-                type_: kind.into(),
-                p1: Some(Field::Str(a.to_string())),
-                ..Default::default()
-            }))
+            Out::One(node_p1(kind, Field::Str(a.to_string())))
         }
         "output" => {
             let entity_follows = match opt.as_deref() {
@@ -1034,10 +529,7 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
                     && entity_follows == 0;
                 if !empty {
                     if buf.sb {
-                        ret.push(Parsed::N(NodeData {
-                            type_: "entitySkip".into(),
-                            ..Default::default()
-                        }));
+                        ret.push(node("entitySkip"));
                     }
                     let o_none = buf.o.is_none();
                     let q_none = buf.q.is_none();
@@ -1104,12 +596,11 @@ fn ce_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
                 _ => ("underbrace", 0, 1),
             };
             let (g1, g2) = mval_pair(m, p1m, p2m);
-            Out::One(Parsed::N(NodeData {
-                type_: node_type.into(),
-                p1: Some(Field::Nodes(go(&g1, "ce"))),
-                p2: Some(Field::Nodes(go(&g2, "ce"))),
-                ..Default::default()
-            }))
+            Out::One(node_p2(
+                node_type,
+                Field::Nodes(go(&g1, "ce")),
+                Field::Nodes(go(&g2, "ce")),
+            ))
         }
         "color-output" => {
             let (g1, g2) = mval_pair(m, 0, 1);
@@ -1163,11 +654,7 @@ fn mval_pair(m: &MVal, i: usize, j: usize) -> (String, String) {
 fn text_action(buf: &mut Buffer, type_: &str) -> Option<Out> {
     if type_ == "output" {
         let ret = buf.text_.take().map(|t| {
-            Out::One(Parsed::N(NodeData {
-                type_: "text".into(),
-                p1: Some(Field::Str(t)),
-                ..Default::default()
-            }))
+            Out::One(node_p1("text", Field::Str(t)))
         });
         buf.clear(false);
         Some(ret.unwrap_or(Out::None))
@@ -1178,11 +665,7 @@ fn text_action(buf: &mut Buffer, type_: &str) -> Option<Out> {
 
 fn pq_action(_buf: &mut Buffer, m: &MVal, type_: &str) -> Option<Out> {
     match type_ {
-        "state of aggregation" => Some(Out::One(Parsed::N(NodeData {
-            type_: "state of aggregation subscript".into(),
-            p1: Some(Field::Nodes(go(&mval_str(m), "o"))),
-            ..Default::default()
-        }))),
+        "state of aggregation" => Some(Out::One(node_p1("state of aggregation subscript", Field::Nodes(go(&mval_str(m), "o"))))),
         "color-output" => {
             let (g1, g2) = mval_pair(m, 0, 1);
             Some(Out::One(Parsed::N(NodeData {
@@ -1212,11 +695,7 @@ fn bd_action(_buf: &mut Buffer, m: &MVal, type_: &str) -> Option<Out> {
 
 fn oxidation_action(buf: &mut Buffer, type_: &str) -> Option<Out> {
     if type_ == "roman-numeral" {
-        Some(Out::One(Parsed::N(NodeData {
-            type_: "roman numeral".into(),
-            p1: Some(Field::Str(buf.o.clone().unwrap_or_default())),
-            ..Default::default()
-        })))
+        Some(Out::One(node_p1("roman numeral", Field::Str(buf.o.clone().unwrap_or_default()))))
     } else {
         None
     }
@@ -1230,11 +709,7 @@ fn texmath_action(machine: &str, buf: &mut Buffer, m: &MVal, type_: &str) -> Opt
         }
         "output" => {
             let ret = buf.o.take().map(|o| {
-                Out::One(Parsed::N(NodeData {
-                    type_: "tex-math".into(),
-                    p1: Some(Field::Str(o)),
-                    ..Default::default()
-                }))
+                Out::One(node_p1("tex-math", Field::Str(o)))
             });
             buf.clear(false);
             let _ = machine;
@@ -1247,10 +722,7 @@ fn texmath_action(machine: &str, buf: &mut Buffer, m: &MVal, type_: &str) -> Opt
 /// 只接管 `comma`；`copy` 等交给通用动作，否则数字会被吞掉（H2O 丢下标）。
 fn num99_action(type_: &str) -> Option<Out> {
     (type_ == "comma").then(|| {
-        Out::One(Parsed::N(NodeData {
-            type_: "commaDecimal".into(),
-            ..Default::default()
-        }))
+        Out::One(node("commaDecimal"))
     })
 }
 
@@ -1283,15 +755,9 @@ fn pu_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
                 let g4 = v.get(4).map(|s| s.as_str()).unwrap_or("");
                 if !g3.is_empty() || !g4.is_empty() {
                     if g3 == "e" || g4 == "*" {
-                        ret.push(Parsed::N(NodeData {
-                            type_: "cdot".into(),
-                            ..Default::default()
-                        }));
+                        ret.push(node("cdot"));
                     } else {
-                        ret.push(Parsed::N(NodeData {
-                            type_: "times".into(),
-                            ..Default::default()
-                        }));
+                        ret.push(node("times"));
                     }
                 }
             }
@@ -1324,10 +790,7 @@ fn pu_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
             kind_: Some(opt.clone().unwrap_or_else(|| mval_str(m))),
             ..Default::default()
         })),
-        "space" => Out::One(Parsed::N(NodeData {
-            type_: "pu-space-1".into(),
-            ..Default::default()
-        })),
+        "space" => Out::One(node("pu-space-1")),
         "output" => {
             // {(...)} 解包
             if let Some(d) = &buf.d {
@@ -1360,24 +823,13 @@ fn pu_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
                 let bd = go(&buf.d.clone().unwrap_or_default(), "pu");
                 let bq = go(&buf.q.clone().unwrap_or_default(), "pu");
                 if buf.o.as_deref() == Some("//") {
-                    vec![Parsed::N(NodeData {
-                        type_: "pu-frac".into(),
-                        p1: Some(Field::Nodes(bd)),
-                        p2: Some(Field::Nodes(bq)),
-                        ..Default::default()
-                    })]
+                    vec![node_p2("pu-frac", Field::Nodes(bd), Field::Nodes(bq))]
                 } else {
                     let mut ret = bd;
                     if ret.len() > 1 || bq.len() > 1 {
-                        ret.push(Parsed::N(NodeData {
-                            type_: " / ".into(),
-                            ..Default::default()
-                        }));
+                        ret.push(node(" / "));
                     } else {
-                        ret.push(Parsed::N(NodeData {
-                            type_: "/".into(),
-                            ..Default::default()
-                        }));
+                        ret.push(node("/"));
                     }
                     ret.extend(bq);
                     ret
@@ -1395,38 +847,24 @@ fn pu_action(buf: &mut Buffer, m: &MVal, opt: &Option<String>, type_: &str) -> O
 
 fn pu2_action(buf: &mut Buffer, m: &MVal, type_: &str) -> Option<Out> {
     let out = match type_ {
-        "cdot" => Out::One(Parsed::N(NodeData {
-            type_: "tight cdot".into(),
-            ..Default::default()
-        })),
+        "cdot" => Out::One(node("tight cdot")),
         "^(-1)" => {
             if let Some(rm) = buf.rm.as_mut() {
                 rm.push_str(&format!("^{{{}}}", mval_str(m)));
             }
             Out::None
         }
-        "space" => Out::One(Parsed::N(NodeData {
-            type_: "pu-space-2".into(),
-            ..Default::default()
-        })),
+        "space" => Out::One(node("pu-space-2")),
         "output" => {
             let ret: Vec<Parsed> = if let Some(rm) = &buf.rm {
                 if let Some(mrm) = match_pattern("{(...)}", rm) {
                     if mrm.remainder.is_empty() {
                         go(&mval_str(&mrm.m), "pu")
                     } else {
-                        vec![Parsed::N(NodeData {
-                            type_: "rm".into(),
-                            p1: Some(Field::Str(rm.clone())),
-                            ..Default::default()
-                        })]
+                        vec![node_p1("rm", Field::Str(rm.clone()))]
                     }
                 } else {
-                    vec![Parsed::N(NodeData {
-                        type_: "rm".into(),
-                        p1: Some(Field::Str(rm.clone())),
-                        ..Default::default()
-                    })]
+                    vec![node_p1("rm", Field::Str(rm.clone()))]
                 }
             } else {
                 Vec::new()
@@ -1441,10 +879,7 @@ fn pu2_action(buf: &mut Buffer, m: &MVal, type_: &str) -> Option<Out> {
 
 fn pu99_action(buf: &mut Buffer, type_: &str) -> Option<Out> {
     let out = match type_ {
-        "comma" => Out::One(Parsed::N(NodeData {
-            type_: "commaDecimal".into(),
-            ..Default::default()
-        })),
+        "comma" => Out::One(node("commaDecimal")),
         "output-0" => {
             let text = buf.text_.clone().unwrap_or_default();
             let ret = thousands_split(&text, true);
@@ -1474,10 +909,7 @@ fn thousands_split(text: &str, reverse: bool) -> Vec<Parsed> {
             let mut i = text.len().saturating_sub(3);
             while i > 0 {
                 ret.push(Parsed::S(text[i..i + 3].to_string()));
-                ret.push(Parsed::N(NodeData {
-                    type_: "1000 separator".into(),
-                    ..Default::default()
-                }));
+                ret.push(node("1000 separator"));
                 i = i.saturating_sub(3);
             }
             ret.push(Parsed::S(text[..a].to_string()));
@@ -1487,10 +919,7 @@ fn thousands_split(text: &str, reverse: bool) -> Vec<Parsed> {
             let mut i = 0;
             while i < a {
                 ret.push(Parsed::S(text[i..i + 3].to_string()));
-                ret.push(Parsed::N(NodeData {
-                    type_: "1000 separator".into(),
-                    ..Default::default()
-                }));
+                ret.push(node("1000 separator"));
                 i += 3;
             }
             ret.push(Parsed::S(text[i..].to_string()));
