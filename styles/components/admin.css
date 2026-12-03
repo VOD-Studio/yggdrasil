@@ -807,7 +807,7 @@
     animation: slide-up-8 var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  
+
 
   .batch-bar-count {
     margin-right: 0.5rem;
@@ -844,7 +844,7 @@
     font-size: 0.9375rem;
     font-weight: 500;
   }
-  
+
 
   /* ---- 手机：侧栏收进左侧抽屉，顶栏为菜单、标题与搜索 ---- */
   @media (max-width: 767px) {
@@ -974,7 +974,7 @@
     padding-top: 1.5rem;
   }
 
-  
+
 }
 
 @layer components {

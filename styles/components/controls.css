@@ -31,7 +31,7 @@
     cursor: not-allowed;
   }
 
-  
+
 
   /* ========== Checkbox 组件（描边勾画动画）==========
      配合 ui.rs::Checkbox 组件。原生 input 是替换元素吃不到伪元素，故用
@@ -141,6 +141,6 @@
     stroke: var(--color-on-danger);
   }
 
-  
+
 
 }

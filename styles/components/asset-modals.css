@@ -380,7 +380,7 @@
     animation: progress-slide 1.1s ease-in-out infinite;
   }
 
-  
+
 
   .asset-upload-status {
     display: inline-flex;
@@ -405,5 +405,5 @@
     }
   }
 
-  
+
 }

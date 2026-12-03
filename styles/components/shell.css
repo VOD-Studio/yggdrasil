@@ -500,7 +500,7 @@
     animation: progress-slide 1.1s ease-in-out infinite;
   }
 
-  
+
 
   @media (prefers-reduced-motion: reduce) {
     .sheet,

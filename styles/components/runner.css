@@ -281,7 +281,7 @@
     animation: drop-4 var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  
+
 
   /* 高度固定：表头右侧的等宽中文回退字体可能撑高行盒，导致输出区在出结果时整体下移。 */
   .runner-output-head {
@@ -385,7 +385,7 @@
     }
   }
 
-  
+
 }
 
 /* CodeMirror 运行时注入的主题样式不分层，会压过 @layer components；

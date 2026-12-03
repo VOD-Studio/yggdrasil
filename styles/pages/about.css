@@ -241,4 +241,3 @@
   .about-entries { grid-template-columns: minmax(0, 1fr); }
   .about-year-bars { gap: 0.375rem; }
 }
-

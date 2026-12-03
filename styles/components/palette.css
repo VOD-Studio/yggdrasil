@@ -32,7 +32,7 @@
     animation: modal-panel-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
 
-  
+
 
   .palette-input-row {
     display: flex;
@@ -378,7 +378,7 @@
     }
   }
 
-  
+
 }
 
 @layer components {
