@@ -1,23 +1,15 @@
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
 import { RouteTransitions } from './route-transitions';
 import { beginTransition, skipActiveAnimation } from './view-transition-lifecycle';
+import {
+  clearNativeTransitions,
+  deferred,
+  type NativeTransition,
+  stubNativeTransitions,
+} from './view-transition-test-helpers';
 
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (reason: Error) => void;
-  const promise = new Promise<void>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
-interface NativeTransition {
+interface RouteTransition extends NativeTransition {
   invoke: () => Promise<void>;
-  ready: ReturnType<typeof deferred>;
-  done: ReturnType<typeof deferred>;
-  finished: ReturnType<typeof deferred>;
-  skip: ReturnType<typeof vi.fn>;
   updated: boolean;
 }
 
@@ -26,7 +18,7 @@ const post = (id = '42', cover = false) => `
   ${cover ? `<div class="blur-img" data-vt-post-id="${id}" data-vt-role="cover"><img class="blur-img-full" src="/cover.png"></div>` : ''}`;
 
 let routes: RouteTransitions;
-let native: NativeTransition[];
+let native: RouteTransition[];
 let destination: string;
 let autoRender: boolean;
 let notify: Mock<() => void>;
@@ -99,31 +91,18 @@ beforeEach(() => {
   native = [];
   destination = '<main>Destination</main>';
   autoRender = true;
-  Object.defineProperty(document, 'startViewTransition', {
-    configurable: true,
-    value: vi.fn((callback: () => void | Promise<void>) => {
-      const item: NativeTransition = {
-        ready: deferred(),
-        done: deferred(),
-        finished: deferred(),
-        skip: vi.fn(),
-        updated: false,
-        invoke: async () => {
-          await callback();
-          item.updated = true;
-          item.done.resolve();
-          item.ready.resolve();
-        },
-      };
-      native.push(item);
-      return {
-        ready: item.ready.promise,
-        updateCallbackDone: item.done.promise,
-        finished: item.finished.promise,
-        skipTransition: item.skip,
-        types: new Set<string>(),
-      } as ViewTransition;
-    }),
+  stubNativeTransitions((transition) => {
+    const item: RouteTransition = {
+      ...transition,
+      updated: false,
+      invoke: async () => {
+        await transition.update();
+        item.updated = true;
+        item.done.resolve();
+        item.ready.resolve();
+      },
+    };
+    native.push(item);
   });
   routes = new RouteTransitions();
   notify = vi.fn(() => {
@@ -136,7 +115,7 @@ beforeEach(() => {
 afterEach(() => {
   routes.disconnect();
   beginTransition('route').finish();
-  delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+  clearNativeTransitions();
   document.body.innerHTML = '';
   document.documentElement.className = '';
   vi.useRealTimers();
@@ -389,8 +368,7 @@ describe('route publication and rendering', () => {
   it.each(['unsupported', 'reduced motion', 'same-page hash'])(
     '%s completes without a native transition',
     (mode) => {
-      if (mode === 'unsupported')
-        delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+      if (mode === 'unsupported') clearNativeTransitions();
       if (mode === 'reduced motion')
         vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
       const target = mode === 'same-page hash' ? '/#section' : '/about';

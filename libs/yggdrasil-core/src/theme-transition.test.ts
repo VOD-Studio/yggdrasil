@@ -14,6 +14,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { THEME_CHANGE_EVENT } from './theme-transition';
 import './index';
 import { beginTransition } from './view-transition-lifecycle';
+import {
+  clearNativeTransitions,
+  type NativeTransition,
+  stubNativeTransitions,
+} from './view-transition-test-helpers';
 
 describe('startThemeTransition', () => {
   beforeEach(() => {
@@ -82,7 +87,7 @@ describe('startThemeTransition', () => {
     expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
     expect(document.documentElement.style.getPropertyValue('--tt-x')).toBe('');
 
-    delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+    clearNativeTransitions();
   });
 
   it('reduced-motion:即使有 startViewTransition 也走降级(瞬切)', () => {
@@ -115,7 +120,7 @@ describe('startThemeTransition', () => {
     expect(startVT).not.toHaveBeenCalled();
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
-    delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+    clearNativeTransitions();
   });
 
   it('主路径:VT callback 内 dispatch 主题变更事件,且先于 dark class 翻转', async () => {
@@ -152,7 +157,7 @@ describe('startThemeTransition', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
     window.removeEventListener(THEME_CHANGE_EVENT, listener);
-    delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+    clearNativeTransitions();
   });
 
   it('降级路径:无 VT 时也 dispatch 主题变更事件(亮→暗)', () => {
@@ -201,54 +206,20 @@ describe('startThemeTransition', () => {
   });
 });
 
-function deferred() {
-  let resolve!: () => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<void>((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
-
 describe('theme and route transition interruptions', () => {
-  const nativeTransitions: Array<{
-    update: () => Promise<void>;
-    ready: ReturnType<typeof deferred>;
-    done: ReturnType<typeof deferred>;
-    finished: ReturnType<typeof deferred>;
-    skip: ReturnType<typeof vi.fn>;
-  }> = [];
+  const nativeTransitions: NativeTransition[] = [];
 
   beforeEach(() => {
     vi.unstubAllGlobals();
     document.documentElement.className = '';
     document.documentElement.style.cssText = '';
     nativeTransitions.length = 0;
-    Object.defineProperty(document, 'startViewTransition', {
-      configurable: true,
-      value: vi.fn((update: () => Promise<void>) => {
-        const native = {
-          update,
-          ready: deferred(),
-          done: deferred(),
-          finished: deferred(),
-          skip: vi.fn(),
-        };
-        nativeTransitions.push(native);
-        return {
-          ready: native.ready.promise,
-          updateCallbackDone: native.done.promise,
-          finished: native.finished.promise,
-          skipTransition: native.skip,
-        };
-      }),
-    });
+    stubNativeTransitions((transition) => nativeTransitions.push(transition));
   });
 
   afterEach(() => {
     beginTransition('route').finish();
-    delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+    clearNativeTransitions();
     document.documentElement.className = '';
     document.documentElement.style.cssText = '';
     vi.unstubAllGlobals();
