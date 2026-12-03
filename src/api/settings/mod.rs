@@ -1,46 +1,27 @@
 //! 回收站、自动备份、素材上传与站点配置接口。
 //!
-//! 按子域拆分为目录模块：`trash`（回收站）、`backup`（自动备份）、`security`
-//! （安全）、`image_cache`（图片磁盘缓存）、`asset_purge`（孤儿素材清理）、
-//! `rate_limit`（限流）、`upload`（素材上传）、`site`（站点公开配置）、
-//! `system`（系统启动信息）、`webp`（WebP 编码）、`image_limit`（图片尺寸限制）、
-//! `runner`（代码运行器）、`ssr_cache`（SSR 页面缓存）。全部公开项经本模块 `pub use` 聚合，
-//! `crate::api::settings::xxx` 路径保持不变，外部调用零改动。
-//!
-//! - 回收站配置：读取与更新自动清理设置，需要 admin 权限。
-//! - 自动备份配置：读取与更新定时备份设置（含上次结果/下次执行时间），需要 admin。
-//!   `load_backup_settings` / `save_last_backup_run` 同时供备份核心与调度任务复用。
-//!   同名 `BACKUP_*` 环境变量仅在对应 settings 键缺失时播种初始值（首次部署），
-//!   之后以面板写入的 DB 值为准。
-//! - 素材上传配置：读取与更新上传弹窗并发数，需要 admin。`UPLOAD_CONCURRENCY`
-//!   环境变量播种语义与 `BACKUP_*` 一致（仅键缺失时生效）。
-//! - 站点公开配置：页脚 GitHub 链接等，`get_site_settings` 公开读取（前台页脚 SSR），
-//!   `update_site_settings` 仅 admin。配置持久化到 settings 键值表。
-//! Leptos server function，注册在 `/api` 路径下。
+//! 通用读写、环境变量播种与缓存回退逻辑集中在根模块；标准键值配置组由 `groups`
+//! 声明式定义，含自定义校验/调度/公开缓存/只读快照的子域拆分为独立模块。全部公开项经
+//! 本模块 `pub use` 聚合，`crate::api::settings::*` 路径保持不变。
 
-mod asset_purge;
 mod backup;
-mod image_cache;
-mod image_limit;
-mod rate_limit;
+mod groups;
 mod runner;
 mod security;
 mod site;
-mod ssr_cache;
 mod system;
 mod trash;
-mod upload;
-mod webp;
 
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use std::collections::HashMap;
+#[cfg(feature = "server")]
+use std::future::Future;
+#[cfg(feature = "server")]
+use std::pin::Pin;
 
-/// Batch-insert first-boot environment seeds.
-///
-/// Each settings group validates its own environment variables, then delegates
-/// the write here so one group costs one round trip instead of one per key.
+/// 批量播种首次启动环境变量配置（单次往返，`ON CONFLICT DO NOTHING`）。
 #[cfg(feature = "server")]
 pub(crate) async fn insert_env_seeds(
     client: &tokio_postgres::Client,
@@ -69,10 +50,6 @@ pub(crate) async fn insert_env_seeds(
 }
 
 /// 写入（或覆盖）单个 settings 键，同时刷新 `updated_at`。
-///
-/// 面板保存、调度结果落库等处共用这一条 upsert。接受 `tokio_postgres` 的
-/// `GenericClient`，连接与事务都能调用：deadpool 连接传 `&**client`，
-/// deadpool 事务传 `&*tx`。多键写入由调用方逐键调用，事务边界由调用方决定。
 #[cfg(feature = "server")]
 pub(crate) async fn upsert_setting(
     client: &(impl tokio_postgres::GenericClient + Sync),
@@ -90,11 +67,7 @@ pub(crate) async fn upsert_setting(
     Ok(())
 }
 
-/// 一条语句写入（或覆盖）多个 settings 键，同时刷新 `updated_at`。
-///
-/// 单条 SQL 在 PostgreSQL 中天然原子：要么全部生效、要么全部不生效，
-/// 避免逐键 upsert 中途失败导致「报错但部分配置已落库」，也不必开事务。
-/// 同一组配置的多个键必须走这里，而不是循环调用 [`upsert_setting`]。
+/// 一条 SQL 原子写入（或覆盖）多个 settings 键，同时刷新 `updated_at`。
 #[cfg(feature = "server")]
 pub(crate) async fn upsert_settings(
     client: &(impl tokio_postgres::GenericClient + Sync),
@@ -114,7 +87,7 @@ pub(crate) async fn upsert_settings(
     Ok(())
 }
 
-/// Load a settings group with one indexed query.
+/// 单次索引查询批量读取一组 settings 键。
 #[cfg(feature = "server")]
 pub(crate) async fn load_setting_values(
     client: &tokio_postgres::Client,
@@ -140,11 +113,107 @@ pub(crate) async fn load_setting_values(
     Ok(values)
 }
 
-/// Seed all first-boot settings and bake Tier-B settings into process config.
+/// 从已读取的 settings 映射解析键值，缺失或解析失败时回退默认值。
+#[cfg(feature = "server")]
+pub(super) fn read_parsed<T: std::str::FromStr>(
+    values: &HashMap<String, String>,
+    key: &str,
+    default: T,
+) -> T {
+    values
+        .get(key)
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(default)
+}
+
+/// 从已读取的 settings 映射解析并钳制键值，缺失或解析失败时回退默认值。
+#[cfg(feature = "server")]
+pub(super) fn read_clamped<T: std::str::FromStr>(
+    values: &HashMap<String, String>,
+    key: &str,
+    default: T,
+    clamp: impl FnOnce(T) -> T,
+) -> T {
+    values
+        .get(key)
+        .and_then(|v| v.parse().ok())
+        .map(clamp)
+        .unwrap_or(default)
+}
+
+/// 解析单个环境变量并按需钳制后追加到播种列表；非法值告警跳过。
+#[cfg(feature = "server")]
+pub(super) fn push_env_parsed<T>(
+    seeds: &mut Vec<(&'static str, String)>,
+    env_key: &str,
+    db_key: &'static str,
+    transform: impl FnOnce(T) -> T,
+    expected: &str,
+) where
+    T: std::str::FromStr + ToString,
+{
+    if let Ok(v) = std::env::var(env_key) {
+        match v.trim().parse::<T>() {
+            Ok(n) => seeds.push((db_key, transform(n).to_string())),
+            Err(_) => tracing::warn!("{env_key}={v:?} 非法（期望{expected}），跳过"),
+        }
+    }
+}
+
+/// 解析布尔环境变量并追加到播种列表；非法值告警跳过。
+#[cfg(feature = "server")]
+pub(super) fn push_env_bool(
+    seeds: &mut Vec<(&'static str, String)>,
+    env_key: &str,
+    db_key: &'static str,
+) {
+    push_env_parsed::<bool>(seeds, env_key, db_key, std::convert::identity, "true/false");
+}
+
+/// 运行时配置读取公共流程：先查 moka 缓存，未命中且有 `DATABASE_URL` 时查库回填，失败回退默认值。
+#[cfg(feature = "server")]
+pub(crate) async fn runtime_cached_settings<T, FGet, FSet>(
+    label: &str,
+    cache_get: impl FnOnce() -> FGet,
+    cache_set: impl FnOnce(T) -> FSet,
+    load: impl for<'a> FnOnce(
+        &'a tokio_postgres::Client,
+    ) -> Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>,
+) -> T
+where
+    T: Clone + Default,
+    FGet: Future<Output = Option<T>>,
+    FSet: Future<Output = ()>,
+{
+    if let Some(s) = cache_get().await {
+        return s;
+    }
+    let fallback = T::default();
+    // 无 DATABASE_URL 时（如单元测试环境）直接回退默认值，避免触发 DB_POOL LazyLock 的防御性 panic。
+    if std::env::var("DATABASE_URL").is_err() {
+        return fallback;
+    }
+    match crate::db::pool::get_conn().await {
+        Ok(client) => match load(&client).await {
+            Ok(s) => {
+                cache_set(s.clone()).await;
+                s
+            }
+            Err(e) => {
+                tracing::warn!("读取{label}配置失败，回退默认值：{e:?}");
+                fallback
+            }
+        },
+        Err(e) => {
+            tracing::warn!("获取连接读取{label}配置失败，回退默认值：{e:?}");
+            fallback
+        }
+    }
+}
+
+/// 启动期完成全部首次部署环境变量播种，并将 Tier B 配置烘焙进进程级 `OnceLock`。
 ///
-/// Environment seeding is best-effort by design. Tier-B reads are startup
-/// critical: silently falling back would permanently replace administrator-
-/// configured limits until the next restart.
+/// 环境变量播种按设计允许告警跳过；Tier B 读取属于启动关键路径，失败直接中止启动。
 #[cfg(feature = "server")]
 pub(crate) async fn bootstrap_startup_settings(
     client: &tokio_postgres::Client,
@@ -198,45 +267,25 @@ pub(crate) async fn bootstrap_startup_settings(
         load_ssr_cache_settings(client),
     );
 
-    let rate_limit = rate_limit.map_err(|error| {
-        tracing::error!(error = ?error, "限流启动配置加载失败，拒绝使用默认值");
-        error
-    })?;
-    let webp = webp.map_err(|error| {
-        tracing::error!(error = ?error, "WebP 启动配置加载失败，拒绝使用默认值");
-        error
-    })?;
-    let image_limit = image_limit.map_err(|error| {
-        tracing::error!(error = ?error, "图片限制启动配置加载失败，拒绝使用默认值");
-        error
-    })?;
-    let runner = runner.map_err(|error| {
-        tracing::error!(error = ?error, "代码运行器启动配置加载失败，拒绝使用默认值");
-        error
-    })?;
-    let ssr_cache = ssr_cache.map_err(|error| {
-        tracing::error!(error = ?error, "SSR 缓存启动配置加载失败，拒绝使用默认值");
-        error
-    })?;
+    fn require<T>(res: Result<T, AppError>, label: &str) -> Result<T, AppError> {
+        res.map_err(|error| {
+            tracing::error!(error = ?error, "{label}启动配置加载失败，拒绝使用默认值");
+            error
+        })
+    }
 
-    crate::config::set_rate_limit(rate_limit);
-    crate::config::set_webp(webp);
-    crate::config::set_image_limit(image_limit);
-    crate::config::set_runner(runner);
-    crate::config::set_ssr_cache(ssr_cache);
+    crate::config::set_rate_limit(require(rate_limit, "限流")?);
+    crate::config::set_webp(require(webp, "WebP ")?);
+    crate::config::set_image_limit(require(image_limit, "图片限制")?);
+    crate::config::set_runner(require(runner, "代码运行器")?);
+    crate::config::set_ssr_cache(require(ssr_cache, "SSR 缓存")?);
     Ok(())
 }
 
-pub use asset_purge::*;
 pub use backup::*;
-pub use image_cache::*;
-pub use image_limit::*;
-pub use rate_limit::*;
+pub use groups::*;
 pub use runner::*;
 pub use security::*;
 pub use site::*;
-pub use ssr_cache::*;
 pub use system::*;
 pub use trash::*;
-pub use upload::*;
-pub use webp::*;

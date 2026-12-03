@@ -1,8 +1,8 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments
-// 提示，按项目惯例放行（限流/运行器等配置项天然参数多）。
+// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
+use crate::models::settings::SiteSettings;
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
@@ -11,16 +11,17 @@ use crate::api::auth::get_current_admin_user;
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-use crate::models::settings::SiteSettings;
 
-// ============================================================================
-// 站点公开配置
-// ============================================================================
+#[cfg(feature = "server")]
+const SITE_KEYS: [&str; 5] = [
+    "site_github_url",
+    "site_home_title",
+    "site_home_subtitle",
+    "site_home_intro",
+    "site_description",
+];
 
-/// 读取站点公开配置。
-///
-/// **公开接口**（无需登录）：供前台页脚与首页 SSR 读取 GitHub 链接和首页标语。
-/// 先查 moka 缓存，未命中查 settings 表，缺失键回退空串（不展示图标 / 使用默认标语）。
+/// 读取站点公开配置（公开接口，先查 moka 缓存，未命中查库回填）。
 #[server(GetSiteSettings, endpoint = "get_site_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
     if let Some(cached) = crate::cache::get_site_settings().await {
@@ -28,26 +29,17 @@ pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-
-    let rows = client
-        .query(
-            "SELECT key, value FROM settings WHERE key = ANY($1)",
-            &[&SITE_KEYS.as_slice()],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let mut settings = SiteSettings::default();
-    for row in rows {
-        let value: String = row.get("value");
-        match row.get::<_, &str>("key") {
-            "site_github_url" => settings.github_url = value,
-            "site_home_title" => settings.home_title = value,
-            "site_home_subtitle" => settings.home_subtitle = value,
-            "site_home_intro" => settings.home_intro = value,
-            "site_description" => settings.site_description = value,
-            _ => {}
-        }
-    }
+    let mut values = super::load_setting_values(&client, &SITE_KEYS).await?;
+    let take = |values: &mut std::collections::HashMap<String, String>, key: &str| {
+        values.remove(key).unwrap_or_default()
+    };
+    let settings = SiteSettings {
+        github_url: take(&mut values, "site_github_url"),
+        home_title: take(&mut values, "site_home_title"),
+        home_subtitle: take(&mut values, "site_home_subtitle"),
+        home_intro: take(&mut values, "site_home_intro"),
+        site_description: take(&mut values, "site_description"),
+    };
     crate::cache::set_site_settings(settings.clone()).await;
     Ok(settings)
 }
@@ -68,9 +60,7 @@ impl SiteCard {
     }
 }
 
-/// 读取友链交换信息：站名、站点地址与简介。**公开接口**。
-///
-/// 地址只取「站点配置 → 安全」里的 APP_BASE_URL，不信任请求 Host。
+/// 读取友链交换信息：站名、站点地址与简介（公开接口）。
 #[server(GetSiteCard, endpoint = "get_site_card", input = leptos::server_fn::codec::Json)]
 pub async fn get_site_card() -> Result<SiteCard, ApiError> {
     let settings = get_site_settings().await?;
@@ -87,46 +77,26 @@ pub async fn get_site_card() -> Result<SiteCard, ApiError> {
     })
 }
 
-/// 站点公开配置在 settings 表中的键，顺序与 [`site_values`] 一致。
-#[cfg(feature = "server")]
-const SITE_KEYS: [&str; 5] = [
-    "site_github_url",
-    "site_home_title",
-    "site_home_subtitle",
-    "site_home_intro",
-    "site_description",
-];
-
-#[cfg(feature = "server")]
-fn site_values(settings: &SiteSettings) -> [&str; 5] {
-    [
-        &settings.github_url,
-        &settings.home_title,
-        &settings.home_subtitle,
-        &settings.home_intro,
-        &settings.site_description,
-    ]
-}
-
-/// 更新站点公开配置。
-///
-/// 仅 admin。写入前规范化（GitHub 链接 trim / 截断 / 补 https://，标语合并空白并截断）；
-/// 写后失效 moka 站点配置缓存与全部公开页 SSR 缓存（页脚出现在每个前台页面，无法定向失效）。
+/// 更新站点公开配置（仅 admin，写入前规范化并原子落库，写后失效站点与 SSR 缓存）。
 #[server(UpdateSiteSettings, endpoint = "update_site_settings", input = leptos::server_fn::codec::Json)]
 pub async fn update_site_settings(settings: SiteSettings) -> Result<SiteSettings, ApiError> {
     let _user = get_current_admin_user().await?;
-
     let settings = settings.normalized();
 
-    let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
-    for (key, value) in SITE_KEYS.iter().zip(site_values(&settings)) {
-        super::upsert_setting(&*tx, key, value).await?;
-    }
-    tx.commit().await.map_err(AppError::tx)?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    super::upsert_settings(
+        &**client,
+        &[
+            ("site_github_url", settings.github_url.clone()),
+            ("site_home_title", settings.home_title.clone()),
+            ("site_home_subtitle", settings.home_subtitle.clone()),
+            ("site_home_intro", settings.home_intro.clone()),
+            ("site_description", settings.site_description.clone()),
+        ],
+    )
+    .await?;
 
     crate::tasks::cache_sync::sync_after_write(&client).await;
     tracing::info!("Site settings updated: github_url={}", settings.github_url);
-
     Ok(settings)
 }

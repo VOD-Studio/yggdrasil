@@ -1,8 +1,8 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments
-// 提示，按项目惯例放行（限流/运行器等配置项天然参数多）。
+// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
+use crate::models::settings::BackupSettingsView;
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
@@ -11,19 +11,10 @@ use crate::api::auth::get_current_admin_user;
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-use crate::models::settings::BackupSettingsView;
-// 仅 server 构建的函数体引用（WASM 端 server fn 体被宏剥离）。
 #[cfg(feature = "server")]
-use crate::models::settings::{BackupSettings, LastBackupRun};
-
-// ============================================================================
-// 自动备份配置
-// ============================================================================
+use crate::models::settings::{self as m, BackupSettings, LastBackupRun};
 
 /// 从 settings 表读取自动备份配置（缺键回退默认值）。
-///
-/// 供 `get_backup_settings`、备份核心（include_uploads / retention_count）
-/// 与定时调度任务三处共用。
 #[cfg(feature = "server")]
 pub(crate) async fn load_backup_settings(
     client: &tokio_postgres::Client,
@@ -39,29 +30,27 @@ pub(crate) async fn load_backup_settings(
     )
     .await?;
 
-    let auto_enabled = values
-        .get("backup_auto_enabled")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(crate::models::settings::DEFAULT_BACKUP_AUTO_ENABLED);
-    let time_utc = values
-        .get("backup_time_utc")
-        .map(|v| BackupSettings::normalize_time_utc(v))
-        .unwrap_or_else(|| crate::models::settings::DEFAULT_BACKUP_TIME_UTC.to_string());
-    let retention_count = values
-        .get("backup_retention_count")
-        .and_then(|v| v.parse().ok())
-        .map(BackupSettings::clamp_retention)
-        .unwrap_or(crate::models::settings::DEFAULT_BACKUP_RETENTION_COUNT);
-    let include_uploads = values
-        .get("backup_include_uploads")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(crate::models::settings::DEFAULT_BACKUP_INCLUDE_UPLOADS);
-
     Ok(BackupSettings {
-        auto_enabled,
-        time_utc,
-        retention_count,
-        include_uploads,
+        auto_enabled: super::read_parsed(
+            &values,
+            "backup_auto_enabled",
+            m::DEFAULT_BACKUP_AUTO_ENABLED,
+        ),
+        time_utc: values
+            .get("backup_time_utc")
+            .map(|v| BackupSettings::normalize_time_utc(v))
+            .unwrap_or_else(|| m::DEFAULT_BACKUP_TIME_UTC.to_string()),
+        retention_count: super::read_clamped(
+            &values,
+            "backup_retention_count",
+            m::DEFAULT_BACKUP_RETENTION_COUNT,
+            BackupSettings::clamp_retention,
+        ),
+        include_uploads: super::read_parsed(
+            &values,
+            "backup_include_uploads",
+            m::DEFAULT_BACKUP_INCLUDE_UPLOADS,
+        ),
     })
 }
 
@@ -70,21 +59,17 @@ pub(crate) async fn load_backup_settings(
 async fn load_last_backup_run(
     client: &tokio_postgres::Client,
 ) -> Result<Option<LastBackupRun>, AppError> {
-    let rows = client
-        .query(
-            "SELECT key, value FROM settings WHERE key = ANY(ARRAY[
-                'backup_last_run_at', 'backup_last_run_ok',
-                'backup_last_run_file', 'backup_last_run_error'])",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let get = |k: &str| {
-        rows.iter()
-            .find(|r| r.get::<_, String>("key") == k)
-            .map(|r| r.get::<_, String>("value"))
-            .filter(|v| !v.is_empty())
-    };
+    let values = super::load_setting_values(
+        client,
+        &[
+            "backup_last_run_at",
+            "backup_last_run_ok",
+            "backup_last_run_file",
+            "backup_last_run_error",
+        ],
+    )
+    .await?;
+    let get = |k: &str| values.get(k).filter(|v| !v.is_empty()).cloned();
     let (Some(at), Some(ok)) = (get("backup_last_run_at"), get("backup_last_run_ok")) else {
         return Ok(None);
     };
@@ -102,36 +87,28 @@ pub(crate) async fn save_last_backup_run(
     client: &tokio_postgres::Client,
     run: &LastBackupRun,
 ) -> Result<(), AppError> {
-    let pairs: [(&str, String); 4] = [
-        ("backup_last_run_at", run.at.clone()),
-        ("backup_last_run_ok", run.ok.to_string()),
-        ("backup_last_run_file", run.file.clone().unwrap_or_default()),
-        (
-            "backup_last_run_error",
-            run.error.clone().unwrap_or_default(),
-        ),
-    ];
-    super::upsert_settings(client, &pairs).await?;
-    Ok(())
+    super::upsert_settings(
+        client,
+        &[
+            ("backup_last_run_at", run.at.clone()),
+            ("backup_last_run_ok", run.ok.to_string()),
+            ("backup_last_run_file", run.file.clone().unwrap_or_default()),
+            (
+                "backup_last_run_error",
+                run.error.clone().unwrap_or_default(),
+            ),
+        ],
+    )
+    .await
 }
 
-/// 启动时用 `BACKUP_*` 环境变量播种自动备份配置。
-///
-/// 仅当对应 settings 键**不存在**时插入（`ON CONFLICT DO NOTHING`）——
-/// 即 env 只决定首次部署的初始值，之后以后台面板写入的 DB 值为准，
-/// 重启不会被 env 覆盖。单个变量非法只告警跳过，不影响其他变量与启动。
+/// 启动时用 `BACKUP_*` 环境变量播种自动备份配置（仅键缺失时插入）。
 #[cfg(feature = "server")]
 pub(crate) async fn seed_backup_settings_from_env(
     client: &tokio_postgres::Client,
 ) -> Result<(), AppError> {
-    let mut seeds: Vec<(&'static str, String)> = Vec::new();
-
-    if let Ok(v) = std::env::var("BACKUP_AUTO_ENABLED") {
-        match v.trim().parse::<bool>() {
-            Ok(b) => seeds.push(("backup_auto_enabled", b.to_string())),
-            Err(_) => tracing::warn!("BACKUP_AUTO_ENABLED={v:?} 非法（期望 true/false），跳过"),
-        }
-    }
+    let mut seeds = Vec::new();
+    super::push_env_bool(&mut seeds, "BACKUP_AUTO_ENABLED", "backup_auto_enabled");
     if let Ok(v) = std::env::var("BACKUP_TIME_UTC") {
         if BackupSettings::is_valid_time_utc(&v) {
             seeds.push(("backup_time_utc", BackupSettings::normalize_time_utc(&v)));
@@ -139,22 +116,18 @@ pub(crate) async fn seed_backup_settings_from_env(
             tracing::warn!("BACKUP_TIME_UTC={v:?} 非法（期望 HH:MM，UTC），跳过");
         }
     }
-    if let Ok(v) = std::env::var("BACKUP_RETENTION_COUNT") {
-        match v.trim().parse::<i32>() {
-            Ok(n) => seeds.push((
-                "backup_retention_count",
-                BackupSettings::clamp_retention(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("BACKUP_RETENTION_COUNT={v:?} 非法（期望整数），跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("BACKUP_INCLUDE_UPLOADS") {
-        match v.trim().parse::<bool>() {
-            Ok(b) => seeds.push(("backup_include_uploads", b.to_string())),
-            Err(_) => tracing::warn!("BACKUP_INCLUDE_UPLOADS={v:?} 非法（期望 true/false），跳过"),
-        }
-    }
-
+    super::push_env_parsed::<i32>(
+        &mut seeds,
+        "BACKUP_RETENTION_COUNT",
+        "backup_retention_count",
+        BackupSettings::clamp_retention,
+        "整数",
+    );
+    super::push_env_bool(
+        &mut seeds,
+        "BACKUP_INCLUDE_UPLOADS",
+        "backup_include_uploads",
+    );
     super::insert_env_seeds(client, seeds).await
 }
 
@@ -165,13 +138,11 @@ async fn load_backup_settings_view(
 ) -> Result<BackupSettingsView, AppError> {
     let settings = load_backup_settings(client).await?;
     let last_run = load_last_backup_run(client).await?;
-    let next_run_at = if settings.auto_enabled {
-        settings
-            .next_run_after(chrono::Utc::now())
-            .map(|dt| dt.to_rfc3339())
-    } else {
-        None
-    };
+    let next_run_at = settings
+        .auto_enabled
+        .then(|| settings.next_run_after(chrono::Utc::now()))
+        .flatten()
+        .map(|dt| dt.to_rfc3339());
     Ok(BackupSettingsView {
         settings,
         last_run,
@@ -183,27 +154,11 @@ async fn load_backup_settings_view(
 #[server(GetBackupSettings, endpoint = "get_backup_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_backup_settings() -> Result<BackupSettingsView, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        Ok(load_backup_settings_view(&client).await?)
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(BackupSettingsView {
-            settings: BackupSettings::default(),
-            last_run: None,
-            next_run_at: None,
-        })
-    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    Ok(load_backup_settings_view(&client).await?)
 }
 
-/// 更新自动备份配置。
-///
-/// time_utc 会被规范化（非法回退默认），retention_count 会被 clamp。
-/// 写入后唤醒调度任务立即重排，无需等待下一次 tick。
+/// 更新自动备份配置，写入后立即唤醒调度任务重排。
 #[server(UpdateBackupSettings, endpoint = "update_backup_settings", input = leptos::server_fn::codec::Json)]
 pub async fn update_backup_settings(
     auto_enabled: bool,
@@ -212,43 +167,24 @@ pub async fn update_backup_settings(
     include_uploads: bool,
 ) -> Result<BackupSettingsView, ApiError> {
     let _user = get_current_admin_user().await?;
-
     let time_utc = BackupSettings::normalize_time_utc(&time_utc);
     let retention_count = BackupSettings::clamp_retention(retention_count);
 
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let pairs = [
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    super::upsert_settings(
+        &**client,
+        &[
             ("backup_auto_enabled", auto_enabled.to_string()),
             ("backup_time_utc", time_utc.clone()),
             ("backup_retention_count", retention_count.to_string()),
             ("backup_include_uploads", include_uploads.to_string()),
-        ];
-        super::upsert_settings(&**client, &pairs).await?;
-        tracing::info!(
-            "Backup settings updated: auto_enabled={}, time_utc={}, retention={}, include_uploads={}",
-            auto_enabled,
-            time_utc,
-            retention_count,
-            include_uploads
-        );
-        // 唤醒调度器立即重排（设置变更不应等到原定的下次触发才生效）。
-        crate::tasks::backup::notify_settings_changed();
-        Ok(load_backup_settings_view(&client).await?)
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(BackupSettingsView {
-            settings: BackupSettings {
-                auto_enabled,
-                time_utc,
-                retention_count,
-                include_uploads,
-            },
-            last_run: None,
-            next_run_at: None,
-        })
-    }
+        ],
+    )
+    .await?;
+    tracing::info!(
+        "Backup settings updated: auto_enabled={auto_enabled}, time_utc={time_utc}, \
+         retention={retention_count}, include_uploads={include_uploads}"
+    );
+    crate::tasks::backup::notify_settings_changed();
+    Ok(load_backup_settings_view(&client).await?)
 }

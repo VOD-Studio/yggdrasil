@@ -1,8 +1,8 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments
-// 提示，按项目惯例放行（限流/运行器等配置项天然参数多）。
+// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
+use crate::models::settings::TrashSettings;
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
@@ -11,36 +11,32 @@ use crate::api::auth::get_current_admin_user;
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-use crate::models::settings::TrashSettings;
+#[cfg(feature = "server")]
+use crate::models::settings as m;
 
 /// Web 与 MCP 共用的回收站配置读取；缺失或非法值回退默认值。
 #[cfg(feature = "server")]
 pub(crate) async fn load_trash_settings(
     client: &tokio_postgres::Client,
 ) -> Result<TrashSettings, AppError> {
-    let enabled: bool = client
-        .query_opt(
-            "SELECT value FROM settings WHERE key = 'trash_auto_purge_enabled'",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?
-        .and_then(|r| r.get::<_, String>("value").parse().ok())
-        .unwrap_or(crate::models::settings::DEFAULT_AUTO_PURGE_ENABLED);
-
-    let days: i32 = client
-        .query_opt(
-            "SELECT value FROM settings WHERE key = 'trash_retention_days'",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?
-        .and_then(|r| r.get::<_, String>("value").parse().ok())
-        .unwrap_or(crate::models::settings::DEFAULT_RETENTION_DAYS);
+    let values = super::load_setting_values(
+        client,
+        &["trash_auto_purge_enabled", "trash_retention_days"],
+    )
+    .await?;
 
     Ok(TrashSettings {
-        auto_purge_enabled: enabled,
-        retention_days: TrashSettings::clamp_retention(days),
+        auto_purge_enabled: super::read_parsed(
+            &values,
+            "trash_auto_purge_enabled",
+            m::DEFAULT_AUTO_PURGE_ENABLED,
+        ),
+        retention_days: super::read_clamped(
+            &values,
+            "trash_retention_days",
+            m::DEFAULT_RETENTION_DAYS,
+            TrashSettings::clamp_retention,
+        ),
     })
 }
 
@@ -52,7 +48,6 @@ pub(crate) async fn save_trash_settings(
     retention_days: i32,
 ) -> Result<TrashSettings, AppError> {
     let retention_days = TrashSettings::clamp_retention(retention_days);
-
     super::upsert_settings(
         client,
         &[
@@ -69,55 +64,28 @@ pub(crate) async fn save_trash_settings(
 }
 
 /// 读取回收站配置。
-///
-/// settings 表缺失键时回退到默认值，保证向后兼容。
 #[server(GetTrashSettings, endpoint = "get_trash_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_trash_settings() -> Result<TrashSettings, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        Ok(load_trash_settings(&client).await?)
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(TrashSettings::default())
-    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    Ok(load_trash_settings(&client).await?)
 }
 
-/// 更新回收站配置。
-///
-/// retention_days 会被 clamp 到合法范围后写入。
+/// 更新回收站配置（retention_days 会被 clamp 到合法范围后写入）。
 #[server(UpdateTrashSettings, endpoint = "update_trash_settings", input = leptos::server_fn::codec::Json)]
 pub async fn update_trash_settings(
     auto_purge_enabled: bool,
     retention_days: i32,
 ) -> Result<TrashSettings, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let settings = save_trash_settings(&client, auto_purge_enabled, retention_days).await?;
-
-        tracing::info!(
-            "Trash settings updated: auto_purge={}, retention_days={}",
-            settings.auto_purge_enabled,
-            settings.retention_days
-        );
-
-        Ok(settings)
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(TrashSettings {
-            auto_purge_enabled,
-            retention_days,
-        })
-    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let settings = save_trash_settings(&client, auto_purge_enabled, retention_days).await?;
+    tracing::info!(
+        "Trash settings updated: auto_purge={}, retention_days={}",
+        settings.auto_purge_enabled,
+        settings.retention_days
+    );
+    Ok(settings)
 }
 
 #[cfg(all(test, feature = "server"))]

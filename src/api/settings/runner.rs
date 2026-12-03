@@ -1,8 +1,8 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments
-// 提示，按项目惯例放行（限流/运行器等配置项天然参数多）。
+// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
+use crate::models::settings::RunnerSettings;
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
@@ -11,11 +11,8 @@ use crate::api::auth::get_current_admin_user;
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-use crate::models::settings::RunnerSettings;
-
-// ============================================================================
-// 代码运行器配置（需重启生效）
-// ============================================================================
+#[cfg(feature = "server")]
+use crate::models::settings as m;
 
 #[cfg(feature = "server")]
 fn parse_allow_network(value: &str) -> bool {
@@ -23,207 +20,95 @@ fn parse_allow_network(value: &str) -> bool {
     value == "true" || value == "1" || value == "yes"
 }
 
-/// 启动时用 `CODE_RUNNER_*` 环境变量播种代码运行器配置。
 #[cfg(feature = "server")]
-pub(crate) async fn seed_runner_settings_from_env(
-    client: &tokio_postgres::Client,
-) -> Result<(), AppError> {
-    use crate::models::settings as m;
+macro_rules! runner_numeric_ops {
+    ($(($field:ident : $ty:ty, $db:literal, $env:literal, $def:expr, $clamp:path, $exp:literal)),+ $(,)?) => {
+        /// 启动时用 `CODE_RUNNER_*` 环境变量播种代码运行器配置。
+        pub(crate) async fn seed_runner_settings_from_env(
+            client: &tokio_postgres::Client,
+        ) -> Result<(), AppError> {
+            let mut seeds = Vec::new();
+            if let Ok(v) = std::env::var("CODE_RUNNER_ALLOW_NETWORK") {
+                seeds.push(("runner_allow_network", parse_allow_network(&v).to_string()));
+            }
+            $( super::push_env_parsed::<$ty>(&mut seeds, $env, $db, $clamp, $exp); )+
+            if let Ok(v) = std::env::var("CODE_RUNNER_LANGUAGES") {
+                if let Some(norm) = RunnerSettings::normalize_languages(&v) {
+                    seeds.push(("runner_languages", norm));
+                }
+            }
+            super::insert_env_seeds(client, seeds).await
+        }
 
-    let mut seeds: Vec<(&'static str, String)> = Vec::new();
+        /// 从 settings 表读取代码运行器配置（缺键回退默认值）。
+        pub(crate) async fn load_runner_settings(
+            client: &tokio_postgres::Client,
+        ) -> Result<RunnerSettings, AppError> {
+            let values = super::load_setting_values(
+                client,
+                &["runner_allow_network", $( $db, )+ "runner_languages"],
+            )
+            .await?;
+            Ok(RunnerSettings {
+                allow_network: super::read_parsed(
+                    &values,
+                    "runner_allow_network",
+                    m::DEFAULT_RUNNER_ALLOW_NETWORK,
+                ),
+                $( $field: super::read_clamped(&values, $db, $def, $clamp), )+
+                languages: values
+                    .get("runner_languages")
+                    .and_then(|v| RunnerSettings::normalize_languages(v)),
+            })
+        }
 
-    if let Ok(v) = std::env::var("CODE_RUNNER_ALLOW_NETWORK") {
-        seeds.push(("runner_allow_network", parse_allow_network(&v).to_string()));
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_MAX_CONCURRENT") {
-        match v.trim().parse::<u32>() {
-            Ok(n) => seeds.push((
-                "runner_max_concurrent",
-                m::RunnerSettings::clamp_max_concurrent(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_MAX_CONCURRENT={v:?} 非法，跳过"),
+        async fn save_runner_settings(
+            client: &tokio_postgres::Client,
+            allow_network: bool,
+            $( $field: $ty, )+
+            languages: Option<String>,
+        ) -> Result<RunnerSettings, AppError> {
+            $( let $field = $clamp($field); )+
+            let languages = languages.and_then(|s| RunnerSettings::normalize_languages(&s));
+            super::upsert_settings(
+                client,
+                &[
+                    ("runner_allow_network", allow_network.to_string()),
+                    $( ($db, $field.to_string()), )+
+                    ("runner_languages", languages.clone().unwrap_or_default()),
+                ],
+            )
+            .await?;
+            Ok(RunnerSettings {
+                allow_network,
+                $( $field, )+
+                languages,
+            })
         }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_MAX_CPU_CORES") {
-        match v.trim().parse::<f64>() {
-            Ok(n) => seeds.push((
-                "runner_max_cpu_cores",
-                m::RunnerSettings::clamp_max_cpu_cores(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_MAX_CPU_CORES={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_MAX_MEMORY_MB") {
-        match v.trim().parse::<u32>() {
-            Ok(n) => seeds.push((
-                "runner_max_memory_mb",
-                m::RunnerSettings::clamp_max_memory_mb(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_MAX_MEMORY_MB={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_MAX_TIMEOUT_SECS") {
-        match v.trim().parse::<u32>() {
-            Ok(n) => seeds.push((
-                "runner_max_timeout_secs",
-                m::RunnerSettings::clamp_max_timeout_secs(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_MAX_TIMEOUT_SECS={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_MAX_OUTPUT_BYTES") {
-        match v.trim().parse::<u64>() {
-            Ok(n) => seeds.push((
-                "runner_max_output_bytes",
-                m::RunnerSettings::clamp_max_output_bytes(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_MAX_OUTPUT_BYTES={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_MAX_SOURCE_BYTES") {
-        match v.trim().parse::<u64>() {
-            Ok(n) => seeds.push((
-                "runner_max_source_bytes",
-                m::RunnerSettings::clamp_max_source_bytes(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_MAX_SOURCE_BYTES={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_QUEUE_TIMEOUT_SECS") {
-        match v.trim().parse::<u32>() {
-            Ok(n) => seeds.push((
-                "runner_queue_timeout_secs",
-                m::RunnerSettings::clamp_queue_timeout_secs(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_QUEUE_TIMEOUT_SECS={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_TASK_TTL_SECS") {
-        match v.trim().parse::<u32>() {
-            Ok(n) => seeds.push((
-                "runner_task_ttl_secs",
-                m::RunnerSettings::clamp_task_ttl_secs(n).to_string(),
-            )),
-            Err(_) => tracing::warn!("CODE_RUNNER_TASK_TTL_SECS={v:?} 非法，跳过"),
-        }
-    }
-    if let Ok(v) = std::env::var("CODE_RUNNER_LANGUAGES") {
-        if let Some(norm) = m::RunnerSettings::normalize_languages(&v) {
-            seeds.push(("runner_languages", norm));
-        }
-    }
-
-    super::insert_env_seeds(client, seeds).await
+    };
 }
 
-/// 从 settings 表读取代码运行器配置（缺键回退默认值）。
 #[cfg(feature = "server")]
-pub(crate) async fn load_runner_settings(
-    client: &tokio_postgres::Client,
-) -> Result<RunnerSettings, AppError> {
-    use crate::models::settings as m;
-
-    let values = super::load_setting_values(
-        client,
-        &[
-            "runner_allow_network",
-            "runner_max_concurrent",
-            "runner_max_cpu_cores",
-            "runner_max_memory_mb",
-            "runner_max_timeout_secs",
-            "runner_max_output_bytes",
-            "runner_max_source_bytes",
-            "runner_queue_timeout_secs",
-            "runner_task_ttl_secs",
-            "runner_languages",
-        ],
-    )
-    .await?;
-    let allow_network = values
-        .get("runner_allow_network")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(m::DEFAULT_RUNNER_ALLOW_NETWORK);
-    let max_concurrent = values
-        .get("runner_max_concurrent")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_max_concurrent)
-        .unwrap_or(m::DEFAULT_RUNNER_MAX_CONCURRENT);
-    let max_cpu_cores = values
-        .get("runner_max_cpu_cores")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_max_cpu_cores)
-        .unwrap_or(m::DEFAULT_RUNNER_MAX_CPU_CORES);
-    let max_memory_mb = values
-        .get("runner_max_memory_mb")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_max_memory_mb)
-        .unwrap_or(m::DEFAULT_RUNNER_MAX_MEMORY_MB);
-    let max_timeout_secs = values
-        .get("runner_max_timeout_secs")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_max_timeout_secs)
-        .unwrap_or(m::DEFAULT_RUNNER_MAX_TIMEOUT_SECS);
-    let max_output_bytes = values
-        .get("runner_max_output_bytes")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_max_output_bytes)
-        .unwrap_or(m::DEFAULT_RUNNER_MAX_OUTPUT_BYTES);
-    let max_source_bytes = values
-        .get("runner_max_source_bytes")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_max_source_bytes)
-        .unwrap_or(m::DEFAULT_RUNNER_MAX_SOURCE_BYTES);
-    let queue_timeout_secs = values
-        .get("runner_queue_timeout_secs")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_queue_timeout_secs)
-        .unwrap_or(m::DEFAULT_RUNNER_QUEUE_TIMEOUT_SECS);
-    let task_ttl_secs = values
-        .get("runner_task_ttl_secs")
-        .and_then(|v| v.parse().ok())
-        .map(m::RunnerSettings::clamp_task_ttl_secs)
-        .unwrap_or(m::DEFAULT_RUNNER_TASK_TTL_SECS);
-    let languages = values
-        .get("runner_languages")
-        .and_then(|v| m::RunnerSettings::normalize_languages(v));
-
-    Ok(RunnerSettings {
-        allow_network,
-        max_concurrent,
-        max_cpu_cores,
-        max_memory_mb,
-        max_timeout_secs,
-        max_output_bytes,
-        max_source_bytes,
-        queue_timeout_secs,
-        task_ttl_secs,
-        languages,
-    })
+runner_numeric_ops! {
+    (max_concurrent: u32, "runner_max_concurrent", "CODE_RUNNER_MAX_CONCURRENT", m::DEFAULT_RUNNER_MAX_CONCURRENT, RunnerSettings::clamp_max_concurrent, "正整数"),
+    (max_cpu_cores: f64, "runner_max_cpu_cores", "CODE_RUNNER_MAX_CPU_CORES", m::DEFAULT_RUNNER_MAX_CPU_CORES, RunnerSettings::clamp_max_cpu_cores, "浮点数"),
+    (max_memory_mb: u32, "runner_max_memory_mb", "CODE_RUNNER_MAX_MEMORY_MB", m::DEFAULT_RUNNER_MAX_MEMORY_MB, RunnerSettings::clamp_max_memory_mb, "正整数"),
+    (max_timeout_secs: u32, "runner_max_timeout_secs", "CODE_RUNNER_MAX_TIMEOUT_SECS", m::DEFAULT_RUNNER_MAX_TIMEOUT_SECS, RunnerSettings::clamp_max_timeout_secs, "正整数"),
+    (max_output_bytes: u64, "runner_max_output_bytes", "CODE_RUNNER_MAX_OUTPUT_BYTES", m::DEFAULT_RUNNER_MAX_OUTPUT_BYTES, RunnerSettings::clamp_max_output_bytes, "正整数"),
+    (max_source_bytes: u64, "runner_max_source_bytes", "CODE_RUNNER_MAX_SOURCE_BYTES", m::DEFAULT_RUNNER_MAX_SOURCE_BYTES, RunnerSettings::clamp_max_source_bytes, "正整数"),
+    (queue_timeout_secs: u32, "runner_queue_timeout_secs", "CODE_RUNNER_QUEUE_TIMEOUT_SECS", m::DEFAULT_RUNNER_QUEUE_TIMEOUT_SECS, RunnerSettings::clamp_queue_timeout_secs, "正整数"),
+    (task_ttl_secs: u32, "runner_task_ttl_secs", "CODE_RUNNER_TASK_TTL_SECS", m::DEFAULT_RUNNER_TASK_TTL_SECS, RunnerSettings::clamp_task_ttl_secs, "正整数"),
 }
 
 /// 读取代码运行器配置（面板用）。
 #[server(GetRunnerSettings, endpoint = "get_runner_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_runner_settings() -> Result<RunnerSettings, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let s = load_runner_settings(&client)
-            .await
-            .map_err(<ApiError>::from)?;
-        Ok(s)
-    }
-
-    #[cfg(not(feature = "server"))]
-    {
-        Ok(RunnerSettings::default())
-    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    Ok(load_runner_settings(&client).await?)
 }
 
-/// 更新代码运行器配置。
-///
-/// 字段会被 clamp / 规范化后写入 DB。配置烘焙进 LazyLock，修改后需**重启进程**生效。
+/// 更新代码运行器配置（修改后需重启进程生效）。
 #[server(UpdateRunnerSettings, endpoint = "update_runner_settings", input = leptos::server_fn::codec::Json)]
 pub async fn update_runner_settings(
     allow_network: bool,
@@ -238,52 +123,9 @@ pub async fn update_runner_settings(
     languages: Option<String>,
 ) -> Result<RunnerSettings, ApiError> {
     let _user = get_current_admin_user().await?;
-
-    let max_concurrent = RunnerSettings::clamp_max_concurrent(max_concurrent);
-    let max_cpu_cores = RunnerSettings::clamp_max_cpu_cores(max_cpu_cores);
-    let max_memory_mb = RunnerSettings::clamp_max_memory_mb(max_memory_mb);
-    let max_timeout_secs = RunnerSettings::clamp_max_timeout_secs(max_timeout_secs);
-    let max_output_bytes = RunnerSettings::clamp_max_output_bytes(max_output_bytes);
-    let max_source_bytes = RunnerSettings::clamp_max_source_bytes(max_source_bytes);
-    let queue_timeout_secs = RunnerSettings::clamp_queue_timeout_secs(queue_timeout_secs);
-    let task_ttl_secs = RunnerSettings::clamp_task_ttl_secs(task_ttl_secs);
-    let languages = languages.and_then(|s| RunnerSettings::normalize_languages(&s));
-
-    #[cfg(feature = "server")]
-    {
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        let lang_str = languages.clone().unwrap_or_default();
-        super::upsert_settings(
-            &**client,
-            &[
-                ("runner_allow_network", allow_network.to_string()),
-                ("runner_max_concurrent", max_concurrent.to_string()),
-                ("runner_max_cpu_cores", max_cpu_cores.to_string()),
-                ("runner_max_memory_mb", max_memory_mb.to_string()),
-                ("runner_max_timeout_secs", max_timeout_secs.to_string()),
-                ("runner_max_output_bytes", max_output_bytes.to_string()),
-                ("runner_max_source_bytes", max_source_bytes.to_string()),
-                ("runner_queue_timeout_secs", queue_timeout_secs.to_string()),
-                ("runner_task_ttl_secs", task_ttl_secs.to_string()),
-                ("runner_languages", lang_str),
-            ],
-        )
-        .await?;
-
-        tracing::info!(
-            "Runner settings updated (需重启生效): allow_network={}, max_concurrent={}, \
-             cpu={}, mem={}MB, timeout={}s, languages={:?}",
-            allow_network,
-            max_concurrent,
-            max_cpu_cores,
-            max_memory_mb,
-            max_timeout_secs,
-            languages
-        );
-    }
-
-    Ok(RunnerSettings {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let settings = save_runner_settings(
+        &client,
         allow_network,
         max_concurrent,
         max_cpu_cores,
@@ -294,7 +136,10 @@ pub async fn update_runner_settings(
         queue_timeout_secs,
         task_ttl_secs,
         languages,
-    })
+    )
+    .await?;
+    tracing::info!("Runner settings updated (需重启生效): {:?}", settings);
+    Ok(settings)
 }
 
 #[cfg(all(test, feature = "server"))]
