@@ -14,7 +14,7 @@ use leptos::task::spawn_local;
 use crate::components::admin_layout::{AdminActions, AdminPageHead};
 use crate::components::assets::{AssetPickerModal, AssetSelection};
 use crate::components::forms::FormInput;
-use crate::components::skeletons::profile_skeleton::ProfileSkeleton;
+use crate::components::skeletons::admin::ProfileSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Icon, IconName, LoadError,
 };

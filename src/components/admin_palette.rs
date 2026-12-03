@@ -9,7 +9,7 @@ use std::pin::Pin;
 
 use leptos::prelude::*;
 
-use crate::components::admin_layout::AdminSection;
+use crate::components::admin_layout::{nav_sections, AdminSection};
 use crate::components::palette::{
     contains_ci, use_palette_shortcut, use_palette_state, viewport_center, PaletteEntry,
     PaletteGroup, PaletteShell, SearchPaletteHandle,
@@ -61,22 +61,7 @@ impl Action {
 
 /// 可跳转的页面：侧栏栏目之外，再加回收站、笔记本与个人资料。
 fn jump_targets() -> Vec<(&'static str, IconName, Route)> {
-    let mut targets: Vec<_> = [
-        AdminSection::Dashboard,
-        AdminSection::Posts,
-        AdminSection::Notes,
-        AdminSection::Assets,
-        AdminSection::Comments,
-        AdminSection::Friends,
-        AdminSection::Mcp,
-        AdminSection::Settings,
-        AdminSection::System,
-        AdminSection::Logs,
-        AdminSection::Runner,
-    ]
-    .into_iter()
-    .map(|section| (section.label(), section.icon(), section.route()))
-    .collect();
+    let mut targets: Vec<_> = nav_sections().map(AdminSection::nav_item).collect();
     targets.push(("回收站", IconName::Trash, Route::PostsTrash));
     targets.push(("笔记本", IconName::BookOpen, Route::AdminNotebooks));
     targets.push(("个人资料", IconName::User, Route::Profile));

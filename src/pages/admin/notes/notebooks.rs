@@ -11,7 +11,7 @@ use crate::api::notes::*;
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
 use crate::components::forms::{FormInput, FormLabel, FormTextarea, ToggleSwitch};
-use crate::components::skeletons::notes_admin_skeleton::NotebooksSkeleton;
+use crate::components::skeletons::admin::NotebooksSkeleton;
 use crate::components::ui::{
     button_class, use_toast, Button, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton,
     IconName, LoadError,

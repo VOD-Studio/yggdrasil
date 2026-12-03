@@ -7,7 +7,7 @@
 //! 笔记专属部分在 admin-notes.css。数据只在浏览器鉴权后读取。
 use crate::api::notes::get_owned_note;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
-use crate::components::skeletons::write_skeleton::WriteSkeleton;
+use crate::components::skeletons::admin::WriteSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName, LoadError,
     SegmentedControl, SegmentedItem,

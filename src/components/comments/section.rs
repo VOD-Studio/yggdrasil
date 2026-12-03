@@ -17,8 +17,8 @@ use crate::components::comments::form::CommentForm;
 use crate::components::comments::list::CommentList;
 use crate::components::enhance_assets::LightboxAssets;
 use crate::components::mascot::Mascot;
-use crate::components::skeletons::comment_skeleton::CommentListSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
+use crate::components::skeletons::public::CommentListSkeleton;
 
 use crate::models::comment::PublicComment;
 use crate::models::user::PublicUser;

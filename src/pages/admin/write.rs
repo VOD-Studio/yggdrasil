@@ -20,7 +20,7 @@ use crate::api::posts::get_post_by_id;
 use crate::bridges::library::LibraryLoadError;
 use crate::components::assets::{AssetPickerModal, AssetSelection};
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
-use crate::components::skeletons::write_skeleton::WriteSkeleton;
+use crate::components::skeletons::admin::WriteSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconButton, IconName, LoadError,
     Menu, MenuItem,

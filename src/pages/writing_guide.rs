@@ -6,7 +6,7 @@ use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::writing_guide::{get_writing_guide, WritingGuideData, SKILL_URL};
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::writing_guide_skeleton::WritingGuideSkeleton;
+use crate::components::skeletons::public::WritingGuideSkeleton;
 use crate::components::ui::{Icon, IconName, SegmentedControl, SegmentedItem};
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::pages::not_found::{NotFound, PageLoadFailed};

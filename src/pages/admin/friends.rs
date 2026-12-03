@@ -12,7 +12,7 @@ use crate::components::admin_layout::AdminPageHead;
 use crate::components::assets::{AssetPickerModal, AssetSelection};
 use crate::components::empty_state::EmptyState;
 use crate::components::forms::{FormInput, FormLabel, FormTextarea, ToggleSwitch};
-use crate::components::skeletons::friends_admin_skeleton::FriendsAdminListSkeleton;
+use crate::components::skeletons::admin::FriendsAdminListSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconName, LoadError,
 };

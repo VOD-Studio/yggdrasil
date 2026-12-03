@@ -19,8 +19,8 @@ use crate::api::posts::{
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
 use crate::components::mascot::Mascot;
+use crate::components::skeletons::admin::PostsTrashTableSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::posts_trash_skeleton::PostsTrashTableSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, ConfirmDialog, IconButton,
     IconName, LoadError, StatusDot, TablePager,
@@ -104,9 +104,8 @@ fn PostsTrash() -> impl IntoView {
     let busy = RwSignal::new(HashSet::<i32>::new());
     let batch_busy = RwSignal::new(false);
     let settings = RwSignal::new(None::<TrashSettings>);
-    // 两种确认对话框标题不同，各用一个对话框，避免按目标重建（标题不是响应式 prop）。
     let confirm_open = RwSignal::new(false);
-    let confirm_all_open = RwSignal::new(false);
+    let confirm_title = RwSignal::new(String::new());
     let pending = RwSignal::new(None::<PurgeTarget>);
     let refresh = RwSignal::new(0_u32);
 
@@ -191,13 +190,13 @@ fn PostsTrash() -> impl IntoView {
     };
 
     let ask_purge = move |target: PurgeTarget| {
-        let all = matches!(target, PurgeTarget::All(_));
-        pending.set(Some(target));
-        if all {
-            confirm_all_open.set(true);
+        confirm_title.set(if matches!(target, PurgeTarget::All(_)) {
+            "清空回收站？".into()
         } else {
-            confirm_open.set(true);
-        }
+            "彻底删除文章？".into()
+        });
+        pending.set(Some(target));
+        confirm_open.set(true);
     };
 
     let purge = move |_: ()| {
@@ -486,14 +485,7 @@ fn PostsTrash() -> impl IntoView {
 
             <ConfirmDialog
                 visible=confirm_open
-                title="彻底删除文章？"
-                description=confirm_description
-                confirm_label="彻底删除"
-                on_confirm=purge
-            />
-            <ConfirmDialog
-                visible=confirm_all_open
-                title="清空回收站？"
+                title=confirm_title
                 description=confirm_description
                 confirm_label="彻底删除"
                 on_confirm=purge

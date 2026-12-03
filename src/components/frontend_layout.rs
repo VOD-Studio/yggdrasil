@@ -21,15 +21,11 @@ use crate::components::nav::build_nav_items;
 use crate::components::palette::use_search_palette_provider;
 use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
-use crate::components::skeletons::archive_skeleton::{ArchiveSkeleton, TagDetailSkeleton};
-use crate::components::skeletons::changelog_skeleton::ChangelogSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::friends_skeleton::FriendsSkeleton;
-use crate::components::skeletons::home_skeleton::HomeSkeleton;
-use crate::components::skeletons::notes_route_skeleton::NotesRouteSkeleton;
-use crate::components::skeletons::post_detail_skeleton::PostDetailSkeleton;
-use crate::components::skeletons::search_skeleton::SearchSkeleton;
-use crate::components::skeletons::writing_guide_skeleton::WritingGuideSkeleton;
+use crate::components::skeletons::public::{
+    ArchiveSkeleton, ChangelogSkeleton, FriendsSkeleton, HomeSkeleton, NotesRouteSkeleton,
+    PostDetailSkeleton, SearchSkeleton, TagDetailSkeleton, WritingGuideSkeleton,
+};
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
 use crate::navigation::use_rendered_route;

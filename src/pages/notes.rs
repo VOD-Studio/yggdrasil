@@ -30,7 +30,7 @@ use crate::components::post::post_content::{
     hydration_skeleton, PostContent, HYDRATION_PLACEHOLDER,
 };
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::notes_route_skeleton::{
+use crate::components::skeletons::public::{
     NoteReaderSkeleton, NotebookSkeleton, NotesPageSkeleton,
 };
 use crate::components::ui::{

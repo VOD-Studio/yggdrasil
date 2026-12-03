@@ -247,7 +247,7 @@ fn focus_modal_panel(document: &web_sys::Document, title: &str) {
 pub fn ModalShell(
     visible: RwSignal<bool>,
     closing: RwSignal<bool>,
-    #[prop(into)] title: String,
+    #[prop(into)] title: Signal<String>,
     #[prop(default = "dialog".to_string(), into)] role: String,
     #[prop(optional, into)] overlay_padding: String,
     #[prop(default = "dialog-panel-default".to_string(), into)] panel_class: String,
@@ -260,47 +260,43 @@ pub fn ModalShell(
     #[cfg(target_arch = "wasm32")]
     let previous_focus: StoredValue<Option<web_sys::Element>, LocalStorage> =
         StoredValue::new_local(None);
-    {
-        let title = title.clone();
-        Effect::new(move |_| {
-            let is_visible = visible.get();
-            if let Some(old) = listener.try_update_value(|l| l.take()).flatten() {
-                old.remove();
+    Effect::new(move |_| {
+        let is_visible = visible.get();
+        if let Some(old) = listener.try_update_value(|l| l.take()).flatten() {
+            old.remove();
+        }
+        if is_visible {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(document) = web_sys::window().and_then(|w| w.document()) {
+                previous_focus.set_value(document.active_element());
+                title.with_untracked(|title| focus_modal_panel(&document, title));
             }
-            if is_visible {
-                #[cfg(target_arch = "wasm32")]
-                if let Some(document) = web_sys::window().and_then(|w| w.document()) {
-                    previous_focus.set_value(document.active_element());
-                    focus_modal_panel(&document, &title);
+            let handle = window_event_listener(ev::keydown, move |event| {
+                let key = event.key();
+                if key == "Escape"
+                    && !dismiss_disabled.get_untracked()
+                    && !super::composer::ime_composing(false, &event)
+                {
+                    closing.set(true);
+                    visible.set(false);
+                } else if key == "Tab" {
+                    #[cfg(target_arch = "wasm32")]
+                    title.with_untracked(|title| trap_tab(&event, title));
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let _ = &title;
                 }
-                let title = title.clone();
-                let handle = window_event_listener(ev::keydown, move |event| {
-                    let key = event.key();
-                    if key == "Escape"
-                        && !dismiss_disabled.get_untracked()
-                        && !super::composer::ime_composing(false, &event)
-                    {
-                        closing.set(true);
-                        visible.set(false);
-                    } else if key == "Tab" {
-                        #[cfg(target_arch = "wasm32")]
-                        trap_tab(&event, &title);
-                        #[cfg(not(target_arch = "wasm32"))]
-                        let _ = &title;
-                    }
-                });
-                listener.set_value(Some(handle));
-            } else {
-                #[cfg(target_arch = "wasm32")]
-                if let Some(element) = previous_focus.try_update_value(|p| p.take()).flatten() {
-                    use wasm_bindgen::JsCast;
-                    if let Some(element) = element.dyn_ref::<web_sys::HtmlElement>() {
-                        let _ = element.focus();
-                    }
+            });
+            listener.set_value(Some(handle));
+        } else {
+            #[cfg(target_arch = "wasm32")]
+            if let Some(element) = previous_focus.try_update_value(|p| p.take()).flatten() {
+                use wasm_bindgen::JsCast;
+                if let Some(element) = element.dyn_ref::<web_sys::HtmlElement>() {
+                    let _ = element.focus();
                 }
             }
-        });
-    }
+        }
+    });
     on_cleanup(move || {
         if let Some(Some(old)) = listener.try_update_value(|l| l.take()) {
             old.remove();
@@ -364,7 +360,7 @@ pub fn ModalShell(
                         data-ygg-modal-panel="true"
                         data-ygg-modal-open=move || if visible.get() { "true" } else { "false" }
                         aria-modal="true"
-                        aria-label=title.clone()
+                        aria-label=move || title.get()
                         on:click=move |evt| evt.stop_propagation()
                     >
                         {children()}
@@ -383,7 +379,7 @@ pub fn ModalShell(
 #[component]
 pub fn ConfirmDialog(
     visible: RwSignal<bool>,
-    #[prop(into)] title: String,
+    #[prop(into)] title: Signal<String>,
     #[prop(into)] description: Signal<String>,
     #[prop(into)] confirm_label: String,
     #[prop(default = super::IconName::Trash)] icon: super::IconName,
@@ -396,12 +392,11 @@ pub fn ConfirmDialog(
         closing.set(true);
         visible.set(false);
     };
-    let modal_title = title.clone();
     view! {
         <ModalShell
             visible=visible
             closing=closing
-            title=modal_title
+            title=title
             role="alertdialog"
             overlay_padding="dialog-overlay-compact"
             panel_class="confirm-dialog"
@@ -411,7 +406,7 @@ pub fn ConfirmDialog(
                     <Icon name=icon size=18/>
                 </span>
                 <div>
-                    <h2>{title.clone()}</h2>
+                    <h2>{move || title.get()}</h2>
                     <p>{move || description.get()}</p>
                 </div>
             </div>

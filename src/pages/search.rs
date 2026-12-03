@@ -21,7 +21,7 @@ use crate::api::posts::{list_tags, search_posts, PostListResponse};
 use crate::components::mascot::Mascot;
 use crate::components::palette::{contains_ci, highlight, snippet};
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::search_skeleton::SearchSkeleton;
+use crate::components::skeletons::public::SearchSkeleton;
 use crate::components::ui::{
     Composer, ComposerInput, ComposerSend, Icon, IconName, LoadError, SegmentedControl,
     SegmentedItem,

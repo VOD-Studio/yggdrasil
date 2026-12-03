@@ -58,6 +58,7 @@ pub(crate) fn AuthField(
     #[prop(into)] oninput: Callback<String>,
     #[prop(optional, into)] onblur: Option<Callback<()>>,
 ) -> impl IntoView {
+    let visible = (r#type == "password").then(|| RwSignal::new(false));
     let error_id = format!("{id}-error");
     let invalid = move || error.with(Option::is_some);
     view! {
@@ -66,10 +67,10 @@ pub(crate) fn AuthField(
                 <span>{label}</span>
                 {(!hint.is_empty()).then(|| view! { <span class="auth-hint">{hint}</span> })}
             </label>
-            <div class="field auth-input">
+            <div class="field auth-input" class:has-action=visible.is_some()>
                 <input
                     id=id
-                    type=r#type
+                    type=move || if visible.is_some_and(|value| value.get()) { "text" } else { r#type }
                     autocomplete=autocomplete
                     prop:value=move || value.get()
                     disabled=move || disabled.get()
@@ -85,69 +86,20 @@ pub(crate) fn AuthField(
                         }
                     }
                 />
-            </div>
-            {move || {
-                error
-                    .get()
-                    .map(|message| view! { <p id=error_id.clone() class="auth-error">{message}</p> })
-            }}
-        </div>
-    }
-}
-
-/// 密码框：右侧「显示密码」切换。
-#[component]
-pub(crate) fn PasswordField(
-    id: &'static str,
-    label: &'static str,
-    autocomplete: &'static str,
-    #[prop(default = "")] hint: &'static str,
-    #[prop(optional, into)] error: Signal<Option<String>>,
-    #[prop(optional, into)] disabled: Signal<bool>,
-    #[prop(into)] value: Signal<String>,
-    #[prop(into)] oninput: Callback<String>,
-    #[prop(optional, into)] onblur: Option<Callback<()>>,
-) -> impl IntoView {
-    let visible = RwSignal::new(false);
-    let error_id = format!("{id}-error");
-    let invalid = move || error.with(Option::is_some);
-    view! {
-        <div class="auth-field">
-            <label class="auth-label" for=id>
-                <span>{label}</span>
-                {(!hint.is_empty()).then(|| view! { <span class="auth-hint">{hint}</span> })}
-            </label>
-            <div class="field auth-input has-action">
-                <input
-                    id=id
-                    type=move || if visible.get() { "text" } else { "password" }
-                    autocomplete=autocomplete
-                    prop:value=move || value.get()
-                    disabled=move || disabled.get()
-                    aria-invalid=move || invalid().then_some("true")
-                    aria-describedby={
-                        let error_id = error_id.clone();
-                        move || invalid().then(|| error_id.clone())
-                    }
-                    on:input=move |e| oninput.run(event_target_value(&e))
-                    on:blur=move |_| {
-                        if let Some(handler) = onblur {
-                            handler.run(());
-                        }
-                    }
-                />
-                <button
-                    type="button"
-                    class="auth-eye"
-                    aria-label=move || if visible.get() { "隐藏密码" } else { "显示密码" }
-                    aria-pressed=move || visible.get().to_string()
-                    on:click=move |_| visible.update(|v| *v = !*v)
-                >
-                    {move || {
-                        let name = if visible.get() { IconName::EyeOff } else { IconName::Eye };
-                        view! { <Icon name=name size=16/> }
-                    }}
-                </button>
+                {visible.map(|visible| view! {
+                    <button
+                        type="button"
+                        class="auth-eye"
+                        aria-label=move || if visible.get() { "隐藏密码" } else { "显示密码" }
+                        aria-pressed=move || visible.get().to_string()
+                        on:click=move |_| visible.update(|v| *v = !*v)
+                    >
+                        {move || {
+                            let name = if visible.get() { IconName::EyeOff } else { IconName::Eye };
+                            view! { <Icon name=name size=16/> }
+                        }}
+                    </button>
+                })}
             </div>
             {move || {
                 error
@@ -240,9 +192,10 @@ fn Login() -> impl IntoView {
                     disabled=loading
                     oninput=move |v| username.set(v)
                 />
-                <PasswordField
+                <AuthField
                     id="login-password"
                     label="密码"
+                    r#type="password"
                     autocomplete="current-password"
                     value=password
                     disabled=loading

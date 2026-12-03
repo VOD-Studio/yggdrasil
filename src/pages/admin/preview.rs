@@ -29,8 +29,8 @@ use crate::components::post::post_cover::PostCover;
 use crate::components::post::post_footer::PostFooter;
 use crate::components::post::post_header::PostHeader;
 use crate::components::post::post_toc::PostToc;
+use crate::components::skeletons::admin::PostPreviewSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::post_preview_skeleton::PostPreviewSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName, SegmentedControl,
     SegmentedItem, SegmentedKind, SegmentedSize,

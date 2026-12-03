@@ -19,8 +19,8 @@ use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::changelog::{get_changelog, ChangeGroup, ChangelogData, VersionEntry};
 use crate::components::enhance_assets::MarkdownStyles;
-use crate::components::skeletons::changelog_skeleton::ChangelogSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
+use crate::components::skeletons::public::ChangelogSkeleton;
 use crate::components::ui::{Icon, IconName, StatusBadge};
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::pages::not_found::{NotFound, PageLoadFailed};

@@ -33,7 +33,7 @@ use crate::components::post::post_header::PostHeader;
 use crate::components::post::post_toc::PostToc;
 use crate::components::share_meta::PostShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::post_detail_skeleton::PostDetailSkeleton;
+use crate::components::skeletons::public::PostDetailSkeleton;
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, PageJson, RouteData};
 use crate::models::post::{Post, PostFooterData, PostHeaderData, PostStatus};
 use crate::models::public_post::PublicPost;

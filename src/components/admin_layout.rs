@@ -20,23 +20,12 @@ use crate::api::admin_stats::{get_admin_nav_counts, AdminNavCounts};
 use crate::api::auth::{get_current_user, logout};
 use crate::components::admin_palette::AdminPalette;
 use crate::components::palette::{use_search_palette, use_search_palette_provider};
-use crate::components::skeletons::admin_comments_skeleton::AdminCommentsSkeleton;
-use crate::components::skeletons::assets_skeleton::AssetsSkeleton;
-use crate::components::skeletons::dashboard_skeleton::AdminDashboardSkeleton;
-use crate::components::skeletons::friends_admin_skeleton::FriendsAdminSkeleton;
-use crate::components::skeletons::logs_skeleton::LogsSkeleton;
-use crate::components::skeletons::mcp_skeleton::McpSkeleton;
-use crate::components::skeletons::notes_admin_skeleton::{
-    AdminNotebooksSkeleton, AdminNotesSkeleton,
+use crate::components::skeletons::admin::{
+    AdminCommentsSkeleton, AdminDashboardSkeleton, AdminNotebooksSkeleton, AdminNotesSkeleton,
+    AssetsSkeleton, FriendsAdminSkeleton, LogsSkeleton, McpSkeleton, PostPreviewSkeleton,
+    PostsSkeleton, PostsTrashSkeleton, ProfileSkeleton, RunnerSkeleton, SettingsAdminSkeleton,
+    SystemSkeleton, WriteSkeleton,
 };
-use crate::components::skeletons::post_preview_skeleton::PostPreviewSkeleton;
-use crate::components::skeletons::posts_skeleton::PostsSkeleton;
-use crate::components::skeletons::posts_trash_skeleton::PostsTrashSkeleton;
-use crate::components::skeletons::profile_skeleton::ProfileSkeleton;
-use crate::components::skeletons::runner_skeleton::RunnerSkeleton;
-use crate::components::skeletons::settings_admin_skeleton::SettingsAdminSkeleton;
-use crate::components::skeletons::system_skeleton::SystemSkeleton;
-use crate::components::skeletons::write_skeleton::WriteSkeleton;
 use crate::components::ui::{
     Breadcrumb, ButtonSize, Crumb, Icon, IconButton, IconName, LoadError, SheetClose, SideSheet,
     UserAvatar,
@@ -328,52 +317,26 @@ const NAV_GROUPS: [(Option<&str>, &[AdminSection]); 4] = [
     ),
 ];
 
+pub(crate) fn nav_sections() -> impl Iterator<Item = AdminSection> {
+    NAV_GROUPS
+        .into_iter()
+        .flat_map(|(_, items)| items.iter().copied())
+}
+
 impl AdminSection {
-    pub(crate) fn label(self) -> &'static str {
+    pub(crate) fn nav_item(self) -> (&'static str, IconName, Route) {
         match self {
-            AdminSection::Dashboard => "仪表盘",
-            AdminSection::Posts => "文章",
-            AdminSection::Notes => "笔记",
-            AdminSection::Assets => "素材",
-            AdminSection::Comments => "评论",
-            AdminSection::Friends => "友链",
-            AdminSection::Mcp => "MCP 接入",
-            AdminSection::Settings => "设置",
-            AdminSection::System => "系统状态",
-            AdminSection::Logs => "日志",
-            AdminSection::Runner => "代码运行器",
-        }
-    }
-
-    pub(crate) fn icon(self) -> IconName {
-        match self {
-            AdminSection::Dashboard => IconName::LayoutDashboard,
-            AdminSection::Posts => IconName::FileText,
-            AdminSection::Notes => IconName::NotebookPen,
-            AdminSection::Assets => IconName::Image,
-            AdminSection::Comments => IconName::MessageSquare,
-            AdminSection::Friends => IconName::Link,
-            AdminSection::Mcp => IconName::Plug,
-            AdminSection::Settings => IconName::SlidersHorizontal,
-            AdminSection::System => IconName::Activity,
-            AdminSection::Logs => IconName::List,
-            AdminSection::Runner => IconName::Terminal,
-        }
-    }
-
-    pub(crate) fn route(self) -> Route {
-        match self {
-            AdminSection::Dashboard => Route::Admin,
-            AdminSection::Posts => Route::Posts,
-            AdminSection::Notes => Route::AdminNotes,
-            AdminSection::Assets => Route::Assets,
-            AdminSection::Comments => Route::AdminComments,
-            AdminSection::Friends => Route::FriendsAdmin,
-            AdminSection::Mcp => Route::Mcp,
-            AdminSection::Settings => Route::SiteSettingsPage,
-            AdminSection::System => Route::System,
-            AdminSection::Logs => Route::Logs,
-            AdminSection::Runner => Route::Runner,
+            Self::Dashboard => ("仪表盘", IconName::LayoutDashboard, Route::Admin),
+            Self::Posts => ("文章", IconName::FileText, Route::Posts),
+            Self::Notes => ("笔记", IconName::NotebookPen, Route::AdminNotes),
+            Self::Assets => ("素材", IconName::Image, Route::Assets),
+            Self::Comments => ("评论", IconName::MessageSquare, Route::AdminComments),
+            Self::Friends => ("友链", IconName::Link, Route::FriendsAdmin),
+            Self::Mcp => ("MCP 接入", IconName::Plug, Route::Mcp),
+            Self::Settings => ("设置", IconName::SlidersHorizontal, Route::SiteSettingsPage),
+            Self::System => ("系统状态", IconName::Activity, Route::System),
+            Self::Logs => ("日志", IconName::List, Route::Logs),
+            Self::Runner => ("代码运行器", IconName::Terminal, Route::Runner),
         }
     }
 
@@ -416,11 +379,9 @@ impl AdminSection {
 /// 为上一级。
 pub(crate) fn admin_crumbs(page: AdminPage) -> (Vec<Crumb>, &'static str) {
     let sub = |section: AdminSection, title: &'static str| {
+        let (label, _, route) = section.nav_item();
         (
-            vec![
-                Crumb::link(section.label(), section.route()),
-                Crumb::current(title),
-            ],
+            vec![Crumb::link(label, route), Crumb::current(title)],
             title,
         )
     };
@@ -438,13 +399,13 @@ pub(crate) fn admin_crumbs(page: AdminPage) -> (Vec<Crumb>, &'static str) {
             "个人资料",
         ),
         other => match AdminSection::of(other) {
-            Some(section) => (
-                vec![
-                    Crumb::text(section.group()),
-                    Crumb::current(section.label()),
-                ],
-                section.label(),
-            ),
+            Some(section) => {
+                let (label, _, _) = section.nav_item();
+                (
+                    vec![Crumb::text(section.group()), Crumb::current(label)],
+                    label,
+                )
+            }
             None => (vec![Crumb::current("后台")], "后台"),
         },
     }
@@ -982,19 +943,20 @@ pub(crate) fn AdminSidebar(
                 .iter()
                 .copied()
                 .map(|section| {
+                    let (label, icon, route) = section.nav_item();
                     view! {
                         <a
                             class="admin-nav-item"
-                            href=section.route().to_string()
-                            data-tip=section.label()
+                            href=route.to_string()
+                            data-tip=label
                             aria-current=move || {
                                 (active_section.get() == Some(section)).then_some("page")
                             }
                             on:click=move |_| after_pick()
                         >
                             <span class="admin-nav-dot" aria-hidden="true"></span>
-                            <Icon name=section.icon() size=17 class="admin-nav-icon"/>
-                            <span class="admin-nav-text">{section.label()}</span>
+                            <Icon name=icon size=17 class="admin-nav-icon"/>
+                            <span class="admin-nav-text">{label}</span>
                             {move || {
                                 nav_count(section, counts.get())
                                     .map(|(count, alert)| {

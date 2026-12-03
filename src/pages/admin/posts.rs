@@ -7,9 +7,9 @@
 //! 返回时恢复。数据仅在 WASM 前端通过 server function 加载（后台数据是私有的，
 //! SSR 不取数）。样式见 styles/pages/admin-posts.css。
 
+use super::shared::AdminSearchInput;
 use std::collections::HashSet;
 
-use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 
@@ -20,8 +20,8 @@ use crate::api::posts::{
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
 use crate::components::forms::{FormSelect, FORM_SELECT_COMPACT_CLASS};
+use crate::components::skeletons::admin::PostsTableSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::posts_skeleton::PostsTableSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Icon, IconButton, IconName,
     LoadError, Menu, MenuItem, SegmentedControl, SegmentedItem, StatusDot, TablePager,
@@ -35,9 +35,6 @@ use crate::utils::time::{hm, to_local, ymd};
 
 /// 每页展示的文章数量。
 const POSTS_PER_PAGE: i32 = 20;
-/// 输入停顿多久后自动搜索（毫秒）。
-const SEARCH_DEBOUNCE_MS: u32 = 300;
-
 crate::pages::csr_lazy_route!(
     /// `/admin/posts` 路由：纯客户端数据，`data()` 不取数。
     PostsRoute,
@@ -250,7 +247,6 @@ fn PostsTable(#[prop(into)] on_changed: Callback<()>) -> impl IntoView {
     // 输入框内容与已提交的搜索词分开：停顿 300ms 或回车才提交。
     let search_input = RwSignal::new(saved.search_input.clone());
     let search_query = RwSignal::new(saved.search_query.clone());
-    let search_seq = RwSignal::new(0_u64);
     let selected = RwSignal::new(HashSet::<i32>::new());
     let busy = RwSignal::new(HashSet::<i32>::new());
     let batch_busy = RwSignal::new(false);
@@ -321,16 +317,6 @@ fn PostsTable(#[prop(into)] on_changed: Callback<()>) -> impl IntoView {
             search_query.set(q);
             reset_view();
         }
-    };
-    let schedule_search = move || {
-        search_seq.update(|s| *s += 1);
-        let id = search_seq.get_untracked();
-        spawn_local(async move {
-            crate::utils::time::sleep_ms(SEARCH_DEBOUNCE_MS).await;
-            if search_seq.try_get_untracked() == Some(id) {
-                submit_search();
-            }
-        });
     };
 
     let run_batch = move |action: BatchPostAction| {
@@ -489,33 +475,11 @@ fn PostsTable(#[prop(into)] on_changed: Callback<()>) -> impl IntoView {
                 }
             />
             <div class="admin-toolbar-filters">
-                <label class="field field-sm admin-filter-search">
-                    <Icon name=IconName::Search size=14/>
-                    <span class="sr-only">"按标题搜索"</span>
-                    <input
-                        type="search"
-                        placeholder="按标题搜索"
-                        prop:value=move || search_input.get()
-                        on:input=move |e| {
-                            search_input.set(event_target_value(&e));
-                            schedule_search();
-                        }
-                        on:keydown=move |e: KeyboardEvent| {
-                            let key = e.key();
-                            if key == "Enter" && !e.is_composing() {
-                                search_seq.update(|s| *s += 1);
-                                submit_search();
-                            } else if key == "Escape"
-                                && search_input.with_untracked(|s| !s.is_empty())
-                            {
-                                e.prevent_default();
-                                search_input.set(String::new());
-                                search_seq.update(|s| *s += 1);
-                                submit_search();
-                            }
-                        }
-                    />
-                </label>
+                <AdminSearchInput
+                    input=search_input
+                    placeholder="按标题搜索"
+                    on_submit=move |()| submit_search()
+                />
                 <FormSelect
                     id="admin-posts-tag"
                     value=tag

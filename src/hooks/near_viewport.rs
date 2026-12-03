@@ -19,68 +19,76 @@ use leptos::prelude::*;
 /// 已在 DOM 中（当前 CodeRunner/post 容器均以确定性索引派生 id 且内容变化经
 /// keyed 重建实例）。
 pub fn use_near_viewport(target_id: String, root_margin: &'static str) -> ReadSignal<bool> {
-    let (visible, set_visible) = signal(false);
-
+    let visible = RwSignal::new(false);
     #[cfg(target_arch = "wasm32")]
-    {
-        use wasm_bindgen::{closure::Closure, JsCast};
-
-        type Watch = (
-            web_sys::IntersectionObserver,
-            Closure<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>,
-        );
-        let watcher = StoredValue::new_local(None::<Watch>);
-        Effect::new(move |_| {
-            // 已激活或已挂接就不再观察。
-            if visible.get_untracked() || watcher.with_value(|w| w.is_some()) {
-                return;
-            }
-            let Some(target) = web_sys::window()
-                .and_then(|window| window.document())
-                .and_then(|document| document.get_element_by_id(&target_id))
-            else {
-                return;
-            };
-            let callback = Closure::new(
-                move |entries: js_sys::Array, observer: web_sys::IntersectionObserver| {
-                    if entries.iter().any(|value| {
-                        value
-                            .unchecked_into::<web_sys::IntersectionObserverEntry>()
-                            .is_intersecting()
-                    }) {
-                        observer.disconnect();
-                        let _ = set_visible.try_set(true);
-                    }
-                },
-            );
-            let init = web_sys::IntersectionObserverInit::new();
-            init.set_root_margin(root_margin);
-            match web_sys::IntersectionObserver::new_with_options(
-                callback.as_ref().unchecked_ref(),
-                &init,
-            ) {
-                Ok(observer) => {
-                    observer.observe(&target);
-                    watcher.set_value(Some((observer, callback)));
-                }
-                Err(_) => {
-                    // IntersectionObserver 不可用（老浏览器）：保持未激活，
-                    // 由调用方的交互入口（点击代码 / 运行按钮）兜底激活。
-                }
-            }
-        });
-        on_cleanup(move || {
-            if let Some(Some((observer, _callback))) = watcher.try_update_value(Option::take) {
-                observer.disconnect();
-            }
-        });
-    }
+    observe_visibility(visible, root_margin, false, move || {
+        web_sys::window()?.document()?.get_element_by_id(&target_id)
+    });
     #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = (target_id, root_margin, set_visible);
-    }
+    let _ = (target_id, root_margin);
+    visible.read_only()
+}
 
-    visible
+/// 目标可用后挂接一次观察器；交互提前激活或卸载时断开观察。
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn observe_visibility(
+    visible: RwSignal<bool>,
+    root_margin: &'static str,
+    activate_if_unsupported: bool,
+    target: impl Fn() -> Option<web_sys::Element> + 'static,
+) {
+    use wasm_bindgen::{closure::Closure, JsCast};
+
+    type Watch = (
+        web_sys::IntersectionObserver,
+        Closure<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>,
+    );
+    let watcher = StoredValue::new_local(None::<Watch>);
+    let disconnect = move || {
+        if let Some(Some((observer, _callback))) = watcher.try_update_value(Option::take) {
+            observer.disconnect();
+        }
+    };
+    on_cleanup(disconnect);
+    Effect::new(move |_| {
+        if visible.get() {
+            disconnect();
+            return;
+        }
+        if watcher.with_value(Option::is_some) {
+            return;
+        }
+        let Some(target) = target() else {
+            return;
+        };
+        let callback = Closure::new(
+            move |entries: js_sys::Array, observer: web_sys::IntersectionObserver| {
+                if entries.iter().any(|entry| {
+                    entry
+                        .dyn_into::<web_sys::IntersectionObserverEntry>()
+                        .is_ok_and(|entry| entry.is_intersecting())
+                }) {
+                    observer.disconnect();
+                    let _ = visible.try_set(true);
+                }
+            },
+        );
+        let init = web_sys::IntersectionObserverInit::new();
+        init.set_root_margin(root_margin);
+        match web_sys::IntersectionObserver::new_with_options(
+            callback.as_ref().unchecked_ref(),
+            &init,
+        ) {
+            Ok(observer) => {
+                observer.observe(&target);
+                watcher.set_value(Some((observer, callback)));
+            }
+            Err(_) if activate_if_unsupported => {
+                visible.set(true);
+            }
+            Err(_) => {}
+        }
+    });
 }
 
 #[cfg(test)]

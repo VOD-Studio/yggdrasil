@@ -15,8 +15,8 @@ use crate::api::posts::{
     list_archive_posts, list_tags, ArchiveResponse, TagListResponse, ARCHIVE_PAGE_SIZE,
 };
 use crate::components::empty_state::EmptyState;
-use crate::components::skeletons::archive_skeleton::ArchiveBodySkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
+use crate::components::skeletons::public::ArchiveBodySkeleton;
 use crate::components::ui::{Button, ButtonVariant, LoadError};
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::models::post::Tag;

@@ -17,7 +17,7 @@ use crate::api::comments::{AllCommentsResponse, CommentCounts};
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::empty_state::EmptyState;
 use crate::components::mascot::Mascot;
-use crate::components::skeletons::admin_comments_skeleton::AdminCommentsListSkeleton;
+use crate::components::skeletons::admin::AdminCommentsListSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Composer, ComposerInput,
     ComposerSend, ComposerSize, IconButton, IconName, LoadError, SegmentedControl, SegmentedItem,

@@ -9,7 +9,7 @@ use leptos_meta::Title;
 
 use crate::api::auth::{register, AuthResponse};
 use crate::components::ui::{Button, ButtonSize, ButtonVariant};
-use crate::pages::login::{AuthAlert, AuthField, AuthShell, PasswordField};
+use crate::pages::login::{AuthAlert, AuthField, AuthShell};
 use crate::routes::Route;
 use crate::utils::error::failure_message;
 
@@ -189,10 +189,11 @@ fn Register() -> impl IntoView {
                                     }
                                 }
                             />
-                            <PasswordField
+                            <AuthField
                                 id="register-password"
                                 label="密码"
                                 hint="至少 8 位"
+                                r#type="password"
                                 autocomplete="new-password"
                                 value=password
                                 error=shown(2)
@@ -204,9 +205,10 @@ fn Register() -> impl IntoView {
                                     }
                                 }
                             />
-                            <PasswordField
+                            <AuthField
                                 id="register-confirm"
                                 label="确认密码"
+                                r#type="password"
                                 autocomplete="new-password"
                                 value=confirm
                                 error=shown(3)

@@ -22,20 +22,6 @@ use crate::utils::comment_storage;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::closure::Closure;
 
-/// 顶层表单的视口观察器：表单接近视口（300px）时才加载编辑器；drop 时断开观察。
-#[cfg(target_arch = "wasm32")]
-struct EditorVisibility {
-    observer: web_sys::IntersectionObserver,
-    _callback: Closure<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Drop for EditorVisibility {
-    fn drop(&mut self) {
-        self.observer.disconnect();
-    }
-}
-
 /// 评论表单组件，用于顶层评论或回复评论。
 ///
 /// Props：
@@ -127,49 +113,10 @@ pub fn CommentForm(
         let _ = editor_handle.try_update_value(Option::take);
     });
 
-    // 顶层表单：表单节点挂载后用 IntersectionObserver 等其接近视口再加载编辑器。
     #[cfg(target_arch = "wasm32")]
-    {
-        let visibility_observer: StoredValue<Option<EditorVisibility>, LocalStorage> =
-            StoredValue::new_local(None);
-        Effect::new(move |_| {
-            use wasm_bindgen::JsCast;
-            let Some(element) = form_ref.get() else {
-                return;
-            };
-            if is_reply
-                || editor_visible.get_untracked()
-                || visibility_observer.with_value(|o| o.is_some())
-            {
-                return;
-            }
-            let callback = Closure::<dyn FnMut(js_sys::Array, web_sys::IntersectionObserver)>::new(
-                move |entries: js_sys::Array, observer: web_sys::IntersectionObserver| {
-                    if entries.iter().any(|entry| {
-                        entry
-                            .dyn_into::<web_sys::IntersectionObserverEntry>()
-                            .is_ok_and(|entry| entry.is_intersecting())
-                    }) {
-                        observer.disconnect();
-                        editor_visible.set(true);
-                    }
-                },
-            );
-            let options = web_sys::IntersectionObserverInit::new();
-            options.set_root_margin("300px");
-            match web_sys::IntersectionObserver::new_with_options(
-                callback.as_ref().unchecked_ref(),
-                &options,
-            ) {
-                Ok(observer) => {
-                    observer.observe(&element);
-                    visibility_observer.set_value(Some(EditorVisibility {
-                        observer,
-                        _callback: callback,
-                    }));
-                }
-                Err(_) => editor_visible.set(true),
-            }
+    if !is_reply {
+        crate::hooks::near_viewport::observe_visibility(editor_visible, "300px", true, move || {
+            form_ref.get().map(Into::into)
         });
     }
 

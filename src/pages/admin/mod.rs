@@ -22,6 +22,7 @@ pub mod preview;
 pub mod profile;
 pub mod runner;
 pub mod settings;
+mod shared;
 pub mod system;
 pub mod write;
 

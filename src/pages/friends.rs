@@ -7,7 +7,7 @@ use leptos_router::{lazy_route, LazyRoute};
 use crate::api::friends::list_friend_links;
 use crate::api::settings::{get_site_card, SiteCard};
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::friends_skeleton::FriendsSkeleton;
+use crate::components::skeletons::public::FriendsSkeleton;
 use crate::components::ui::{Icon, IconName, LoadError};
 use crate::hooks::ssr_resource::{prefetch_route_data, route_data, unit, PageJson, RouteData};
 use crate::models::friend_link::FriendLink;

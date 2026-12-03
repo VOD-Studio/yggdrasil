@@ -22,7 +22,7 @@ use crate::components::empty_state::{EmptyState, EmptyStateAction};
 use crate::components::enhance_assets::LightboxAssets;
 use crate::components::forms::{FormSelect, FORM_SELECT_COMPACT_CLASS};
 use crate::components::mascot::Mascot;
-use crate::components::skeletons::assets_skeleton::AssetsGridSkeleton;
+use crate::components::skeletons::admin::AssetsGridSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton, IconName,
     LoadError, Menu, MenuItem, SegmentedControl, SegmentedItem, TablePager,

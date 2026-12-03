@@ -19,7 +19,7 @@ use crate::components::empty_state::EmptyState;
 use crate::components::mascot::Mascot;
 use crate::components::post::post_meta::group_digits;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::home_skeleton::HomeSkeleton;
+use crate::components::skeletons::public::HomeSkeleton;
 use crate::components::ui::{
     Composer, ComposerInput, ComposerSend, Icon, IconName, LoadError, Pagination,
 };
