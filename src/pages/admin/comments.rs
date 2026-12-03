@@ -6,6 +6,7 @@
 //! 以管理员身份直接发表。勾选后底部浮起批量操作条。默认打开待审，没有待审时打开
 //! 已通过。数据仅在 WASM 前端读取（Effect + 世代号）。样式见 styles/pages/admin-comments.css。
 
+use super::shared::{AdminBatchBar, BatchAction};
 use std::collections::HashSet;
 
 use leptos::prelude::*;
@@ -20,8 +21,7 @@ use crate::components::mascot::Mascot;
 use crate::components::skeletons::admin::AdminCommentsListSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Composer, ComposerInput,
-    ComposerSend, ComposerSize, IconButton, IconName, LoadError, SegmentedControl, SegmentedItem,
-    TablePager,
+    ComposerSend, ComposerSize, IconName, LoadError, SegmentedControl, SegmentedItem, TablePager,
 };
 use crate::hooks::query::use_client_query;
 use crate::models::comment::{AdminComment, CommentStatus};
@@ -430,23 +430,17 @@ fn AdminCommentsPage(page: i32) -> impl IntoView {
             }}
 
             <Show when=move || !selection_empty.get()>
-                <div class="batch-bar" role="toolbar" aria-label="批量操作">
-                    <span class="batch-bar-count">
-                        {move || format!("已选 {} 条", selected.with(|s| s.len()))}
-                    </span>
+                <AdminBatchBar count=move || format!("已选 {} 条", selected.with(|s| s.len())) on_clear=move |()| selected.update(HashSet::clear)>
                     {move || {
                         let active = tab.get();
                         let take = move || selected.get_untracked().into_iter().collect::<Vec<_>>();
                         if active == "trash" {
                             view! {
-                                <button
-                                    class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                                    type="button"
-                                    disabled=move || busy.get()
-                                    on:click=move |_| apply.run((take(), "restore"))
-                                >
-                                    "恢复"
-                                </button>
+                                <BatchAction
+                                    label="恢复"
+                                    busy=busy
+                                    run=move |()| apply.run((take(), "restore"))
+                                />
                             }
                                 .into_any()
                         } else {
@@ -454,52 +448,34 @@ fn AdminCommentsPage(page: i32) -> impl IntoView {
                                 {(active != "approved")
                                     .then(|| {
                                         view! {
-                                            <button
-                                                class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                                                type="button"
-                                                disabled=move || busy.get()
-                                                on:click=move |_| apply.run((take(), "approved"))
-                                            >
-                                                "通过"
-                                            </button>
+                                            <BatchAction
+                                                label="通过"
+                                                busy=busy
+                                                run=move |()| apply.run((take(), "approved"))
+                                            />
                                         }
                                     })}
                                 {(active != "spam")
                                     .then(|| {
                                         view! {
-                                            <button
-                                                class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                                                type="button"
-                                                disabled=move || busy.get()
-                                                on:click=move |_| apply.run((take(), "spam"))
-                                            >
-                                                "标为垃圾"
-                                            </button>
+                                            <BatchAction
+                                                label="标为垃圾"
+                                                busy=busy
+                                                run=move |()| apply.run((take(), "spam"))
+                                            />
                                         }
                                     })}
-                                <button
-                                    class=format!(
-                                        "{} batch-bar-danger",
-                                        button_class(ButtonVariant::Ghost, ButtonSize::Sm),
-                                    )
-                                    type="button"
-                                    disabled=move || busy.get()
-                                    on:click=move |_| apply.run((take(), "trash"))
-                                >
-                                    "移到回收站"
-                                </button>
+                                <BatchAction
+                                    label="移到回收站"
+                                    busy=busy
+                                    danger=true
+                                    run=move |()| apply.run((take(), "trash"))
+                                />
                             }
                                 .into_any()
                         }
                     }}
-                    <span class="batch-bar-sep" aria-hidden="true"></span>
-                    <IconButton
-                        icon=IconName::X
-                        label="取消选择"
-                        size=ButtonSize::Sm
-                        onclick=move |_| selected.update(|s| s.clear())
-                    />
-                </div>
+                </AdminBatchBar>
             </Show>
         </div>
     }

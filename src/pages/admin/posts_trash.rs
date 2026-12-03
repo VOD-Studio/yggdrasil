@@ -7,6 +7,7 @@
 //! 数据仅在 WASM 前端通过 server function 加载（后台数据是私有的，SSR 不取数）。
 //! 样式见 styles/pages/admin-trash.css。
 
+use super::shared::{AdminBatchBar, BatchAction};
 use std::collections::HashSet;
 
 use leptos::prelude::*;
@@ -446,41 +447,23 @@ fn PostsTrash() -> impl IntoView {
             }}
 
             <Show when=move || has_selection.get()>
-                <div class="batch-bar" role="toolbar" aria-label="批量操作">
-                    <span class="batch-bar-count">
-                        {move || format!("已选 {} 篇", selection_count.get())}
-                    </span>
-                    <button
-                        class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                        type="button"
-                        disabled=move || batch_busy.get()
-                        on:click=move |_| restore(selected.get_untracked().into_iter().collect())
-                    >
-                        "批量恢复"
-                    </button>
-                    <button
-                        class=format!(
-                            "{} batch-bar-danger",
-                            button_class(ButtonVariant::Ghost, ButtonSize::Sm),
-                        )
-                        type="button"
-                        disabled=move || batch_busy.get()
-                        on:click=move |_| {
+                <AdminBatchBar count=move || format!("已选 {} 篇", selection_count.get()) on_clear=move |()| selected.update(HashSet::clear)>
+                    <BatchAction
+                        label="批量恢复"
+                        busy=batch_busy
+                        run=move |()| restore(selected.get_untracked().into_iter().collect())
+                    />
+                    <BatchAction
+                        label="彻底删除"
+                        busy=batch_busy
+                        danger=true
+                        run=move |()| {
                             ask_purge(
                                 PurgeTarget::Selected(selected.get_untracked().into_iter().collect()),
                             )
                         }
-                    >
-                        "彻底删除"
-                    </button>
-                    <span class="batch-bar-sep" aria-hidden="true"></span>
-                    <IconButton
-                        icon=IconName::X
-                        label="取消选择"
-                        size=ButtonSize::Sm
-                        onclick=move |_| selected.update(|s| s.clear())
                     />
-                </div>
+                </AdminBatchBar>
             </Show>
 
             <ConfirmDialog

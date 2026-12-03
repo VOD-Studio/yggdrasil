@@ -7,7 +7,7 @@
 //! 返回时恢复。数据仅在 WASM 前端通过 server function 加载（后台数据是私有的，
 //! SSR 不取数）。样式见 styles/pages/admin-posts.css。
 
-use super::shared::AdminSearchInput;
+use super::shared::{AdminBatchBar, AdminSearchInput, BatchAction};
 use std::collections::HashSet;
 
 use leptos::prelude::*;
@@ -23,8 +23,8 @@ use crate::components::forms::{FormSelect, FORM_SELECT_COMPACT_CLASS};
 use crate::components::skeletons::admin::PostsTableSkeleton;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::ui::{
-    button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Icon, IconButton, IconName,
-    LoadError, Menu, MenuItem, SegmentedControl, SegmentedItem, StatusDot, TablePager,
+    button_class, use_toast, ButtonSize, ButtonVariant, Checkbox, Icon, IconName, LoadError, Menu,
+    MenuItem, SegmentedControl, SegmentedItem, StatusDot, TablePager,
 };
 use crate::hooks::query::use_client_query;
 use crate::hooks::query::use_paginated;
@@ -644,37 +644,19 @@ fn PostsTable(#[prop(into)] on_changed: Callback<()>) -> impl IntoView {
         }}
 
         <Show when=move || has_selection.get()>
-            <div class="batch-bar" role="toolbar" aria-label="批量操作">
-                <span class="batch-bar-count">
-                    {move || format!("已选 {} 篇", selection_count.get())}
-                </span>
-                <button
-                    class=button_class(ButtonVariant::Ghost, ButtonSize::Sm)
-                    type="button"
-                    disabled=move || batch_busy.get()
-                    on:click=move |_| run_batch(BatchPostAction::Unpublish)
-                >
-                    "转为草稿"
-                </button>
-                <button
-                    class=format!(
-                        "{} batch-bar-danger",
-                        button_class(ButtonVariant::Ghost, ButtonSize::Sm),
-                    )
-                    type="button"
-                    disabled=move || batch_busy.get()
-                    on:click=move |_| run_batch(BatchPostAction::Trash)
-                >
-                    "移到回收站"
-                </button>
-                <span class="batch-bar-sep" aria-hidden="true"></span>
-                <IconButton
-                    icon=IconName::X
-                    label="取消选择"
-                    size=ButtonSize::Sm
-                    onclick=move |_| selected.update(|s| s.clear())
+            <AdminBatchBar count=move || format!("已选 {} 篇", selection_count.get()) on_clear=move |()| selected.update(HashSet::clear)>
+                <BatchAction
+                    label="转为草稿"
+                    busy=batch_busy
+                    run=move |()| run_batch(BatchPostAction::Unpublish)
                 />
-            </div>
+                <BatchAction
+                    label="移到回收站"
+                    busy=batch_busy
+                    danger=true
+                    run=move |()| run_batch(BatchPostAction::Trash)
+                />
+            </AdminBatchBar>
         </Show>
     }
 }

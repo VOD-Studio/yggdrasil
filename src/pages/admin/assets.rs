@@ -10,6 +10,7 @@
 //! 后台数据不进 SSR：列表在浏览器端由 Effect 拉取（带请求世代号防竞态），直开页面时
 //! 首屏是骨架屏，水合后再加载。
 
+use super::shared::{AdminBatchBar, BatchAction};
 use crate::components::admin_layout::AdminPageHead;
 use crate::hooks::query::use_client_query;
 use leptos::ev::KeyboardEvent;
@@ -24,8 +25,8 @@ use crate::components::forms::{FormSelect, FORM_SELECT_COMPACT_CLASS};
 use crate::components::mascot::Mascot;
 use crate::components::skeletons::admin::AssetsGridSkeleton;
 use crate::components::ui::{
-    button_class, use_toast, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconButton, IconName,
-    LoadError, Menu, MenuItem, SegmentedControl, SegmentedItem, TablePager,
+    button_class, use_toast, ButtonSize, ButtonVariant, ConfirmDialog, Icon, IconName, LoadError,
+    Menu, MenuItem, SegmentedControl, SegmentedItem, TablePager,
 };
 use crate::models::asset::{AssetDto, AssetFilter, AssetSort};
 use crate::utils::error::failure_message;
@@ -546,31 +547,14 @@ pub fn Assets() -> impl IntoView {
                         .get()
                         .then(|| {
                             view! {
-                                <div class="batch-bar" role="toolbar" aria-label="批量操作">
-                                    <span class="batch-bar-count">
-                                        {move || format!("已选 {} 张", selection_count.get())}
-                                    </span>
-                                    <button
-                                        class=format!(
-                                            "{} batch-bar-danger",
-                                            button_class(ButtonVariant::Ghost, ButtonSize::Sm),
-                                        )
-                                        type="button"
-                                        disabled=move || busy.get()
-                                        on:click=move |_| confirm_batch.set(true)
-                                    >
-                                        "删除所选"
-                                    </button>
-                                    <span class="batch-bar-sep" aria-hidden="true"></span>
-                                    <IconButton
-                                        icon=IconName::X
-                                        label="取消选择"
-                                        size=ButtonSize::Sm
-                                        onclick=move |_| {
-                                            checked.update(HashSet::clear);
-                                        }
+                                <AdminBatchBar count=move || format!("已选 {} 张", selection_count.get()) on_clear=move |()| checked.update(HashSet::clear)>
+                                    <BatchAction
+                                        label="删除所选"
+                                        busy=busy
+                                        danger=true
+                                        run=move |()| confirm_batch.set(true)
                                     />
-                                </div>
+                                </AdminBatchBar>
                             }
                         })
                 }}
