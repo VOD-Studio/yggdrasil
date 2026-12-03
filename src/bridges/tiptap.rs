@@ -233,96 +233,76 @@ pub mod wasm {
         pub fn overrides_json(this: &RunCodeOptsJs) -> String;
     }
 
-    // —— EditorHandle：实例 + closure 统一生命周期 ——
+    /// 装入 JS 选项的回调由句柄持有，直到编辑器销毁。
+    #[derive(Default)]
+    pub(crate) struct EditorCallbacks {
+        pub on_update: Option<Closure<dyn FnMut(String)>>,
+        pub on_image_upload: Option<Closure<dyn Fn(web_sys::File) -> js_sys::Promise>>,
+        pub on_ready: Option<Closure<dyn FnMut()>>,
+        pub on_upload_event: Option<Closure<dyn FnMut(UploadEventJs)>>,
+        pub on_run_code: Option<Closure<dyn Fn(RunCodeOptsJs) -> js_sys::Promise>>,
+        pub on_pick_from_library: Option<Closure<dyn FnMut()>>,
+        pub check_roundtrip: Option<Closure<dyn Fn(String, String) -> js_sys::Promise>>,
+        pub on_render_mermaid: Option<Closure<dyn Fn(String) -> js_sys::Promise>>,
+    }
 
-    /// 持有编辑器实例 + 其全部 closure，统一生命周期。
-    ///
-    /// drop 时先 destroy JS 实例（释放 ProseMirror 资源），随后 closure 字段
-    /// 按声明逆序自动 drop（释放 wasm-bindgen 回调表）。比 `Closure::forget`
-    /// （永久泄漏）干净——closure 严格随编辑器实例同生共死。
+    impl EditorCallbacks {
+        fn configure(&self, placeholder: &str) -> EditorOptions {
+            let options = EditorOptions::default();
+            options.set_placeholder(placeholder);
+            macro_rules! attach {
+                ($($callback:ident => $setter:ident),+ $(,)?) => {
+                    $(if let Some(callback) = &self.$callback {
+                        options.$setter(callback);
+                    })+
+                };
+            }
+            attach! {
+                on_update => set_on_update,
+                on_image_upload => set_on_image_upload,
+                on_ready => set_on_ready,
+                on_upload_event => set_on_upload_event,
+                on_run_code => set_on_run_code,
+                on_pick_from_library => set_on_pick_from_library,
+                check_roundtrip => set_check_roundtrip,
+                on_render_mermaid => set_on_render_mermaid,
+            }
+            options
+        }
+    }
+
     pub struct EditorHandle {
         instance: EditorInstance,
-        _on_update: Closure<dyn FnMut(String)>,
-        _on_image_upload: Closure<dyn Fn(web_sys::File) -> js_sys::Promise>,
-        _on_ready: Closure<dyn FnMut()>,
-        _on_upload_event: Closure<dyn FnMut(UploadEventJs)>,
-        _on_run_code: Closure<dyn Fn(RunCodeOptsJs) -> js_sys::Promise>,
-        _on_pick_from_library: Closure<dyn FnMut()>,
-        _on_check_roundtrip: Option<Closure<dyn Fn(String, String) -> js_sys::Promise>>,
-        _on_render_mermaid: Option<Closure<dyn Fn(String) -> js_sys::Promise>>,
+        _callbacks: EditorCallbacks,
     }
 
     impl EditorHandle {
-        /// 聚合编辑器实例与回调 closure，使其共用同一生命周期。
-        ///
-        /// 调用方负责先用各 setter 把 closure 装进 [`EditorOptions`]、`create` 出实例后，
-        /// 再把实例与这些 closure 一并交由本函数持有。返回的 [`EditorHandle`] 一旦
-        /// drop，会先 `destroy` 实例、再按字段逆序 drop closure。
-        pub fn new(
-            instance: EditorInstance,
-            on_update: Closure<dyn FnMut(String)>,
-            on_image_upload: Closure<dyn Fn(web_sys::File) -> js_sys::Promise>,
-            on_ready: Closure<dyn FnMut()>,
-            on_upload_event: Closure<dyn FnMut(UploadEventJs)>,
-            on_run_code: Closure<dyn Fn(RunCodeOptsJs) -> js_sys::Promise>,
-            on_pick_from_library: Closure<dyn FnMut()>,
-        ) -> Self {
-            Self {
+        pub(crate) fn mount(
+            container: &web_sys::HtmlElement,
+            placeholder: &str,
+            callbacks: EditorCallbacks,
+        ) -> Result<Self, JsValue> {
+            let instance = create(container, &callbacks.configure(placeholder))?;
+            Ok(Self {
                 instance,
-                _on_update: on_update,
-                _on_image_upload: on_image_upload,
-                _on_ready: on_ready,
-                _on_upload_event: on_upload_event,
-                _on_run_code: on_run_code,
-                _on_pick_from_library: on_pick_from_library,
-                _on_check_roundtrip: None,
-                _on_render_mermaid: None,
-            }
+                _callbacks: callbacks,
+            })
         }
 
-        /// 访问底层编辑器实例（调 getMarkdown/setMarkdown/destroy 等）。
+        pub(crate) fn mount_comment(
+            container: &web_sys::HtmlElement,
+            placeholder: &str,
+            callbacks: EditorCallbacks,
+        ) -> Result<Self, JsValue> {
+            let instance = create_comment(container, &callbacks.configure(placeholder))?;
+            Ok(Self {
+                instance,
+                _callbacks: callbacks,
+            })
+        }
+
         pub fn instance(&self) -> &EditorInstance {
             &self.instance
-        }
-
-        /// 注入往返守卫 closure，使其与编辑器实例同生共死。
-        pub fn with_roundtrip_check(
-            mut self,
-            cb: Closure<dyn Fn(String, String) -> js_sys::Promise>,
-        ) -> Self {
-            self._on_check_roundtrip = Some(cb);
-            self
-        }
-
-        /// 注入 Mermaid 预览 closure，使其与编辑器实例同生共死。
-        pub fn with_render_mermaid(
-            mut self,
-            cb: Closure<dyn Fn(String) -> js_sys::Promise>,
-        ) -> Self {
-            self._on_render_mermaid = Some(cb);
-            self
-        }
-
-        /// 评论编辑器用构造：只传入 comment variant 实际使用的 4 个 closure。
-        ///
-        /// run_code / pick_from_library 在 comment variant 下没有触发方
-        /// （无斜杠命令、无代码块 NodeView），以 no-op closure 补齐生命周期结构。
-        pub fn new_comment(
-            instance: EditorInstance,
-            on_update: Closure<dyn FnMut(String)>,
-            on_image_upload: Closure<dyn Fn(web_sys::File) -> js_sys::Promise>,
-            on_ready: Closure<dyn FnMut()>,
-            on_upload_event: Closure<dyn FnMut(UploadEventJs)>,
-        ) -> Self {
-            Self::new(
-                instance,
-                on_update,
-                on_image_upload,
-                on_ready,
-                on_upload_event,
-                Closure::new(|_opts: RunCodeOptsJs| js_sys::Promise::resolve(&JsValue::null())),
-                Closure::new(|| {}),
-            )
         }
     }
 
@@ -595,7 +575,10 @@ pub mod wasm {
 /// `tiptap::wasm::xxx` 引用。新增 `pub fn`/`pub type` 供外部按名调用时记得同步加进这里。
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
-    consume_upload_event, create, create_comment, make_comment_upload_closure,
-    make_render_mermaid_closure, make_roundtrip_check_closure, make_run_code_closure,
-    make_upload_closure, upload_image_file, EditorHandle, EditorOptions, UploadEventJs,
+    consume_upload_event, make_comment_upload_closure, make_render_mermaid_closure,
+    make_roundtrip_check_closure, make_run_code_closure, make_upload_closure, upload_image_file,
+    EditorHandle, UploadEventJs,
 };
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) use wasm::EditorCallbacks;

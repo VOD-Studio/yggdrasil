@@ -191,34 +191,29 @@ pub fn CommentForm(
                         );
                     });
 
-                let opts = crate::bridges::tiptap::EditorOptions::default();
-                opts.set_placeholder(if is_reply {
+                let placeholder = if is_reply {
                     "写下你的回复…"
                 } else {
                     "写下你的想法…"
-                });
-                opts.set_on_update(&on_update);
-                opts.set_on_ready(&on_ready);
-                if image_upload {
-                    opts.set_on_image_upload(&on_image_upload);
-                }
-                opts.set_on_upload_event(&on_upload_event);
-
-                // create 同步返回。
-                match crate::bridges::tiptap::create_comment(&container, &opts) {
-                    Ok(inst) => {
-                        // 草稿回填：回复表单取消再激活时恢复 content_md。
+                };
+                let callbacks = crate::bridges::tiptap::EditorCallbacks {
+                    on_update: Some(on_update),
+                    on_ready: Some(on_ready),
+                    on_image_upload: image_upload.then_some(on_image_upload),
+                    on_upload_event: Some(on_upload_event),
+                    ..Default::default()
+                };
+                match crate::bridges::tiptap::EditorHandle::mount_comment(
+                    &container,
+                    placeholder,
+                    callbacks,
+                ) {
+                    Ok(handle) => {
+                        // 回复表单取消再激活时恢复草稿。
                         let draft = content_md.get_untracked();
                         if !draft.is_empty() {
-                            let _ = inst.set_markdown(&draft);
+                            let _ = handle.instance().set_markdown(&draft);
                         }
-                        let handle = crate::bridges::tiptap::EditorHandle::new_comment(
-                            inst,
-                            on_update,
-                            on_image_upload,
-                            on_ready,
-                            on_upload_event,
-                        );
                         editor_handle.set_value(Some(handle));
                     }
                     Err(e) => {

@@ -144,28 +144,28 @@ pub mod wasm {
     }
 
     impl EditorHandle {
-        /// 调用方须先把各 closure set 进 EditorOptions，再 create，
-        /// 然后把返回的 instance + 同名 closure 一起传入 new。
-        /// `on_run_shortcut` 对应 Ctrl/Cmd+Enter 回调；不用该功能时传 no-op 闭包。
-        pub fn new(
-            instance: EditorInstance,
+        /// 配置回调并创建实例，由句柄保存已注入的回调。
+        pub fn mount(
+            container: &web_sys::HtmlElement,
+            options: &EditorOptions,
             on_change: Closure<dyn FnMut(String)>,
             on_ready: Closure<dyn FnMut()>,
             on_run_shortcut: Closure<dyn FnMut()>,
-        ) -> Self {
-            Self {
-                instance,
+            on_vim_mode_change: Option<Closure<dyn FnMut(String)>>,
+        ) -> Result<Self, JsValue> {
+            options.set_on_change(&on_change);
+            options.set_on_ready(&on_ready);
+            options.set_on_run_shortcut(&on_run_shortcut);
+            if let Some(callback) = &on_vim_mode_change {
+                options.set_on_vim_mode_change(callback);
+            }
+            Ok(Self {
+                instance: create(container, options)?,
                 _on_change: on_change,
                 _on_ready: on_ready,
                 _on_run_shortcut: on_run_shortcut,
-                _on_vim_mode_change: None,
-            }
-        }
-
-        /// 一并持有已注入 EditorOptions 的 Vim 模式回调。
-        pub fn with_vim_mode(mut self, on_vim_mode_change: Closure<dyn FnMut(String)>) -> Self {
-            self._on_vim_mode_change = Some(on_vim_mode_change);
-            self
+                _on_vim_mode_change: on_vim_mode_change,
+            })
         }
 
         /// 借用底层实例，供宿主调 getValue/setTheme/setSchema 等。

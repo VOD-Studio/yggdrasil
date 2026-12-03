@@ -47,7 +47,7 @@ pub(super) fn use_write_editor(
 #[cfg(target_arch = "wasm32")]
 fn install_editor(state: WriteEditorState) {
     use crate::bridges::library::library_ready;
-    use crate::bridges::tiptap::{consume_upload_event, EditorHandle, EditorOptions};
+    use crate::bridges::tiptap::{consume_upload_event, EditorCallbacks, EditorHandle};
     use wasm_bindgen::closure::Closure;
 
     let ready = RwSignal::new(false);
@@ -98,32 +98,21 @@ fn install_editor(state: WriteEditorState) {
             let on_pick_from_library: Closure<dyn FnMut()> = Closure::new(move || {
                 let _ = state.body_picker_visible.try_set(true);
             });
-            let options = EditorOptions::default();
-            options.set_placeholder(PLACEHOLDER);
-            options.set_on_update(&on_update);
-            options.set_on_image_upload(&on_image_upload);
-            options.set_on_upload_event(&on_upload_event);
-            options.set_on_run_code(&on_run_code);
-            options.set_on_pick_from_library(&on_pick_from_library);
-            options.set_check_roundtrip(&on_check_roundtrip);
-            options.set_on_render_mermaid(&on_render_mermaid);
-            match crate::bridges::tiptap::create(&container, &options) {
-                Ok(instance) => {
-                    let settled = (!markdown.is_empty()).then(|| instance.set_markdown(&markdown));
-                    state.editor.set_value(Some(
-                        EditorHandle::new(
-                            instance,
-                            on_update,
-                            on_image_upload,
-                            // 写作页的就绪以 setMarkdown 往返检查结束为准，不监听 onReady
-                            Closure::new(|| {}),
-                            on_upload_event,
-                            on_run_code,
-                            on_pick_from_library,
-                        )
-                        .with_roundtrip_check(on_check_roundtrip)
-                        .with_render_mermaid(on_render_mermaid),
-                    ));
+            let callbacks = EditorCallbacks {
+                on_update: Some(on_update),
+                on_image_upload: Some(on_image_upload),
+                on_upload_event: Some(on_upload_event),
+                on_run_code: Some(on_run_code),
+                on_pick_from_library: Some(on_pick_from_library),
+                check_roundtrip: Some(on_check_roundtrip),
+                on_render_mermaid: Some(on_render_mermaid),
+                ..Default::default()
+            };
+            match EditorHandle::mount(&container, PLACEHOLDER, callbacks) {
+                Ok(handle) => {
+                    let settled =
+                        (!markdown.is_empty()).then(|| handle.instance().set_markdown(&markdown));
+                    state.editor.set_value(Some(handle));
                     // 往返检查结束、视图模式确定后才就绪：此前骨架屏遮挡，保存不可用。
                     leptos::task::spawn_local(async move {
                         if let Some(settled) = settled {

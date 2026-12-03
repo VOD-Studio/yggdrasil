@@ -107,13 +107,16 @@ pub mod wasm {
     }
 
     impl TerminalHandle {
-        /// 调用方须先把 on_ready set 进 XtermOptions，再 create，
-        /// 然后把返回的 instance + 同一 closure 一起传入 new。
-        pub fn new(instance: TerminalInstance, on_ready: Closure<dyn FnMut()>) -> Self {
-            Self {
-                instance,
+        pub fn mount(
+            container: &web_sys::HtmlElement,
+            options: &XtermOptions,
+            on_ready: Closure<dyn FnMut()>,
+        ) -> Result<Self, JsValue> {
+            options.set_on_ready(&on_ready);
+            Ok(Self {
+                instance: create(container, options)?,
                 _on_ready: on_ready,
-            }
+            })
         }
 
         /// 借用底层实例，供宿主调 writeStdout/writeStderr/setTheme 等。

@@ -13,11 +13,12 @@ use crate::bridges::library::{
     library_ready, use_browser_library, BrowserLibrary, LibraryLoadError,
 };
 // SQL 报错本身就是原因（如解析失败），不再加「执行失败」前缀。
+#[cfg(target_arch = "wasm32")]
+use crate::bridges::theme::{theme_name, use_instance_theme};
 use crate::components::sql_result_table::SqlResultTable;
 use crate::components::ui::{button_class, ButtonSize, ButtonVariant, Checkbox};
-use crate::theme::use_resolved_theme;
 #[cfg(target_arch = "wasm32")]
-use crate::theme::ResolvedTheme;
+use crate::theme::use_resolved_theme;
 #[cfg(target_arch = "wasm32")]
 use crate::utils::error::error_reason;
 
@@ -41,6 +42,7 @@ const WRITE_KEYWORDS: [&str; 7] = [
 pub(super) fn SqlConsoleTab() -> impl IntoView {
     let editor_library = use_browser_library(BrowserLibrary::CodeMirror, || true);
     let editor_mount = NodeRef::<leptos::html::Div>::new();
+    #[cfg(target_arch = "wasm32")]
     let resolved = use_resolved_theme();
     let sql_text = RwSignal::new(String::new());
     let result = RwSignal::new(None::<SqlResult>);
@@ -131,22 +133,19 @@ pub(super) fn SqlConsoleTab() -> impl IntoView {
             // Ctrl/Cmd+Enter 触发执行（与按钮共用同一套护栏逻辑）。
             let on_run_shortcut = Closure::new(run_sql);
 
-            let theme_name = if resolved.get_untracked() == ResolvedTheme::Dark {
-                "dark"
-            } else {
-                "light"
-            };
             let opts = codemirror::EditorOptions::default();
             opts.set_language("sql");
-            opts.set_theme(theme_name);
+            opts.set_theme(theme_name(resolved.get_untracked()));
             opts.set_vim(true);
-            opts.set_on_change(&on_change);
-            opts.set_on_ready(&on_ready);
-            opts.set_on_run_shortcut(&on_run_shortcut);
 
-            if let Ok(inst) = codemirror::create(&container, &opts) {
-                let handle =
-                    codemirror::EditorHandle::new(inst, on_change, on_ready, on_run_shortcut);
+            if let Ok(handle) = codemirror::EditorHandle::mount(
+                &container,
+                &opts,
+                on_change,
+                on_ready,
+                on_run_shortcut,
+                None,
+            ) {
                 editor_handle.set_value(Some(handle));
             }
 
@@ -169,20 +168,9 @@ pub(super) fn SqlConsoleTab() -> impl IntoView {
         let _ = ready;
     });
 
-    // 主题切换（含 System 模式下系统偏好变化）时同步编辑器主题。
-    // resolved 是 theme + system_dark 的派生 memo，任一变化都自动触发此 effect。
-    Effect::new(move |_| {
-        let r = resolved.get();
-        #[cfg(target_arch = "wasm32")]
-        editor_handle.with_value(|handle| {
-            if let Some(handle) = handle.as_ref() {
-                handle.instance().set_theme(if r == ResolvedTheme::Dark {
-                    "dark"
-                } else {
-                    "light"
-                });
-            }
-        });
+    #[cfg(target_arch = "wasm32")]
+    use_instance_theme(resolved, editor_handle, false, |handle, theme| {
+        handle.instance().set_theme(theme);
     });
 
     on_cleanup(move || {

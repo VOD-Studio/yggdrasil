@@ -1,6 +1,7 @@
 //! CodeMirror resources belong to the component scope.
 use crate::bridges::codemirror::{self, EditorHandle};
 use crate::bridges::library::{library_ready, LibraryResource};
+use crate::bridges::theme::{theme_name, use_instance_theme};
 use crate::theme::ResolvedTheme;
 use leptos::prelude::*;
 
@@ -62,26 +63,21 @@ pub(super) fn use_editor(
             let _ = vim_mode.try_set(Some(mode));
         });
 
-        let theme_name = if resolved_theme.get_untracked() == ResolvedTheme::Dark {
-            "dark"
-        } else {
-            "light"
-        };
-
         let opts = codemirror::EditorOptions::default();
         opts.set_language(&language);
-        opts.set_theme(theme_name);
+        opts.set_theme(theme_name(resolved_theme.get_untracked()));
         opts.set_vim(vim_enabled.get_untracked());
         opts.set_value(&source_signal.get_untracked());
-        opts.set_on_change(&on_change);
-        opts.set_on_ready(&on_ready);
-        opts.set_on_run_shortcut(&on_run_shortcut);
-        opts.set_on_vim_mode_change(&on_vim_mode_change);
 
-        match codemirror::create(&container, &opts) {
-            Ok(inst) => {
-                let handle = EditorHandle::new(inst, on_change, on_ready, on_run_shortcut)
-                    .with_vim_mode(on_vim_mode_change);
+        match EditorHandle::mount(
+            &container,
+            &opts,
+            on_change,
+            on_ready,
+            on_run_shortcut,
+            Some(on_vim_mode_change),
+        ) {
+            Ok(handle) => {
                 editor_handle.set_value(Some(handle));
                 editor_ready.set(true);
                 editor_failed.set(false);
@@ -106,25 +102,8 @@ pub(super) fn use_editor(
         });
     });
 
-    // 主题切换（含 System 模式下系统偏好变化）时同步编辑器主题。
-    //
-    // VT 动画期间跳过：手动点击主题按钮时，视图过渡回调内已通过 'yggdrasil:theme-change'
-    // 事件同步调了 setTheme（出现在 NEW 快照里）。本 Effect 在主题信号变化后立即触发——
-    // 早于 VT 回调（异步），会直接改实时 DOM 的编辑器背景，表现为「圆形还没展开到代码块，
-    // 代码块就整体瞬切」。主题过渡期间跳过，动画结束后本 Effect 会因 resolved 信号变化
-    // 重跑，做一次幂等的兜底同步。
-    Effect::new(move |_| {
-        let dark = resolved_theme.get() == ResolvedTheme::Dark;
-        if crate::utils::js::is_theme_transitioning() {
-            return;
-        }
-        editor_handle.with_value(|handle| {
-            if let Some(handle) = handle.as_ref() {
-                handle
-                    .instance()
-                    .set_theme(if dark { "dark" } else { "light" });
-            }
-        });
+    use_instance_theme(resolved_theme, editor_handle, true, |handle, theme| {
+        handle.instance().set_theme(theme);
     });
 
     // 监听 vim 开关并同步；关闭时清掉状态条的模式。

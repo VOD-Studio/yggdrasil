@@ -139,7 +139,7 @@ fn TiptapPreview(detail: bool) -> impl IntoView {
 
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::bridges::tiptap::{self, EditorHandle};
+        use crate::bridges::tiptap::{self, EditorCallbacks, EditorHandle};
         use wasm_bindgen::{closure::Closure, JsValue};
 
         let handle: StoredValue<Option<EditorHandle>, LocalStorage> = StoredValue::new_local(None);
@@ -155,33 +155,18 @@ fn TiptapPreview(detail: bool) -> impl IntoView {
             let on_update = Closure::new(move |_markdown: String| {
                 let _ = changed.try_set(true);
             });
-            let on_ready = Closure::new(|| {});
-            // 未注入上传和素材库回调：相关命令不会进入正式业务路径。
-            let on_upload = Closure::new(|_file: web_sys::File| {
-                js_sys::Promise::reject(&JsValue::from_str("图鉴不上传图片"))
-            });
-            let on_upload_event = Closure::new(|_event: tiptap::UploadEventJs| {});
-            let on_run = Closure::new(|_opts: tiptap::wasm::RunCodeOptsJs| {
-                js_sys::Promise::resolve(&JsValue::from_str("输出示例：图鉴不会执行代码。"))
-            });
-            let on_pick = Closure::new(|| {});
-            let opts = tiptap::EditorOptions::default();
-            opts.set_placeholder("在这里写一小段内容…");
-            opts.set_on_update(&on_update);
-            opts.set_on_ready(&on_ready);
-            opts.set_on_run_code(&on_run);
-            match tiptap::create(&container, &opts) {
+            let callbacks = EditorCallbacks {
+                on_update: Some(on_update),
+                on_ready: Some(Closure::new(|| {})),
+                on_run_code: Some(Closure::new(|_opts: tiptap::wasm::RunCodeOptsJs| {
+                    js_sys::Promise::resolve(&JsValue::from_str("输出示例：图鉴不会执行代码。"))
+                })),
+                ..Default::default()
+            };
+            match EditorHandle::mount(&container, "在这里写一小段内容…", callbacks) {
                 Ok(instance) => {
-                    let _ = instance.set_markdown(TIPTAP_SAMPLE);
-                    handle.set_value(Some(EditorHandle::new(
-                        instance,
-                        on_update,
-                        on_upload,
-                        on_ready,
-                        on_upload_event,
-                        on_run,
-                        on_pick,
-                    )));
+                    let _ = instance.instance().set_markdown(TIPTAP_SAMPLE);
+                    handle.set_value(Some(instance));
                     ready.set(true);
                     error.set(None);
                 }
@@ -232,7 +217,8 @@ fn CodeMirrorPreview(detail: bool) -> impl IntoView {
     #[cfg(target_arch = "wasm32")]
     {
         use crate::bridges::codemirror::{self, EditorHandle};
-        use crate::theme::{use_resolved_theme, ResolvedTheme};
+        use crate::bridges::theme::{theme_name, use_instance_theme};
+        use crate::theme::use_resolved_theme;
         use wasm_bindgen::closure::Closure;
 
         let resolved = use_resolved_theme();
@@ -253,40 +239,19 @@ fn CodeMirrorPreview(detail: bool) -> impl IntoView {
             let current_language = language.get_untracked();
             let opts = codemirror::EditorOptions::default();
             opts.set_language(&current_language);
-            opts.set_theme(if resolved.get_untracked() == ResolvedTheme::Dark {
-                "dark"
-            } else {
-                "light"
-            });
+            opts.set_theme(theme_name(resolved.get_untracked()));
             opts.set_value(code_sample(&current_language));
-            opts.set_on_change(&on_change);
-            opts.set_on_ready(&on_ready);
-            opts.set_on_run_shortcut(&on_shortcut);
-            match codemirror::create(&container, &opts) {
+            match EditorHandle::mount(&container, &opts, on_change, on_ready, on_shortcut, None) {
                 Ok(instance) => {
-                    handle.set_value(Some(EditorHandle::new(
-                        instance,
-                        on_change,
-                        on_ready,
-                        on_shortcut,
-                    )));
+                    handle.set_value(Some(instance));
                     ready.set(true);
                     error.set(None);
                 }
                 Err(_) => error.set(Some("代码编辑器初始化失败".to_string())),
             }
         });
-        Effect::new(move |_| {
-            let theme = if resolved.get() == ResolvedTheme::Dark {
-                "dark"
-            } else {
-                "light"
-            };
-            handle.with_value(|editor| {
-                if let Some(editor) = editor {
-                    editor.instance().set_theme(theme);
-                }
-            });
+        use_instance_theme(resolved, handle, false, |handle, theme| {
+            handle.instance().set_theme(theme);
         });
         on_cleanup(move || {
             let _ = handle.try_update_value(Option::take);
@@ -375,8 +340,9 @@ fn XtermPreview(detail: bool) -> impl IntoView {
 
     #[cfg(target_arch = "wasm32")]
     {
+        use crate::bridges::theme::{theme_name, use_instance_theme};
         use crate::bridges::xterm::{self, TerminalHandle};
-        use crate::theme::{use_resolved_theme, ResolvedTheme};
+        use crate::theme::use_resolved_theme;
         use wasm_bindgen::closure::Closure;
 
         let resolved = use_resolved_theme();
@@ -391,34 +357,22 @@ fn XtermPreview(detail: bool) -> impl IntoView {
             };
             let on_ready = Closure::new(|| {});
             let opts = xterm::XtermOptions::default();
-            opts.set_theme(if resolved.get_untracked() == ResolvedTheme::Dark {
-                "dark"
-            } else {
-                "light"
-            });
+            opts.set_theme(theme_name(resolved.get_untracked()));
             opts.set_font_size(if detail { 13 } else { 11 });
-            opts.set_on_ready(&on_ready);
-            match xterm::create(&container, &opts) {
+            match TerminalHandle::mount(&container, &opts, on_ready) {
                 Ok(instance) => {
-                    instance.write_all(TERMINAL_STDOUT, TERMINAL_STDERR);
-                    handle.set_value(Some(TerminalHandle::new(instance, on_ready)));
+                    instance
+                        .instance()
+                        .write_all(TERMINAL_STDOUT, TERMINAL_STDERR);
+                    handle.set_value(Some(instance));
                     ready.set(true);
                     error.set(None);
                 }
                 Err(_) => error.set(Some("终端初始化失败".to_string())),
             }
         });
-        Effect::new(move |_| {
-            let theme = if resolved.get() == ResolvedTheme::Dark {
-                "dark"
-            } else {
-                "light"
-            };
-            handle.with_value(|terminal| {
-                if let Some(terminal) = terminal {
-                    terminal.instance().set_theme(theme);
-                }
-            });
+        use_instance_theme(resolved, handle, false, |handle, theme| {
+            handle.instance().set_theme(theme);
         });
         on_cleanup(move || {
             let _ = generation.try_update_value(|value| *value = value.wrapping_add(1));

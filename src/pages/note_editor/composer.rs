@@ -179,7 +179,7 @@ fn create_editor(
     errors: RwSignal<Vec<UploadErrorEntry>>,
     pick: RwSignal<bool>,
 ) {
-    use crate::bridges::tiptap::{self, EditorOptions};
+    use crate::bridges::tiptap::{self, EditorCallbacks};
     use wasm_bindgen::prelude::*;
 
     // `None`：组件已卸载；`Some(true)`：已有实例。
@@ -210,22 +210,24 @@ fn create_editor(
     let picker = Closure::new(move || {
         let _ = pick.try_set(true);
     });
-    let opts = EditorOptions::default();
-    opts.set_placeholder("从一个想法开始。输入 / 插入代码、图片、公式或引用…");
-    opts.set_on_update(&update);
-    opts.set_on_ready(&on_ready);
-    opts.set_on_image_upload(&upload);
-    opts.set_on_upload_event(&upload_event);
-    opts.set_on_run_code(&run);
-    opts.set_on_pick_from_library(&picker);
-    opts.set_on_render_mermaid(&render_mermaid);
-    match tiptap::create(container, &opts) {
-        Ok(inst) => {
-            let _ = inst.set_markdown(&initial);
-            let _ = editor.try_set_value(Some(
-                Handle::new(inst, update, upload, on_ready, upload_event, run, picker)
-                    .with_render_mermaid(render_mermaid),
-            ));
+    let callbacks = EditorCallbacks {
+        on_update: Some(update),
+        on_ready: Some(on_ready),
+        on_image_upload: Some(upload),
+        on_upload_event: Some(upload_event),
+        on_run_code: Some(run),
+        on_pick_from_library: Some(picker),
+        on_render_mermaid: Some(render_mermaid),
+        ..Default::default()
+    };
+    match Handle::mount(
+        container,
+        "从一个想法开始。输入 / 插入代码、图片、公式或引用…",
+        callbacks,
+    ) {
+        Ok(handle) => {
+            let _ = handle.instance().set_markdown(&initial);
+            let _ = editor.try_set_value(Some(handle));
         }
         Err(_) => {
             let _ = error.try_set("编辑器初始化失败，请刷新后重试".into());

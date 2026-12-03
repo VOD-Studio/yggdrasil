@@ -26,6 +26,8 @@ pub mod globals;
 pub mod library;
 /// 页面过渡与按历史记录保存的客户端状态。
 pub mod navigation;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod theme;
 /// Tiptap 富文本编辑器桥接：共享类型（UploadsInFlight/UploadErrorEntry）两端都编译；
 /// wasm-bindgen extern 与 EditorHandle 在内部的 #[cfg(wasm32)] 子模块里。
 pub mod tiptap;

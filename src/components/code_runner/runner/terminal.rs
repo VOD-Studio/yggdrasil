@@ -5,6 +5,7 @@ use super::{
     RunnerExample,
 };
 use crate::bridges::library::{library_ready, LibraryResource};
+use crate::bridges::theme::{theme_name, use_instance_theme};
 use crate::theme::ResolvedTheme;
 use leptos::prelude::*;
 
@@ -47,23 +48,18 @@ pub(super) fn use_terminal(
         };
 
         let on_ready = Closure::new(|| {});
-        let theme_name = if resolved_theme.get_untracked() == ResolvedTheme::Dark {
-            "dark"
-        } else {
-            "light"
-        };
 
         let opts = xterm::XtermOptions::default();
-        opts.set_theme(theme_name);
+        opts.set_theme(theme_name(resolved_theme.get_untracked()));
         opts.set_font_size(13);
-        opts.set_on_ready(&on_ready);
 
-        match xterm::create(&container, &opts) {
-            Ok(inst) => {
+        match xterm::TerminalHandle::mount(&container, &opts, on_ready) {
+            Ok(handle) => {
                 if let Some(example) = &example_output {
-                    inst.write_all(&example.stdout, &example.stderr);
+                    handle
+                        .instance()
+                        .write_all(&example.stdout, &example.stderr);
                 }
-                let handle = xterm::TerminalHandle::new(inst, on_ready);
                 term_handle.set_value(Some(handle));
                 terminal_ready.set(true);
                 terminal_failed.set(false);
@@ -94,21 +90,8 @@ pub(super) fn use_terminal(
         });
     });
 
-    // 主题切换时同步终端主题。
-    // VT 动画期间跳过：主题过渡的视图过渡回调负责换肤，动画结束后本 Effect 因 resolved
-    // 信号变化重跑，做一次幂等兜底。
-    Effect::new(move |_| {
-        let dark = resolved_theme.get() == ResolvedTheme::Dark;
-        if crate::utils::js::is_theme_transitioning() {
-            return;
-        }
-        term_handle.with_value(|handle| {
-            if let Some(handle) = handle.as_ref() {
-                handle
-                    .instance()
-                    .set_theme(if dark { "dark" } else { "light" });
-            }
-        });
+    use_instance_theme(resolved_theme, term_handle, true, |handle, theme| {
+        handle.instance().set_theme(theme);
     });
 
     // 组件卸载时销毁终端（TerminalHandle::drop → instance.destroy）。
