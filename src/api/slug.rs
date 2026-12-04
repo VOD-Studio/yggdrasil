@@ -102,14 +102,25 @@ pub fn is_valid_slug(slug: &str) -> bool {
         .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
 
+/// 并发自动分配 slug 时遇到 `idx_posts_slug_unique` 唯一冲突的最大重试次数。
 #[cfg(feature = "server")]
+pub const SLUG_RETRY_LIMIT: usize = 32;
+
+/// 判断 PostgreSQL 错误是否由文章未删除 slug 唯一索引冲突引起。
+#[cfg(feature = "server")]
+pub fn is_slug_unique_violation(error: &tokio_postgres::Error) -> bool {
+    error.as_db_error().is_some_and(|db| {
+        db.code() == &tokio_postgres::error::SqlState::UNIQUE_VIOLATION
+            && db.constraint() == Some("idx_posts_slug_unique")
+    })
+}
+
 /// 确保生成的 slug 在数据库中唯一。
 ///
-/// 若 `exclude_id` 不为空，则排除该文章自身；
-/// 当冲突时依次尝试 `base-2`、`base-3` …… 直到生成唯一值。
-///
-/// 该函数应在事务内调用，确保与后续 INSERT/UPDATE 的 slug 唯一性检查
-/// 在同一个事务中完成，避免并发竞态。
+/// 若 `exclude_id` 不为空，则排除该文章自身；当冲突时依次尝试 `base-2`、`base-3` ……
+/// 读已提交隔离级别下并发事务可能选中相同候选，调用方应在 `SAVEPOINT` 内执行写入，
+/// 命中 [`is_slug_unique_violation`] 时回滚 savepoint 并重新调用本函数选取下一个后缀。
+#[cfg(feature = "server")]
 pub async fn ensure_unique_slug(
     tx: &deadpool_postgres::Transaction<'_>,
     base: &str,

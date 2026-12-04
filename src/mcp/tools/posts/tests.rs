@@ -604,6 +604,39 @@ async fn private_post_workflow_database_impl() {
     .unwrap();
     assert!(ok_next.success);
     assert!(ok_next.updated_at.unwrap() > v1);
+
+    // 并发创建相同基础 slug 时，唯一冲突应通过 savepoint 自动顺延后缀并全部成功。
+    let make_draft = |idx: usize| PostDraft {
+        title: format!("并发文章 {idx}"),
+        slug: Some("concurrent-slug".into()),
+        summary: None,
+        content_md: format!("并发正文 {idx}"),
+        status: "draft".into(),
+        tags: vec![],
+        cover_image: None,
+    };
+    let (r1, r2, r3, r4) = tokio::join!(
+        service::create(1, make_draft(1), None),
+        service::create(1, make_draft(2), None),
+        service::create(1, make_draft(3), None),
+        service::create(1, make_draft(4), None),
+    );
+    let mut slugs = vec![
+        r1.unwrap().slug,
+        r2.unwrap().slug,
+        r3.unwrap().slug,
+        r4.unwrap().slug,
+    ];
+    slugs.sort();
+    assert_eq!(
+        slugs,
+        vec![
+            "concurrent-slug",
+            "concurrent-slug-2",
+            "concurrent-slug-3",
+            "concurrent-slug-4",
+        ]
+    );
 }
 
 #[test]

@@ -113,15 +113,49 @@ pub(crate) async fn create(
         (fields.status == PostStatus::Published).then(|| explicit_published_at.unwrap_or(now));
     let created_at = explicit_published_at.unwrap_or(now);
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
-    let slug = crate::api::slug::ensure_unique_slug(&tx, &base_slug, None).await?;
-    let row = tx.query_one(
-        "INSERT INTO posts (author_id, title, slug, summary, content_md, content_html, toc_html, status, published_at, cover_image, word_count, reading_time, created_at)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, updated_at",
-        &[&author_id, &draft.title.trim(), &slug, &summary, &draft.content_md,
-          &fields.content_html, &fields.toc_html, &fields.status.as_str(), &published_at,
-          &fields.cover_image, &fields.word_count, &fields.reading_time, &created_at],
-    ).await.map_err(AppError::tx)?;
+    let mut tx = client.transaction().await.map_err(AppError::tx)?;
+    let (slug, row) = {
+        let mut attempt = 0;
+        loop {
+            let sp = tx.savepoint("post_slug_create").await.map_err(AppError::tx)?;
+            let candidate = crate::api::slug::ensure_unique_slug(&sp, &base_slug, None).await?;
+            match sp
+                .query_one(
+                    "INSERT INTO posts (author_id, title, slug, summary, content_md, content_html, toc_html, status, published_at, cover_image, word_count, reading_time, created_at)
+                     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, updated_at",
+                    &[
+                        &author_id,
+                        &draft.title.trim(),
+                        &candidate,
+                        &summary,
+                        &draft.content_md,
+                        &fields.content_html,
+                        &fields.toc_html,
+                        &fields.status.as_str(),
+                        &published_at,
+                        &fields.cover_image,
+                        &fields.word_count,
+                        &fields.reading_time,
+                        &created_at,
+                    ],
+                )
+                .await
+            {
+                Ok(row) => {
+                    sp.commit().await.map_err(AppError::tx)?;
+                    break (candidate, row);
+                }
+                Err(err)
+                    if crate::api::slug::is_slug_unique_violation(&err)
+                        && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
+                {
+                    sp.rollback().await.map_err(AppError::tx)?;
+                    attempt += 1;
+                }
+                Err(err) => return Err(AppError::tx(err).into()),
+            }
+        }
+    };
     let post_id = row.get("id");
     let updated_at = row.get("updated_at");
     let tags = helpers::clean_tags(&draft.tags);
@@ -251,7 +285,7 @@ pub(crate) async fn update(
         }
     };
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
+    let mut tx = client.transaction().await.map_err(AppError::tx)?;
     let old = tx
         .query_opt(
             "SELECT slug, status, published_at, cover_image, updated_at, content_html FROM posts
@@ -285,10 +319,12 @@ pub(crate) async fn update(
         (None, Some(fields)) => Some(fields.auto_summary.clone()),
         (None, None) => None,
     };
-    let slug = match p.slug.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(base) => crate::api::slug::ensure_unique_slug(&tx, base, Some(post_id)).await?,
-        None => old_slug.clone(),
-    };
+    let slug_base = p
+        .slug
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
     // 已由 validate_patch / replacement 校验，非法值走不到这里。
     let status = p.status.as_deref().and_then(PostStatus::from_str);
     // created_at 只跟随调用方显式给出的发布时间（与 create 一致）；
@@ -328,9 +364,12 @@ pub(crate) async fn update(
     if let Some(summary) = summary {
         push!("summary", summary);
     }
-    if p.slug.is_some() {
-        push!("slug", slug.clone());
-    }
+    let slug_param_idx = if p.slug.is_some() {
+        push!("slug", old_slug.clone());
+        Some(params.len() - 1)
+    } else {
+        None
+    };
     if let Some(status) = status {
         push!("status", status.as_str().to_owned());
     }
@@ -349,27 +388,51 @@ pub(crate) async fn update(
         "updated_at = GREATEST(clock_timestamp(), updated_at + INTERVAL '1 microsecond')".into(),
     );
     params.push(Box::new(post_id));
-    let refs: Vec<&(dyn ToSql + Sync)> = params
-        .iter()
-        .map(|p| p.as_ref() as &(dyn ToSql + Sync))
-        .collect();
+    let update_sql = format!(
+        "UPDATE posts SET {} WHERE id=${} RETURNING updated_at",
+        sets.join(", "),
+        params.len()
+    );
     // 重命名先锁标签再更新共享缓存版本，完整保存沿用相同的加锁顺序。
     let previous_tags = if p.tags.is_some() {
         helpers::lock_post_tags(&tx, post_id).await?
     } else {
         Vec::new()
     };
-    let row = tx
-        .query_one(
-            &format!(
-                "UPDATE posts SET {} WHERE id=${} RETURNING updated_at",
-                sets.join(", "),
-                params.len()
-            ),
-            &refs,
-        )
-        .await
-        .map_err(AppError::tx)?;
+    let (slug, row) = if let (Some(base), Some(slug_idx)) = (slug_base.as_deref(), slug_param_idx) {
+        let mut attempt = 0;
+        loop {
+            let sp = tx.savepoint("post_slug_update").await.map_err(AppError::tx)?;
+            let candidate =
+                crate::api::slug::ensure_unique_slug(&sp, base, Some(post_id)).await?;
+            params[slug_idx] = Box::new(candidate.clone());
+            let refs: Vec<&(dyn ToSql + Sync)> = params
+                .iter()
+                .map(|p| p.as_ref() as &(dyn ToSql + Sync))
+                .collect();
+            match sp.query_one(&update_sql, &refs).await {
+                Ok(row) => {
+                    sp.commit().await.map_err(AppError::tx)?;
+                    break (candidate, row);
+                }
+                Err(err)
+                    if crate::api::slug::is_slug_unique_violation(&err)
+                        && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
+                {
+                    sp.rollback().await.map_err(AppError::tx)?;
+                    attempt += 1;
+                }
+                Err(err) => return Err(AppError::tx(err).into()),
+            }
+        }
+    } else {
+        let refs: Vec<&(dyn ToSql + Sync)> = params
+            .iter()
+            .map(|p| p.as_ref() as &(dyn ToSql + Sync))
+            .collect();
+        let row = tx.query_one(&update_sql, &refs).await.map_err(AppError::tx)?;
+        (old_slug.clone(), row)
+    };
     let updated_at = row.get("updated_at");
     if let Some(tags) = p.tags {
         let tags = helpers::clean_tags(&tags);

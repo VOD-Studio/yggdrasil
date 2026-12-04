@@ -30,10 +30,10 @@ pub async fn restore_post(post_id: i32) -> Result<CreatePostResponse, ApiError> 
     restore_post_impl(post_id, None).await
 }
 
-/// 在给定事务内锁定并恢复单篇回收站文章，slug 冲突时自动追加后缀；不在回收站返回 `Ok(None)`。
+/// 在给定事务内锁定并恢复单篇回收站文章，slug 冲突时自动追加后缀并在并发冲突下重试；不在回收站返回 `Ok(None)`。
 #[cfg(feature = "server")]
 async fn restore_one_in_tx(
-    tx: &deadpool_postgres::Transaction<'_>,
+    tx: &mut deadpool_postgres::Transaction<'_>,
     post_id: i32,
     author_id: Option<i32>,
 ) -> Result<Option<String>, AppError> {
@@ -50,16 +50,34 @@ async fn restore_one_in_tx(
     };
 
     let current_slug: String = row.get("slug");
-    // 恢复时确保 slug 在未删除文章中唯一（自动加后缀）；在事务内检查避免并发竞态。
-    let new_slug = ensure_unique_slug(tx, &current_slug, Some(post_id)).await?;
-    let n = tx
-        .execute(
-            "UPDATE posts SET deleted_at = NULL, slug = $1 WHERE id = $2 AND deleted_at IS NOT NULL",
-            &[&new_slug, &post_id],
-        )
-        .await
-        .map_err(AppError::tx)?;
-    Ok((n > 0).then_some(new_slug))
+    let mut attempt = 0;
+    loop {
+        let sp = tx
+            .savepoint("post_slug_restore")
+            .await
+            .map_err(AppError::tx)?;
+        let new_slug = ensure_unique_slug(&sp, &current_slug, Some(post_id)).await?;
+        match sp
+            .execute(
+                "UPDATE posts SET deleted_at = NULL, slug = $1 WHERE id = $2 AND deleted_at IS NOT NULL",
+                &[&new_slug, &post_id],
+            )
+            .await
+        {
+            Ok(n) => {
+                sp.commit().await.map_err(AppError::tx)?;
+                return Ok((n > 0).then_some(new_slug));
+            }
+            Err(err)
+                if crate::api::slug::is_slug_unique_violation(&err)
+                    && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
+            {
+                sp.rollback().await.map_err(AppError::tx)?;
+                attempt += 1;
+            }
+            Err(err) => return Err(AppError::tx(err)),
+        }
+    }
 }
 
 /// 已鉴权入口共用的恢复逻辑；Some(author_id) 将访问限制到指定作者。
@@ -69,9 +87,9 @@ pub(crate) async fn restore_post_impl(
     author_id: Option<i32>,
 ) -> Result<CreatePostResponse, ApiError> {
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
+    let mut tx = client.transaction().await.map_err(AppError::tx)?;
 
-    let Some(new_slug) = restore_one_in_tx(&tx, post_id, author_id).await? else {
+    let Some(new_slug) = restore_one_in_tx(&mut tx, post_id, author_id).await? else {
         return Ok(CreatePostResponse::err("文章不在回收站".to_string()));
     };
 
@@ -109,11 +127,11 @@ pub async fn batch_restore_posts(post_ids: Vec<i32>) -> Result<CreatePostRespons
     }
 
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
+    let mut tx = client.transaction().await.map_err(AppError::tx)?;
 
     let mut restored = 0u64;
     for &id in &post_ids {
-        if restore_one_in_tx(&tx, id, None).await?.is_some() {
+        if restore_one_in_tx(&mut tx, id, None).await?.is_some() {
             restored += 1;
         }
     }
