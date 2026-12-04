@@ -43,7 +43,21 @@ pub(crate) struct PostListFilter<'a> {
     pub tag: Option<&'a str>,
 }
 
-/// 按筛选条件分页查询文章列表及总数（后台全量列表、回收站与 MCP 列表共用）。
+/// 从 `totals LEFT JOIN page` 单快照查询结果拆出总数和有效行（空页或越界页过滤 `id IS NULL` 占位行）。
+pub(crate) fn split_page_rows<T>(
+    rows: &[tokio_postgres::Row],
+    map: impl Fn(&tokio_postgres::Row) -> T,
+) -> (Vec<T>, i64) {
+    let total: i64 = rows.first().map_or(0, |r| r.get("total"));
+    let items = rows
+        .iter()
+        .filter(|r| r.get::<_, Option<i32>>("id").is_some())
+        .map(map)
+        .collect();
+    (items, total)
+}
+
+/// 按筛选条件分页查询文章列表及总数（后台全量列表、回收站与 MCP 列表共用，单条 SQL 保证同快照）。
 pub(crate) async fn list_posts_filtered(
     client: &Client,
     filter: &PostListFilter<'_>,
@@ -70,31 +84,27 @@ pub(crate) async fn list_posts_filtered(
              WHERE fpt.post_id = p.id AND ft.name = $4))"
     );
 
-    let total: i64 = client
-        .query_one(
-            &format!("SELECT COUNT(*) FROM posts p WHERE {where_clause}"),
-            &[
-                &filter.author_id,
-                &filter.title_pattern,
-                &filter.status,
-                &filter.tag,
-            ],
-        )
-        .await
-        .map_err(AppError::query)?
-        .get(0);
-
     let offset = i64::from((page - 1).max(0)) * i64::from(per_page);
     let limit = i64::from(per_page);
     let rows = client
         .query(
             &format!(
-                "SELECT {POST_LIST_COLS}, {POST_TAGS_AGG}
-                 {POST_TAGS_FROM}
-                 WHERE {where_clause}
-                 GROUP BY p.id
-                 ORDER BY {order_by}
-                 LIMIT $5 OFFSET $6"
+                "WITH matched AS (
+                     SELECT p.id FROM posts p WHERE {where_clause}
+                 ), totals AS (
+                     SELECT COUNT(*) AS total FROM matched
+                 ), page AS (
+                     SELECT {POST_LIST_COLS}, {POST_TAGS_AGG}
+                     {POST_TAGS_FROM}
+                     JOIN matched m ON m.id = p.id
+                     GROUP BY p.id
+                     ORDER BY {order_by}
+                     LIMIT $5 OFFSET $6
+                 )
+                 SELECT totals.total, p.*
+                 FROM totals
+                 LEFT JOIN page p ON true
+                 ORDER BY {order_by}"
             ),
             &[
                 &filter.author_id,
@@ -108,8 +118,7 @@ pub(crate) async fn list_posts_filtered(
         .await
         .map_err(AppError::query)?;
 
-    let posts = rows.iter().map(row_to_post_list_item).collect();
-    Ok((posts, total))
+    Ok(split_page_rows(&rows, row_to_post_list_item))
 }
 
 /// 按 ID 读取单篇未删除文章；`author_id` 为 `Some` 时额外限定原作者（MCP 用）。

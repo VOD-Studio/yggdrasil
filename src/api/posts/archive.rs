@@ -23,30 +23,41 @@ pub async fn list_archive_posts(page: i32) -> Result<ArchiveResponse, ApiError> 
     let client = crate::db::pool::get_conn()
         .await
         .map_err(AppError::db_conn)?;
-    let total = super::list::published_post_count(&client).await?;
-    let rows = client.query(
-        "SELECT p.id, p.title, p.slug, p.published_at, p.reading_time,
-                ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
-                      WHERE pt.post_id = p.id ORDER BY t.name) AS tags
-         FROM (
-             SELECT id, title, slug, COALESCE(published_at, created_at) AS published_at, reading_time
-             FROM posts WHERE status = 'published' AND deleted_at IS NULL
-             ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT $1 OFFSET $2
-         ) p
-         ORDER BY p.published_at DESC, p.id DESC",
-        &[&(ARCHIVE_PAGE_SIZE as i64), &((i64::from(page) - 1) * ARCHIVE_PAGE_SIZE as i64)],
-    ).await.map_err(AppError::query)?;
-    let posts = rows
-        .iter()
-        .map(|row| ArchivePost {
-            id: row.get("id"),
-            title: row.get("title"),
-            slug: row.get("slug"),
-            published_at: row.get("published_at"),
-            reading_time: row.get::<_, i32>("reading_time").max(1) as u32,
-            tags: row.get("tags"),
-        })
-        .collect();
+    let rows = client
+        .query(
+            "WITH totals AS (
+                 SELECT COUNT(*) AS total FROM posts
+                 WHERE status = 'published' AND deleted_at IS NULL
+             ), page AS (
+                 SELECT id, title, slug, COALESCE(published_at, created_at) AS published_at, reading_time
+                 FROM posts
+                 WHERE status = 'published' AND deleted_at IS NULL
+                 ORDER BY COALESCE(published_at, created_at) DESC, id DESC
+                 LIMIT $1 OFFSET $2
+             )
+             SELECT totals.total, p.id, p.title, p.slug, p.published_at, p.reading_time,
+                    CASE WHEN p.id IS NULL THEN '{}'::text[] ELSE ARRAY(
+                        SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+                        WHERE pt.post_id = p.id ORDER BY t.name
+                    ) END AS tags
+             FROM totals
+             LEFT JOIN page p ON true
+             ORDER BY p.published_at DESC, p.id DESC",
+            &[
+                &(ARCHIVE_PAGE_SIZE as i64),
+                &((i64::from(page) - 1) * ARCHIVE_PAGE_SIZE as i64),
+            ],
+        )
+        .await
+        .map_err(AppError::query)?;
+    let (posts, total) = super::queries::split_page_rows(&rows, |row| ArchivePost {
+        id: row.get("id"),
+        title: row.get("title"),
+        slug: row.get("slug"),
+        published_at: row.get("published_at"),
+        reading_time: row.get::<_, i32>("reading_time").max(1) as u32,
+        tags: row.get("tags"),
+    });
     let response = ArchiveResponse { posts, total };
     crate::cache::set_archive(cache_gen, page, response.clone()).await;
     Ok(response)

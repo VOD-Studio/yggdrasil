@@ -40,28 +40,9 @@ fn clamp_pagination(page: i32, per_page: i32) -> (i32, i32) {
     (page.clamp(1, MAX_PAGE), per_page.clamp(1, MAX_PER_PAGE))
 }
 
-/// 首页与归档共用已发布文章总数，随文章列表缓存一起失效。
-#[cfg(feature = "server")]
-pub(super) async fn published_post_count(client: &tokio_postgres::Client) -> Result<i64, AppError> {
-    let (cache_gen, cached) = crate::cache::get_total_published_posts().await;
-    if let Some(total) = cached {
-        return Ok(total);
-    }
-    let total = client
-        .query_one(
-            "SELECT COUNT(*) FROM posts WHERE status = 'published' AND deleted_at IS NULL",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?
-        .get(0);
-    crate::cache::set_total_published_posts(cache_gen, total).await;
-    Ok(total)
-}
-
 /// 获取已发布文章分页列表。
 ///
-/// 优先命中缓存；未命中时查询总数与分页记录，并按 published_at 降序排列。
+/// 优先命中缓存；未命中时在单条 SQL 内同时获取总数与分页记录，保证列表与总数同快照。
 #[server(ListPublishedPosts, endpoint = "list_published_posts", input = leptos::server_fn::codec::Json)]
 pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListResponse, ApiError> {
     // 钳制分页参数，防止无认证调用方请求超大每页数量导致内存放大 / DoS。
@@ -77,20 +58,27 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let total = published_post_count(&client).await?;
 
     let limit = i64::from(per_page);
     let offset = i64::from(page - 1) * limit;
     let rows = client
         .query(
             &format!(
-                "SELECT {POST_LIST_COLS},
-                        ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
-                              WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags
-                 FROM (
-                     SELECT * FROM posts WHERE status = 'published' AND deleted_at IS NULL
-                     ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT $1 OFFSET $2
-                 ) p
+                "WITH totals AS (
+                     SELECT COUNT(*) AS total FROM posts
+                     WHERE status = 'published' AND deleted_at IS NULL
+                 ), page AS (
+                     SELECT {POST_LIST_COLS},
+                            ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON t.id = pt.tag_id
+                                  WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags
+                     FROM posts p
+                     WHERE p.status = 'published' AND p.deleted_at IS NULL
+                     ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC
+                     LIMIT $1 OFFSET $2
+                 )
+                 SELECT totals.total, p.*
+                 FROM totals
+                 LEFT JOIN page p ON true
                  ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC"
             ),
             &[&limit, &offset],
@@ -98,7 +86,7 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
         .await
         .map_err(AppError::query)?;
 
-    let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
+    let (posts, total) = queries::split_page_rows(&rows, row_to_post_list_item);
 
     crate::cache::set_post_list(cache_gen, &cache_key, posts.clone(), total).await;
     Ok(PostListResponse { posts, total })
@@ -172,40 +160,38 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    // 真实总数（即使被 LIMIT 截断也返回完整计数）。
-    let total: i64 = client
-        .query_one(
-            "SELECT COUNT(*) FROM posts p
-             JOIN post_tags pt ON p.id = pt.post_id
-             JOIN tags t ON pt.tag_id = t.id
-             WHERE t.name = $1 AND p.status = 'published' AND p.deleted_at IS NULL",
-            &[&tag_name],
-        )
-        .await
-        .map_err(AppError::query)?
-        .get(0);
-
+    // 单条 SQL 同时返回真实总数（即使被 LIMIT 200 截断）与列表行，保证同快照。
     let rows = client
         .query(
             &format!(
-                "SELECT {POST_LIST_COLS},
-                        COALESCE(array_agg(t2.name) FILTER (WHERE t2.name IS NOT NULL), '{{}}') AS tags
-                 FROM posts p
-                 JOIN post_tags pt ON p.id = pt.post_id
-                 JOIN tags t ON pt.tag_id = t.id
-                 LEFT JOIN post_tags pt2 ON p.id = pt2.post_id
-                 LEFT JOIN tags t2 ON pt2.tag_id = t2.id
-                 WHERE t.name = $1 AND p.status = 'published' AND p.deleted_at IS NULL
-                 GROUP BY p.id
-                 ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC
-                 LIMIT 200"
+                "WITH matched AS (
+                     SELECT p.id
+                     FROM posts p
+                     JOIN post_tags pt ON p.id = pt.post_id
+                     JOIN tags t ON pt.tag_id = t.id
+                     WHERE t.name = $1 AND p.status = 'published' AND p.deleted_at IS NULL
+                 ), totals AS (
+                     SELECT COUNT(*) AS total FROM matched
+                 ), page AS (
+                     SELECT {POST_LIST_COLS},
+                            ARRAY(SELECT t2.name FROM post_tags pt2 JOIN tags t2 ON t2.id = pt2.tag_id
+                                  WHERE pt2.post_id = p.id ORDER BY pt2.tag_id) AS tags
+                     FROM posts p
+                     JOIN matched m ON m.id = p.id
+                     ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC
+                     LIMIT 200
+                 )
+                 SELECT totals.total, p.*
+                 FROM totals
+                 LEFT JOIN page p ON true
+                 ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC"
             ),
             &[&tag_name],
         )
         .await
         .map_err(AppError::query)?;
 
-    let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
+    let (posts, total) = queries::split_page_rows(&rows, row_to_post_list_item);
 
     crate::cache::set_posts_by_tag(cache_gen, &tag_name, posts.clone(), total).await;
     Ok(PostListResponse { posts, total })
@@ -268,5 +254,59 @@ mod tests {
     fn clamp_pagination_max_per_page_boundary() {
         assert_eq!(clamp_pagination(1, MAX_PER_PAGE), (1, MAX_PER_PAGE));
         assert_eq!(clamp_pagination(1, MAX_PER_PAGE - 1), (1, MAX_PER_PAGE - 1));
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn single_snapshot_pagination_handles_empty_and_out_of_range_pages() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role)
+                 VALUES (1, 'page_admin', 'page@example.com', 'unused', 'admin');",
+            )
+            .await;
+            crate::cache::invalidate_all_post_caches();
+
+            let empty_list = list_published_posts(1, 10).await.unwrap();
+            assert_eq!((empty_list.posts.len(), empty_list.total), (0, 0));
+            let empty_archive = super::super::archive::list_archive_posts(1).await.unwrap();
+            assert_eq!((empty_archive.posts.len(), empty_archive.total), (0, 0));
+            let empty_tag = get_posts_by_tag("missing".into()).await.unwrap();
+            assert_eq!((empty_tag.posts.len(), empty_tag.total), (0, 0));
+
+            client
+                .batch_execute(
+                    "INSERT INTO posts (id, author_id, title, slug, content_md, content_html, status, published_at)
+                     VALUES
+                       (1, 1, '一篇', 'p1', 'a', '<p>a</p>', 'published', '2026-05-01T00:00:00Z'),
+                       (2, 1, '二篇', 'p2', 'b', '<p>b</p>', 'published', '2026-05-02T00:00:00Z');
+                     INSERT INTO tags (id, name) VALUES (1, 'rust');
+                     INSERT INTO post_tags (post_id, tag_id) VALUES (1, 1), (2, 1);",
+                )
+                .await
+                .unwrap();
+            crate::cache::invalidate_all_post_caches();
+
+            let page1 = list_published_posts(1, 1).await.unwrap();
+            assert_eq!((page1.posts.len(), page1.total), (1, 2));
+            let beyond = list_published_posts(5, 10).await.unwrap();
+            assert_eq!((beyond.posts.len(), beyond.total), (0, 2));
+
+            let archive_beyond = super::super::archive::list_archive_posts(3).await.unwrap();
+            assert_eq!((archive_beyond.posts.len(), archive_beyond.total), (0, 2));
+
+            let tagged = get_posts_by_tag("rust".into()).await.unwrap();
+            assert_eq!((tagged.posts.len(), tagged.total), (2, 2));
+            assert_eq!(tagged.posts[0].slug, "p2");
+            assert_eq!(tagged.posts[1].slug, "p1");
+
+            let (filtered_beyond, filtered_total) =
+                queries::list_posts_filtered(&client, &PostListFilter::default(), 5, 10)
+                    .await
+                    .unwrap();
+            assert_eq!((filtered_beyond.len(), filtered_total), (0, 2));
+        });
     }
 }

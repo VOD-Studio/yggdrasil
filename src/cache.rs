@@ -90,13 +90,11 @@ pub(crate) fn invalidate_public_notebooks() {
 // 缓存 Key、统计与通用封装
 // ============================================================================
 
-/// 文章列表缓存键，区分分页列表与已发布总数。
+/// 文章列表缓存键。
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
 pub enum CacheKey {
     /// 已发布文章分页列表。
     PublishedPosts { page: i32, per_page: i32 },
-    /// 已发布文章总数。
-    TotalPublishedPosts,
 }
 
 /// 单个缓存的命中/未命中计数。
@@ -374,17 +372,6 @@ pub async fn set_post_list(
 ) {
     let _ = POST_LIST_CACHE
         .insert(generation, key.clone(), (posts, total))
-        .await;
-}
-
-pub async fn get_total_published_posts() -> (CacheGen, Option<i64>) {
-    let (generation, value) = POST_LIST_CACHE.get(CacheKey::TotalPublishedPosts).await;
-    (generation, value.map(|(_, total)| total))
-}
-
-pub async fn set_total_published_posts(generation: CacheGen, total: i64) {
-    let _ = POST_LIST_CACHE
-        .insert(generation, CacheKey::TotalPublishedPosts, (vec![], total))
         .await;
 }
 
