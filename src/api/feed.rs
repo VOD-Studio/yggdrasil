@@ -273,8 +273,9 @@ impl FeedDocument {
                 }
             })
             .collect();
-        let etag = HeaderValue::from_str(&format!("\"{}\"", hex::encode(Sha256::digest(&body))))
-            .expect("SHA256 is an ASCII entity tag");
+        let etag =
+            HeaderValue::from_str(&format!("W/\"{}\"", hex::encode(Sha256::digest(&body))))
+                .expect("SHA256 is an ASCII entity tag");
         Self {
             body: Bytes::from(body),
             encoded,
@@ -290,13 +291,20 @@ impl FeedDocument {
         request: &HeaderMap,
         algorithms: Option<CompressionAlgorithms>,
     ) -> Response {
+        let self_opaque = self
+            .etag
+            .to_str()
+            .ok()
+            .map(|s| s.strip_prefix("W/").unwrap_or(s))
+            .unwrap_or("");
         let unchanged = request
             .get(header::IF_NONE_MATCH)
             .and_then(|h| h.to_str().ok())
             .is_some_and(|value| {
                 value.split(',').any(|tag| {
-                    let tag = tag.trim().strip_prefix("W/").unwrap_or(tag.trim());
-                    tag == "*" || tag == self.etag.to_str().unwrap_or("")
+                    let trimmed = tag.trim();
+                    let opaque = trimmed.strip_prefix("W/").unwrap_or(trimmed);
+                    trimmed == "*" || opaque == self_opaque
                 })
             });
         let variant = algorithms
@@ -870,6 +878,10 @@ mod tests {
             assert!(!off.headers().contains_key(header::CONTENT_ENCODING));
             assert!(!off.headers().contains_key(header::VARY));
 
+            assert!(
+                document.etag.to_str().unwrap().starts_with("W/\""),
+                "跨编码共享的 Feed ETag 必须是弱验证器"
+            );
             let mut conditional = accept("br");
             conditional.insert(header::IF_NONE_MATCH, document.etag.clone());
             let response = document.response(content_type, &conditional, algorithms);

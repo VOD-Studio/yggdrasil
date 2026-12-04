@@ -390,6 +390,7 @@ pub(crate) async fn compress(
     let (mut parts, body) = response.into_parts();
     parts.headers.remove(header::ACCEPT_RANGES);
     parts.headers.remove(header::CONTENT_LENGTH);
+    weaken_etag(&mut parts.headers);
     parts
         .headers
         .insert(header::CONTENT_ENCODING, encoding.header_value());
@@ -410,6 +411,19 @@ pub(crate) async fn compress(
     // 下游在流结束后可能再次 poll；unfold 对此会 panic。
     .fuse();
     Response::from_parts(parts, Body::from_stream(stream))
+}
+
+/// 动态改变响应字节表示时，将强 ETag 降级为弱验证器（RFC 9110 §8.8.3.3）。
+fn weaken_etag(headers: &mut HeaderMap) {
+    let Some(current) = headers.get(header::ETAG).and_then(|v| v.to_str().ok()) else {
+        return;
+    };
+    if current.starts_with("W/") {
+        return;
+    }
+    if let Ok(weak) = HeaderValue::from_str(&format!("W/{current}")) {
+        headers.insert(header::ETAG, weak);
+    }
 }
 
 fn add_vary(headers: &mut HeaderMap) {
@@ -860,6 +874,19 @@ mod tests {
         assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
         assert_eq!(refused.headers()[header::VARY], "accept-encoding");
         assert!(!refused.headers().contains_key(header::CONTENT_ENCODING));
+
+        // 动态压缩须把强 ETag 降级为弱 ETag，已有弱 ETag 保持不变。
+        let strong = through_middleware("br, gzip", "gzip", || {
+            typed("text/html", Some((header::ETAG, "\"strong-123\"")))
+        })
+        .await;
+        assert_eq!(strong.headers()[header::CONTENT_ENCODING], "gzip");
+        assert_eq!(strong.headers()[header::ETAG], "W/\"strong-123\"");
+        let already_weak = through_middleware("br, gzip", "gzip", || {
+            typed("text/html", Some((header::ETAG, "W/\"weak-123\"")))
+        })
+        .await;
+        assert_eq!(already_weak.headers()[header::ETAG], "W/\"weak-123\"");
     }
 
     /// 流式响应（如流式 SSR）上游暂停时先送出已收到部分，不等正文结束。

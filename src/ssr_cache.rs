@@ -182,8 +182,9 @@ impl HtmlCache {
         if !self.enabled || body.len() > self.max_page_bytes {
             return None;
         }
-        let etag = HeaderValue::from_str(&format!("\"{}\"", hex::encode(Sha256::digest(&body))))
-            .expect("SHA256 is an ASCII entity tag");
+        let etag =
+            HeaderValue::from_str(&format!("W/\"{}\"", hex::encode(Sha256::digest(&body))))
+                .expect("SHA256 is an ASCII entity tag");
         let _guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         if generation != self.generation(&path)
             || self
@@ -262,13 +263,20 @@ fn hit_response(
     request: &HeaderMap,
     algorithms: Option<CompressionAlgorithms>,
 ) -> Response {
+    let page_opaque = page
+        .etag
+        .to_str()
+        .ok()
+        .map(|s| s.strip_prefix("W/").unwrap_or(s))
+        .unwrap_or("");
     let unchanged = request
         .get(header::IF_NONE_MATCH)
         .and_then(|h| h.to_str().ok())
         .is_some_and(|value| {
             value.split(',').any(|tag| {
-                let tag = tag.trim().strip_prefix("W/").unwrap_or(tag.trim());
-                tag == "*" || tag == page.etag.to_str().unwrap_or("")
+                let trimmed = tag.trim();
+                let opaque = trimmed.strip_prefix("W/").unwrap_or(trimmed);
+                trimmed == "*" || opaque == page_opaque
             })
         });
     let variant = algorithms
@@ -712,6 +720,10 @@ mod tests {
         let (etag, body) = cache
             .insert("/".into(), HeaderMap::new(), html.clone().into_bytes(), 0)
             .unwrap();
+        assert!(
+            etag.to_str().unwrap().starts_with("W/\""),
+            "跨编码共享的验证器必须是弱 ETag"
+        );
 
         // 变体补齐前：交给外层压缩层现压。
         let response = hit_response(cache.get("/").unwrap(), &request("br"), algorithms);
@@ -742,11 +754,21 @@ mod tests {
         }
 
         let mut revalidate = request("br");
-        revalidate.insert(header::IF_NONE_MATCH, etag);
+        revalidate.insert(header::IF_NONE_MATCH, etag.clone());
         let response = hit_response(cache.get("/").unwrap(), &revalidate, algorithms);
         assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
         assert!(!response.headers().contains_key(header::CONTENT_ENCODING));
         assert_eq!(served(response).await, (None, Vec::new()));
+
+        // RFC 9110 弱比较同时接受不带 W/ 前缀的同值标签。
+        let strong_form = etag.to_str().unwrap().strip_prefix("W/").unwrap();
+        let mut strong_revalidate = request("gzip");
+        strong_revalidate.insert(
+            header::IF_NONE_MATCH,
+            HeaderValue::from_str(strong_form).unwrap(),
+        );
+        let response = hit_response(cache.get("/").unwrap(), &strong_revalidate, algorithms);
+        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
 
         // 关闭压缩时只回原文，也不声明 Vary。
         let response = hit_response(cache.get("/").unwrap(), &request("br"), None);
