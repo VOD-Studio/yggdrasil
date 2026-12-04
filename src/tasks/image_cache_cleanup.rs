@@ -245,6 +245,32 @@ mod tests {
         tokio::fs::remove_dir_all(&dir).await.unwrap();
     }
 
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleanup_skips_links_to_files_and_directories() {
+        let root = temp_cache_dir();
+        let cache = root.join("cache");
+        let outside = root.join("outside");
+        std::fs::create_dir_all(&cache).unwrap();
+        std::fs::create_dir(&outside).unwrap();
+        let original = outside.join("original.webp");
+        let cached = cache.join("cached.webp");
+        std::fs::write(&original, b"original").unwrap();
+        std::fs::write(&cached, b"cache").unwrap();
+        let linked_dir = cache.join("linked-dir");
+        let linked_file = cache.join("linked.webp");
+        std::os::unix::fs::symlink(&outside, &linked_dir).unwrap();
+        std::os::unix::fs::symlink(&original, &linked_file).unwrap();
+
+        let (deleted, freed) = cleanup_image_cache_at(&cache, 0, 24).await.unwrap();
+        assert_eq!(deleted, vec![cached]);
+        assert_eq!(freed, 5);
+        assert_eq!(std::fs::read(&original).unwrap(), b"original");
+        assert!(linked_dir.is_symlink());
+        assert!(linked_file.is_symlink());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     #[tokio::test]
     async fn cleanup_with_huge_max_age_does_not_panic() {
         // C5 回归：极大保留期不得导致 u64 乘法溢出或 SystemTime 下溢 panic。

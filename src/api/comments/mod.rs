@@ -40,3 +40,89 @@ pub use update::trash_comment;
 /// 评论审核通过/垃圾/回收站（不鉴权，供 web 与 MCP 入口共用）。
 #[cfg(feature = "server")]
 pub(crate) use update::{approve_comment_impl, spam_comment_impl, trash_comment_impl};
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn concurrent_comment_submissions_and_moderation_refresh_public_reads() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users, posts, comments RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role)
+                 VALUES (1, 'comment_admin', 'owner@example.com', 'unused', 'admin');
+                 INSERT INTO posts (id, author_id, title, slug, content_md, status)
+                 VALUES (1, 1, '文章', 'comments-test', '正文', 'published'),
+                        (2, 1, '另一篇', 'other-comments-test', '正文', 'published')",
+            )
+            .await;
+            crate::cache::invalidate_all_comments();
+            assert_eq!(get_comments(1).await.unwrap().count, 0);
+
+            let submit = |content: &'static str| {
+                create_comment(
+                    1,
+                    None,
+                    "读者".into(),
+                    "reader@example.com".into(),
+                    Some("https://example.com/reader".into()),
+                    content.into(),
+                    String::new(),
+                )
+            };
+            let submissions = futures::future::join_all(
+                ["同一条评论", " 同一条评论 ", "同一条评论", "同一条评论"].map(submit),
+            )
+            .await;
+            let mut ids = Vec::new();
+            for result in submissions {
+                let response = result.unwrap();
+                if response.success {
+                    ids.push(response.comment_id.unwrap());
+                } else {
+                    assert_eq!(response.error_code.as_deref(), Some("duplicate"));
+                }
+            }
+            assert_eq!(ids.len(), 1);
+            let id = ids[0];
+            assert_eq!(
+                client
+                    .query_one("SELECT count(*) FROM comments", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, i64>(0),
+                1
+            );
+            assert_eq!(
+                check_pending_status(vec![id]).await.unwrap()[0].status,
+                "pending"
+            );
+            assert_eq!(get_comments(1).await.unwrap().count, 0);
+
+            assert!(approve_comment_impl(id).await.unwrap());
+            assert_eq!(
+                check_pending_status(vec![id]).await.unwrap()[0].status,
+                "approved"
+            );
+            let approved = get_comments(1).await.unwrap();
+            assert_eq!(approved.count, 1);
+            assert_eq!(approved.comments[0].id, id);
+            assert_eq!(approved.comments[0].author_name, "读者");
+            assert_eq!(
+                approved.comments[0].author_url.as_deref(),
+                Some("https://example.com/reader")
+            );
+            assert_eq!(get_comments(2).await.unwrap().count, 0);
+
+            assert!(trash_comment_impl(id).await.unwrap());
+            assert_eq!(
+                check_pending_status(vec![id]).await.unwrap()[0].status,
+                "trash"
+            );
+            assert_eq!(get_comments(1).await.unwrap().count, 0);
+        });
+    }
+}

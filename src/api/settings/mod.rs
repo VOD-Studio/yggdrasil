@@ -289,3 +289,47 @@ pub use security::*;
 pub use site::*;
 pub use system::*;
 pub use trash::*;
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn settings_batch_leaves_existing_values_untouched_if_a_later_key_fails() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db("ygg_mcp_test", "").await;
+            // 单个连接上的临时表模拟后续配置写入失败。
+            client
+                .batch_execute(
+                    "CREATE TEMP TABLE settings (
+                     key text PRIMARY KEY, value text NOT NULL CHECK (value <> '拒绝'),
+                     updated_at timestamptz NOT NULL DEFAULT NOW()
+                 );
+                 INSERT INTO settings (key, value) VALUES ('app_base_url', 'https://example.com')",
+                )
+                .await
+                .unwrap();
+            let result = upsert_settings(
+                &**client,
+                &[
+                    ("app_base_url", "http://example.com".into()),
+                    ("cookie_secure", "拒绝".into()),
+                ],
+            )
+            .await;
+            let values = load_setting_values(&client, &["app_base_url", "cookie_secure"]).await;
+            client
+                .batch_execute("DROP TABLE pg_temp.settings")
+                .await
+                .unwrap();
+            assert!(result.is_err());
+            let values = values.unwrap();
+            assert_eq!(
+                values.get("app_base_url").map(String::as_str),
+                Some("https://example.com")
+            );
+            assert!(!values.contains_key("cookie_secure"));
+        });
+    }
+}

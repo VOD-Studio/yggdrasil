@@ -642,6 +642,145 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn registration_stays_closed_after_the_first_admin_is_blocked() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) =
+                crate::db::fresh_db("ygg_mcp_test", "TRUNCATE users RESTART IDENTITY CASCADE")
+                    .await;
+            let submit = |name: &'static str| {
+                register(
+                    name.into(),
+                    format!("{name}@example.com"),
+                    "test-password".into(),
+                )
+            };
+            let (first, second) = tokio::join!(submit("first_admin"), submit("second_admin"));
+            let (first, second) = (first.unwrap(), second.unwrap());
+            assert_ne!(first.success, second.success);
+            assert_eq!(
+                if first.success { second } else { first }.message,
+                "Registration is closed"
+            );
+            assert_eq!(
+                client
+                    .query_one("SELECT role FROM users", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, String>(0),
+                "admin"
+            );
+
+            client
+                .execute("UPDATE users SET role = 'blocked'", &[])
+                .await
+                .unwrap();
+            let closed = submit("another_admin").await.unwrap();
+            assert!(!closed.success);
+            assert_eq!(closed.message, "Registration is closed");
+            assert_eq!(
+                client
+                    .query_one("SELECT role FROM users", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, String>(0),
+                "blocked"
+            );
+        });
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn login_keeps_only_the_latest_sessions_after_lowering_the_limit() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users RESTART IDENTITY CASCADE",
+            )
+            .await;
+            let password = "test-password";
+            let hash = hash_password_blocking(password.into()).await.unwrap();
+            client.execute(
+                "INSERT INTO users (id, username, email, password_hash, role, session_generation)
+                 VALUES (1, 'session_admin', 'session@example.com', $1, 'admin', 7)",
+                &[&hash],
+            ).await.unwrap();
+            client.execute(
+                "INSERT INTO sessions (user_id, token_hash, created_at, expires_at, generation)
+                 SELECT 1, 'old-' || n, NOW() - (7 - n) * INTERVAL '1 minute',
+                        NOW() + INTERVAL '1 hour', 7
+                 FROM generate_series(1, 6) AS n",
+                &[],
+            ).await.unwrap();
+            crate::api::settings::upsert_setting(&**client, "security_max_sessions_per_user", "3")
+                .await.unwrap();
+            crate::cache::invalidate_security_settings();
+
+            assert!(login("session@example.com".into(), password.into()).await.unwrap().success);
+            let sessions = client.query(
+                "SELECT token_hash::text, generation FROM sessions WHERE user_id = 1 AND expires_at > NOW()
+                 ORDER BY created_at, id",
+                &[],
+            ).await.unwrap();
+            assert_eq!(sessions.len(), 3);
+            assert_eq!(sessions[0].get::<_, &str>(0), "old-5");
+            assert_eq!(sessions[1].get::<_, &str>(0), "old-6");
+            assert_eq!(sessions[2].get::<_, i32>(1), 7);
+            assert!(!sessions[2].get::<_, &str>(0).starts_with("old-"));
+
+            client.execute("DELETE FROM settings WHERE key = 'security_max_sessions_per_user'", &[])
+                .await.unwrap();
+            crate::cache::invalidate_security_settings();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn old_sessions_are_rejected_with_or_without_a_cached_user() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role, session_generation)
+                 VALUES (1, 'session_admin', 'session@example.com', 'unused', 'admin', 4)",
+            )
+            .await;
+            let tokens = [session::generate_token(), session::generate_token()];
+            for token in &tokens {
+                client
+                    .execute(
+                        "INSERT INTO sessions (user_id, token_hash, expires_at, generation)
+                     VALUES (1, $1, NOW() + INTERVAL '1 hour', 4)",
+                        &[&session::hash_token(token)],
+                    )
+                    .await
+                    .unwrap();
+            }
+            let warm_hash = session::hash_token(&tokens[0]);
+            assert!(get_user_by_token(&tokens[0]).await.unwrap().is_some());
+            assert!(crate::cache::get_session_user(&warm_hash).await.is_some());
+            client
+                .batch_execute(
+                    "UPDATE users SET role = 'blocked' WHERE id = 1;
+                 UPDATE users SET role = 'admin' WHERE id = 1",
+                )
+                .await
+                .unwrap();
+            let generation: i32 = client
+                .query_one("SELECT session_generation FROM users WHERE id = 1", &[])
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(generation, 6);
+
+            for token in &tokens {
+                assert!(get_user_by_token(token).await.unwrap().is_none());
+            }
+            assert!(crate::cache::get_session_user(&warm_hash).await.is_none());
+        });
+    }
+
+    #[test]
     fn validate_username_valid() {
         assert!(validate_username("admin").is_ok());
         assert!(validate_username("user_123").is_ok());

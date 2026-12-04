@@ -487,6 +487,61 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn comments_migration_can_be_reapplied_with_its_trigger_already_present() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, mut client) = crate::db::fresh_db("ygg_mcp_test", "").await;
+            let (_, comments_sql) = MIGRATIONS
+                .iter()
+                .find(|(version, _)| *version == "005")
+                .unwrap();
+            let tx = client.transaction().await.unwrap();
+            tx.batch_execute(comments_sql).await.unwrap();
+            let count: i64 = tx
+                .query_one(
+                    "SELECT count(*) FROM pg_trigger
+                 WHERE tgrelid = 'comments'::regclass AND tgname = 'trg_comments_updated_at'",
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(count, 1);
+            tx.rollback().await.unwrap();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn migrations_preserve_search_indexes_and_only_one_session_token_index() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db("ygg_mcp_test", "").await;
+            let session_indexes = client.query(
+                "SELECT indisunique FROM pg_index
+                 WHERE indrelid = 'sessions'::regclass AND indisvalid AND indnatts = 1
+                   AND indkey[0] = (SELECT attnum FROM pg_attribute
+                                    WHERE attrelid = 'sessions'::regclass AND attname = 'token_hash')",
+                &[],
+            ).await.unwrap();
+            assert_eq!(session_indexes.len(), 1);
+            assert!(session_indexes[0].get::<_, bool>(0));
+
+            for (name, definition) in [
+                ("idx_posts_search_trgm", "USING gin (search_text gin_trgm_ops)"),
+                ("note_revisions_tag_search", "USING gin (note_tags_search_text(tags) gin_trgm_ops)"),
+                ("idx_posts_archive_order", "(COALESCE(published_at, created_at) DESC, id DESC)"),
+            ] {
+                let sql: String = client.query_one(
+                    "SELECT pg_get_indexdef(indexrelid) FROM pg_index
+                     WHERE indexrelid = to_regclass($1) AND indisvalid",
+                    &[&name],
+                ).await.unwrap_or_else(|error| panic!("索引 {name} 不可用：{error}")).get(0);
+                assert!(sql.contains(definition), "{sql}");
+            }
+        });
+    }
+
+    #[test]
     fn katex_migration_preserves_non_formula_html() {
         let before = r#"<!-- base class="overline" --><p class="base underline" title="overline">base &amp; underline</p><pre><code>&lt;span class="base"&gt;</code></pre>"#;
         let formula = r#"<span class="katex"><span class="katex-html" aria-hidden="true"><span class="base"><span class="mord overline" title="base &amp; overline">overline &amp; base</span></span></span></span>"#;
