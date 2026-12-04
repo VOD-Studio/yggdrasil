@@ -483,7 +483,11 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         routeHead.includes(`<link rel="modulepreload" href="/pkg/__wasm_split.${hashes.split}.js"`),
       );
     }
-    for (const entry of [mainWasm, `/pkg/yggdrasil.${hashes.js}.js`]) {
+    for (const entry of [
+      mainWasm,
+      `/pkg/yggdrasil.${hashes.js}.js`,
+      `/pkg/__wasm_split.${hashes.split}.js`,
+    ]) {
       const r = await fetch(`${base}${entry}`);
       await r.arrayBuffer();
       check(

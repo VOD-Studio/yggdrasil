@@ -3,8 +3,15 @@
 
 #![cfg(feature = "server")]
 
-/// 前端入口文件前缀（`[package.metadata.leptos] output-name = "yggdrasil"`）。
-const PKG_ENTRY_PREFIX: &str = "/pkg/yggdrasil.";
+/// 前端入口三件套前缀（主 JS/WASM 与分包加载器）。
+/// 未完成内容寻址重命名（`entry: content-addressed`）前都不得长期缓存。
+const PKG_ENTRY_PREFIXES: [&str; 2] = ["/pkg/yggdrasil.", "/pkg/__wasm_split."];
+
+fn is_pkg_entry_file(path: &str) -> bool {
+    PKG_ENTRY_PREFIXES
+        .iter()
+        .any(|prefix| path.starts_with(prefix))
+}
 
 /// `/pkg/` 下的文件名是否形如 `<name>.<22 位 [A-Za-z0-9_-]>.<扩展名>`（cargo-leptos 的内容哈希命名）。
 fn is_hashed_pkg_file(path: &str) -> bool {
@@ -113,11 +120,11 @@ pub(crate) fn cache_control_for_path(
     }
 
     // /pkg/ 下带 22 位内容哈希的文件可长期缓存；其余随部署变化。
-    // 入口 `yggdrasil.<哈希>.{js,wasm}` 仅在发布装配按最终内容重命名后才 immutable，
-    // 否则只改懒加载分包时会替换加载器文件名而入口同名，长期缓存会导致水合失败。
+    // 入口三件套（`yggdrasil.<哈希>.{js,wasm}` 与 `__wasm_split.<哈希>.js`）仅在发布装配
+    // 按最终内容重命名后才 immutable，否则未内容寻址时长期缓存会导致水合失败。
     if path.starts_with("/pkg/") {
         let immutable = is_hashed_pkg_file(path)
-            && (entry_content_addressed || !path.starts_with(PKG_ENTRY_PREFIX));
+            && (entry_content_addressed || !is_pkg_entry_file(path));
         return Some(HeaderValue::from_static(if immutable {
             IMMUTABLE
         } else {
@@ -582,7 +589,6 @@ mod tests {
             ),
             (
                 &[
-                    "/pkg/__wasm_split.AbCdEfGhIjKlMnOpQrStUv.js",
                     "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
                     "/pkg/split___home_route_view_42.A-_dEfGhIjKlMnOpQrStU0.wasm",
                 ],
@@ -590,34 +596,40 @@ mod tests {
                 false,
                 Some(IMMUTABLE),
             ),
-            // 未内容寻址的入口文件与非法哈希仍须校验。
+            // 未内容寻址的入口三件套与非法哈希仍须校验。
             (
                 &[
                     "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.wasm",
                     "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
+                    "/pkg/__wasm_split.AbCdEfGhIjKlMnOpQrStUv.js",
                     "/pkg/chunk_12.short.wasm",
                     "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUvX.wasm",
                     "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrSt!v.wasm",
                     "/pkg/__wasm_split_manifest.json",
                     "/admin.css",
                 ],
-                get_only,
+                get_head,
                 false,
                 Some(NO_CACHE),
             ),
-            // 发布装配内容寻址后入口文件可 immutable；无哈希文件仍校验。
+            // 发布装配内容寻址后入口三件套可 immutable；无哈希文件仍校验。
             (
                 &[
                     "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.wasm",
                     "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
+                    "/pkg/__wasm_split.AbCdEfGhIjKlMnOpQrStUv.js",
                     "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
                 ],
-                get_only,
+                get_head,
                 true,
                 Some(IMMUTABLE),
             ),
             (
-                &["/pkg/yggdrasil.wasm", "/pkg/__wasm_split_manifest.json"],
+                &[
+                    "/pkg/yggdrasil.wasm",
+                    "/pkg/__wasm_split.js",
+                    "/pkg/__wasm_split_manifest.json",
+                ],
                 get_only,
                 true,
                 Some(NO_CACHE),

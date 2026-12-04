@@ -389,13 +389,15 @@ fn validate_site_assets(options: &LeptosOptions) -> bool {
         )
     });
 
-    let (mut js, mut wasm, mut manifest, mut entry_content_addressed) = (None, None, None, false);
+    let (mut js, mut wasm, mut split, mut manifest, mut entry_content_addressed) =
+        (None, None, None, None, false);
     for line in hashes.lines() {
         if let Some((key, value)) = line.trim().split_once(':') {
             let value = value.trim().to_string();
             match key.trim() {
                 "js" => js = Some(value),
                 "wasm" => wasm = Some(value),
+                "split" => split = Some(value),
                 "manifest" => manifest = Some(value),
                 "entry" => entry_content_addressed = value == "content-addressed",
                 _ => {}
@@ -423,6 +425,12 @@ fn validate_site_assets(options: &LeptosOptions) -> bool {
             }
         }
         None => missing.push(format!("{}（缺少 wasm 行）", hash_path.display())),
+    }
+    if let Some(hash) = split {
+        let file = pkg.join(format!("__wasm_split.{hash}.js"));
+        if !file.is_file() {
+            missing.push(file.display().to_string());
+        }
     }
     if let Some(hash) = manifest {
         let file = pkg.join(format!("__wasm_split_manifest.{hash}.json"));
