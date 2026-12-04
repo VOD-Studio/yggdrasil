@@ -27,7 +27,8 @@ use crate::db::pool::get_conn;
 /// 前台友链列表（仅活跃，按 sort_order 升序）。公开接口，无需登录。
 #[server(ListFriendLinks, endpoint = "list_friend_links", input = leptos::server_fn::codec::Json)]
 pub async fn list_friend_links() -> Result<Vec<FriendLink>, ApiError> {
-    if let Some(links) = cache::get_friend_links().await {
+    let (cache_gen, cached) = cache::get_friend_links().await;
+    if let Some(links) = cached {
         return Ok(links);
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
@@ -43,7 +44,7 @@ pub async fn list_friend_links() -> Result<Vec<FriendLink>, ApiError> {
         .await
         .map_err(AppError::query)?;
     let links: Vec<FriendLink> = rows.iter().map(row_to_friend_link).collect();
-    cache::set_friend_links(links.clone()).await;
+    cache::set_friend_links(cache_gen, links.clone()).await;
     Ok(links)
 }
 

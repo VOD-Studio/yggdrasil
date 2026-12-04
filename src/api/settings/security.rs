@@ -114,8 +114,9 @@ pub(crate) async fn runtime_security_settings() -> SecuritySettings {
 pub async fn get_security_settings() -> Result<SecuritySettings, ApiError> {
     let _user = get_current_admin_user().await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
+    let cache_gen = crate::cache::security_settings_generation();
     let s = load_security_settings(&client).await?;
-    crate::cache::set_security_settings(s.clone()).await;
+    crate::cache::set_security_settings(cache_gen, s.clone()).await;
     Ok(s)
 }
 

@@ -24,7 +24,8 @@ const SITE_KEYS: [&str; 5] = [
 /// 读取站点公开配置（公开接口，先查 moka 缓存，未命中查库回填）。
 #[server(GetSiteSettings, endpoint = "get_site_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
-    if let Some(cached) = crate::cache::get_site_settings().await {
+    let (cache_gen, cached) = crate::cache::get_site_settings().await;
+    if let Some(cached) = cached {
         return Ok(cached);
     }
 
@@ -40,7 +41,7 @@ pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
         home_intro: take(&mut values, "site_home_intro"),
         site_description: take(&mut values, "site_description"),
     };
-    crate::cache::set_site_settings(settings.clone()).await;
+    crate::cache::set_site_settings(cache_gen, settings.clone()).await;
     Ok(settings)
 }
 

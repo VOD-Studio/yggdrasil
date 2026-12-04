@@ -43,8 +43,8 @@ pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
         .map_err(AppError::query)?;
 
     let pending_comments = match crate::cache::get_pending_count().await {
-        Some(count) => count,
-        None => {
+        (_, Some(count)) => count,
+        (cache_gen, None) => {
             let count: i64 = client
                 .query_one(
                     "SELECT COUNT(*) FROM comments WHERE status = 'pending' AND deleted_at IS NULL",
@@ -53,7 +53,7 @@ pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
                 .await
                 .map_err(AppError::query)?
                 .get(0);
-            crate::cache::set_pending_count(count).await;
+            crate::cache::set_pending_count(cache_gen, count).await;
             count
         }
     };

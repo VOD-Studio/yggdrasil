@@ -221,7 +221,8 @@ pub async fn export_logs(
 #[server(GetLogTargets, endpoint = "get_log_targets", input = leptos::server_fn::codec::Json)]
 pub async fn get_log_targets() -> Result<Vec<String>, ApiError> {
     let _user = get_current_admin_user().await?;
-    if let Some(cached) = crate::cache::get_log_targets().await {
+    let (cache_gen, cached) = crate::cache::get_log_targets().await;
+    if let Some(cached) = cached {
         return Ok(cached);
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
@@ -230,7 +231,7 @@ pub async fn get_log_targets() -> Result<Vec<String>, ApiError> {
         .await
         .map_err(AppError::query)?;
     let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-    crate::cache::set_log_targets(targets.clone()).await;
+    crate::cache::set_log_targets(cache_gen, targets.clone()).await;
     Ok(targets)
 }
 

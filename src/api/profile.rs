@@ -182,7 +182,8 @@ pub async fn update_profile(
         avatar_url,
         ..user
     };
-    crate::cache::set_session_user(&session::hash_token(&token), updated.clone()).await;
+    let cache_gen = crate::cache::SESSION_CACHE.generation();
+    crate::cache::set_session_user(cache_gen, &session::hash_token(&token), updated.clone()).await;
     crate::cache::invalidate_all_comments();
 
     Ok(UpdateProfileResponse {
@@ -290,7 +291,8 @@ pub async fn change_password(
         session_generation: new_generation,
         ..user
     };
-    crate::cache::set_session_user(&token_hash, refreshed).await;
+    let cache_gen = crate::cache::SESSION_CACHE.generation();
+    crate::cache::set_session_user(cache_gen, &token_hash, refreshed).await;
 
     let message = if revoke_mcp_tokens {
         format!("密码已修改，其他设备已退出登录，已吊销 {revoked} 个 MCP 令牌")

@@ -322,7 +322,8 @@ pub struct CurrentUserResponse {
 pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiError> {
     let token_hash = session::hash_token(token);
 
-    if let Some(cached) = crate::cache::get_session_user(&token_hash).await {
+    let (cache_gen, cached) = crate::cache::get_session_user(&token_hash).await;
+    if let Some(cached) = cached {
         // 缓存命中后同时校验 session 是否存在/未过期、角色与世代号。
         let session_state: Option<(i32, String)> = get_conn()
             .await
@@ -391,7 +392,7 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
     };
 
     if let Some(ref u) = user {
-        crate::cache::set_session_user(&token_hash, u.clone()).await;
+        crate::cache::set_session_user(cache_gen, &token_hash, u.clone()).await;
     }
 
     Ok(user)
@@ -758,7 +759,7 @@ mod tests {
             }
             let warm_hash = session::hash_token(&tokens[0]);
             assert!(get_user_by_token(&tokens[0]).await.unwrap().is_some());
-            assert!(crate::cache::get_session_user(&warm_hash).await.is_some());
+            assert!(crate::cache::get_session_user(&warm_hash).await.1.is_some());
             client
                 .batch_execute(
                     "UPDATE users SET role = 'blocked' WHERE id = 1;
@@ -776,7 +777,7 @@ mod tests {
             for token in &tokens {
                 assert!(get_user_by_token(token).await.unwrap().is_none());
             }
-            assert!(crate::cache::get_session_user(&warm_hash).await.is_none());
+            assert!(crate::cache::get_session_user(&warm_hash).await.1.is_none());
         });
     }
 

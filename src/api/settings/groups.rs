@@ -54,7 +54,7 @@ macro_rules! define_settings_group {
         load: $load_fn:ident,
         get: ($get_struct:ident, $get_fn:ident, $get_ep:tt),
         update: ($update_struct:ident, $update_fn:ident, $update_ep:tt),
-        $( cache_set: $cache_set:path, )?
+        $( cache_set: ($cache_gen:path, $cache_set:path), )?
         $( after_write: $after_write:path, )?
         fields: [
             $(
@@ -103,8 +103,9 @@ macro_rules! define_settings_group {
         pub async fn $get_fn() -> Result<$ty, ApiError> {
             let _user = get_current_admin_user().await?;
             let client = get_conn().await.map_err(AppError::db_conn)?;
+            $( let cache_gen = $cache_gen(); )?
             let settings = $load_fn(&client).await?;
-            $( $cache_set(settings.clone()).await; )?
+            $( $cache_set(cache_gen, settings.clone()).await; )?
             Ok(settings)
         }
 
@@ -200,7 +201,10 @@ define_settings_group! {
     load: load_image_cache_settings,
     get: (GetImageCacheSettings, get_image_cache_settings, "get_image_cache_settings"),
     update: (UpdateImageCacheSettings, update_image_cache_settings, "update_image_cache_settings"),
-    cache_set: crate::cache::set_image_cache_settings,
+    cache_set: (
+        crate::cache::image_cache_settings_generation,
+        crate::cache::set_image_cache_settings
+    ),
     after_write: crate::tasks::cache_sync::sync_after_write,
     fields: [
         (disk_cache_max_mb: u32, db: "image_disk_cache_max_mb", env: "IMAGE_DISK_CACHE_MAX_MB", default: m::DEFAULT_IMAGE_DISK_CACHE_MAX_MB, expected: "正整数", clamp: ImageCacheSettings::clamp_max_mb),

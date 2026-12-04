@@ -33,7 +33,8 @@ pub async fn get_post_stats() -> Result<PostStatsResponse, ApiError> {
 /// 调用方须先完成管理员鉴权。
 #[cfg(feature = "server")]
 pub(crate) async fn load_post_stats() -> Result<PostStats, AppError> {
-    if let Some(cached) = crate::cache::get_post_stats().await {
+    let (cache_gen, cached) = crate::cache::get_post_stats().await;
+    if let Some(cached) = cached {
         return Ok(cached);
     }
 
@@ -97,6 +98,6 @@ pub(crate) async fn load_post_stats() -> Result<PostStats, AppError> {
         monthly_published,
         ..stats
     };
-    crate::cache::set_post_stats(stats.clone()).await;
+    crate::cache::set_post_stats(cache_gen, stats.clone()).await;
     Ok(stats)
 }

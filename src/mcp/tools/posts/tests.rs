@@ -236,9 +236,10 @@ async fn post_write_service_database_impl() {
     assert_eq!(asset_ref_count(&client, mcp_id).await, 0);
 
     // 仅状态变更也须失效标签缓存；重复发布不改 published_at；显式日期同步 created_at。
-    crate::cache::set_posts_by_tag("tag", vec![], 0).await;
+    let (tag_gen, _) = crate::cache::get_posts_by_tag("tag").await;
+    crate::cache::set_posts_by_tag(tag_gen, "tag", vec![], 0).await;
     call_mcp!(publish_post, pid(mcp_id)).unwrap();
-    assert!(crate::cache::get_posts_by_tag("tag").await.is_none());
+    assert!(crate::cache::get_posts_by_tag("tag").await.1.is_none());
     let published: DateTime<Utc> = query_post(&client, "published_at", mcp_id).await.get(0);
     call_mcp!(publish_post, pid(mcp_id)).unwrap();
     assert_eq!(
@@ -360,8 +361,9 @@ async fn post_write_service_database_impl() {
             .post
             .is_some()
     );
-    assert!(crate::cache::get_post_by_slug("web-shared").await.is_some());
-    crate::cache::set_posts_by_tag("tag", vec![], 0).await;
+    assert!(crate::cache::get_post_by_slug("web-shared").await.1.is_some());
+    let (tag_gen, _) = crate::cache::get_posts_by_tag("tag").await;
+    crate::cache::set_posts_by_tag(tag_gen, "tag", vec![], 0).await;
     let replaced = web_update(
         web_id,
         "新完整标题",
@@ -393,8 +395,8 @@ async fn post_write_service_database_impl() {
     );
     assert!(post_tags(&client, web_id).await.is_empty());
     assert_eq!(asset_ref_count(&client, web_id).await, 0);
-    assert!(crate::cache::get_post_by_slug("web-shared").await.is_none());
-    assert!(crate::cache::get_posts_by_tag("tag").await.is_none());
+    assert!(crate::cache::get_post_by_slug("web-shared").await.1.is_none());
+    assert!(crate::cache::get_posts_by_tag("tag").await.1.is_none());
 
     // 越权编辑与回收站文章编辑均被拒绝。
     let foreign = service::create(

@@ -6,7 +6,6 @@
 
 #![cfg(feature = "server")]
 
-use std::borrow::Borrow;
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
@@ -154,9 +153,15 @@ pub struct CacheStatSnapshot {
     pub hit_rate: f64,
 }
 
-/// 封装 `moka::future::Cache` 与可选命中率统计。
+/// 缓存读世代令牌：未命中或查库前捕获，回填时与当前世代比对，
+/// 确保失效前开始的查询无法把旧结果写回新世代。
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub struct CacheGen(u64);
+
+/// 封装 `moka::future::Cache`、世代隔离与可选命中率统计。
 pub struct TrackedCache<K, V> {
-    inner: Cache<K, V>,
+    generation: AtomicU64,
+    inner: Cache<(u64, K), V>,
     stats: Option<CacheStats>,
 }
 
@@ -169,6 +174,7 @@ where
 {
     fn new(max_capacity: u64, ttl_secs: u64, stat_name: Option<&'static str>) -> Self {
         Self {
+            generation: AtomicU64::new(0),
             inner: Cache::builder()
                 .max_capacity(max_capacity)
                 .time_to_live(Duration::from_secs(ttl_secs))
@@ -177,31 +183,35 @@ where
         }
     }
 
-    async fn get<Q>(&self, key: &Q) -> Option<V>
-    where
-        K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        let value = self.inner.get(key).await;
-        match &self.stats {
+    pub(crate) fn generation(&self) -> CacheGen {
+        CacheGen(self.generation.load(Ordering::Acquire))
+    }
+
+    async fn get(&self, key: K) -> (CacheGen, Option<V>) {
+        let generation = self.generation();
+        let value = self.inner.get(&(generation.0, key)).await;
+        let value = match &self.stats {
             Some(stats) => stats.record(value),
             None => value,
+        };
+        (generation, value)
+    }
+
+    async fn insert(&self, generation: CacheGen, key: K, value: V) -> bool {
+        if self.generation.load(Ordering::Acquire) != generation.0 {
+            return false;
         }
+        self.inner.insert((generation.0, key), value).await;
+        true
     }
 
-    async fn insert(&self, key: K, value: V) {
-        self.inner.insert(key, value).await;
-    }
-
-    async fn invalidate<Q>(&self, key: &Q)
-    where
-        K: Borrow<Q>,
-        Q: Eq + Hash + ?Sized,
-    {
-        self.inner.invalidate(key).await;
+    async fn invalidate(&self, key: K) {
+        let generation = self.generation.load(Ordering::Acquire);
+        self.inner.invalidate(&(generation, key)).await;
     }
 
     pub fn invalidate_all(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
         self.inner.invalidate_all();
     }
 
@@ -220,17 +230,20 @@ macro_rules! define_caches {
     () => {};
     (
         slot $name:ident : $val:ty, cap = $cap:expr, ttl = $ttl:expr, stats = $stats:expr,
-        get = $get:ident, set = $set:ident $(, invalidate = $inv:ident)? ;
+        get = $get:ident, set = $set:ident $(, gen = $gen:ident)? $(, invalidate = $inv:ident)? ;
         $($rest:tt)*
     ) => {
         static $name: LazyLock<SlotCache<$val>> =
             LazyLock::new(|| TrackedCache::new($cap, $ttl, $stats));
-        pub async fn $get() -> Option<$val> {
-            $name.get(&()).await
+        pub async fn $get() -> (CacheGen, Option<$val>) {
+            $name.get(()).await
         }
-        pub async fn $set(value: $val) {
-            $name.insert((), value).await;
+        pub async fn $set(generation: CacheGen, value: $val) {
+            let _ = $name.insert(generation, (), value).await;
         }
+        $(pub fn $gen() -> CacheGen {
+            $name.generation()
+        })?
         $(pub fn $inv() {
             $name.invalidate_all();
         })?
@@ -238,17 +251,17 @@ macro_rules! define_caches {
     };
     (
         mapped $vis:vis $name:ident : $key:ty => $val:ty, cap = $cap:expr, ttl = $ttl:expr, stats = $stats:expr,
-        get = $get:ident ($arg:ident : $arg_ty:ty) => $lookup:expr,
+        get = $get:ident ($arg:ident : $arg_ty:ty),
         set = $set:ident => $owned:expr $(, invalidate = $inv:ident)? ;
         $($rest:tt)*
     ) => {
         $vis static $name: LazyLock<TrackedCache<$key, $val>> =
             LazyLock::new(|| TrackedCache::new($cap, $ttl, $stats));
-        pub async fn $get($arg: $arg_ty) -> Option<$val> {
-            $name.get($lookup).await
+        pub async fn $get($arg: $arg_ty) -> (CacheGen, Option<$val>) {
+            $name.get($owned).await
         }
-        pub async fn $set($arg: $arg_ty, value: $val) {
-            $name.insert($owned, value).await;
+        pub async fn $set(generation: CacheGen, $arg: $arg_ty, value: $val) {
+            let _ = $name.insert(generation, $owned, value).await;
         }
         $(pub fn $inv() {
             $name.invalidate_all();
@@ -285,9 +298,10 @@ define_caches! {
         get = get_site_settings, set = set_site_settings, invalidate = invalidate_site_settings;
     // 安全配置（CSRF/cookie/代理/会话）：TTL 仅作 DB 兜底，面板保存会主动失效
     slot SECURITY_SETTINGS_CACHE: SecuritySettings, cap = 2, ttl = 15, stats = None,
-        get = get_security_settings, set = set_security_settings;
+        get = get_security_settings, set = set_security_settings, gen = security_settings_generation;
     slot IMAGE_CACHE_SETTINGS_CACHE: ImageCacheSettings, cap = 2, ttl = 60, stats = None,
-        get = get_image_cache_settings, set = set_image_cache_settings, invalidate = invalidate_image_cache_settings;
+        get = get_image_cache_settings, set = set_image_cache_settings, gen = image_cache_settings_generation,
+        invalidate = invalidate_image_cache_settings;
     // 日志 target 去重列表，避免每次打开日志查看器做全表 DISTINCT
     slot LOG_TARGETS_CACHE: Vec<String>, cap = 2, ttl = 60, stats = None,
         get = get_log_targets, set = set_log_targets, invalidate = invalidate_log_targets;
@@ -299,25 +313,23 @@ define_caches! {
 
     // 按键缓存（标准单值读写）
     mapped ARCHIVE_CACHE: i32 => ArchiveResponse, cap = 100, ttl = 60, stats = None,
-        get = get_archive(page: i32) => &page, set = set_archive => page;
+        get = get_archive(page: i32), set = set_archive => page;
     mapped SINGLE_POST_CACHE: String => PublicPost, cap = 200, ttl = 600, stats = Some("单篇文章"),
-        get = get_post_by_slug(slug: &str) => slug, set = set_post_by_slug => slug.to_string();
+        get = get_post_by_slug(slug: &str), set = set_post_by_slug => slug.to_string();
     mapped COMMENT_CACHE: i32 => Vec<PublicComment>, cap = 200, ttl = 60, stats = Some("评论"),
-        get = get_comments_by_post(post_id: i32) => &post_id, set = set_comments_by_post => post_id;
+        get = get_comments_by_post(post_id: i32), set = set_comments_by_post => post_id;
     mapped pub SESSION_CACHE: String => SessionUser, cap = 1000, ttl = 300, stats = Some("会话用户"),
-        get = get_session_user(token_hash: &str) => token_hash, set = set_session_user => token_hash.to_string(),
+        get = get_session_user(token_hash: &str), set = set_session_user => token_hash.to_string(),
         invalidate = invalidate_all_sessions;
     mapped SUGGEST_CACHE: String => Vec<PostSuggestion>, cap = 500, ttl = 30, stats = Some("搜索建议"),
-        get = get_suggestions(query: &str) => &normalize_search_key(query), set = set_suggestions => normalize_search_key(query),
+        get = get_suggestions(query: &str), set = set_suggestions => normalize_search_key(query),
         invalidate = invalidate_suggestions;
 
     // 按键缓存（多参数值读写）
     keyed POST_LIST_CACHE: CacheKey => (Vec<PostListItem>, i64), cap = 100, ttl = 60, stats = Some("文章列表");
     keyed TAG_POSTS_CACHE: String => (Vec<PostListItem>, i64), cap = 100, ttl = 120, stats = Some("标签文章");
-    keyed SEARCH_CACHE: (u64, String) => PostListResponse, cap = 200, ttl = 10, stats = Some("搜索");
+    keyed SEARCH_CACHE: String => PostListResponse, cap = 200, ttl = 10, stats = Some("搜索");
 }
-
-static SEARCH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 /// 全局 Feed 成品单槽，按内容世代失效，不设置周期 TTL。
 static FEED_CACHE: LazyLock<FeedCache> = LazyLock::new(FeedCache::default);
@@ -350,39 +362,49 @@ pub fn cache_stats() -> Vec<CacheStatSnapshot> {
 // 自定义读写与 Feed API
 // ============================================================================
 
-pub async fn get_post_list(key: &CacheKey) -> Option<(Vec<PostListItem>, i64)> {
-    POST_LIST_CACHE.get(key).await
+pub async fn get_post_list(key: &CacheKey) -> (CacheGen, Option<(Vec<PostListItem>, i64)>) {
+    POST_LIST_CACHE.get(key.clone()).await
 }
 
-pub async fn set_post_list(key: &CacheKey, posts: Vec<PostListItem>, total: i64) {
-    POST_LIST_CACHE.insert(key.clone(), (posts, total)).await;
-}
-
-pub async fn get_total_published_posts() -> Option<i64> {
-    POST_LIST_CACHE
-        .get(&CacheKey::TotalPublishedPosts)
-        .await
-        .map(|(_, total)| total)
-}
-
-pub async fn set_total_published_posts(total: i64) {
-    POST_LIST_CACHE
-        .insert(CacheKey::TotalPublishedPosts, (vec![], total))
+pub async fn set_post_list(
+    generation: CacheGen,
+    key: &CacheKey,
+    posts: Vec<PostListItem>,
+    total: i64,
+) {
+    let _ = POST_LIST_CACHE
+        .insert(generation, key.clone(), (posts, total))
         .await;
 }
 
-pub async fn get_posts_by_tag(tag: &str) -> Option<(Vec<PostListItem>, i64)> {
-    TAG_POSTS_CACHE.get(tag).await
+pub async fn get_total_published_posts() -> (CacheGen, Option<i64>) {
+    let (generation, value) = POST_LIST_CACHE.get(CacheKey::TotalPublishedPosts).await;
+    (generation, value.map(|(_, total)| total))
 }
 
-pub async fn set_posts_by_tag(tag: &str, posts: Vec<PostListItem>, total: i64) {
-    TAG_POSTS_CACHE
-        .insert(tag.to_string(), (posts, total))
+pub async fn set_total_published_posts(generation: CacheGen, total: i64) {
+    let _ = POST_LIST_CACHE
+        .insert(generation, CacheKey::TotalPublishedPosts, (vec![], total))
+        .await;
+}
+
+pub async fn get_posts_by_tag(tag: &str) -> (CacheGen, Option<(Vec<PostListItem>, i64)>) {
+    TAG_POSTS_CACHE.get(tag.to_string()).await
+}
+
+pub async fn set_posts_by_tag(
+    generation: CacheGen,
+    tag: &str,
+    posts: Vec<PostListItem>,
+    total: i64,
+) {
+    let _ = TAG_POSTS_CACHE
+        .insert(generation, tag.to_string(), (posts, total))
         .await;
 }
 
 pub async fn invalidate_session_user(token_hash: &str) {
-    SESSION_CACHE.invalidate(token_hash).await;
+    SESSION_CACHE.invalidate(token_hash.to_string()).await;
 }
 
 /// 规范化搜索查询键：trim、转小写、截断至 200 字符。
@@ -395,23 +417,20 @@ pub(crate) async fn load_search_results(
     query: &str,
     load: impl std::future::Future<Output = Result<PostListResponse, ApiError>>,
 ) -> Result<PostListResponse, ApiError> {
-    let key = (
-        SEARCH_GENERATION.load(Ordering::Acquire),
-        normalize_search_key(query),
-    );
-    if let Some(result) = SEARCH_CACHE.get(&key).await {
+    let normalized = normalize_search_key(query);
+    let (generation, cached) = SEARCH_CACHE.get(normalized.clone()).await;
+    if let Some(result) = cached {
         return Ok(result);
     }
     SEARCH_CACHE
         .inner
-        .try_get_with(key, load)
+        .try_get_with((generation.0, normalized), load)
         .await
         .map_err(|error| (*error).clone())
 }
 
 pub fn invalidate_search_results() {
     SEARCH_CACHE.invalidate_all();
-    SEARCH_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
 pub fn get_feed() -> (u64, Option<Arc<RenderedFeed>>) {
@@ -582,44 +601,69 @@ mod tests {
             page: 999,
             per_page: 99,
         };
-        set_post_list(&key, vec![sample_post_item("List Item", "list-item")], 1).await;
-        let (posts, total) = get_post_list(&key).await.expect("post list hit");
+        let (gen, _) = get_post_list(&key).await;
+        set_post_list(
+            gen,
+            &key,
+            vec![sample_post_item("List Item", "list-item")],
+            1,
+        )
+        .await;
+        let (_, hit) = get_post_list(&key).await;
+        let (posts, total) = hit.expect("post list hit");
         assert_eq!(
             (posts.len(), posts[0].title.as_str(), total),
             (1, "List Item", 1)
         );
 
-        set_tag_list(vec![Tag {
-            id: 1,
-            name: "rust".into(),
-            post_count: 5,
-        }])
+        let (gen, _) = get_tag_list().await;
+        set_tag_list(
+            gen,
+            vec![Tag {
+                id: 1,
+                name: "rust".into(),
+                post_count: 5,
+            }],
+        )
         .await;
-        assert_eq!(get_tag_list().await.expect("tag list hit")[0].name, "rust");
+        assert_eq!(
+            get_tag_list().await.1.expect("tag list hit")[0].name,
+            "rust"
+        );
 
-        set_post_by_slug("test", sample_public_post(1, "Test", "test")).await;
+        let (gen, _) = get_post_by_slug("test").await;
+        set_post_by_slug(gen, "test", sample_public_post(1, "Test", "test")).await;
         assert_eq!(
             get_post_by_slug("test")
                 .await
+                .1
                 .expect("single post hit")
                 .title,
             "Test"
         );
-        SINGLE_POST_CACHE.invalidate("test").await;
-        assert!(get_post_by_slug("test").await.is_none());
+        SINGLE_POST_CACHE.invalidate("test".to_string()).await;
+        assert!(get_post_by_slug("test").await.1.is_none());
 
-        set_post_stats(PostStats {
-            total: 10,
-            drafts: 3,
-            published: 7,
-            trash: 2,
-            recent_30d: 4,
-            monthly_published: Vec::new(),
-        })
+        let (gen, _) = get_post_stats().await;
+        set_post_stats(
+            gen,
+            PostStats {
+                total: 10,
+                drafts: 3,
+                published: 7,
+                trash: 2,
+                recent_30d: 4,
+                monthly_published: Vec::new(),
+            },
+        )
         .await;
-        assert_eq!(get_post_stats().await.expect("post stats hit").total, 10);
+        assert_eq!(
+            get_post_stats().await.1.expect("post stats hit").total,
+            10
+        );
 
-        set_posts_by_tag("renamed-tag", vec![], 0).await;
+        let (gen, _) = get_posts_by_tag("renamed-tag").await;
+        set_posts_by_tag(gen, "renamed-tag", vec![], 0).await;
         load_search_results("removed article", async {
             Ok(PostListResponse {
                 posts: vec![sample_post_item("Removed Article", "removed-article")],
@@ -629,9 +673,9 @@ mod tests {
         .await
         .unwrap();
         invalidate_all_post_caches();
-        assert!(get_post_list(&key).await.is_none());
-        assert!(get_posts_by_tag("renamed-tag").await.is_none());
-        assert!(get_tag_list().await.is_none());
+        assert!(get_post_list(&key).await.1.is_none());
+        assert!(get_posts_by_tag("renamed-tag").await.1.is_none());
+        assert!(get_tag_list().await.1.is_none());
         assert_eq!(
             load_search_results("removed article", async {
                 Ok(PostListResponse {
@@ -649,7 +693,9 @@ mod tests {
     #[tokio::test]
     #[serial]
     async fn comment_session_and_search_caches_roundtrip_and_invalidation() {
+        let (gen, _) = get_comments_by_post(42).await;
         set_comments_by_post(
+            gen,
             42,
             vec![PublicComment {
                 id: 1,
@@ -666,16 +712,21 @@ mod tests {
         )
         .await;
         assert_eq!(
-            get_comments_by_post(42).await.expect("comments hit").len(),
+            get_comments_by_post(42)
+                .await
+                .1
+                .expect("comments hit")
+                .len(),
             1
         );
-        COMMENT_CACHE.invalidate(&42).await;
-        assert!(get_comments_by_post(42).await.is_none());
+        COMMENT_CACHE.invalidate(42).await;
+        assert!(get_comments_by_post(42).await.1.is_none());
 
-        set_pending_count(7).await;
-        assert_eq!(get_pending_count().await, Some(7));
-        PENDING_COUNT_CACHE.invalidate(&()).await;
-        assert!(get_pending_count().await.is_none());
+        let (gen, _) = get_pending_count().await;
+        set_pending_count(gen, 7).await;
+        assert_eq!(get_pending_count().await.1, Some(7));
+        PENDING_COUNT_CACHE.invalidate(()).await;
+        assert!(get_pending_count().await.1.is_none());
 
         let user = SessionUser {
             id: 42,
@@ -687,13 +738,15 @@ mod tests {
             created_at: chrono::Utc::now(),
             session_generation: 0,
         };
-        set_session_user("sha256_token_hash", user.clone()).await;
+        let (gen, _) = get_session_user("sha256_token_hash").await;
+        set_session_user(gen, "sha256_token_hash", user.clone()).await;
         let cached = get_session_user("sha256_token_hash")
             .await
+            .1
             .expect("session hit");
         assert_eq!(cached, user);
         invalidate_session_user("sha256_token_hash").await;
-        assert!(get_session_user("sha256_token_hash").await.is_none());
+        assert!(get_session_user("sha256_token_hash").await.1.is_none());
 
         load_search_results("Rust", async {
             Ok(PostListResponse {
@@ -752,6 +805,63 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(after.posts[0].slug, "new");
+    }
+
+    #[tokio::test]
+    #[serial]
+    async fn stale_read_cannot_backfill_tracked_cache_after_invalidation() {
+        invalidate_all_post_caches();
+        let (stale_gen, hit) = get_post_by_slug("race-slug").await;
+        assert!(hit.is_none());
+
+        // 并发写入触发失效，推进世代。
+        invalidate_all_post_caches();
+
+        // 失效前开始的旧查询试图回填旧标题，必须被丢弃且不可被后续读取命中。
+        set_post_by_slug(
+            stale_gen,
+            "race-slug",
+            sample_public_post(1, "旧标题", "race-slug"),
+        )
+        .await;
+        let (fresh_gen, after_stale) = get_post_by_slug("race-slug").await;
+        assert!(after_stale.is_none());
+        assert_ne!(fresh_gen, stale_gen);
+
+        // 新世代写入后，旧世代再次尝试回填也不能覆盖新值。
+        set_post_by_slug(
+            fresh_gen,
+            "race-slug",
+            sample_public_post(1, "新标题", "race-slug"),
+        )
+        .await;
+        set_post_by_slug(
+            stale_gen,
+            "race-slug",
+            sample_public_post(1, "旧标题", "race-slug"),
+        )
+        .await;
+        assert_eq!(
+            get_post_by_slug("race-slug")
+                .await
+                .1
+                .expect("fresh hit")
+                .title,
+            "新标题"
+        );
+
+        // 单槽配置缓存同理（包括直接捕获世代的强制写入路径）。
+        let stale_sec_gen = security_settings_generation();
+        invalidate_security_settings();
+        set_security_settings(
+            stale_sec_gen,
+            SecuritySettings {
+                app_base_url: "https://stale.example".into(),
+                ..Default::default()
+            },
+        )
+        .await;
+        assert!(get_security_settings().await.1.is_none());
     }
 
     #[test]

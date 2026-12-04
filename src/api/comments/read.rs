@@ -16,7 +16,8 @@ use crate::db::pool::get_conn;
 /// 获取指定文章的已审核评论列表（按 id 升序返回，便于前端构建嵌套树）。
 #[server(GetComments, endpoint = "get_comments", input = leptos::server_fn::codec::Json)]
 pub async fn get_comments(post_id: i32) -> Result<CommentTreeResponse, ApiError> {
-    if let Some(cached) = cache::get_comments_by_post(post_id).await {
+    let (cache_gen, cached) = cache::get_comments_by_post(post_id).await;
+    if let Some(cached) = cached {
         let count = cached.len() as i64;
         return Ok(CommentTreeResponse {
             comments: cached,
@@ -43,7 +44,7 @@ pub async fn get_comments(post_id: i32) -> Result<CommentTreeResponse, ApiError>
 
     let comments: Vec<_> = rows.iter().map(row_to_public_comment).collect();
     let count = comments.len() as i64;
-    cache::set_comments_by_post(post_id, comments.clone()).await;
+    cache::set_comments_by_post(cache_gen, post_id, comments.clone()).await;
 
     Ok(CommentTreeResponse { comments, count })
 }

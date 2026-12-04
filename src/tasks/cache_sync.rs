@@ -362,8 +362,10 @@ mod tests {
             home_title: "缓存域测试".into(),
             ..Default::default()
         };
-        crate::cache::set_site_settings(site.clone()).await;
-        crate::cache::set_comments_by_post(42, Vec::new()).await;
+        let (site_gen, _) = crate::cache::get_site_settings().await;
+        crate::cache::set_site_settings(site_gen, site.clone()).await;
+        let (comment_gen, _) = crate::cache::get_comments_by_post(42).await;
+        crate::cache::set_comments_by_post(comment_gen, 42, Vec::new()).await;
         client
             .batch_execute("UPDATE content_cache_revision SET revision=8, posts_revision=8")
             .await
@@ -374,8 +376,8 @@ mod tests {
         assert_eq!(incremented.revision, 8);
         let next = crate::cache::feed_generation();
         assert_ne!(next, generation);
-        assert_eq!(crate::cache::get_site_settings().await, Some(site));
-        assert!(crate::cache::get_comments_by_post(42).await.is_some());
+        assert_eq!(crate::cache::get_site_settings().await.1, Some(site));
+        assert!(crate::cache::get_comments_by_post(42).await.1.is_some());
 
         // 从早期备份恢复时，同一数值版本也会因表 OID 改变触发全量失效。
         client
@@ -394,8 +396,8 @@ mod tests {
         assert_ne!(recreated.relation_oid, incremented.relation_oid);
         let recreated_generation = crate::cache::feed_generation();
         assert_ne!(recreated_generation, next);
-        assert!(crate::cache::get_site_settings().await.is_none());
-        assert!(crate::cache::get_comments_by_post(42).await.is_none());
+        assert!(crate::cache::get_site_settings().await.1.is_none());
+        assert!(crate::cache::get_comments_by_post(42).await.1.is_none());
         refresh_revision(&client, &mut observed).await.unwrap();
         assert_eq!(crate::cache::feed_generation(), recreated_generation);
         client

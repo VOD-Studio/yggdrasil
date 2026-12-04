@@ -175,17 +175,18 @@ pub(super) fn push_env_bool(
 pub(crate) async fn runtime_cached_settings<T, FGet, FSet>(
     label: &str,
     cache_get: impl FnOnce() -> FGet,
-    cache_set: impl FnOnce(T) -> FSet,
+    cache_set: impl FnOnce(crate::cache::CacheGen, T) -> FSet,
     load: impl for<'a> FnOnce(
         &'a tokio_postgres::Client,
     ) -> Pin<Box<dyn Future<Output = Result<T, AppError>> + Send + 'a>>,
 ) -> T
 where
     T: Clone + Default,
-    FGet: Future<Output = Option<T>>,
+    FGet: Future<Output = (crate::cache::CacheGen, Option<T>)>,
     FSet: Future<Output = ()>,
 {
-    if let Some(s) = cache_get().await {
+    let (cache_gen, cached) = cache_get().await;
+    if let Some(s) = cached {
         return s;
     }
     let fallback = T::default();
@@ -196,7 +197,7 @@ where
     match crate::db::pool::get_conn().await {
         Ok(client) => match load(&client).await {
             Ok(s) => {
-                cache_set(s.clone()).await;
+                cache_set(cache_gen, s.clone()).await;
                 s
             }
             Err(e) => {

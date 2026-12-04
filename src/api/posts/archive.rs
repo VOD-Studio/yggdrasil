@@ -16,7 +16,8 @@ pub struct ArchiveResponse {
 pub async fn list_archive_posts(page: i32) -> Result<ArchiveResponse, ApiError> {
     use crate::api::error::AppError;
     let page = page.clamp(1, 10_000);
-    if let Some(response) = crate::cache::get_archive(page).await {
+    let (cache_gen, cached) = crate::cache::get_archive(page).await;
+    if let Some(response) = cached {
         return Ok(response);
     }
     let client = crate::db::pool::get_conn()
@@ -47,7 +48,7 @@ pub async fn list_archive_posts(page: i32) -> Result<ArchiveResponse, ApiError> 
         })
         .collect();
     let response = ArchiveResponse { posts, total };
-    crate::cache::set_archive(page, response.clone()).await;
+    crate::cache::set_archive(cache_gen, page, response.clone()).await;
     Ok(response)
 }
 
@@ -63,7 +64,8 @@ pub struct YearCount {
 #[server(PostsPerYear, endpoint = "posts_per_year", input = leptos::server_fn::codec::Json)]
 pub async fn posts_per_year() -> Result<Vec<YearCount>, ApiError> {
     use crate::api::error::AppError;
-    if let Some(cached) = crate::cache::get_year_counts().await {
+    let (cache_gen, cached) = crate::cache::get_year_counts().await;
+    if let Some(cached) = cached {
         return Ok(cached);
     }
     let client = crate::db::pool::get_conn()
@@ -79,7 +81,7 @@ pub async fn posts_per_year() -> Result<Vec<YearCount>, ApiError> {
         .await
         .map_err(AppError::query)?;
     let counts = fill_years(rows.iter().map(|r| (r.get(0), r.get(1))).collect());
-    crate::cache::set_year_counts(counts.clone()).await;
+    crate::cache::set_year_counts(cache_gen, counts.clone()).await;
     Ok(counts)
 }
 

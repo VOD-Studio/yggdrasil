@@ -41,14 +41,15 @@ pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiErr
 /// 阅读页使用独立协议，避免新部署破坏已打开页面的旧客户端。
 #[server(GetPublicPostBySlug, endpoint = "get_public_post_by_slug", input = leptos::server_fn::codec::Json)]
 pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
-    if let Some(post) = crate::cache::get_post_by_slug(&slug).await {
+    let (cache_gen, cached) = crate::cache::get_post_by_slug(&slug).await;
+    if let Some(post) = cached {
         return Ok(PublicPostResponse { post: Some(post) });
     }
     let post = read_published_post(&slug, false)
         .await?
         .map(PublicPost::from);
     if let Some(post) = &post {
-        crate::cache::set_post_by_slug(&slug, post.clone()).await;
+        crate::cache::set_post_by_slug(cache_gen, &slug, post.clone()).await;
     }
     Ok(PublicPostResponse { post })
 }
@@ -117,7 +118,8 @@ pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiErr
 /// 有新文章发布造成错配。
 #[server(LatestPostOutline, endpoint = "latest_post_outline", input = leptos::server_fn::codec::Json)]
 pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
-    if let Some(cached) = crate::cache::get_latest_outline().await {
+    let (cache_gen, cached) = crate::cache::get_latest_outline().await;
+    if let Some(cached) = cached {
         return Ok(cached);
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
@@ -135,7 +137,7 @@ pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
         let toc: Option<String> = row.get("toc_html");
         outline_from_toc(row.get("slug"), toc.as_deref().unwrap_or_default())
     });
-    crate::cache::set_latest_outline(outline.clone()).await;
+    crate::cache::set_latest_outline(cache_gen, outline.clone()).await;
     Ok(outline)
 }
 

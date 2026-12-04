@@ -87,12 +87,13 @@ pub async fn suggest_posts(query: String) -> Result<PostSuggestionResponse, ApiE
     if q.is_empty() || q.chars().count() > MAX_QUERY_CHARS {
         return Ok(PostSuggestionResponse { posts: Vec::new() });
     }
-    if let Some(posts) = crate::cache::get_suggestions(q).await {
+    let (cache_gen, cached) = crate::cache::get_suggestions(q).await;
+    if let Some(posts) = cached {
         return Ok(PostSuggestionResponse { posts });
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let posts = query_suggestions(&client, q).await?;
-    crate::cache::set_suggestions(q, posts.clone()).await;
+    crate::cache::set_suggestions(cache_gen, q, posts.clone()).await;
     Ok(PostSuggestionResponse { posts })
 }
 

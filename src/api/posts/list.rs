@@ -43,7 +43,8 @@ fn clamp_pagination(page: i32, per_page: i32) -> (i32, i32) {
 /// 首页与归档共用已发布文章总数，随文章列表缓存一起失效。
 #[cfg(feature = "server")]
 pub(super) async fn published_post_count(client: &tokio_postgres::Client) -> Result<i64, AppError> {
-    if let Some(total) = crate::cache::get_total_published_posts().await {
+    let (cache_gen, cached) = crate::cache::get_total_published_posts().await;
+    if let Some(total) = cached {
         return Ok(total);
     }
     let total = client
@@ -54,7 +55,7 @@ pub(super) async fn published_post_count(client: &tokio_postgres::Client) -> Res
         .await
         .map_err(AppError::query)?
         .get(0);
-    crate::cache::set_total_published_posts(total).await;
+    crate::cache::set_total_published_posts(cache_gen, total).await;
     Ok(total)
 }
 
@@ -67,7 +68,8 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
     let (page, per_page) = clamp_pagination(page, per_page);
 
     let cache_key = crate::cache::CacheKey::PublishedPosts { page, per_page };
-    if let Some((cached_posts, cached_total)) = crate::cache::get_post_list(&cache_key).await {
+    let (cache_gen, cached) = crate::cache::get_post_list(&cache_key).await;
+    if let Some((cached_posts, cached_total)) = cached {
         return Ok(PostListResponse {
             posts: cached_posts,
             total: cached_total,
@@ -98,7 +100,7 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
 
     let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
 
-    crate::cache::set_post_list(&cache_key, posts.clone(), total).await;
+    crate::cache::set_post_list(cache_gen, &cache_key, posts.clone(), total).await;
     Ok(PostListResponse { posts, total })
 }
 
@@ -161,7 +163,8 @@ pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResp
 /// 结果缓存于按标签的键空间。
 #[server(GetPostsByTag, endpoint = "get_posts_by_tag", input = leptos::server_fn::codec::Json)]
 pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiError> {
-    if let Some((cached_posts, cached_total)) = crate::cache::get_posts_by_tag(&tag_name).await {
+    let (cache_gen, cached) = crate::cache::get_posts_by_tag(&tag_name).await;
+    if let Some((cached_posts, cached_total)) = cached {
         return Ok(PostListResponse {
             posts: cached_posts,
             total: cached_total,
@@ -204,21 +207,22 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
 
     let posts: Vec<_> = rows.iter().map(row_to_post_list_item).collect();
 
-    crate::cache::set_posts_by_tag(&tag_name, posts.clone(), total).await;
+    crate::cache::set_posts_by_tag(cache_gen, &tag_name, posts.clone(), total).await;
     Ok(PostListResponse { posts, total })
 }
 
 /// 获取全部标签列表及其关联的已发布文章数量，按标签名升序排列（优先命中缓存）。
 #[server(ListTags, endpoint = "list_tags", input = leptos::server_fn::codec::Json)]
 pub async fn list_tags() -> Result<TagListResponse, ApiError> {
-    if let Some(cached) = crate::cache::get_tag_list().await {
+    let (cache_gen, cached) = crate::cache::get_tag_list().await;
+    if let Some(cached) = cached {
         return Ok(TagListResponse { tags: cached });
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let tags = queries::fetch_all_tags(&client).await?;
 
-    crate::cache::set_tag_list(tags.clone()).await;
+    crate::cache::set_tag_list(cache_gen, tags.clone()).await;
     Ok(TagListResponse { tags })
 }
 
