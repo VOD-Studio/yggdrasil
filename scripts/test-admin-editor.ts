@@ -120,6 +120,57 @@ async function editorReady(page: Playwright.Page) {
   await waitSettled(page);
 }
 
+async function verifyEditorScrollAcrossModes(page: Playwright.Page) {
+  const rich = page.locator('#tiptap-editor .ProseMirror');
+  const source = page.locator('#tiptap-editor .tiptap-source-textarea');
+  const toSource = page.getByTitle('切换 Markdown 源码');
+  const toRich = page.getByTitle('切换富文本');
+
+  // 写作页现在随正文增高。给编辑器限定高度，验证独立滚动容器中的切换行为。
+  const fixedHeight = await page.addStyleTag({
+    content: `
+      #tiptap-editor :is(.ProseMirror, .tiptap-source-textarea) {
+        height: 240px;
+        min-height: 0;
+        overflow-y: auto;
+        field-sizing: fixed;
+      }`,
+  });
+  await toSource.click();
+  await source.fill(
+    Array.from({ length: 60 }, (_, i) => `第 ${i + 1} 段编辑器滚动回归。`).join('\n\n'),
+  );
+  const setPosition = (editor: Playwright.Locator, ratio: number) =>
+    editor.evaluate((el, position) => {
+      const extent = el.scrollHeight - el.clientHeight;
+      el.scrollTop = extent * position;
+      return extent;
+    }, ratio);
+  const expectPosition = (selector: string, ratio: number) =>
+    page.waitForFunction(
+      ({ selector, ratio }) => {
+        const editor = document.querySelector<HTMLElement>(selector);
+        if (!editor) return false;
+        const extent = editor.scrollHeight - editor.clientHeight;
+        return extent > 0 && Math.abs(editor.scrollTop / extent - ratio) < 0.03;
+      },
+      { selector, ratio },
+    );
+
+  assert((await setPosition(source, 0.7)) > 0);
+  await toRich.click();
+  await rich.waitFor();
+  await expectPosition('#tiptap-editor .ProseMirror', 0.7);
+  assert((await setPosition(rich, 0.25)) > 0);
+  await toSource.click();
+  await source.waitFor();
+  await expectPosition('#tiptap-editor .tiptap-source-textarea', 0.25);
+  assert(await source.evaluate((el) => document.activeElement === el), '切换后焦点进入源码');
+  await toRich.click();
+  await rich.waitFor();
+  await fixedHeight.evaluate((style) => style.remove());
+}
+
 async function spa(page: Playwright.Page, route: string) {
   await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
   await spaPush(page, route);
@@ -355,6 +406,10 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   pass('edit route backfills real article metadata and Markdown once');
   await coverLoaded(page);
   await screenshot(page, 'light-editor-backfill');
+
+  stage = 'editor-source-scroll';
+  await verifyEditorScrollAcrossModes(page);
+  pass('源码与富文本切换时双向保留滚动位置');
 
   stage = 'editor-input';
   const actions = page.locator('.write-cover-actions');

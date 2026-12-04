@@ -193,6 +193,33 @@ describe('CodeBlockNodeView', () => {
     );
   });
 
+  it('运行结果保留换行和缩进，运行中切换成普通代码块也能完成', async () => {
+    let finish!: (value: string) => void;
+    const output = new Promise<string>((resolve) => {
+      finish = resolve;
+    });
+    const view = new CodeBlockNodeView({
+      node: mockNode('python runnable', 'print(1)'),
+      editor: mockEditor(() => output),
+    } as any);
+    const button = view.dom.querySelector<HTMLButtonElement>('.tiptap-codeblock-run')!;
+    const result = () => view.dom.querySelector('.tiptap-codeblock-result')!;
+    button.click();
+    expect(button.disabled).toBe(true);
+    view.update(mockNode('python', 'print(1)'));
+    expect(view.dom.contains(button)).toBe(false);
+    finish('第一行\n\t缩进\n\n 最后一行');
+
+    await vi.waitFor(() => {
+      expect(button.disabled).toBe(false);
+    });
+    expect(
+      Array.from(result().childNodes, (node) =>
+        node instanceof HTMLBRElement ? '\n' : node.textContent,
+      ).join(''),
+    ).toBe('第一行\n\u00a0\u00a0\u00a0\u00a0缩进\n\n\u00a0最后一行');
+  });
+
   it('无 onRunCode 时点运行不报错(优雅降级)', () => {
     const view = new CodeBlockNodeView({
       node: mockNode('python runnable', 'print(1)'),
