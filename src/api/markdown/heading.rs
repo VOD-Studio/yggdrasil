@@ -35,64 +35,82 @@ pub(super) fn heading_level(level: pulldown_cmark::HeadingLevel) -> u8 {
     }
 }
 
-/// 根据标题层级生成嵌套目录 HTML。
-pub(super) fn generate_toc_html(headings: &[(u8, String, String)]) -> String {
+struct TocNode<'a> {
+    level: u8,
+    text: &'a str,
+    id: &'a str,
+    children: Vec<TocNode<'a>>,
+}
+
+fn write_toc_list(html: &mut String, nodes: &[TocNode<'_>]) {
     use std::fmt::Write as _;
 
+    if nodes.is_empty() {
+        return;
+    }
+    html.push_str("<ul>");
+    for node in nodes {
+        // 标题 text 是 pulldown-cmark 收集的纯文本（Text/Code 字面字符），不是 HTML 片段，
+        // 因此正文与属性两处都走 escape_heading_text（转义 & < > " '）。原先用 clean_html
+        // 处理属性上下文会漏掉 `"`，标题中的双引号会越出 aria-label 边界。
+        let escaped_text = escape_heading_text(node.text);
+        let _ = write!(
+            html,
+            "<li><a href=\"#{}\" aria-label=\"{escaped_text}\">{escaped_text}</a>",
+            node.id
+        );
+        write_toc_list(html, &node.children);
+        html.push_str("</li>");
+    }
+    html.push_str("</ul>");
+}
+
+/// 根据标题层级生成合法平衡的嵌套目录 HTML。
+///
+/// 通过虚拟根节点（`level = 0`）构造目录树再递归输出，无论出现跳级（如 H2 → H4）
+/// 还是后续标题浅于首标题（如 H3 → H2），都保证嵌套合法且标签严格配对。
+pub(super) fn generate_toc_html(headings: &[(u8, String, String)]) -> String {
     if headings.is_empty() {
         return String::new();
     }
 
+    let mut stack = vec![TocNode {
+        level: 0,
+        text: "",
+        id: "",
+        children: Vec::new(),
+    }];
+
+    for (level, text, id) in headings {
+        let level = *level;
+        while stack.len() > 1 && stack.last().is_some_and(|top| top.level >= level) {
+            let finished = stack.pop().expect("stack.len() > 1");
+            stack
+                .last_mut()
+                .expect("virtual root always present")
+                .children
+                .push(finished);
+        }
+        stack.push(TocNode {
+            level,
+            text,
+            id,
+            children: Vec::new(),
+        });
+    }
+
+    while stack.len() > 1 {
+        let finished = stack.pop().expect("stack.len() > 1");
+        stack
+            .last_mut()
+            .expect("virtual root always present")
+            .children
+            .push(finished);
+    }
+
     // TOC 大小按标题数估算（每个 li+a 约 64 字节起），避免 String::new 的多次 realloc。
     let mut html = String::with_capacity(headings.len() * 64 + 16);
-    html.push_str("<ul>");
-    let mut stack: Vec<u8> = vec![headings[0].0];
-
-    for (i, (level, text, id)) in headings.iter().enumerate() {
-        let level = *level;
-
-        if i > 0 {
-            let prev_level = headings[i - 1].0;
-            if level > prev_level {
-                // 标题层级升高：打开新的嵌套列表。
-                for _ in prev_level..level {
-                    html.push_str("<ul>");
-                    stack.push(level);
-                }
-            } else if level < prev_level {
-                // 标题层级降低：关闭多余的嵌套列表。
-                while let Some(top) = stack.last() {
-                    if *top > level {
-                        html.push_str("</li></ul>");
-                        stack.pop();
-                    } else {
-                        break;
-                    }
-                }
-                html.push_str("</li>");
-            } else {
-                html.push_str("</li>");
-            }
-        }
-
-        // 标题 text 是 pulldown-cmark 收集的纯文本（Text/Code 字面字符），不是 HTML 片段，
-        // 因此正文与属性两处都走 escape_heading_text（转义 & < > " '）。原先用 clean_html
-        // 处理属性上下文会漏掉 `"`，标题中的双引号会越出 aria-label 边界。
-        let escaped_text = escape_heading_text(text);
-        let _ = write!(
-            html,
-            "<li><a href=\"#{id}\" aria-label=\"{escaped_text}\">{escaped_text}</a>"
-        );
-    }
-
-    // Close remaining lists
-    // 闭合所有残留的嵌套列表。
-    while stack.len() > 1 {
-        html.push_str("</li></ul>");
-        stack.pop();
-    }
-    html.push_str("</li></ul>");
-
+    write_toc_list(&mut html, &stack[0].children);
     html
 }
 
@@ -296,5 +314,67 @@ mod tests {
             "< 应在属性中转义，got: {html}"
         );
         assert!(!html.contains("a < b"));
+    }
+
+    fn assert_valid_toc_structure(html: &str) {
+        let mut stack: Vec<&str> = Vec::new();
+        let mut rest = html;
+        while let Some(start) = rest.find('<') {
+            let end = rest[start..].find('>').expect("unclosed tag") + start;
+            let tag = &rest[start + 1..end];
+            if tag == "ul" {
+                assert!(
+                    stack.is_empty() || stack.last() == Some(&"li"),
+                    "<ul> 只能作为根元素或位于 <li> 内，got: {html}"
+                );
+                stack.push("ul");
+            } else if tag == "/ul" {
+                assert_eq!(stack.pop(), Some("ul"), "不匹配的 </ul>，got: {html}");
+            } else if tag == "li" {
+                assert_eq!(
+                    stack.last(),
+                    Some(&"ul"),
+                    "<li> 只能位于 <ul> 内，got: {html}"
+                );
+                stack.push("li");
+            } else if tag == "/li" {
+                assert_eq!(stack.pop(), Some("li"), "不匹配的 </li>，got: {html}");
+            }
+            rest = &rest[end + 1..];
+        }
+        assert!(stack.is_empty(), "未闭合标签 {stack:?}，got: {html}");
+    }
+
+    #[test]
+    fn generate_toc_html_handles_skipped_and_shallower_levels_validly() {
+        let skipped = vec![
+            (2u8, "甲".to_string(), "a".to_string()),
+            (4u8, "乙".to_string(), "b".to_string()),
+        ];
+        let html = generate_toc_html(&skipped);
+        assert_eq!(
+            html,
+            "<ul><li><a href=\"#a\" aria-label=\"甲\">甲</a>\
+             <ul><li><a href=\"#b\" aria-label=\"乙\">乙</a></li></ul></li></ul>"
+        );
+        assert_valid_toc_structure(&html);
+
+        let mixed = vec![
+            (3u8, "深".to_string(), "d".to_string()),
+            (2u8, "浅".to_string(), "s".to_string()),
+            (5u8, "跳".to_string(), "j".to_string()),
+            (3u8, "回".to_string(), "r".to_string()),
+            (1u8, "顶".to_string(), "t".to_string()),
+        ];
+        let mixed_html = generate_toc_html(&mixed);
+        assert_valid_toc_structure(&mixed_html);
+        assert_eq!(
+            mixed_html,
+            "<ul><li><a href=\"#d\" aria-label=\"深\">深</a></li>\
+             <li><a href=\"#s\" aria-label=\"浅\">浅</a>\
+             <ul><li><a href=\"#j\" aria-label=\"跳\">跳</a></li>\
+             <li><a href=\"#r\" aria-label=\"回\">回</a></li></ul></li>\
+             <li><a href=\"#t\" aria-label=\"顶\">顶</a></li></ul>"
+        );
     }
 }
