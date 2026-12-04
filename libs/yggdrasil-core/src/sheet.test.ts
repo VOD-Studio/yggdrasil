@@ -138,4 +138,12 @@ describe('选中链接后收起', () => {
       .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
     expect(hidePopover).toHaveBeenCalledTimes(2);
   });
+
+  it('点击或键盘激活叠在抽屉上的预览链接时保留抽屉', () => {
+    setup('<dialog open><a href="#s1">第一节</a></dialog>');
+    const link = sheet.querySelector('a')!;
+    pointer(link, 'pointerup');
+    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(hidePopover).not.toHaveBeenCalled();
+  });
 });

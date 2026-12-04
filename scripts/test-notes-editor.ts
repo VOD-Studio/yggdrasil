@@ -198,17 +198,47 @@ async function frontEditing(
       assert.equal(topic.published_version, topic.version);
       pass('expanded compose publishes a topic note and opens it');
 
-      await setView(page, 'mobile-dark');
       await btn(page, '编辑').click();
       await page.locator('.note-edit .ProseMirror').waitFor();
       await page.locator('#note-edit-settings').click();
-      await page.locator('#note-edit-sheet').waitFor();
-      await shot(page, 'notes-front-mobile-sheet');
+      const drawer = page.locator('#note-edit-drawer');
+      await btn(drawer, `预览 v${topic.version}`).click();
+      const desktopPreview = page.getByRole('dialog', { name: `历史版本 v${topic.version}` });
+      await desktopPreview.getByText(`${prefix} 展开的正文`, { exact: true }).waitFor();
       await page.keyboard.press('Escape');
-      await page.locator('#note-edit-sheet').waitFor({ state: 'hidden' });
+      await desktopPreview.waitFor({ state: 'detached' });
+      await drawer.waitFor();
+      await btn(drawer, '关闭设置').click();
       await btn(page, '完成').click();
       await editClosed();
-      pass('mobile in-place editing opens settings in a bottom sheet');
+
+      await withPage(
+        browser,
+        { base, adminSession: process.env.ADMIN_SESSION!, isMobile: true, hasTouch: true },
+        async ({ page: mobile }) => {
+          mobile.on('pageerror', (e) => report.errors.push(`mobile: ${e.message}`));
+          await setView(mobile, 'mobile-dark');
+          await gotoHydrated(mobile, new URL(page.url()).pathname);
+          await btn(mobile, '编辑').tap();
+          await mobile.locator('.note-edit .ProseMirror').waitFor();
+          await mobile.locator('#note-edit-settings').tap();
+          const sheet = mobile.locator('#note-edit-sheet:popover-open');
+          const preview = btn(sheet, `预览 v${topic.version}`);
+          await preview.tap();
+          const dialog = mobile.getByRole('dialog', { name: `历史版本 v${topic.version}` });
+          await dialog.getByText(`${prefix} 展开的正文`, { exact: true }).waitFor();
+          await shot(mobile, 'notes-front-mobile-history');
+          await mobile.keyboard.press('Escape');
+          await dialog.waitFor({ state: 'detached' });
+          await sheet.waitFor();
+          await shot(mobile, 'notes-front-mobile-sheet');
+          await mobile.keyboard.press('Escape');
+          await mobile.locator('#note-edit-sheet').waitFor({ state: 'hidden' });
+          await btn(mobile, '完成').tap();
+          await mobile.locator('.note-edit').waitFor({ state: 'detached' });
+          pass('手机预览显示在笔记设置抽屉上方，关闭预览后仍可使用设置');
+        },
+      );
     });
   } finally {
     await setView(page, 'desktop-light');
@@ -576,11 +606,32 @@ async function main() {
     await btn(page, '移出').waitFor();
     const knowledge = latestNote().knowledge_version;
     await titleInput.fill('只修改工作稿');
+    await bodyEditor.fill('工作稿的新正文');
     await page.waitForResponse((r) => isApi(r, 'savenote') && r.ok());
     await saved(page);
     assert.equal(latestNote().published_version, published);
     assert.equal(latestNote().knowledge_version, knowledge);
     pass('autosave leaves public and knowledge snapshots unchanged');
+
+    const beforePreview = latestNote();
+    const preview = btn(page, `预览 v${initialVersion}`);
+    const dialog = page.getByRole('dialog', { name: `历史版本 v${initialVersion}` });
+    spy.failOnce('getownednote', 503, 'Regression preview failure');
+    await delayApiOnce(page, 'getownednote');
+    await preview.click();
+    await dialog.getByRole('status').waitFor();
+    await dialog.getByRole('alert').filter({ hasText: '版本预览加载失败' }).waitFor();
+    await btn(dialog, '重新加载').click();
+    await dialog.getByRole('heading', { name: '第一版', exact: true }).waitFor();
+    await dialog.locator('.md-content').getByText('正文保持私密', { exact: true }).waitFor();
+    await shot(page, 'notes-desktop-history');
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({ state: 'detached' });
+    assert(await preview.evaluate((el) => el === document.activeElement));
+    assert.equal(await titleInput.inputValue(), '只修改工作稿');
+    assert.equal(await bodyEditor.textContent(), '工作稿的新正文');
+    assert.deepEqual(latestNote(), beforePreview);
+    pass('历史版本可重试并只读显示旧标题与正文，关闭后回到触发按钮');
 
     const restore = btn(page, `恢复 v${initialVersion}`);
     await restore.waitFor();

@@ -60,9 +60,11 @@ function endDrag(close: boolean): void {
   if (close) hide(sheet);
 }
 
-/** 抽屉里被选中的链接所在的抽屉；不是抽屉内容里的链接时为 null。 */
-const sheetOfLink = (target: EventTarget | null): HTMLElement | null =>
-  closest<HTMLElement>(target, '.sheet-body a[href]')?.closest<HTMLElement>(SHEET) ?? null;
+/** 抽屉内容里的链接会收起抽屉，叠在抽屉上的模态框独立处理自己的链接。 */
+function sheetOfLink(target: EventTarget | null): HTMLElement | null {
+  const link = closest<HTMLElement>(target, '.sheet-body a[href]');
+  return link?.closest('dialog[open]') ? null : (link?.closest<HTMLElement>(SHEET) ?? null);
+}
 
 export function initSheets(): void {
   if (installed) return;
