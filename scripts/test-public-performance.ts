@@ -903,6 +903,25 @@ COMMIT;`);
   );
   await verifyNotebookCache(bases);
   await verifyLocalCacheWrite(browser, bases);
+
+  for (const args of [
+    ['scripts/test-home-reading.ts'],
+    ['scripts/test-changelog-nav.ts'],
+    ['scripts/test-writing-guide.ts'],
+    ['scripts/test-view-transitions.ts', 'chunk'],
+  ]) {
+    await guard.run(['bun', ...args], {
+      env: {
+        ...process.env,
+        VT_BASE: bases[0],
+        CHANGELOG_BASE: bases[0],
+        HOME_READING_SCREENSHOTS: artifacts,
+        CHANGELOG_SCREENSHOTS: artifacts,
+        WRITING_QA_DIR: path.join(artifacts, 'writing-guide'),
+      },
+    });
+  }
+
   const report = {
     invalidationMs,
     cache: 'HIT / MISS / BYPASS / 304 / TTL / coalescing / rollback / reconnect passed',
