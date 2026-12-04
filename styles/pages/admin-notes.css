@@ -538,18 +538,24 @@ a.admin-notes-row:focus-visible .admin-notes-edit {
   white-space: nowrap;
 }
 
+.note-history-current,
+.note-history button {
+  /* 保留按钮内边距，文字右缘与列表标题栏对齐。 */
+  margin-inline-end: -0.25rem;
+  padding-inline: 0.25rem;
+  font-size: 0.78125rem;
+  text-align: end;
+}
+
 .note-history-current {
   color: var(--color-fg-3);
-  font-size: 0.75rem;
 }
 
 .note-history button {
-  padding: 0 0.25rem;
   border: 0;
   border-radius: 4px;
   background: transparent;
   color: var(--color-fg-2);
-  font-size: 0.78125rem;
   cursor: pointer;
   opacity: 0;
   transition: opacity 150ms var(--ease-out-expo);
