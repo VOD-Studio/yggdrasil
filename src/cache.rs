@@ -644,10 +644,7 @@ mod tests {
             },
         )
         .await;
-        assert_eq!(
-            get_post_stats().await.1.expect("post stats hit").total,
-            10
-        );
+        assert_eq!(get_post_stats().await.1.expect("post stats hit").total, 10);
 
         let (gen, _) = get_posts_by_tag("renamed-tag").await;
         set_posts_by_tag(gen, "renamed-tag", vec![], 0).await;

@@ -375,7 +375,10 @@ async fn post_write_service_database_impl() {
             .post
             .is_some()
     );
-    assert!(crate::cache::get_post_by_slug("web-shared").await.1.is_some());
+    assert!(crate::cache::get_post_by_slug("web-shared")
+        .await
+        .1
+        .is_some());
     let (tag_gen, _) = crate::cache::get_posts_by_tag("tag").await;
     crate::cache::set_posts_by_tag(tag_gen, "tag", vec![], 0).await;
     let replaced = web_update(
@@ -409,7 +412,10 @@ async fn post_write_service_database_impl() {
     );
     assert!(post_tags(&client, web_id).await.is_empty());
     assert_eq!(asset_ref_count(&client, web_id).await, 0);
-    assert!(crate::cache::get_post_by_slug("web-shared").await.1.is_none());
+    assert!(crate::cache::get_post_by_slug("web-shared")
+        .await
+        .1
+        .is_none());
     assert!(crate::cache::get_posts_by_tag("tag").await.1.is_none());
 
     // 越权编辑与回收站文章编辑均被拒绝。

@@ -117,7 +117,10 @@ pub(crate) async fn create(
     let (slug, row) = {
         let mut attempt = 0;
         loop {
-            let sp = tx.savepoint("post_slug_create").await.map_err(AppError::tx)?;
+            let sp = tx
+                .savepoint("post_slug_create")
+                .await
+                .map_err(AppError::tx)?;
             let candidate = crate::api::slug::ensure_unique_slug(&sp, &base_slug, None).await?;
             match sp
                 .query_one(
@@ -402,9 +405,11 @@ pub(crate) async fn update(
     let (slug, row) = if let (Some(base), Some(slug_idx)) = (slug_base.as_deref(), slug_param_idx) {
         let mut attempt = 0;
         loop {
-            let sp = tx.savepoint("post_slug_update").await.map_err(AppError::tx)?;
-            let candidate =
-                crate::api::slug::ensure_unique_slug(&sp, base, Some(post_id)).await?;
+            let sp = tx
+                .savepoint("post_slug_update")
+                .await
+                .map_err(AppError::tx)?;
+            let candidate = crate::api::slug::ensure_unique_slug(&sp, base, Some(post_id)).await?;
             params[slug_idx] = Box::new(candidate.clone());
             let refs: Vec<&(dyn ToSql + Sync)> = params
                 .iter()
@@ -430,7 +435,10 @@ pub(crate) async fn update(
             .iter()
             .map(|p| p.as_ref() as &(dyn ToSql + Sync))
             .collect();
-        let row = tx.query_one(&update_sql, &refs).await.map_err(AppError::tx)?;
+        let row = tx
+            .query_one(&update_sql, &refs)
+            .await
+            .map_err(AppError::tx)?;
         (old_slug.clone(), row)
     };
     let updated_at = row.get("updated_at");

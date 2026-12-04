@@ -273,9 +273,8 @@ impl FeedDocument {
                 }
             })
             .collect();
-        let etag =
-            HeaderValue::from_str(&format!("W/\"{}\"", hex::encode(Sha256::digest(&body))))
-                .expect("SHA256 is an ASCII entity tag");
+        let etag = HeaderValue::from_str(&format!("W/\"{}\"", hex::encode(Sha256::digest(&body))))
+            .expect("SHA256 is an ASCII entity tag");
         Self {
             body: Bytes::from(body),
             encoded,

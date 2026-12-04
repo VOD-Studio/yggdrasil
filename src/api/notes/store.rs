@@ -787,7 +787,9 @@ pub async fn save_notebook(owner_id: i32, input: NotebookInput) -> Result<(), Ap
         tx.commit().await.map_err(AppError::tx)?;
     } else {
         if input.note_ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
-            return Err(AppError::BadRequest("新建笔记本不能同时指定目录排序".into()));
+            return Err(AppError::BadRequest(
+                "新建笔记本不能同时指定目录排序".into(),
+            ));
         }
         client
             .execute(

@@ -182,9 +182,8 @@ impl HtmlCache {
         if !self.enabled || body.len() > self.max_page_bytes {
             return None;
         }
-        let etag =
-            HeaderValue::from_str(&format!("W/\"{}\"", hex::encode(Sha256::digest(&body))))
-                .expect("SHA256 is an ASCII entity tag");
+        let etag = HeaderValue::from_str(&format!("W/\"{}\"", hex::encode(Sha256::digest(&body))))
+            .expect("SHA256 is an ASCII entity tag");
         let _guard = self.gate.lock().unwrap_or_else(|e| e.into_inner());
         if generation != self.generation(&path)
             || self

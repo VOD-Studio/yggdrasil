@@ -906,7 +906,10 @@ mod tests {
 
         // 客户端连 identity 都拒绝时回干净的空体 406（不透传上游正文或缓存头）。
         let refused = through_middleware("br, gzip", "zstd, identity;q=0", || {
-            typed("text/html", Some((header::CACHE_CONTROL, "public, max-age=300")))
+            typed(
+                "text/html",
+                Some((header::CACHE_CONTROL, "public, max-age=300")),
+            )
         })
         .await;
         assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);

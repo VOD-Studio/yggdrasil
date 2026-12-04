@@ -101,9 +101,7 @@ pub(crate) fn canonical_trailing_slash_redirect(
     if stripped.is_empty() || stripped.starts_with("//") || stripped.ends_with('/') {
         return None;
     }
-    if crate::route_prefetch::match_route(stripped).is_none() {
-        return None;
-    }
+    crate::route_prefetch::match_route(stripped)?;
     Some(match uri.query() {
         Some(query) => format!("{stripped}?{query}"),
         None => stripped.to_owned(),
@@ -164,8 +162,8 @@ pub(crate) fn cache_control_for_path(
     // 入口三件套（`yggdrasil.<哈希>.{js,wasm}` 与 `__wasm_split.<哈希>.js`）仅在发布装配
     // 按最终内容重命名后才 immutable，否则未内容寻址时长期缓存会导致水合失败。
     if path.starts_with("/pkg/") {
-        let immutable = is_hashed_pkg_file(path)
-            && (entry_content_addressed || !is_pkg_entry_file(path));
+        let immutable =
+            is_hashed_pkg_file(path) && (entry_content_addressed || !is_pkg_entry_file(path));
         return Some(HeaderValue::from_static(if immutable {
             IMMUTABLE
         } else {

@@ -217,10 +217,8 @@ pub(super) fn write_response(
 ) -> Result<CreatePostResponse, ApiError> {
     use super::service::WriteError;
     match result {
-        Ok(value) => {
-            Ok(CreatePostResponse::ok(message, value.post_id, value.slug)
-                .with_updated_at(value.updated_at))
-        }
+        Ok(value) => Ok(CreatePostResponse::ok(message, value.post_id, value.slug)
+            .with_updated_at(value.updated_at)),
         Err(WriteError::Invalid(message)) => Ok(CreatePostResponse::err(message)),
         Err(WriteError::Conflict(_)) => Ok(CreatePostResponse::err(
             "文章已被修改，请重新读取后合并更改",
