@@ -168,7 +168,7 @@ async function verifyEditorScrollAcrossModes(page: Playwright.Page) {
   assert(await source.evaluate((el) => document.activeElement === el), '切换后焦点进入源码');
   await toRich.click();
   await rich.waitFor();
-  await fixedHeight.evaluate((style) => style.remove());
+  await fixedHeight.evaluate((style) => style.parentNode?.removeChild(style));
 }
 
 async function spa(page: Playwright.Page, route: string) {
@@ -601,6 +601,37 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
     'leaving logs must close the remaining EventSource',
   );
   pass('log level/search filtering reconnects once and closes prior streams on remount/unmount');
+
+  stage = 'friend-save-after-unmount';
+  await spa(page, '/admin/friends');
+  await heading(page, '添加友链').waitFor();
+  await page.getByLabel('站点名称').fill('回归友链');
+  await page.locator('#friend-url').fill('https://friend.example.com');
+  const endpoint = '**/api/create_friend_link';
+  const deliver = Promise.withResolvers<void>();
+  await page.route(
+    endpoint,
+    async (route) => {
+      const response = await route.fetch();
+      await deliver.promise;
+      await route.fulfill({ response });
+    },
+    { times: 1 },
+  );
+  try {
+    const request = page.waitForRequest(
+      (r) => new URL(r.url()).pathname === '/api/create_friend_link',
+    );
+    await btn(page, '添加').click();
+    await request;
+    await spa(page, '/admin/posts');
+    await heading(page, '添加友链').waitFor({ state: 'detached' });
+  } finally {
+    deliver.resolve();
+  }
+  await page.getByText('友链已添加', { exact: true }).waitFor();
+  assert.deepEqual(pageErrors, []);
+  pass('离开友链管理后迟到的保存响应不会中断后台');
 }
 
 async function verifyLayoutVariants(browser: Playwright.Browser) {
