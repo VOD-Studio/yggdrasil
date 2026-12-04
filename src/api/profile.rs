@@ -122,7 +122,6 @@ pub async fn update_profile(
         user: None,
     };
 
-    let token = get_session_from_ctx().ok_or(AppError::Unauthorized("未登录"))?;
     let user = get_current_admin_user().await?;
 
     if let Err(e) = validate_email(&email) {
@@ -175,15 +174,15 @@ pub async fn update_profile(
     refs::sync_avatar_ref(&tx, AvatarOwner::User, user.id, asset_id).await?;
     tx.commit().await.map_err(AppError::tx)?;
 
-    // 同步刷新当前 token 的会话缓存并失效评论缓存（评论经 LEFT JOIN users 读取头像/显示名）。
+    // 失效全部会话缓存，确保同一账号其他已登录会话同步看到新资料，
+    // 并失效评论缓存（评论经 LEFT JOIN users 读取头像/显示名）。
     let updated = SessionUser {
         email,
         display_name,
         avatar_url,
         ..user
     };
-    let cache_gen = crate::cache::SESSION_CACHE.generation();
-    crate::cache::set_session_user(cache_gen, &session::hash_token(&token), updated.clone()).await;
+    crate::cache::invalidate_all_sessions();
     crate::cache::invalidate_all_comments();
 
     Ok(UpdateProfileResponse {
@@ -286,13 +285,8 @@ pub async fn change_password(
     };
     tx.commit().await.map_err(AppError::query)?;
 
-    // 刷新当前 token 的会话缓存到新世代号，避免本端被视为已登出。
-    let refreshed = SessionUser {
-        session_generation: new_generation,
-        ..user
-    };
-    let cache_gen = crate::cache::SESSION_CACHE.generation();
-    crate::cache::set_session_user(cache_gen, &token_hash, refreshed).await;
+    // 失效全部会话缓存：其余设备已删库，本端下次鉴权按新世代回源填充最新资料，避免旧快照回写。
+    crate::cache::invalidate_all_sessions();
 
     let message = if revoke_mcp_tokens {
         format!("密码已修改，其他设备已退出登录，已吊销 {revoked} 个 MCP 令牌")

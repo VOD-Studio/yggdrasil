@@ -323,13 +323,14 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
     let token_hash = session::hash_token(token);
 
     let (cache_gen, cached) = crate::cache::get_session_user(&token_hash).await;
-    if let Some(cached) = cached {
-        // 缓存命中后同时校验 session 是否存在/未过期、角色与世代号。
-        let session_state: Option<(i32, String)> = get_conn()
+    if let Some(mut cached) = cached {
+        // 缓存命中后在同一条查询中校验会话有效性、角色、世代号，并同步最新个人资料，
+        // 确保多端或多节点修改资料后所有已登录会话立即可见。
+        let session_state = get_conn()
             .await
             .map_err(AppError::db_conn)?
             .query_opt(
-                "SELECT u.session_generation, u.role
+                "SELECT u.session_generation, u.role, u.email, u.display_name, u.avatar_url
                  FROM sessions s
                  JOIN users u ON s.user_id = u.id
                  WHERE s.token_hash = $1 AND s.expires_at > NOW()
@@ -337,15 +338,26 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
                 &[&token_hash],
             )
             .await
-            .map_err(AppError::query)?
-            .map(|r| (r.get(0), r.get(1)));
+            .map_err(AppError::query)?;
 
         match session_state {
-            Some((generation, role))
-                if generation == cached.session_generation
-                    && role == "admin"
+            Some(row)
+                if row.get::<_, i32>(0) == cached.session_generation
+                    && row.get::<_, String>(1) == "admin"
                     && matches!(cached.role, UserRole::Admin) =>
             {
+                let email: String = row.get(2);
+                let display_name: Option<String> = row.get(3);
+                let avatar_url: Option<String> = row.get(4);
+                if cached.email != email
+                    || cached.display_name != display_name
+                    || cached.avatar_url != avatar_url
+                {
+                    cached.email = email;
+                    cached.display_name = display_name;
+                    cached.avatar_url = avatar_url;
+                    crate::cache::set_session_user(cache_gen, &token_hash, cached.clone()).await;
+                }
                 return Ok(Some(cached));
             }
             _ => {
@@ -778,6 +790,59 @@ mod tests {
                 assert!(get_user_by_token(token).await.unwrap().is_none());
             }
             assert!(crate::cache::get_session_user(&warm_hash).await.1.is_none());
+        });
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn profile_update_is_immediately_visible_to_other_cached_sessions() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, display_name, password_hash, role, session_generation)
+                 VALUES (1, 'profile_admin', 'old@example.com', '旧名称', 'unused', 'admin', 1)",
+            )
+            .await;
+            let tokens = [session::generate_token(), session::generate_token()];
+            for token in &tokens {
+                client
+                    .execute(
+                        "INSERT INTO sessions (user_id, token_hash, expires_at, generation)
+                         VALUES (1, $1, NOW() + INTERVAL '1 hour', 1)",
+                        &[&session::hash_token(token)],
+                    )
+                    .await
+                    .unwrap();
+            }
+
+            // 预热两个独立会话的缓存。
+            for token in &tokens {
+                let u = get_user_by_token(token).await.unwrap().unwrap();
+                assert_eq!(u.display_name.as_deref(), Some("旧名称"));
+            }
+            let hash_b = session::hash_token(&tokens[1]);
+            assert!(crate::cache::get_session_user(&hash_b).await.1.is_some());
+
+            // 模拟另一会话或另一节点直接更新资料（未驱逐 B 的缓存条目）。
+            client
+                .execute(
+                    "UPDATE users SET email = 'new@example.com', display_name = '新名称', \
+                     avatar_url = '/uploads/avatar.webp' WHERE id = 1",
+                    &[],
+                )
+                .await
+                .unwrap();
+
+            let refreshed = get_user_by_token(&tokens[1]).await.unwrap().unwrap();
+            assert_eq!(refreshed.email, "new@example.com");
+            assert_eq!(refreshed.display_name.as_deref(), Some("新名称"));
+            assert_eq!(refreshed.avatar_url.as_deref(), Some("/uploads/avatar.webp"));
+
+            // 缓存条目也已同步为新资料。
+            let cached = crate::cache::get_session_user(&hash_b).await.1.unwrap();
+            assert_eq!(cached.display_name.as_deref(), Some("新名称"));
+            assert_eq!(cached.email, "new@example.com");
         });
     }
 

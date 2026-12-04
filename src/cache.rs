@@ -183,7 +183,7 @@ where
         }
     }
 
-    pub(crate) fn generation(&self) -> CacheGen {
+    fn generation(&self) -> CacheGen {
         CacheGen(self.generation.load(Ordering::Acquire))
     }
 
