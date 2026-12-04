@@ -63,3 +63,30 @@ pub(crate) async fn fresh_db(
     }
     (guard, client)
 }
+
+/// 等业务请求抵达指定事务持有的锁，再提交夹具中的并发修改。
+#[cfg(all(test, feature = "server"))]
+pub(crate) async fn wait_for_db_lock(client: &tokio_postgres::Client, blocker: i32) {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            let blocked: bool = client
+                .query_one(
+                    "SELECT EXISTS (
+                        SELECT FROM pg_stat_activity
+                        WHERE datname = current_database() AND wait_event_type = 'Lock'
+                          AND $1 = ANY(pg_blocking_pids(pid))
+                    )",
+                    &[&blocker],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            if blocked {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("并发请求应等待夹具事务释放锁");
+}

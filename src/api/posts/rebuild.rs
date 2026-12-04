@@ -181,3 +181,87 @@ pub async fn rebuild_post_content_html(post_id: i32) -> Result<CreatePostRespons
         slug,
     ))
 }
+
+#[cfg(all(test, feature = "server"))]
+mod tests {
+    use super::*;
+    use crate::api::posts::{get_posts_by_tag, get_public_post_by_slug};
+    use crate::request_ctx::scope_with_request;
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn rebuild_pages_by_cursor_and_preserves_a_concurrent_edit() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users, tags RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role)
+                 VALUES (1, 'rebuild_admin', 'rebuild@example.com', 'unused', 'admin');
+                 INSERT INTO posts (id, author_id, title, slug, content_md, content_html, status, deleted_at)
+                 SELECT n, 1, '文章 ' || n, 'rebuild-' || n,
+                        '## 小节' || chr(10) || chr(10) || '当前正文', '<p>过期正文</p>', 'published',
+                        CASE WHEN n = 103 THEN NOW() END
+                 FROM generate_series(1, 103) AS n;
+                 INSERT INTO tags (name) VALUES ('重建回归');
+                 INSERT INTO post_tags (post_id, tag_id)
+                 SELECT 100, id FROM tags WHERE name = '重建回归'",
+            )
+            .await;
+            let token = crate::auth::session::generate_token();
+            let token_hash = crate::auth::session::hash_token(&token);
+            client
+                .execute(
+                    "INSERT INTO sessions (user_id, token_hash, expires_at)
+                     VALUES (1, $1, NOW() + INTERVAL '1 hour')",
+                    &[&token_hash],
+                )
+                .await
+                .unwrap();
+            let request = || {
+                http::Request::builder()
+                    .header("cookie", format!("session={token}"))
+                    .body(())
+                    .unwrap()
+                    .into_parts()
+                    .0
+            };
+            crate::cache::invalidate_all_post_caches();
+            let public_post = || async {
+                get_public_post_by_slug("rebuild-100".into())
+                    .await.unwrap().post.unwrap()
+            };
+            let tagged = || async { get_posts_by_tag("重建回归".into()).await.unwrap() };
+            assert_eq!(public_post().await.content_html.as_deref(), Some("<p>过期正文</p>"));
+            assert_eq!(tagged().await.posts[0].word_count, 0);
+
+            let mut editor = get_conn().await.unwrap();
+            let edit = editor.transaction().await.unwrap();
+            let blocker: i32 = edit
+                .query_one("SELECT pg_backend_pid() FROM posts WHERE id = 1 FOR UPDATE", &[])
+                .await.unwrap().get(0);
+            let rebuild = tokio::spawn(scope_with_request(request(), rebuild_content_html(true, 0)));
+            crate::db::wait_for_db_lock(&client, blocker).await;
+            edit.execute(
+                "UPDATE posts SET content_md = '新正文', content_html = '<p>新正文</p>',
+                                  updated_at = NOW() + INTERVAL '1 second' WHERE id = 1",
+                &[],
+            ).await.unwrap();
+            edit.commit().await.unwrap();
+
+            let first = rebuild.await.unwrap().unwrap();
+            assert_eq!((first.rebuilt, first.failed, first.next_after_id), (99, 0, Some(100)));
+            let refreshed = public_post().await;
+            assert!(refreshed.content_html.as_deref().unwrap().contains("当前正文"));
+            assert!(refreshed.toc_html.as_deref().unwrap().contains("小节"));
+            assert!(tagged().await.posts[0].word_count > 0);
+            let second = scope_with_request(request(), rebuild_content_html(true, 100))
+                .await.unwrap();
+            assert_eq!((second.rebuilt, second.failed, second.next_after_id), (2, 0, None));
+
+            let retained: Vec<String> = client
+                .query("SELECT content_html FROM posts WHERE id IN (1, 103) ORDER BY id", &[])
+                .await.unwrap().iter().map(|row| row.get(0)).collect();
+            assert_eq!(retained, ["<p>新正文</p>", "<p>过期正文</p>"]);
+        });
+    }
+}

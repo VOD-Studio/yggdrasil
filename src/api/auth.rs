@@ -781,6 +781,66 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn login_rechecks_credentials_when_password_changes_during_sign_in() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) =
+                crate::db::fresh_db("ygg_mcp_test", "TRUNCATE users RESTART IDENTITY CASCADE")
+                    .await;
+            let before = "before-change";
+            let after = "after-change";
+            let before_hash = hash_password_blocking(before.into()).await.unwrap();
+            let after_hash = hash_password_blocking(after.into()).await.unwrap();
+            client
+                .execute(
+                    "INSERT INTO users (id, username, email, password_hash, role)
+                     VALUES (1, 'race_admin', 'race@example.com', $1, 'admin')",
+                    &[&before_hash],
+                )
+                .await
+                .unwrap();
+
+            let mut writer = get_conn().await.unwrap();
+            let tx = writer.transaction().await.unwrap();
+            let blocker: i32 = tx
+                .query_one(
+                    "SELECT pg_backend_pid() FROM users WHERE id = 1 FOR UPDATE",
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            let pending = tokio::spawn(login("race_admin".into(), before.into()));
+            crate::db::wait_for_db_lock(&client, blocker).await;
+            tx.execute(
+                "UPDATE users SET password_hash = $1, session_generation = session_generation + 1
+                 WHERE id = 1",
+                &[&after_hash],
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+
+            let stale = pending.await.unwrap().unwrap();
+            assert!(!stale.success);
+            assert_eq!(
+                client
+                    .query_one("SELECT count(*) FROM sessions", &[])
+                    .await
+                    .unwrap()
+                    .get::<_, i64>(0),
+                0
+            );
+            assert!(
+                login("race_admin".into(), after.into())
+                    .await
+                    .unwrap()
+                    .success
+            );
+        });
+    }
+
+    #[test]
     fn validate_username_valid() {
         assert!(validate_username("admin").is_ok());
         assert!(validate_username("user_123").is_ok());
