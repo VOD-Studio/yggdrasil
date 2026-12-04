@@ -89,9 +89,9 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
                               WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags
                  FROM (
                      SELECT * FROM posts WHERE status = 'published' AND deleted_at IS NULL
-                     ORDER BY published_at DESC, id DESC LIMIT $1 OFFSET $2
+                     ORDER BY COALESCE(published_at, created_at) DESC, id DESC LIMIT $1 OFFSET $2
                  ) p
-                 ORDER BY p.published_at DESC, p.id DESC"
+                 ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC"
             ),
             &[&limit, &offset],
         )
@@ -197,7 +197,7 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
                  LEFT JOIN tags t2 ON pt2.tag_id = t2.id
                  WHERE t.name = $1 AND p.status = 'published' AND p.deleted_at IS NULL
                  GROUP BY p.id
-                 ORDER BY p.published_at DESC
+                 ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC
                  LIMIT 200"
             ),
             &[&tag_name],

@@ -439,7 +439,7 @@ async fn load_feed(headers: &HeaderMap) -> Result<Arc<RenderedFeed>, AppError> {
                  LEFT JOIN tags t ON pt.tag_id = t.id
                  WHERE p.status = 'published' AND p.deleted_at IS NULL
                  GROUP BY p.id
-                 ORDER BY p.published_at DESC
+                 ORDER BY COALESCE(p.published_at, p.created_at) DESC, p.id DESC
                  LIMIT $1",
                 &[&FEED_ITEM_LIMIT],
             )

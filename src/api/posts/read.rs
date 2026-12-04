@@ -75,18 +75,20 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
                  {POST_TAGS_FROM}
                  LEFT JOIN LATERAL (
                      SELECT title, slug FROM posts
-                     WHERE published_at < p.published_at
+                     WHERE (COALESCE(published_at, created_at), id)
+                           < (COALESCE(p.published_at, p.created_at), p.id)
                        AND status = 'published'
                        AND deleted_at IS NULL
-                     ORDER BY published_at DESC
+                     ORDER BY COALESCE(published_at, created_at) DESC, id DESC
                      LIMIT 1
                  ) prev ON true
                  LEFT JOIN LATERAL (
                      SELECT title, slug FROM posts
-                     WHERE published_at > p.published_at
+                     WHERE (COALESCE(published_at, created_at), id)
+                           > (COALESCE(p.published_at, p.created_at), p.id)
                        AND status = 'published'
                        AND deleted_at IS NULL
-                     ORDER BY published_at ASC
+                     ORDER BY COALESCE(published_at, created_at) ASC, id ASC
                      LIMIT 1
                  ) next ON true
                  WHERE p.slug = $1 AND p.status = 'published' AND p.deleted_at IS NULL
@@ -127,7 +129,7 @@ pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
         .query_opt(
             "SELECT slug, toc_html FROM posts
              WHERE status = 'published' AND deleted_at IS NULL
-             ORDER BY published_at DESC, id DESC
+             ORDER BY COALESCE(published_at, created_at) DESC, id DESC
              LIMIT 1",
             &[],
         )
@@ -171,5 +173,65 @@ mod tests {
         assert_eq!(outline.total, 8);
         assert_eq!(outline.headings.len(), OUTLINE_PREVIEW_LIMIT);
         assert_eq!(outline.headings[0], "第 1 节");
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn adjacent_links_traverse_tied_and_null_published_timestamps() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, _client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role)
+                 VALUES (1, 'nav_admin', 'nav@example.com', 'unused', 'admin');
+                 INSERT INTO posts (id, author_id, title, slug, content_md, content_html, status, published_at, created_at)
+                 VALUES
+                   (1, 1, '同时间旧 ID', 'tied-a', 'a', '<p>a</p>', 'published', '2026-05-01T00:00:00Z', '2026-05-01T00:00:00Z'),
+                   (2, 1, '同时间新 ID', 'tied-b', 'b', '<p>b</p>', 'published', '2026-05-01T00:00:00Z', '2026-05-01T00:00:00Z'),
+                   (3, 1, '空发布时间', 'null-c', 'c', '<p>c</p>', 'published', NULL, '2026-04-01T00:00:00Z'),
+                   (4, 1, '最新发布', 'latest-d', 'd', '<p>d</p>', 'published', '2026-06-01T00:00:00Z', '2026-06-01T00:00:00Z');",
+            )
+            .await;
+            crate::cache::invalidate_all_post_caches();
+
+            let expected = vec!["latest-d", "tied-b", "tied-a", "null-c"];
+            let listed: Vec<String> = super::super::list::list_published_posts(1, 10)
+                .await
+                .unwrap()
+                .posts
+                .into_iter()
+                .map(|p| p.slug)
+                .collect();
+            let archived: Vec<String> = super::super::archive::list_archive_posts(1)
+                .await
+                .unwrap()
+                .posts
+                .into_iter()
+                .map(|p| p.slug)
+                .collect();
+            assert_eq!(listed, expected);
+            assert_eq!(archived, expected);
+
+            // 从最新沿 prev_post 走到最旧。
+            let mut forward = Vec::new();
+            let mut cur = Some("latest-d".to_string());
+            while let Some(slug) = cur {
+                forward.push(slug.clone());
+                let post = read_published_post(&slug, false).await.unwrap().unwrap();
+                cur = post.prev_post.map(|n| n.slug);
+            }
+            assert_eq!(forward, expected);
+
+            // 从最旧沿 next_post 走回最新。
+            let mut backward = Vec::new();
+            let mut cur = Some("null-c".to_string());
+            while let Some(slug) = cur {
+                backward.push(slug.clone());
+                let post = read_published_post(&slug, false).await.unwrap().unwrap();
+                cur = post.next_post.map(|n| n.slug);
+            }
+            backward.reverse();
+            assert_eq!(backward, expected);
+        });
     }
 }
