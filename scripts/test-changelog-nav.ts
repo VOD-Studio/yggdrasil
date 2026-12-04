@@ -34,10 +34,11 @@ runCli(async () => {
         async ({ page }) => {
           const errors: string[] = [];
           page.on('pageerror', (e) => errors.push(e.message));
-          await page.addInitScript((dark) => {
+          await page.addInitScript(({ dark, origin }) => {
+            if (location.origin !== origin) return;
             localStorage.setItem('yggdrasil-theme', dark ? 'dark' : 'light');
             window.__changelogDocument = Math.random();
-          }, s.dark);
+          }, { dark: s.dark, origin: new URL(base).origin });
 
           await page.goto(`${base}/changelog`);
           await page.waitForSelector('.changelog-nav[data-ready]');
@@ -165,6 +166,8 @@ runCli(async () => {
           assert.equal(landing.transition, s.reduced ? '0s' : '0.32s, 0.32s');
           await page.screenshot({ path: `${output}/changelog-${s.name}-old-version.png` });
 
+          // 从空白页直开，避免 Chromium 把当前 URL 的重复导航当成同文档锚点跳转。
+          await page.goto('about:blank');
           await page.goto(`${base}/changelog${hash}`);
           await page.waitForSelector('.changelog-nav[data-ready]');
           await page.waitForFunction(
@@ -172,6 +175,11 @@ runCli(async () => {
               document.querySelector('.changelog-nav-link[aria-current]')?.getAttribute('href') ===
               h,
             hash,
+          );
+          assert.notEqual(
+            await page.evaluate(() => window.__changelogDocument),
+            marker,
+            'direct hash navigation loads a fresh document',
           );
           await page.waitForTimeout(2200);
           await page.evaluate(() =>
