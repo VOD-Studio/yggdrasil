@@ -6,7 +6,6 @@
 mod picker;
 
 use self::picker::NotebookNotePicker;
-use crate::api::error::ApiError;
 use crate::api::notes::*;
 use crate::components::admin_layout::AdminPageHead;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
@@ -464,20 +463,21 @@ fn NotebookEditor(
             title: title.get_untracked(),
             description: description.get_untracked(),
             is_public: public.get_untracked(),
+            note_ids: (id.is_some() && order_dirty).then_some(ids.clone()),
         };
         spawn_local(async move {
-            let mut result: Result<(), ApiError> = Ok(());
-            if meta_dirty || id.is_none() {
-                result = save_notebook(input).await;
-            }
-            if let (Ok(()), Some(book_id), true) = (&result, id, order_dirty) {
-                result = reorder_notebook(book_id, ids).await;
-                if result.is_ok() {
-                    if let Some(saved) = rows.try_get_untracked() {
-                        let _ = baseline.try_set(saved);
-                    }
-                    let _ = moved.try_set(None);
+            let result = if meta_dirty || id.is_none() {
+                save_notebook(input).await
+            } else if let (Some(book_id), true) = (id, order_dirty) {
+                reorder_notebook(book_id, ids).await
+            } else {
+                Ok(())
+            };
+            if result.is_ok() && order_dirty {
+                if let Some(saved) = rows.try_get_untracked() {
+                    let _ = baseline.try_set(saved);
                 }
+                let _ = moved.try_set(None);
             }
             match result {
                 Ok(()) => {

@@ -765,15 +765,30 @@ pub async fn save_notebook(owner_id: i32, input: NotebookInput) -> Result<(), Ap
             "笔记本标题为 1–{MAX_NOTEBOOK_TITLE_LENGTH} 字，介绍最多 1000 字"
         )));
     }
-    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
     if let Some(id) = input.id {
-        let changed = client.execute("UPDATE notebooks SET title=$3,description=$4,is_public=$5,updated_at=NOW() WHERE id=$1 AND owner_id=$2 AND (archived_at IS NULL OR NOT $5)", &[&id,&owner_id,&title,&input.description,&input.is_public]).await.map_err(AppError::query)?;
+        let tx = client.transaction().await.map_err(AppError::tx)?;
+        let changed = tx
+            .execute(
+                "UPDATE notebooks SET title=$3,description=$4,is_public=$5,updated_at=NOW() \
+                 WHERE id=$1 AND owner_id=$2 AND (archived_at IS NULL OR NOT $5)",
+                &[&id, &owner_id, &title, &input.description, &input.is_public],
+            )
+            .await
+            .map_err(AppError::tx)?;
         if changed == 0 {
             return Err(AppError::BadRequest(
                 "笔记本不存在，或已归档；请先恢复再公开".into(),
             ));
         }
+        if let Some(ids) = input.note_ids.as_deref() {
+            reorder_in_tx(&tx, id, ids).await?;
+        }
+        tx.commit().await.map_err(AppError::tx)?;
     } else {
+        if input.note_ids.as_deref().is_some_and(|ids| !ids.is_empty()) {
+            return Err(AppError::BadRequest("新建笔记本不能同时指定目录排序".into()));
+        }
         client
             .execute(
                 "INSERT INTO notebooks(owner_id,title,description,is_public) VALUES ($1,$2,$3,$4)",
@@ -898,17 +913,12 @@ pub async fn archive_notebook(owner_id: i32, id: i32, archived: bool) -> Result<
     Ok(())
 }
 
-pub async fn reorder(owner_id: i32, book: i32, ids: Vec<i32>) -> Result<(), AppError> {
-    let mut client = get_conn().await.map_err(AppError::db_conn)?;
-    let tx = client.transaction().await.map_err(AppError::tx)?;
-    tx.query_opt(
-        "SELECT id FROM notebooks WHERE id=$1 AND owner_id=$2 FOR NO KEY UPDATE",
-        &[&book, &owner_id],
-    )
-    .await
-    .map_err(AppError::query)?
-    .ok_or(AppError::NotFound("笔记本不存在"))?;
-    // 锁内以同一份成员快照校验完整顺序，再批量写入变动的位置。
+/// 在已持有笔记本行锁的事务内按完整成员快照原子更新目录顺序。
+async fn reorder_in_tx(
+    tx: &deadpool_postgres::Transaction<'_>,
+    book: i32,
+    ids: &[i32],
+) -> Result<(), AppError> {
     let matches: bool = tx
         .query_one(
             "WITH requested AS (
@@ -934,6 +944,20 @@ pub async fn reorder(owner_id: i32, book: i32, ids: Vec<i32>) -> Result<(), AppE
             "笔记本内容已变化，请刷新后排序".into(),
         ));
     }
+    Ok(())
+}
+
+pub async fn reorder(owner_id: i32, book: i32, ids: Vec<i32>) -> Result<(), AppError> {
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
+    let tx = client.transaction().await.map_err(AppError::tx)?;
+    tx.query_opt(
+        "SELECT id FROM notebooks WHERE id=$1 AND owner_id=$2 FOR NO KEY UPDATE",
+        &[&book, &owner_id],
+    )
+    .await
+    .map_err(AppError::query)?
+    .ok_or(AppError::NotFound("笔记本不存在"))?;
+    reorder_in_tx(&tx, book, &ids).await?;
     tx.commit().await.map_err(AppError::tx)?;
     Ok(())
 }
@@ -1446,6 +1470,56 @@ mod tests {
             let new_first = context(&slug(2), Some(a)).await.unwrap().unwrap();
             assert_eq!(new_first.position, 1);
             assert_eq!(new_first.next.as_ref().unwrap().slug, slug(0));
+
+            // 资料与目录排序联合保存：目录校验失败时资料修改必须一并回滚，不留半提交状态。
+            let before_book = find_book(1, a).await;
+            let stale_order = order[..order.len() - 1].to_vec();
+            assert!(matches!(
+                save_notebook(
+                    1,
+                    NotebookInput {
+                        id: Some(a),
+                        title: "不应落库的标题".into(),
+                        description: "不应落库的简介".into(),
+                        is_public: false,
+                        note_ids: Some(stale_order),
+                    },
+                )
+                .await,
+                Err(AppError::BadRequest(_))
+            ));
+            let after_abort = find_book(1, a).await;
+            assert_eq!(after_abort.title, before_book.title);
+            assert_eq!(after_abort.is_public, before_book.is_public);
+
+            // 提供完整成员列表时，资料与新顺序在同一事务内原子生效。
+            let mut reversed = order.clone();
+            reversed.reverse();
+            save_notebook(
+                1,
+                NotebookInput {
+                    id: Some(a),
+                    title: "原子更新标题".into(),
+                    description: "原子更新简介".into(),
+                    is_public: true,
+                    note_ids: Some(reversed.clone()),
+                },
+            )
+            .await
+            .unwrap();
+            let after_commit = find_book(1, a).await;
+            assert_eq!(after_commit.title, "原子更新标题");
+            let saved_order: Vec<i32> = client
+                .query(
+                    "SELECT note_id FROM notebook_notes WHERE notebook_id=$1 ORDER BY position",
+                    &[&a],
+                )
+                .await
+                .unwrap()
+                .iter()
+                .map(|r| r.get(0))
+                .collect();
+            assert_eq!(saved_order, reversed);
         });
     }
 }

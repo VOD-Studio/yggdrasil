@@ -284,6 +284,9 @@ pub struct NotebookInput {
     pub title: String,
     pub description: String,
     pub is_public: bool,
+    /// 可选的新目录排序；在编辑已有笔记本时与资料修改在同一事务内原子提交。
+    #[serde(default)]
+    pub note_ids: Option<Vec<i32>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
