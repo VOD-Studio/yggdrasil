@@ -189,6 +189,14 @@ pub(crate) fn negotiate(
     headers: &HeaderMap,
     algorithms: CompressionAlgorithms,
 ) -> Option<Encoding> {
+    negotiate_with_identity(headers, algorithms).0
+}
+
+/// 协商最佳编码，并一并返回客户端是否接受未压缩的 `identity` 表示（RFC 9110 §12.5.3）。
+fn negotiate_with_identity(
+    headers: &HeaderMap,
+    algorithms: CompressionAlgorithms,
+) -> (Option<Encoding>, bool) {
     let mut explicit: Vec<(Encoding, u16)> = Vec::new();
     let mut wildcard = None;
     let entries = headers
@@ -213,19 +221,26 @@ pub(crate) fn negotiate(
         }
     }
 
+    let explicit_identity_q = explicit
+        .iter()
+        .filter(|(encoding, _)| *encoding == Encoding::Identity)
+        .map(|&(_, q)| q)
+        .max();
+    let accepts_identity = match (explicit_identity_q, wildcard) {
+        (Some(q), _) => q > 0,
+        (None, Some(q)) => q > 0,
+        (None, None) => true,
+    };
+
     let best = |candidates: &mut dyn Iterator<Item = (Encoding, u16)>| {
         candidates
             .filter(|(_, q)| *q > 0)
             .max_by_key(|&(encoding, q)| (q, encoding))
             .map(|(encoding, _)| encoding)
     };
-    match wildcard {
-        None => best(&mut explicit.iter().copied()).or_else(|| {
-            let identity_rejected = explicit
-                .iter()
-                .any(|&(encoding, q)| encoding == Encoding::Identity && q == 0);
-            (!identity_rejected).then_some(Encoding::Identity)
-        }),
+    let selected = match wildcard {
+        None => best(&mut explicit.iter().copied())
+            .or_else(|| accepts_identity.then_some(Encoding::Identity)),
         Some(wildcard) => best(
             &mut std::iter::once(Encoding::Identity)
                 .chain(algorithms.encodings())
@@ -237,7 +252,8 @@ pub(crate) fn negotiate(
                     (encoding, q)
                 }),
         ),
-    }
+    };
+    (selected, accepts_identity)
 }
 
 /// 压缩力度。
@@ -368,16 +384,22 @@ pub(crate) async fn compress(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let encoding = negotiate(req.headers(), algorithms);
+    let (encoding, accepts_identity) = negotiate_with_identity(req.headers(), algorithms);
     let mut response = next.run(req).await;
-    let Some(encoding) = encoding else {
-        *response.status_mut() = StatusCode::NOT_ACCEPTABLE;
-        add_vary(response.headers_mut());
-        return response;
-    };
     if !should_compress(&response) {
+        // 已有 Content-Encoding（如预压缩变体）或无实体响应（1xx/204/304/3xx 重定向）直接透传；
+        // 其余未压缩响应均属于 identity 表示，若客户端显式拒绝 identity（如 identity;q=0），回 406。
+        if !response.headers().contains_key(header::CONTENT_ENCODING)
+            && !is_bodyless_status(response.status())
+            && !accepts_identity
+        {
+            return not_acceptable();
+        }
         return response;
     }
+    let Some(encoding) = encoding else {
+        return not_acceptable();
+    };
     add_vary(response.headers_mut());
     if encoding == Encoding::Identity {
         return response;
@@ -411,6 +433,22 @@ pub(crate) async fn compress(
     // 下游在流结束后可能再次 poll；unfold 对此会 panic。
     .fuse();
     Response::from_parts(parts, Body::from_stream(stream))
+}
+
+fn not_acceptable() -> Response {
+    Response::builder()
+        .status(StatusCode::NOT_ACCEPTABLE)
+        .header(header::VARY, HeaderValue::from_static("accept-encoding"))
+        .body(Body::empty())
+        .expect("static 406 response")
+}
+
+/// 不携带实体表示的状态（1xx/204/304/3xx 重定向），不受 `identity;q=0` 拦截。
+fn is_bodyless_status(status: StatusCode) -> bool {
+    status.is_informational()
+        || status == StatusCode::NO_CONTENT
+        || status == StatusCode::NOT_MODIFIED
+        || status.is_redirection()
 }
 
 /// 动态改变响应字节表示时，将强 ETag 降级为弱验证器（RFC 9110 §8.8.3.3）。
@@ -866,14 +904,49 @@ mod tests {
             }
         }
 
-        // 客户端连 identity 都拒绝时回 406。
+        // 客户端连 identity 都拒绝时回干净的空体 406（不透传上游正文或缓存头）。
         let refused = through_middleware("br, gzip", "zstd, identity;q=0", || {
-            html(Body::from(page(50)))
+            typed("text/html", Some((header::CACHE_CONTROL, "public, max-age=300")))
         })
         .await;
         assert_eq!(refused.status(), StatusCode::NOT_ACCEPTABLE);
         assert_eq!(refused.headers()[header::VARY], "accept-encoding");
         assert!(!refused.headers().contains_key(header::CONTENT_ENCODING));
+        assert!(!refused.headers().contains_key(header::CACHE_CONTROL));
+        assert!(read_body(refused).await.is_empty());
+
+        // 客户端接受 gzip 但显式拒绝 identity（identity;q=0 / *;q=0）时，
+        // 不可压缩的 PNG / SSE / 短响应不得以 200 identity 透传，应返回 406。
+        for accept in ["gzip, identity;q=0", "gzip, *;q=0"] {
+            let png = through_middleware("br, gzip", accept, || typed("image/png", None)).await;
+            assert_eq!(png.status(), StatusCode::NOT_ACCEPTABLE, "{accept}");
+            assert_eq!(png.headers()[header::VARY], "accept-encoding", "{accept}");
+            assert!(read_body(png).await.is_empty(), "{accept}");
+        }
+
+        // 无实体状态（304/204）与已预压缩响应在 identity;q=0 下仍应正常放行。
+        let not_modified = through_middleware("br, gzip", "gzip, identity;q=0", || {
+            Response::builder()
+                .status(StatusCode::NOT_MODIFIED)
+                .body(Body::empty())
+                .unwrap()
+        })
+        .await;
+        assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+        let no_content = through_middleware("br, gzip", "gzip, identity;q=0", || {
+            Response::builder()
+                .status(StatusCode::NO_CONTENT)
+                .body(Body::empty())
+                .unwrap()
+        })
+        .await;
+        assert_eq!(no_content.status(), StatusCode::NO_CONTENT);
+        let precompressed = through_middleware("br, gzip", "br, identity;q=0", || {
+            typed("text/css", Some((header::CONTENT_ENCODING, "br")))
+        })
+        .await;
+        assert_eq!(precompressed.status(), StatusCode::OK);
+        assert_eq!(precompressed.headers()[header::CONTENT_ENCODING], "br");
 
         // 动态压缩须把强 ETag 降级为弱 ETag，已有弱 ETag 保持不变。
         let strong = through_middleware("br, gzip", "gzip", || {
