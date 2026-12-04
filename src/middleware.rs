@@ -82,6 +82,47 @@ const IMMUTABLE: &str = "public, max-age=31536000, immutable";
 /// 其余公开 GET 的默认值：5 分钟新鲜期，过期后 1 小时内可先给旧内容再后台校验。
 const PUBLIC_DEFAULT: &str = "public, max-age=300, stale-while-revalidate=3600";
 
+/// 规范化页面路由的单个尾斜杠：Leptos 路由器会以 200 接受 `/archives/` 等带单尾斜杠的地址，
+/// 但预取、SSR 缓存白名单与 CDN 精准清理均以无尾斜杠为规范形式。
+/// 对 `GET`/`HEAD` 且去掉单个尾斜杠后命中页面路由的地址返回规范路径（保留查询串）。
+pub(crate) fn canonical_trailing_slash_redirect(
+    method: &axum::http::Method,
+    uri: &axum::http::Uri,
+) -> Option<String> {
+    use axum::http::Method;
+
+    if *method != Method::GET && *method != Method::HEAD {
+        return None;
+    }
+    let path = uri.path();
+    let stripped = path.strip_suffix('/')?;
+    // 根路径 `/` 去掉后为空；`//...` 为协议相对路径（防开放重定向）；
+    // `/archives//` 去掉一个 `/` 仍以 `/` 结尾，交由 404 处理（与路由器一致）。
+    if stripped.is_empty() || stripped.starts_with("//") || stripped.ends_with('/') {
+        return None;
+    }
+    if crate::route_prefetch::match_route(stripped).is_none() {
+        return None;
+    }
+    Some(match uri.query() {
+        Some(query) => format!("{stripped}?{query}"),
+        None => stripped.to_owned(),
+    })
+}
+
+/// 将带单个尾斜杠的已知页面路由以 `308 Permanent Redirect` 规范化到无尾斜杠路径。
+pub(crate) async fn strip_trailing_slash(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+
+    if let Some(target) = canonical_trailing_slash_redirect(req.method(), req.uri()) {
+        return axum::response::Redirect::permanent(&target).into_response();
+    }
+    next.run(req).await
+}
+
 /// 根据请求路径、查询串和方法决定公开页面的 Cache-Control 头。
 /// 返回 None 表示不添加缓存头（保留现有行为或避免覆盖）。
 ///
@@ -811,5 +852,48 @@ mod tests {
         let body = std::str::from_utf8(&body).unwrap();
         assert_eq!(body, "服务器内部错误");
         assert!(!body.contains("secret"));
+    }
+
+    #[tokio::test]
+    async fn strip_trailing_slash_redirects_only_canonical_page_routes() {
+        let app = axum::Router::new()
+            .fallback(|| async { "ok" })
+            .layer(axum::middleware::from_fn(super::strip_trailing_slash));
+
+        for (method, uri, expected_location) in [
+            (Method::GET, "/archives/", Some("/archives")),
+            (Method::HEAD, "/archives/", Some("/archives")),
+            (Method::GET, "/post/hello/?tab=1", Some("/post/hello?tab=1")),
+            (Method::GET, "/notes/book/3/", Some("/notes/book/3")),
+            (Method::GET, "/admin/", Some("/admin")),
+            (Method::GET, "/login/", Some("/login")),
+            (Method::GET, "/", None),
+            (Method::POST, "/archives/", None),
+            (Method::GET, "/archives//", None),
+            (Method::GET, "//evil.com/", None),
+            (Method::GET, "/post/", None),
+            (Method::GET, "/doc/", None),
+            (Method::GET, "/api/healthz/", None),
+        ] {
+            let req = axum::extract::Request::builder()
+                .method(method.clone())
+                .uri(uri)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let resp = app.clone().oneshot(req).await.unwrap();
+            match expected_location {
+                Some(loc) => {
+                    assert_eq!(
+                        resp.status(),
+                        StatusCode::PERMANENT_REDIRECT,
+                        "{method} {uri}"
+                    );
+                    assert_eq!(resp.headers()[header::LOCATION], loc, "{method} {uri}");
+                }
+                None => {
+                    assert_eq!(resp.status(), StatusCode::OK, "{method} {uri}");
+                }
+            }
+        }
     }
 }

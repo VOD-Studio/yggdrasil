@@ -84,7 +84,7 @@ pub fn match_route(route: &str) -> Option<RouteTarget> {
     } else {
         rest.split('/').collect()
     };
-    // 任何空段（尾斜杠、`//`）都不匹配，与路由器一致。
+    // 任何空段（尾斜杠、`//`）都不匹配；单个尾斜杠由服务端 308 中间件与前端路由器统一规范化。
     if segments.iter().any(|s| s.is_empty()) {
         return None;
     }

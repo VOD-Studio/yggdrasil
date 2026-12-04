@@ -620,6 +620,9 @@ fn build_router(options: ServerOptions) -> axum::Router {
                 crate::middleware::add_cache_control(entry_content_addressed, req, next)
             },
         ))
+        .layer(axum::middleware::from_fn(
+            crate::middleware::strip_trailing_slash,
+        ))
         .layer(axum::middleware::from_fn(crate::api::csrf::csrf_middleware));
     let compression = crate::compression::algorithms().map(|algorithms| {
         axum::middleware::from_fn(

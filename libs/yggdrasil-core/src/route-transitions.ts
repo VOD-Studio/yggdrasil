@@ -102,6 +102,13 @@ function page(url: string): string {
   return url.split('#')[0];
 }
 
+/** 去掉非根路径的单个尾斜杠（双斜杠保留给 404，与服务端 308 规范一致）。 */
+function canonicalPath(pathname: string): string {
+  return pathname.length > 1 && pathname.endsWith('/') && !pathname.endsWith('//')
+    ? pathname.slice(0, -1)
+    : pathname;
+}
+
 /** 省流量模式或 2G 网络下不预取。TS 的 DOM lib 没有 `navigator.connection`，用局部类型。 */
 function constrainedNetwork(): boolean {
   // Network Information API 不在 TS 的 DOM lib 里，且并非所有浏览器都有：按可选字段声明。
@@ -349,7 +356,7 @@ export class RouteTransitions {
   private normalize(route: string): string {
     const url = new URL(route, window.location.origin + this.displayed);
     if (url.origin !== window.location.origin) throw new Error('External navigation');
-    return url.pathname + url.search + url.hash;
+    return canonicalPath(url.pathname) + url.search + url.hash;
   }
   private newEntry(url: string, restore?: Entry): Entry {
     const entry: Entry = {
@@ -433,7 +440,10 @@ export class RouteTransitions {
       NATIVE_PREFIXES.some((prefix) => anchor.pathname.startsWith(prefix))
     )
       return undefined;
-    return { anchor, url: anchor.pathname.slice(this.prefix.length) + anchor.search + anchor.hash };
+    return {
+      anchor,
+      url: canonicalPath(anchor.pathname.slice(this.prefix.length)) + anchor.search + anchor.hash,
+    };
   }
 
   private cancelIntent(): void {

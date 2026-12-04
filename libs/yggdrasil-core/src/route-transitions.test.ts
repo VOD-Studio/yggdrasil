@@ -1264,6 +1264,23 @@ describe('link prefetch', () => {
     vi.advanceTimersByTime(200);
     expect(prefetch).not.toHaveBeenCalled();
   });
+
+  it('normalizes a single trailing slash for prefetch and SPA navigation', async () => {
+    const anchor = link('/archives/');
+    pointer('pointerover', anchor);
+    vi.advanceTimersByTime(65);
+    expect(prefetch).toHaveBeenCalledExactlyOnceWith('/archives', true);
+
+    routes.push('/post/a/?tab=1#sec');
+    await native[native.length - 1].invoke();
+    await finish();
+    expect(routes.currentRoute()).toBe('/post/a?tab=1#sec');
+
+    routes.push('/archives//');
+    await native[native.length - 1].invoke();
+    await finish();
+    expect(routes.currentRoute()).toBe('/archives//');
+  });
 });
 
 describe('viewport prefetch on touch devices', () => {
