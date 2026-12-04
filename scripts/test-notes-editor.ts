@@ -71,6 +71,23 @@ async function gotoHydrated(page: Playwright.Page, route: string) {
   await waitHydrated(page);
 }
 
+async function verifyFrontSourceToggle(page: Playwright.Page) {
+  const editor = page.locator('.note-edit[data-variant="document"]');
+  const toggle = editor.getByTitle('切换 Markdown 源码');
+  await toggle.scrollIntoViewIfNeeded();
+  assert(
+    await toggle.evaluate((button) => {
+      const { right, top, height } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(right - 2, top + height / 2));
+    }),
+    '源码切换按钮的右侧应完整显示并可点击',
+  );
+  await toggle.click();
+  await editor.locator('.tiptap-source-textarea').waitFor();
+  await editor.getByTitle('切换富文本').click();
+  await editor.locator('.ProseMirror').waitFor();
+}
+
 async function apiPost<T = unknown>(
   page: Playwright.Page,
   name: string,
@@ -212,6 +229,8 @@ async function frontEditing(
       await drawer.waitFor({ state: 'detached' });
 
       await setView(page, 'desktop-dark');
+      await verifyFrontSourceToggle(page);
+      pass('桌面前台编辑按钮完整显示，能在富文本和源码之间切换');
       await page.locator('#note-edit-settings').click();
       const closeSettings = btn(drawer, '关闭设置');
       await closeSettings.hover();
@@ -244,7 +263,8 @@ async function frontEditing(
           await setView(mobile, 'mobile-dark');
           await gotoHydrated(mobile, new URL(page.url()).pathname);
           await btn(mobile, '编辑').tap();
-          await mobile.locator('.note-edit .ProseMirror').waitFor();
+          await verifyFrontSourceToggle(mobile);
+          pass('手机前台编辑按钮完整显示，能在富文本和源码之间切换');
           await mobile.locator('#note-edit-settings').tap();
           const sheet = mobile.locator('#note-edit-sheet:popover-open');
           const preview = btn(sheet, `预览 v${topic.version}`);

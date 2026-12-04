@@ -453,7 +453,18 @@
   color: var(--color-clay-text);
 }
 
-/* 宽屏正文栏右侧有留白放源码切换按钮；再窄就让出一行（同 admin-write.css 的手机规则）。 */
+/* 宽屏把横向裁剪移到外壳，主区外侧的留白也能放下源码切换按钮。 */
+@media (width > 1023px) {
+  .site-shell:has(> .site-main .note-edit[data-variant="document"]) {
+    overflow-x: clip;
+
+    > .site-main {
+      overflow-x: visible;
+    }
+  }
+}
+
+/* 窄屏正文上方留一行给源码切换按钮（同 admin-write.css 的手机规则）。 */
 @media (max-width: 1023px) {
   .note-edit .write-editor .tiptap-editor {
     padding-top: 2.25rem;
