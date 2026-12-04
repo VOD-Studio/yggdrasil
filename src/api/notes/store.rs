@@ -528,20 +528,24 @@ pub(super) async fn save_with_notebooks(
             .get(0);
         (id, 1)
     };
+    let existing: Vec<i32> = if draft.id.is_some() {
+        tx.query(
+            "SELECT notebook_id FROM notebook_notes WHERE note_id=$1",
+            &[&id],
+        )
+        .await
+        .map_err(AppError::query)?
+        .iter()
+        .map(|r| r.get(0))
+        .collect()
+    } else {
+        Vec::new()
+    };
     if let Some(before) = before_notebooks.filter(|_| draft.id.is_some()) {
         if before.len() > MAX_NOTEBOOKS_PER_NOTE {
             return Err(AppError::BadRequest("最多收录到 30 个笔记本".into()));
         }
-        let mut current: Vec<i32> = tx
-            .query(
-                "SELECT notebook_id FROM notebook_notes WHERE note_id=$1",
-                &[&id],
-            )
-            .await
-            .map_err(AppError::query)?
-            .iter()
-            .map(|r| r.get(0))
-            .collect();
+        let mut current = existing.clone();
         merge_notebook_ids(&mut current, &before, &draft.notebook_ids);
         if current.len() > MAX_NOTEBOOKS_PER_NOTE {
             return Err(AppError::BadRequest("最多收录到 30 个笔记本".into()));
@@ -551,13 +555,20 @@ pub(super) async fn save_with_notebooks(
     // 先锁笔记，再锁笔记本，和批量加入共用目录末尾的位置分配顺序。
     let books = tx
         .query(
-            "SELECT id FROM notebooks WHERE owner_id=$1 AND id=ANY($2) ORDER BY id FOR NO KEY UPDATE",
+            "SELECT id, archived_at IS NOT NULL AS archived FROM notebooks \
+             WHERE owner_id=$1 AND id=ANY($2) ORDER BY id FOR NO KEY UPDATE",
             &[&owner_id, &draft.notebook_ids],
         )
         .await
         .map_err(AppError::query)?;
     if books.len() != draft.notebook_ids.len() {
         return Err(AppError::Forbidden("笔记本不存在或无权访问"));
+    }
+    if books
+        .iter()
+        .any(|row| row.get::<_, bool>("archived") && !existing.contains(&row.get::<_, i32>("id")))
+    {
+        return Err(AppError::BadRequest("已归档的笔记本不能加入新笔记".into()));
     }
     tx.execute("INSERT INTO note_revisions(note_id, version, kind, title, content_md, content_html, toc_html, summary, tags) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
         &[&id, &version, &draft.kind.as_str(), &draft.title, &draft.content_md, &fields.content_html, &fields.toc_html.unwrap_or_default(), &fields.auto_summary, &draft.tags]).await.map_err(AppError::tx)?;
@@ -1321,6 +1332,18 @@ mod tests {
                 ..Default::default()
             };
             assert!(save_notebook(1, repub_book).await.is_err());
+            // 已归档笔记本禁止通过存稿接口新加笔记，但既有成员仍可继续编辑。
+            let mut into_archived = draft_md("误入归档");
+            into_archived.notebook_ids = vec![public];
+            assert!(save(1, into_archived, None).await.is_err());
+            let outsider = save_ok(1, draft_md("本外笔记")).await;
+            let mut join_archived = outsider.draft();
+            join_archived.notebook_ids = vec![public];
+            assert!(save(1, join_archived, None).await.is_err());
+            let mut keep_archived = filtered.draft();
+            keep_archived.content_md = "归档内继续编辑".into();
+            let edited_existing = save_ok(1, keep_archived).await;
+            assert_eq!(edited_existing.notebook_ids, vec![public]);
             archive_notebook(1, public, false).await.unwrap();
             let restored = find_book(1, public).await;
             assert!(restored.archived_at.is_none());
