@@ -22,6 +22,20 @@ const ROUTES = [
   '/admin/runner',
 ];
 
+async function adminApi(endpoint: string) {
+  const response = await fetch(`${base}/api/${endpoint}`, {
+    method: 'POST',
+    headers: {
+      Cookie: `session=${process.env.ADMIN_SESSION}`,
+      Origin: base,
+      'Content-Type': 'application/json',
+    },
+    body: '{}',
+  });
+  assert.equal(response.status, 200, endpoint);
+  return response.json();
+}
+
 async function verifyAssetRebuild() {
   const sql = (statement: string) => runPsqlSync('ygg_browser_test', statement);
   const uploads = path.join(process.env.REGRESSION_RUNTIME!, 'uploads');
@@ -33,19 +47,7 @@ async function verifyAssetRebuild() {
            ('00000000-0000-4000-8000-000000000003', 'missing.webp', '已移除.webp', 'image/webp', 20, 200, 100);
   `);
 
-  const rebuild = async () => {
-    const response = await fetch(`${base}/api/rebuild_assets_index`, {
-      method: 'POST',
-      headers: {
-        Cookie: `session=${process.env.ADMIN_SESSION}`,
-        Origin: base,
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
-    });
-    assert.equal(response.status, 200);
-    return response.json();
-  };
+  const rebuild = () => adminApi('rebuild_assets_index');
   const first = await rebuild();
   assert.equal(first.success, true);
   assert.equal(first.updated, 1);
@@ -66,6 +68,14 @@ async function verifyAssetRebuild() {
 
 async function main() {
   await verifyAssetRebuild();
+  const status = await adminApi('get_db_status');
+  assert(Number.isInteger(status.total_connections) && status.total_connections > 0);
+  assert(
+    status.active_connections.some((connection: { query_duration_secs: number | null }) =>
+      Number.isFinite(connection.query_duration_secs),
+    ),
+    '连接统计应返回可用的数值型查询时长',
+  );
   const browser = await launchBrowser();
   const report = {
     pages: [] as { name: string; route: string }[],

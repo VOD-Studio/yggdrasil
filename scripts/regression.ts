@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -72,7 +73,7 @@ async function main() {
     appEnv = { ...env, PATH: pgBin };
   }
 
-  await startAppServer(guard, {
+  const app = await startAppServer(guard, {
     bin: serverBin,
     cwd: guard.runtime,
     env: appEnv,
@@ -113,6 +114,19 @@ INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-0000000
       REGRESSION_RUNTIME: guard.runtime,
     },
   });
+
+  if (mode === 'smoke') {
+    const live = await fetch(`${base}/api/logs/stream`, {
+      headers: { Cookie: 'session=regression-admin' },
+      signal: AbortSignal.timeout(10_000),
+    });
+    assert.equal(live.status, 200);
+    assert.match(live.headers.get('content-type') ?? '', /^text\/event-stream/);
+    const drained = live.text();
+    app.kill('SIGTERM');
+    const [exitCode] = await Promise.all([app.exited, drained]);
+    assert.equal(exitCode, 0, '保持 SSE 连接时仍应优雅退出');
+  }
 }
 
 runCli(main, async () => {
