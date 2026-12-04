@@ -209,6 +209,30 @@ async function frontEditing(
       await desktopPreview.waitFor({ state: 'detached' });
       await drawer.waitFor();
       await btn(drawer, '关闭设置').click();
+      await drawer.waitFor({ state: 'detached' });
+
+      await setView(page, 'desktop-dark');
+      await page.locator('#note-edit-settings').click();
+      const closeSettings = btn(drawer, '关闭设置');
+      await closeSettings.hover();
+      const tipSelector = '#note-edit-drawer .write-drawer-head [role="tooltip"]';
+      await page.waitForFunction((selector) => {
+        const tip = document.querySelector(selector);
+        return tip !== null && getComputedStyle(tip).opacity === '1';
+      }, tipSelector);
+      const tip = await page.locator(tipSelector).boundingBox();
+      const panel = await drawer.locator('.note-drawer').boundingBox();
+      assert(tip && panel);
+      assert(
+        tip.x >= panel.x &&
+          tip.y >= panel.y &&
+          tip.x + tip.width <= panel.x + panel.width &&
+          tip.y + tip.height <= panel.y + panel.height,
+        '关闭设置的提示应完整显示在面板内',
+      );
+      await closeSettings.click();
+      await drawer.waitFor({ state: 'detached' });
+      pass('桌面设置提示完整显示，点击关闭后可重新打开');
       await btn(page, '完成').click();
       await editClosed();
 
@@ -232,11 +256,15 @@ async function frontEditing(
           await dialog.waitFor({ state: 'detached' });
           await sheet.waitFor();
           await shot(mobile, 'notes-front-mobile-sheet');
+          await btn(sheet, '关闭设置').tap();
+          await mobile.locator('#note-edit-sheet .note-drawer').waitFor({ state: 'detached' });
+          await mobile.locator('#note-edit-settings').tap();
+          await sheet.waitFor();
           await mobile.keyboard.press('Escape');
           await mobile.locator('#note-edit-sheet').waitFor({ state: 'hidden' });
           await btn(mobile, '完成').tap();
           await mobile.locator('.note-edit').waitFor({ state: 'detached' });
-          pass('手机预览显示在笔记设置抽屉上方，关闭预览后仍可使用设置');
+          pass('手机历史预览关闭后，设置抽屉仍可通过按钮和 Esc 关闭');
         },
       );
     });

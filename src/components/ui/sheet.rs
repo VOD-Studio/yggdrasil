@@ -1,7 +1,7 @@
 //! 抽屉：手机上的导航与目录面板。底部抽屉是原生 popover，样式见 shell.css 的 `.sheet`，
 //! 浏览器端行为见 yggdrasil-core 的 `sheet.ts`；左侧抽屉（后台导航）见 admin.css 的
 //! `.side-sheet`。
-use leptos::prelude::*;
+use leptos::{context::Provider, prelude::*};
 
 /// 关闭动画时长（ms），与 shell.css 的抽屉关闭过渡、admin.css 的 `side-sheet-out` 一致。
 const SHEET_EXIT_MS: u32 = 200;
@@ -99,12 +99,13 @@ pub fn BottomSheet(
     children: Children,
 ) -> impl IntoView {
     let panel = NodeRef::<leptos::html::Div>::new();
-    provide_context(SheetClose(Callback::new(move |()| {
+    // 关闭句柄只通过 Provider 传给抽屉内容，避免同级面板误取。
+    let close = SheetClose(Callback::new(move |()| {
         #[cfg(target_arch = "wasm32")]
         if let Some(el) = panel.try_get_untracked().flatten() {
             set_popover_open(&el, false);
         }
-    })));
+    }));
 
     // 镜像的写入同步到抽屉。首次以 DOM 为准：水合前可能已被 popovertarget 打开。
     #[cfg(target_arch = "wasm32")]
@@ -161,7 +162,9 @@ pub fn BottomSheet(
             on:toggle=on_toggle
         >
             <button class="sheet-handle" type="button" aria-label="向下拖动或点按关闭"></button>
-            <div class="sheet-body">{children()}</div>
+            <div class="sheet-body">
+                <Provider value=close>{children()}</Provider>
+            </div>
         </div>
     }
 }

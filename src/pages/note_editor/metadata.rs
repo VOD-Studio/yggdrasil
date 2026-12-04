@@ -88,6 +88,8 @@ pub(crate) fn MetadataPanel(
                     icon=IconName::X
                     label="关闭设置"
                     size=ButtonSize::Sm
+                    tooltip_placement="bottom"
+                    tooltip_align="end"
                     onclick=move |_| close()
                 />
             </div>
