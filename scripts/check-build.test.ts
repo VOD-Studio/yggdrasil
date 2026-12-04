@@ -1,5 +1,14 @@
 import { describe, expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
@@ -71,6 +80,61 @@ test.each([
       expect(result.stderr.toString()).toContain('warning: split diagnostic');
     } else if (exitCode === 1) {
       expect(readFileSync(join(root, 'target/build.log'), 'utf8')).toBe('compile stopped\n');
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('文档装配支持带空格的编译与发布目录', () => {
+  const repo = join(import.meta.dir, '..');
+  const root = mkdtempSync(join(tmpdir(), 'ygg-doc-'));
+  const source = join(root, '编译 目录');
+  const output = join(root, '发布 目录', 'doc');
+  try {
+    for (const dir of ['rustdoc-theme', 'styles', 'libs']) {
+      symlinkSync(join(repo, dir), join(root, dir), 'dir');
+    }
+    mkdirSync(join(root, 'bin'));
+    mkdirSync(output, { recursive: true });
+    writeFileSync(join(output, '旧文档.html'), '旧版输出');
+    writeFileSync(
+      join(root, 'bin/cargo'),
+      `#!${Bun.which('bun')}
+      const args = process.argv.slice(2);
+      const target = args[args.indexOf('--target-dir') + 1];
+      if (args[0] !== 'doc' || target !== ${JSON.stringify(source)}) process.exit(1);
+      const fs = require('node:fs');
+      const path = require('node:path');
+      const doc = path.join(target, 'doc', 'yggdrasil');
+      fs.mkdirSync(doc, { recursive: true });
+      fs.writeFileSync(path.join(doc, 'index.html'), 'rustdoc 输出');
+      `,
+      { mode: 0o755 },
+    );
+    const result = Bun.spawnSync(
+      [
+        'make',
+        '-f',
+        join(repo, 'Makefile'),
+        '-I',
+        repo,
+        'doc',
+        `DOC_TARGET_DIR=${source}`,
+        `DOC_OUT=${output}`,
+      ],
+      {
+        cwd: root,
+        env: { ...process.env, CI: 'true', PATH: `${join(root, 'bin')}:${process.env.PATH}` },
+      },
+    );
+    expect(result.stderr.toString()).toBe('');
+    expect(result.exitCode).toBe(0);
+    expect(readFileSync(join(output, 'index.html'), 'utf8')).toContain('yggdrasil/index.html');
+    expect(readFileSync(join(output, 'yggdrasil/index.html'), 'utf8')).toBe('rustdoc 输出');
+    expect(existsSync(join(output, '旧文档.html'))).toBe(false);
+    for (const asset of ['theme.css', 'doc-boot.js', 'doc-shell.js']) {
+      expect(readFileSync(join(output, asset)).length).toBeGreaterThan(0);
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
