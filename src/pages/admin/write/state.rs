@@ -192,6 +192,9 @@ pub(super) struct WriteEditorState {
     pub saved: RwSignal<PostDraft>,
     pub saved_at: RwSignal<Option<String>>,
     pub published_at: RwSignal<Option<DateTime<Utc>>>,
+    /// 服务端最新 `updated_at`，保存已有文章时作为乐观锁基准传回服务端。
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    pub updated_at: RwSignal<Option<DateTime<Utc>>>,
     pub phase: RwSignal<EditorPhase>,
     pub save: RwSignal<SaveState>,
     pub library: LibraryResource,

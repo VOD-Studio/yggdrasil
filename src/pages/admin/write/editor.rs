@@ -17,6 +17,7 @@ pub(super) fn use_write_editor(
     post_id: Option<i32>,
     initial: PostDraft,
     published_at: Option<DateTime<Utc>>,
+    updated_at: Option<DateTime<Utc>>,
 ) -> WriteEditorState {
     let baseline = initial.clone();
     let state = WriteEditorState {
@@ -25,6 +26,7 @@ pub(super) fn use_write_editor(
         saved: RwSignal::new(baseline),
         saved_at: RwSignal::new(None),
         published_at: RwSignal::new(published_at),
+        updated_at: RwSignal::new(updated_at),
         phase: RwSignal::new(EditorPhase::Initializing),
         save: RwSignal::new(SaveState::default()),
         library: use_browser_library(BrowserLibrary::Tiptap, || true),

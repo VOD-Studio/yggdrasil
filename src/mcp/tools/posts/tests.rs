@@ -67,6 +67,19 @@ async fn web_update(
     tags: &[&str],
     cover: Option<String>,
 ) -> Result<crate::api::posts::CreatePostResponse, crate::api::error::ApiError> {
+    web_update_versioned(post_id, title, slug, content, status, tags, cover, None).await
+}
+
+async fn web_update_versioned(
+    post_id: i32,
+    title: &str,
+    slug: Option<&str>,
+    content: &str,
+    status: &str,
+    tags: &[&str],
+    cover: Option<String>,
+    expected_updated_at: Option<DateTime<Utc>>,
+) -> Result<crate::api::posts::CreatePostResponse, crate::api::error::ApiError> {
     crate::request_ctx::scope_with_request(
         web_context(),
         crate::api::posts::update_post(
@@ -78,6 +91,7 @@ async fn web_update(
             status.into(),
             tags.iter().map(|t| (*t).to_string()).collect(),
             cover,
+            expected_updated_at,
         ),
     )
     .await
@@ -537,6 +551,59 @@ async fn private_post_workflow_database_impl() {
         .unwrap();
     mcp_err(versioned("stale web overwrite", version)).await;
     mcp_ok(json!({"post_id": 101, "title": "legacy update"})).await;
+
+    // Web 全量更新携带版本号时同样拒绝过期表单覆盖，并在成功后返回新 updated_at。
+    let v0: DateTime<Utc> = query_post(&client, "updated_at", 101).await.get(0);
+    let ok_a = web_update_versioned(
+        101,
+        "更新 A",
+        Some("restore-collision-2"),
+        "正文 A",
+        "draft",
+        &[],
+        None,
+        Some(v0),
+    )
+    .await
+    .unwrap();
+    assert!(ok_a.success);
+    let v1 = ok_a.updated_at.expect("web update must return updated_at");
+    assert!(v1 > v0);
+
+    let stale_b = web_update_versioned(
+        101,
+        "更新 B",
+        Some("restore-collision-2"),
+        "正文 B",
+        "draft",
+        &[],
+        None,
+        Some(v0),
+    )
+    .await
+    .unwrap();
+    assert!(!stale_b.success);
+    assert!(stale_b.message.contains("已被修改"));
+    assert_eq!(
+        query_post(&client, "title", 101).await.get::<_, String>(0),
+        "更新 A"
+    );
+
+    // 拿到最新 updated_at 后同一页面可以继续保存。
+    let ok_next = web_update_versioned(
+        101,
+        "更新 C",
+        Some("restore-collision-2"),
+        "正文 C",
+        "draft",
+        &[],
+        None,
+        Some(v1),
+    )
+    .await
+    .unwrap();
+    assert!(ok_next.success);
+    assert!(ok_next.updated_at.unwrap() > v1);
 }
 
 #[test]

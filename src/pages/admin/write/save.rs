@@ -100,6 +100,7 @@ pub(super) fn submit(state: WriteEditorState, toast: Toaster, status: &'static s
         };
         save.set(SaveState::Saving);
         let post_id = state.post_id;
+        let expected_updated_at = state.updated_at.get_untracked();
         let was_published = state.saved.with_untracked(PostDraft::is_published);
         leptos::task::spawn_local(async move {
             let PostSubmission {
@@ -121,6 +122,7 @@ pub(super) fn submit(state: WriteEditorState, toast: Toaster, status: &'static s
                     status.to_owned(),
                     tags,
                     cover_image,
+                    expected_updated_at,
                 )
                 .await
             } else {
@@ -144,8 +146,12 @@ pub(super) fn submit(state: WriteEditorState, toast: Toaster, status: &'static s
                     success: true,
                     post_id: new_id,
                     slug,
+                    updated_at,
                     ..
                 }) => {
+                    if let Some(updated_at) = updated_at {
+                        state.updated_at.set(Some(updated_at));
+                    }
                     let submitted_slug = draft.slug.clone();
                     let submitted_content = draft.content.clone();
                     let mut snapshot = draft;

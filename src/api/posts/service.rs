@@ -58,7 +58,10 @@ pub(crate) struct PostPatch {
 }
 
 pub(crate) enum UpdatePost {
-    Replace(PostDraft),
+    Replace {
+        draft: PostDraft,
+        expected_updated_at: Option<DateTime<Utc>>,
+    },
     Patch(PostPatch),
 }
 
@@ -142,7 +145,10 @@ pub(crate) async fn create(
 /// 完整更新：校验草稿并在事务外渲染正文，返回补丁与渲染结果。
 ///
 /// 渲染直接使用草稿里已校验的正文与状态，避免事后从 `Option` 字段取回。
-async fn replacement(draft: PostDraft) -> Result<(PostPatch, helpers::RenderedFields), WriteError> {
+async fn replacement(
+    draft: PostDraft,
+    expected_updated_at: Option<DateTime<Utc>>,
+) -> Result<(PostPatch, helpers::RenderedFields), WriteError> {
     validation::title(&draft.title)?;
     validation::content(&draft.content_md)?;
     let slug = validation::base_slug(&draft.title, draft.slug.as_deref())?;
@@ -170,6 +176,7 @@ async fn replacement(draft: PostDraft) -> Result<(PostPatch, helpers::RenderedFi
         status: Some(draft.status),
         tags: Some(draft.tags),
         cover_image: cover.map(FieldChange::Set).unwrap_or(FieldChange::Clear),
+        expected_updated_at,
         ..Default::default()
     };
     Ok((patch, fields))
@@ -218,8 +225,11 @@ pub(crate) async fn update(
 ) -> Result<WriteOutcome, WriteError> {
     let (p, prepared, align_created_at) = match command {
         // 完整更新的正文与元信息已齐全，沿用浏览器接口在事务外渲染的行为。
-        UpdatePost::Replace(draft) => {
-            let (p, fields) = replacement(draft).await?;
+        UpdatePost::Replace {
+            draft,
+            expected_updated_at,
+        } => {
+            let (p, fields) = replacement(draft, expected_updated_at).await?;
             (p, Some(fields), false)
         }
         // PATCH 缺省字段（状态、封面）需从锁定行读取；渲染只依赖正文，与 Replace 一样在加锁前完成。

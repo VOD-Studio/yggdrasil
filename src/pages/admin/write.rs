@@ -53,7 +53,14 @@ const STARTERS: [(&str, &str, &str); 3] = [
 crate::pages::csr_lazy_route!(
     /// 新建文章（`/admin/write`）。
     WriteRoute,
-    view! { <WriteEditor post_id=None initial=PostDraft::default() published_at=None/> },
+    view! {
+        <WriteEditor
+            post_id=None
+            initial=PostDraft::default()
+            published_at=None
+            updated_at=None
+        />
+    },
 );
 
 crate::pages::csr_lazy_route!(
@@ -112,6 +119,7 @@ fn WriteEdit() -> impl IntoView {
                     post_id=Some(id)
                     initial=PostDraft::from(post.clone())
                     published_at=post.published_at
+                    updated_at=Some(post.updated_at)
                 />
             }
             .into_any(),
@@ -149,8 +157,9 @@ fn WriteEditor(
     post_id: Option<i32>,
     initial: PostDraft,
     published_at: Option<DateTime<Utc>>,
+    updated_at: Option<DateTime<Utc>>,
 ) -> impl IntoView {
-    let state = use_write_editor(post_id, initial, published_at);
+    let state = use_write_editor(post_id, initial, published_at, updated_at);
     let toast = use_toast();
     let form = state.form;
     let slot = post_id.map_or_else(|| "post-new".to_string(), |id| format!("post-{id}"));

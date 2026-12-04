@@ -15,6 +15,16 @@ pub struct CreatePostResponse {
     pub post_id: Option<i32>,
     /// 最终 slug，失败时为 None。
     pub slug: Option<String>,
+    /// 最新更新时间（供编辑器同步乐观锁版本）。
+    #[cfg_attr(
+        target_arch = "wasm32",
+        serde(
+            default,
+            deserialize_with = "crate::models::rfc3339::deserialize_option"
+        )
+    )]
+    #[cfg_attr(not(target_arch = "wasm32"), serde(default))]
+    pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
 /// 后台文章列表的筛选条件。各项为空表示不按该项筛选。
@@ -65,6 +75,7 @@ impl CreatePostResponse {
             message: message.into(),
             post_id: None,
             slug: None,
+            updated_at: None,
         }
     }
 
@@ -75,7 +86,14 @@ impl CreatePostResponse {
             message: message.into(),
             post_id: Some(post_id),
             slug: Some(slug.into()),
+            updated_at: None,
         }
+    }
+
+    /// 附带服务端最新 `updated_at`，供前端刷新并发冲突基准版本。
+    pub fn with_updated_at(mut self, updated_at: chrono::DateTime<chrono::Utc>) -> Self {
+        self.updated_at = Some(updated_at);
+        self
     }
 
     /// 构造成功响应（无关联 id/slug，用于批量操作）。
@@ -85,6 +103,7 @@ impl CreatePostResponse {
             message: message.into(),
             post_id: None,
             slug: None,
+            updated_at: None,
         }
     }
 }
@@ -198,7 +217,10 @@ pub(super) fn write_response(
 ) -> Result<CreatePostResponse, ApiError> {
     use super::service::WriteError;
     match result {
-        Ok(value) => Ok(CreatePostResponse::ok(message, value.post_id, value.slug)),
+        Ok(value) => {
+            Ok(CreatePostResponse::ok(message, value.post_id, value.slug)
+                .with_updated_at(value.updated_at))
+        }
         Err(WriteError::Invalid(message)) => Ok(CreatePostResponse::err(message)),
         Err(WriteError::Conflict(_)) => Ok(CreatePostResponse::err(
             "文章已被修改，请重新读取后合并更改",
