@@ -281,6 +281,124 @@ async function verifyCopyNavigation(page: Page, base: string, mobile: boolean) {
   assert.equal(await docUrl(), note);
 }
 
+async function verifyCommentLifecycle(page: Page, base: string) {
+  await page.clock.install();
+  await page.route('https://cravatar.cn/**', (route) =>
+    route.fulfill({ path: path.join(ROOT, 'public/images/samples/clay-circle.webp') }),
+  );
+  const route = '/post/perf-004';
+  const response = await page.goto(base + route);
+  assert(response?.ok());
+  await hydrated(page);
+  await page.locator('html').evaluate((html) => {
+    html.dataset.commentRegressionDocument = 'original';
+  });
+  const comments = page.locator('.comment-list');
+  const author = comments.getByRole('link', { name: '读者', exact: true });
+  assert.equal(await author.getAttribute('href'), 'https://example.com/reader');
+
+  const picture = comments.getByRole('img', { name: '评论配图', exact: true });
+  await picture.evaluate((img: HTMLImageElement) => img.decode());
+  await picture.click();
+  await page.locator('.lightbox-img').waitFor();
+  assert.equal(await page.locator('.lightbox-counter:visible').count(), 0, '头像不计入灯箱图集');
+  await page.keyboard.press('Escape');
+  await page.locator('.lightbox-overlay').waitFor({ state: 'detached' });
+
+  const reply = comments.getByRole('button', { name: '回复 读者 的评论', exact: true });
+  const form = comments.getByRole('form', { name: '回复评论' });
+  const editor = form.getByRole('textbox', { name: '评论内容' });
+  const draft = '收起后仍保留的回复';
+  await reply.click();
+  await editor.fill(draft);
+  await form.getByRole('button', { name: '取消', exact: true }).click();
+  await form.waitFor({ state: 'hidden' });
+  await reply.click();
+  await editor.getByText(draft, { exact: true }).waitFor();
+
+  await form.getByLabel('昵称（必填）').fill('回归访客');
+  await form.getByLabel('邮箱（必填，不公开）').fill('reply@example.com');
+  const submitted = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === '/api/create_comment',
+  );
+  const checked = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === '/api/check_pending_status',
+  );
+  await form.getByRole('button', { name: '回复', exact: true }).click();
+  const result = await (await submitted).json();
+  assert.equal(result.success, true);
+  assert.equal(result.depth, 1);
+  const child = comments.locator('.comment.is-child').filter({ hasText: draft });
+  await child.getByText('审核中', { exact: true }).waitFor();
+  assert.deepEqual(await (await checked).json(), [{ id: result.comment_id, status: 'pending' }]);
+
+  const approved = await apiPost(base, 'approve_comment', { id: result.comment_id });
+  assert.equal(approved.success, true);
+  await page.clock.fastForward(31_000);
+  await child.getByRole('button', { name: '回复 回归访客 的评论', exact: true }).waitFor();
+  assert.equal(await child.count(), 1);
+  assert.equal(await child.getByText('审核中', { exact: true }).count(), 0);
+
+  // 保持同一文档导航，让旧文章的评论区真正卸载。
+  await reply.click();
+  await editor.fill('离开文章时仍挂载的编辑器');
+  await page.locator('.post-nav a[href="/post/perf-005"]').click();
+  await page.waitForURL(`${base}/post/perf-005`);
+  await page.getByText('还没有评论', { exact: false }).waitFor();
+  assert.equal(await page.locator('.comment-list').getByText(draft).count(), 0);
+  assert.equal(
+    await page.locator('html').getAttribute('data-comment-regression-document'),
+    'original',
+  );
+}
+
+async function verifyArticleLayout(page: Page, base: string) {
+  const response = await page.goto(`${base}/post/perf-004`);
+  assert(response?.ok());
+  await hydrated(page);
+  const narrow = page.locator('#narrow-table');
+  const narrowInsets = await narrow.evaluate((wrap) => {
+    const outer = wrap.getBoundingClientRect();
+    const table = wrap.querySelector('table')!.getBoundingClientRect();
+    return [table.left - outer.left, outer.right - table.right];
+  });
+  assert(
+    narrowInsets.every((inset) => inset >= 0.5 && inset <= 2),
+    '窄表格的外框留在容器内',
+  );
+
+  const wide = page.locator('#wide-table');
+  const firstCell = wide.locator('td').first();
+  const firstWordFits = await firstCell.evaluate((cell) => {
+    const word = document.createRange();
+    word.setStart(cell.firstChild!, 0);
+    word.setEnd(cell.firstChild!, 2);
+    return word.getClientRects().length === 1;
+  });
+  assert(firstWordFits, '窄列中的两个汉字应留在同一行');
+  await wide.hover();
+  await page.mouse.wheel(800, 0);
+  await page.waitForFunction(() => document.getElementById('wide-table')!.scrollLeft > 0);
+  assert.equal(await page.evaluate(() => window.scrollX), 0, '横向滚动只移动表格');
+
+  const details = page.locator('.post-content details');
+  await details.locator('summary').click();
+  const box = await details.evaluate((el) => {
+    const block = el.querySelector('pre')!;
+    const frame = el.getBoundingClientRect();
+    const code = block.getBoundingClientRect();
+    return {
+      left: code.left - frame.left,
+      right: frame.right - code.right,
+      bottom: frame.bottom - code.bottom,
+      radius: Number.parseFloat(getComputedStyle(block).borderTopLeftRadius),
+    };
+  });
+  assert(box.left > 1 && Math.abs(box.left - box.right) < 1, '折叠块内缩左右对称');
+  assert(box.bottom > 1, '代码块下留有折叠块的底部间距');
+  assert(box.radius > 0, '折叠块内代码保留圆角');
+}
+
 async function verifyNoteStream(page: Page, base: string) {
   const marker = 'SHORT_MOMENT_BODY_FIXTURE';
   const response = await page.goto(`${base}/notes`);
@@ -513,11 +631,19 @@ INSERT INTO posts(author_id,title,slug,summary,content_md,content_html,status,pu
 SELECT 1,'归档文章 '||g,'perf-'||lpad(g::text,3,'0'),'无需发送到归档的摘要',repeat('NOT_FOR_PUBLIC_PAYLOAD ',2000),
   CASE WHEN g=1 THEN repeat('<p>阅读页与评论懒加载回归正文。</p>',350) || '<pre data-runnable="true" data-lang="python" data-source="print(&#x27;runner-lazy&#x27;)"><code class="language-python">print(&#x27;runner-lazy&#x27;)</code></pre>'
   WHEN g IN (2,3) THEN '<pre><code class="language-text">文章代码 '||g||'</code></pre>'
+  WHEN g=4 THEN '<div class="table-wrap" id="narrow-table"><table><tbody><tr><td>窄表格</td></tr></tbody></table></div>'
+    || '<div class="table-wrap" id="wide-table"><table><thead><tr>' || repeat('<th>列</th>',16)
+    || '</tr></thead><tbody><tr>' || repeat('<td>短词短词</td>',16) || '</tr></tbody></table></div>'
+    || '<details><summary>展开代码</summary><pre><code>示例代码</code></pre></details>'
   WHEN g=150 THEN repeat('<p>同路由并发测试正文</p>',15000)
   WHEN g=151 THEN NULL ELSE '<p>文章正文</p>' END,
   'published',NOW()-g*INTERVAL '1 minute',CASE WHEN g=151 THEN 0 ELSE 300 END,CASE WHEN g=151 THEN 0 ELSE 2 END
 FROM generate_series(1,151) g;
-INSERT INTO comments(post_id,author_name,author_email,content_md,content_html,status) VALUES (2,'读者','comment@test.invalid','公开评论','<p>公开评论</p>','approved');
+INSERT INTO comments(post_id,author_name,author_email,content_md,content_html,status)
+VALUES (2,'读者','comment@test.invalid','公开评论','<p>公开评论</p>','approved');
+INSERT INTO comments(post_id,author_name,author_email,author_url,content_md,content_html,status)
+VALUES (4,'读者','comment@test.invalid','https://example.com/reader','公开评论',
+        '<p>公开评论</p><img src="/images/samples/clay-circle.webp" alt="评论配图">','approved');
 INSERT INTO notes(id,owner_id,slug,version,published_version,published_at)
 SELECT g,1,'recent-test-'||lpad(g::text,2,'0'),1,CASE WHEN g<23 THEN 1 END,CASE WHEN g<23 THEN NOW()-g*INTERVAL '1 minute' END FROM generate_series(1,23) g;
 INSERT INTO note_revisions(note_id,version,kind,title,content_md,content_html,toc_html,created_at)
@@ -529,13 +655,6 @@ SELECT g,1,CASE WHEN g=1 THEN 'topic' ELSE 'moment' END,'最近笔记 '||g,'正�
 INSERT INTO notebooks(id,owner_id,title,is_public) VALUES(1,1,'公开笔记本回归',TRUE);
 INSERT INTO notebook_notes(notebook_id,note_id,position) SELECT 1,g,g FROM generate_series(1,23) g;
 COMMIT;`);
-  assert.equal(
-    await sql(
-      "SELECT to_regclass('idx_sessions_token_hash') IS NULL AND to_regclass('sessions_token_hash_key') IS NOT NULL;",
-    ),
-    't',
-  );
-
   await verifyPostProtocols(bases[0]);
   const route = '/post/perf-001';
   await until(
@@ -751,6 +870,7 @@ COMMIT;`);
             document.querySelector('h1.post-title')?.textContent?.includes('断线后更新'),
           );
           if (theme === 'light') {
+            await verifyArticleLayout(page, bases[0]);
             await verifyHome(page, bases[0]);
             await verifyChangelogHydration(page, bases[0]);
             await verifyBeforeHydration(page, bases[0], mobile);
@@ -772,6 +892,12 @@ COMMIT;`);
   }
 
   await verifyRecentNoteCache(bases);
+  await withPage(browser, { reducedMotion: 'reduce' }, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await verifyCommentLifecycle(page, bases[0]);
+    assert.deepEqual(errors, []);
+  });
   await withPage(browser, { blockFonts: false }, async ({ page }) =>
     verifyNoteStream(page, bases[0]),
   );

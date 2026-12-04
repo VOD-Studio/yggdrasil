@@ -4,6 +4,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { BrowserContextOptions } from 'playwright';
 import { launchBrowser, runCli, waitHydrated, waitSettled, watchPage, withPage } from './lib/pw.ts';
+import { runPsqlSync } from './lib/test-env.ts';
 
 const base = process.env.ADMIN_BASE!;
 const artifacts = process.env.REGRESSION_ARTIFACT_DIR!;
@@ -21,7 +22,50 @@ const ROUTES = [
   '/admin/runner',
 ];
 
+async function verifyAssetRebuild() {
+  const sql = (statement: string) => runPsqlSync('ygg_browser_test', statement);
+  const uploads = path.join(process.env.REGRESSION_RUNTIME!, 'uploads');
+  fs.writeFileSync(path.join(uploads, 'unreadable.webp'), '损坏的图片');
+  sql(`
+    UPDATE assets SET filename = '上传原名.webp', alt = '保留说明' WHERE path = 'fixture.webp';
+    INSERT INTO assets (id, path, filename, mime, size_bytes, width, height)
+    VALUES ('00000000-0000-4000-8000-000000000002', 'unreadable.webp', '损坏.webp', 'image/webp', 20, 200, 100),
+           ('00000000-0000-4000-8000-000000000003', 'missing.webp', '已移除.webp', 'image/webp', 20, 200, 100);
+  `);
+
+  const rebuild = async () => {
+    const response = await fetch(`${base}/api/rebuild_assets_index`, {
+      method: 'POST',
+      headers: {
+        Cookie: `session=${process.env.ADMIN_SESSION}`,
+        Origin: base,
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+    });
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const first = await rebuild();
+  assert.equal(first.success, true);
+  assert.equal(first.updated, 1);
+  assert.equal(first.removed, 1);
+  assert.equal(first.skipped, 1);
+  assert.equal(
+    sql("SELECT path || ':' || filename || ':' || COALESCE(alt, '') FROM assets ORDER BY path"),
+    'fixture.webp:上传原名.webp:保留说明\nunreadable.webp:损坏.webp:',
+  );
+  assert.equal(sql('SELECT count(*) FROM asset_refs WHERE post_id = 1'), '1');
+
+  const second = await rebuild();
+  assert.equal(second.success, true);
+  assert.equal(second.updated, 0);
+  assert.equal(second.removed, 0);
+  assert.equal(second.skipped, 1);
+}
+
 async function main() {
+  await verifyAssetRebuild();
   const browser = await launchBrowser();
   const report = {
     pages: [] as { name: string; route: string }[],
@@ -66,6 +110,13 @@ async function main() {
             });
             report.pages.push({ name, route });
           }
+          const missing = await page.goto(`${base}/post/missing-regression-post`);
+          assert.equal(missing?.status(), 404);
+          await waitHydrated(page);
+          await page.getByRole('heading', { name: '这个页面不存在' }).waitFor();
+          await page.getByRole('button', { name: '返回首页' }).click();
+          await page.waitForURL(`${base}/`);
+          await page.locator('[data-vt-route="/"]').waitFor({ state: 'attached' });
           report.errors.push(...log.errors);
           report.requests.push(...log.requests);
         },
