@@ -26,10 +26,34 @@ const artifacts = path.resolve(
 fs.mkdirSync(artifacts, { recursive: true });
 const guard = new EnvGuard('ygg-regression-');
 
+function withFixturePgDump(container: string, env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const docker = Bun.which('docker');
+  assert(docker, '数据库回归需要 Docker');
+  const bin = path.join(guard.runtime, 'fixture-bin');
+  fs.mkdirSync(bin);
+  // 使用测试数据库同版本的 pg_dump，产物才能由该版本的 PostgreSQL 恢复。
+  fs.writeFileSync(
+    path.join(bin, 'pg_dump'),
+    `#!${process.execPath}
+const result = Bun.spawnSync([
+  ${JSON.stringify(docker)}, 'exec',
+  '-e', 'PGHOST=127.0.0.1', '-e', 'PGPORT=5432',
+  '-e', 'PGUSER', '-e', 'PGPASSWORD', '-e', 'PGDATABASE', '-e', 'PGSSLMODE',
+  ${JSON.stringify(container)}, 'pg_dump', ...process.argv.slice(2),
+], { stdout: 'inherit', stderr: 'inherit' });
+process.exit(result.exitCode);
+`,
+    { mode: 0o755 },
+  );
+  return { ...env, PATH: `${bin}:${env.PATH ?? ''}` };
+}
+
 async function main() {
   const pg = await startPostgres(guard, { prefix: 'ygg-regression', hint: artifacts });
+  const pgEnv =
+    mode === 'database' || mode === 'backup' ? withFixturePgDump(pg.container, pg.pgEnv) : pg.pgEnv;
   if (mode === 'database') {
-    await guard.run(['bash', 'scripts/test-databases.sh'], { env: pg.pgEnv });
+    await guard.run(['bash', 'scripts/test-databases.sh'], { env: pgEnv });
     return;
   }
 
@@ -49,7 +73,7 @@ async function main() {
   );
 
   const env: NodeJS.ProcessEnv = {
-    ...pg.pgEnv,
+    ...pgEnv,
     DATABASE_URL: pg.dbUrl('ygg_browser_test'),
     IP: '127.0.0.1',
     PORT: String(appPort),

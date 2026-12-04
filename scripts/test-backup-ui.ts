@@ -100,7 +100,14 @@ async function main() {
 
     sql("UPDATE posts SET title='after backup' WHERE id=1");
     await row.getByRole('button', { name: '恢复', exact: true }).click();
+    const restored = page.waitForResponse(async (response) => {
+      if (apiName(response.url()) !== 'gettaskprogress' || !response.ok()) return false;
+      const task = await response.json();
+      return task.kind === 'Restore' && (task.status === 'Done' || task.status === 'Failed');
+    });
     await page.getByRole('button', { name: '确认恢复', exact: true }).click();
+    const progress = await (await restored).json();
+    assert.equal(progress.status, 'Done', progress.error ?? progress.stage);
     await page.getByText('100%', { exact: true }).waitFor();
     await finished();
     assert.equal(sql('SELECT title FROM posts WHERE id=1'), '回归测试文章');
