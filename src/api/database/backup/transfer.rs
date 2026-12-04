@@ -124,17 +124,19 @@ pub async fn import_backup(
         }
     }
 
-    // 6. 流式落盘 tmp：按载荷字节精确计数，超限/写失败/读失败都清理半截文件。
+    // 6. 流式落盘 tmp：UUID + create_new 杜绝临时文件碰撞，超限/写失败/读失败都清理半截文件。
     let tmp_name = format!(
         ".import-{}-{}.tmp",
         std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0)
+        uuid::Uuid::new_v4().simple()
     );
     let tmp_path = backup_path(&tmp_name);
-    let mut out = match tokio::fs::File::create(&tmp_path).await {
+    let mut out = match tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .await
+    {
         Ok(f) => f,
         Err(e) => {
             tracing::error!("backup import: create tmp failed: {e}");
@@ -192,14 +194,12 @@ pub async fn import_backup(
         ));
     }
 
-    // 8. 原子 rename 入库；rename 前二次冲突检查，收窄两个并发同名导入的竞态窗。
-    if final_path.exists() {
-        let _ = std::fs::remove_file(&tmp_path);
-        return Err(upload_error(StatusCode::CONFLICT, "已存在同名备份文件"));
-    }
-    if let Err(e) = std::fs::rename(&tmp_path, &final_path) {
-        let _ = std::fs::remove_file(&tmp_path);
-        tracing::error!("backup import: rename failed: {e}");
+    // 8. 原子无覆盖入库：hard_link 在目标已存在时由内核原子返回 AlreadyExists，消除覆盖竞态。
+    if let Err(e) = publish_no_overwrite(&tmp_path, &final_path) {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            return Err(upload_error(StatusCode::CONFLICT, "已存在同名备份文件"));
+        }
+        tracing::error!("backup import: publish failed: {e}");
         return Err(upload_error(StatusCode::INTERNAL_SERVER_ERROR, "入库失败"));
     }
 
@@ -212,6 +212,19 @@ pub async fn import_backup(
     Ok(axum::Json(
         serde_json::json!({ "success": true, "filename": filename }),
     ))
+}
+
+/// 原子入库临时文件且绝不覆盖已有目标，完成后总是清理临时路径。
+///
+/// 同目录下 `hard_link` 对应 POSIX `link(2)`，目标已存在时由文件系统原子返回
+/// `AlreadyExists`，彻底消除 `exists()` + `rename()` 的覆盖竞态窗口。
+fn publish_no_overwrite(
+    tmp_path: &std::path::Path,
+    final_path: &std::path::Path,
+) -> std::io::Result<()> {
+    let result = std::fs::hard_link(tmp_path, final_path);
+    let _ = std::fs::remove_file(tmp_path);
+    result
 }
 
 /// Axum 处理器：下载备份文件（admin 鉴权 + 路径白名单）。
@@ -303,5 +316,41 @@ mod tests {
         assert_eq!(sanitize_import_filename("has space.sql"), None);
         let long = format!("{}.sql", "a".repeat(252));
         assert_eq!(sanitize_import_filename(&long), None);
+    }
+
+    #[test]
+    fn publish_no_overwrite_allows_only_one_concurrent_winner() {
+        use std::sync::{Arc, Barrier};
+
+        let dir = std::env::temp_dir().join(format!(
+            "ygg-backup-publish-test-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp_a = dir.join(".import-a.tmp");
+        let tmp_b = dir.join(".import-b.tmp");
+        let dst = dir.join("backup_same.sql");
+        std::fs::write(&tmp_a, b"backup-A").unwrap();
+        std::fs::write(&tmp_b, b"backup-B").unwrap();
+
+        let barrier = Arc::new(Barrier::new(2));
+        let run = |src: std::path::PathBuf, dst: std::path::PathBuf, b: Arc<Barrier>| {
+            std::thread::spawn(move || {
+                b.wait();
+                publish_no_overwrite(&src, &dst)
+            })
+        };
+        let t1 = run(tmp_a.clone(), dst.clone(), Arc::clone(&barrier));
+        let t2 = run(tmp_b.clone(), dst.clone(), Arc::clone(&barrier));
+        let (r1, r2) = (t1.join().unwrap(), t2.join().unwrap());
+
+        assert_ne!(r1.is_ok(), r2.is_ok(), "并发同名入库必须恰好一个成功");
+        let loser = if r1.is_err() { r1 } else { r2 };
+        assert_eq!(loser.unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(!tmp_a.exists() && !tmp_b.exists(), "临时文件均须清理");
+        let content = std::fs::read(&dst).unwrap();
+        assert!(content == b"backup-A" || content == b"backup-B");
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
