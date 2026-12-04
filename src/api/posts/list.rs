@@ -262,7 +262,7 @@ mod tests {
         crate::db::TEST_DATABASE_RUNTIME.block_on(async {
             let (_guard, client) = crate::db::fresh_db(
                 "ygg_mcp_test",
-                "TRUNCATE users RESTART IDENTITY CASCADE;
+                "TRUNCATE users, tags RESTART IDENTITY CASCADE;
                  INSERT INTO users (id, username, email, password_hash, role)
                  VALUES (1, 'page_admin', 'page@example.com', 'unused', 'admin');",
             )

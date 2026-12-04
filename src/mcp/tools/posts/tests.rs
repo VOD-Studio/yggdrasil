@@ -559,6 +559,14 @@ async fn private_post_workflow_database_impl() {
     mcp_ok(json!({"post_id": 101, "title": "legacy update"})).await;
 
     // Web 全量更新携带版本号时同样拒绝过期表单覆盖，并在成功后返回新 updated_at。
+    let hash = crate::auth::session::hash_token("post-write-regression");
+    client
+        .execute(
+            "INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(1,$1,NOW()+INTERVAL '1 hour')",
+            &[&hash],
+        )
+        .await
+        .unwrap();
     let v0: DateTime<Utc> = query_post(&client, "updated_at", 101).await.get(0);
     let ok_a = web_update_versioned(
         101,
