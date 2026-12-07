@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# 专用 SSH 密钥只能读取节点状态，或从 rua 拉取一组完整的应用备份。
+set -euo pipefail
+
+cd /root/docker/yggdrasil
+[[ -z ${SSH_ORIGINAL_COMMAND:-} ]] || exit 2
+
+latest_backup() {
+  local name
+  while IFS= read -r name; do
+    [[ "$name" =~ ^auto_[a-zA-Z0-9_-]+\.sql$ ]] || continue
+    if [[ -s "$name" && -s "${name%.sql}_uploads.tar.gz" ]]; then
+      printf '%s\n' "$name"
+      return 0
+    fi
+  done < <(find . -maxdepth 1 -type f -name 'auto_*.sql' -printf '%T@ %f\n' | sort -nr | cut -d' ' -f2-)
+  return 1
+}
+
+case "${1:-}" in
+  status)
+    role=$(cat ROLE)
+    if podman container exists yggdrasil-postgres; then
+      pg=yggdrasil-postgres
+    else
+      pg=yggdrasil-pgstandby
+    fi
+    pg_state=$(podman exec -i "$pg" sh -c 'PGOPTIONS="-c statement_timeout=4000" psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres' <<'SQL'
+select case when pg_is_in_recovery() then 'recovery' else 'writer' end;
+select case when pg_is_in_recovery() then
+    coalesce((select case when status = 'streaming' and now() - last_msg_receipt_time < interval '60 seconds'
+                         then 'streaming' else 'stale' end from pg_stat_wal_receiver), 'missing')
+    else coalesce((select (pg_wal_lsn_diff(pg_current_wal_flush_lsn(), r.replay_lsn))::text
+                   from pg_stat_replication r join pg_replication_slots s on r.pid = s.active_pid
+                   where s.slot_name = 'rua_standby' and r.state = 'streaming'), 'missing')
+end;
+SQL
+)
+    sync_time=0
+    if [[ -r /run/ygg-standby-sync.success ]]; then
+      sync_time=$(cat /run/ygg-standby-sync.success)
+    fi
+    printf '%s\n%s\n%s\n' "$role" "$pg_state" "$sync_time"
+    ;;
+  backup)
+    cd "$(podman volume inspect --format '{{.Mountpoint}}' yggdrasil_backups_data)"
+    name=$(latest_backup)
+    tar --format=ustar -cf - -- "$name" "${name%.sql}_uploads.tar.gz"
+    ;;
+  *) exit 2 ;;
+esac

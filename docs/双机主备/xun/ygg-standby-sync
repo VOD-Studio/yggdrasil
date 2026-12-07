@@ -8,7 +8,7 @@ set -euo pipefail
 
 ROLE_FILE=/root/docker/yggdrasil/ROLE
 VOL=/var/lib/containers/storage/volumes
-REMOTE=root@api.rua.plus
+REMOTE=root@rua-nanjing-sync
 SSH="ssh -4 -p 29888 -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes"
 
 [[ "$(cat "$ROLE_FILE" 2>/dev/null)" == primary ]] || { echo "ROLE 不是 primary，跳过"; exit 0; }

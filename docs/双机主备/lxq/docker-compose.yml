@@ -1,0 +1,39 @@
+x-service: &service
+  image: localhost/ygg-lxq:latest
+  build: .
+  restart: always
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs:
+    - /run:size=4m,mode=0700
+
+services:
+  monitor:
+    <<: *service
+    container_name: ygg-lxq-monitor
+    command: [loop, status, '60']
+    volumes:
+      - /etc/yggdrasil/lxq/ssh.conf:/etc/yggdrasil/lxq/ssh.conf:ro,z
+      - /etc/yggdrasil/lxq/known_hosts:/etc/yggdrasil/lxq/known_hosts:ro,z
+      - /etc/yggdrasil/lxq/monitor.key:/etc/yggdrasil/lxq/monitor.key:ro,z
+      - /var/lib/ygg-lxq/backups:/var/lib/ygg-lxq/backups:ro,z
+    healthcheck:
+      test: [CMD, /usr/local/bin/ygg-lxq, healthy, '180']
+      interval: 30s
+      start_period: 30s
+
+  backup:
+    <<: *service
+    container_name: ygg-lxq-backup
+    command: [loop, backup, '3600']
+    volumes:
+      - /etc/yggdrasil/lxq/ssh.conf:/etc/yggdrasil/lxq/ssh.conf:ro,z
+      - /etc/yggdrasil/lxq/known_hosts:/etc/yggdrasil/lxq/known_hosts:ro,z
+      - /etc/yggdrasil/lxq/backup.key:/etc/yggdrasil/lxq/backup.key:ro,z
+      - /etc/yggdrasil/lxq/backup-recipient.pem:/etc/yggdrasil/lxq/backup-recipient.pem:ro,z
+      - /var/lib/ygg-lxq/backups:/var/lib/ygg-lxq/backups:rw,z
+    healthcheck:
+      test: [CMD, /usr/local/bin/ygg-lxq, healthy, '4000']
+      interval: 1m
+      start_period: 2m

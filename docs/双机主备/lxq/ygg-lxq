@@ -1,0 +1,113 @@
+#!/usr/bin/env bash
+# 在 lxq 检查站点和主备链路，并将 rua 的备份加密留存。
+set -euo pipefail
+umask 077
+
+config=/etc/yggdrasil/lxq
+backups=/var/lib/ygg-lxq/backups
+
+read_node() {
+  timeout 120s ssh -n -T -F "$config/ssh.conf" -o BatchMode=yes -o ConnectTimeout=5 \
+    -o StrictHostKeyChecking=yes -o UpdateHostKeys=no "$1"
+}
+
+check_status() {
+  local output now newest
+  local -a xun rua
+  curl --noproxy '*' -fsS --max-time 12 -o /dev/null https://rua.plus/readyz
+  output=$(read_node ygg-monitor-xun)
+  mapfile -t xun <<< "$output"
+  output=$(read_node ygg-monitor-rua)
+  mapfile -t rua <<< "$output"
+  [[ ${#xun[@]} == 4 && ${#rua[@]} == 4 ]] || { echo '节点状态格式错误' >&2; return 1; }
+  now=$(date +%s)
+  if [[ ${xun[0]} == primary && ${xun[1]} == writer && ${rua[0]} == standby && ${rua[1]} == recovery ]]; then
+    [[ ${rua[2]} == streaming && ${xun[2]} =~ ^[0-9]+$ && ${xun[2]} -le 1048576 ]] || {
+      echo 'rua 流复制中断或 WAL 差距超过 1 MiB' >&2; return 1;
+    }
+    [[ ${xun[3]} =~ ^[0-9]+$ && $((now - xun[3])) -le 180 ]] || {
+      echo 'xun 到 rua 的文件同步已超过 3 分钟未成功' >&2; return 1;
+    }
+    printf '站点就绪，rua 流复制正常，WAL 差距 %s 字节\n' "${xun[2]}"
+  elif [[ ${rua[0]} == primary && ${rua[1]} == writer ]]; then
+    echo 'rua 正在提供服务，需要核对 xun 隔离状态，并恢复热备' >&2
+    return 1
+  else
+    echo '主备角色或数据库状态与预期不符' >&2
+    return 1
+  fi
+  newest=$(find "$backups" -maxdepth 1 -type f -name 'auto_*.cms' -printf '%T@\n' | sort -nr | sed -n '1p')
+  [[ "$newest" && $((now - ${newest%.*})) -le 104400 ]] || {
+    echo 'lxq 的独立备份超过 29 小时未更新' >&2; return 1;
+  }
+}
+
+pull_backup() (
+  local temporary info name stamp archive
+  install -d -m 700 "$backups"
+  temporary=$(mktemp -d "$backups/.pull.XXXXXX")
+  trap 'rm -rf -- "$temporary"' EXIT
+  read_node ygg-backup-rua > "$temporary/pair.tar"
+  info=$(python3 - "$temporary/pair.tar" <<'PY'
+import re
+import sys
+import tarfile
+
+with tarfile.open(sys.argv[1], "r:") as archive:
+    files = archive.getmembers()
+    if len(files) != 2 or any(not entry.isfile() for entry in files):
+        sys.exit("备份包必须包含 SQL 与上传归档")
+    sql, uploads = files
+    if not re.fullmatch(r"auto_[a-zA-Z0-9_-]+\.sql", sql.name) or uploads.name != sql.name[:-4] + "_uploads.tar.gz":
+        sys.exit("备份文件名没有配对")
+    dump = archive.extractfile(sql)
+    if dump.readline().strip() != b"-- YGGDRASIL BACKUP v1":
+        sys.exit("备份缺少 SQL 文件头")
+    dump.seek(max(0, sql.size - 4096))
+    if b"-- PostgreSQL database dump complete" not in dump.read():
+        sys.exit("备份缺少 pg_dump 完成标记")
+    with tarfile.open(fileobj=archive.extractfile(uploads), mode="r|gz") as nested:
+        for _ in nested:
+            pass
+    print(sql.name[:-4], int(sql.mtime))
+PY
+)
+  read -r name stamp <<< "$info"
+  archive="$backups/$name.cms"
+  if [[ -s "$archive" && -s "$archive.sha256" ]]; then
+    (cd "$backups" && sha256sum -c "$name.cms.sha256")
+    return
+  fi
+  openssl cms -encrypt -aes-256-gcm -binary -outform DER -in "$temporary/pair.tar" \
+    -out "$temporary/$name.cms" "$config/backup-recipient.pem"
+  touch -d "@$stamp" "$temporary/$name.cms"
+  (cd "$temporary" && sha256sum "$name.cms" > "$name.cms.sha256")
+  mv "$temporary/$name.cms" "$temporary/$name.cms.sha256" "$backups/"
+  printf '已校验并加密备份 %s，保留已有历史版本\n' "$name"
+)
+
+check_loop() {
+  local task="$1" interval="$2"
+  trap 'exit 0' TERM INT
+  while true; do
+    if "$0" "$task"; then
+      date +%s > /run/ygg-lxq-ok.tmp
+      mv /run/ygg-lxq-ok.tmp /run/ygg-lxq-ok
+    else
+      printf '%s %s 检查失败\n' "$(date -Is)" "$task" >&2
+    fi
+    sleep "$interval" &
+    wait "$!"
+  done
+}
+
+case "${1:-}" in
+  status) check_status ;;
+  backup) pull_backup ;;
+  loop) check_loop "$2" "$3" ;;
+  healthy)
+    last=$(cat /run/ygg-lxq-ok)
+    [[ $(( $(date +%s) - last )) -le "$2" ]]
+    ;;
+  *) exit 2 ;;
+esac
