@@ -1,0 +1,19 @@
+[Unit]
+Description=Yggdrasil replica or explicitly selected failover profile
+Wants=network-online.target pg-tunnel.service
+After=network-online.target podman.socket pg-tunnel.service
+Requires=podman.socket
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/root/docker/yggdrasil
+ExecStart=/usr/bin/podman compose --env-file .env up -d --no-build --pull never --wait --wait-timeout 120
+ExecStop=/usr/bin/podman compose --env-file .env stop
+TimeoutStartSec=180
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

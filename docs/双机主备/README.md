@@ -1,6 +1,6 @@
-# 双机主备部署（xun / rua）
+# 双机主备部署（xun / lxq）
 
-生产环境的部署与运维手册。上海的 xun 对外服务，南京的 rua 做热备，两台都是 EdgeOne 源站。上海另一可用区的 lxq 运行监控和加密备份容器。本目录保留线上部署文件，服务器上的同名文件从这里复制，改动先改这里再同步。源站上的 `/root/docker/yggdrasil/RUNBOOK.md` 是本文的副本。
+生产环境的部署与运维手册。上海二区的 xun 对外服务，上海五区的 lxq 做热备，两台都是 EdgeOne 源站。南京三区的 rua 运行监控和加密备份容器。本目录保留线上部署文件，服务器上的同名文件从这里复制，改动先改这里再同步。源站上的 `/root/docker/yggdrasil/RUNBOOK.md` 是本文的副本。
 
 ## 为什么是主备而不是双活
 
@@ -11,7 +11,7 @@
 - 后台任务没有选主：每日备份、清理孤儿素材等会在两台同时运行。
 - 上传文件、备份在本地磁盘；代码运行的 SSE 流、备份进度、限流器都在进程内存里，请求落到另一台会 404 或计数翻倍。
 
-所以平时只有 xun 跑 app，rua 只跑热备库。人工切换见下面的手册。自动接管使用 [双机控制器](ha/README.md)。
+所以平时只有 xun 跑 app，lxq 只跑热备库。人工切换见下面的手册。自动接管使用 [双机控制器](ha/README.md)。
 
 ## 拓扑
 
@@ -19,11 +19,11 @@
 flowchart LR
   U[用户] --> EO[EdgeOne]
   EO -->|权重 100，回源 HTTPS + 鉴权头| X[xun nginx-proxy → app]
-  EO -.->|权重 0| R[rua nginx-proxy，app 不运行]
+  EO -.->|权重 0| R[lxq nginx-proxy，app 不运行]
   X --> XP[(xun PostgreSQL 主库)]
-  XP -->|流复制，SSH 隧道，复制槽 rua_standby| RP[(rua 热备库)]
+  XP -->|流复制，SSH 隧道，复制槽 lxq_standby| RP[(lxq 热备库)]
   X -->|每分钟单向 rsync：uploads 镜像，backups 只增| R
-  L[lxq 监控和备份] -->|公网就绪探针| EO
+  L[rua 监控和备份] -->|公网就绪探针| EO
   L -->|限权 SSH 状态查询| X
   L -->|限权 SSH 状态查询与备份拉取| R
 ```
@@ -31,16 +31,16 @@ flowchart LR
 | | 平时 | EdgeOne |
 |---|---|---|
 | xun | `ROLE=primary`：postgres 主库 + app | 源站组中 xun 源站权重 100 |
-| rua | `ROLE=standby`：pg-standby 热备，app 不运行（compose 的 `failover` profile） | rua 源站权重 0 |
-| lxq | Compose 运行 `monitor` 和 `backup`，归档独立保存 | — |
+| lxq | `ROLE=standby`：pg-standby 热备，app 不运行（compose 的 `failover` profile） | lxq 源站权重 0 |
+| rua | Compose 运行 `monitor` 和 `backup`，归档独立保存 | — |
 
-- **角色文件** `/root/docker/yggdrasil/ROLE`：CI 的 deploy-xun / deploy-rua 先读它。primary 重建 app、健康检查、失败回滚；standby 只预拉 app 与 runner 镜像。deploy-rua 排在 deploy-xun 之后，standby 只在 xun 部署成功后预拉，保证故障切换时启动的版本与 xun 一致。
-- **复制**：rua 的 `pg-tunnel.service` 用 SSH 本地转发把 xun 的 `127.0.0.1:5432` 映射到 rua 的 podman 网关 `10.89.0.1:15432`，热备库经它流复制。xun 设 `max_slot_wal_keep_size = 2GB`，rua 长时间断线时复制槽会被作废而不是写满 xun 的磁盘。
-- **文件**：xun 的 `ygg-standby-sync.timer` 每分钟推送一次。uploads 镜像同步（`--delete`，排除 `.cache/` 与 rsync 临时文件），backups 只增不删；rua 的 `ygg-backup-prune.timer` 每天删除 30 天前的备份，所以 rua 保留的备份历史比 xun（只留最近 2 份）更长。
-- **SSH**：两台之间没有 shell 互信。rua 的 key 在 xun 的 `authorized_keys` 中限定为 `restrict,port-forwarding,permitopen="127.0.0.1:5432",command="/bin/false"`，只能建隧道。xun 的 `rua-nanjing-sync` 别名指向当前 rua 实例，且固定主机密钥。两把同步 key（`id_ygg_sync_uploads`、`id_ygg_sync_backups`）在 rua 上用 `rrsync -wo` 限定为对应目录只写。
-- **独立备份**：lxq 每小时拉取最新的成对 SQL 与上传归档，检查完整标记和归档结构，使用仅有的恢复证书加密并保留历史。主备节点没有 lxq 上归档的写权限。南京的 rua 也保留一份跨地域备份历史。
-- **EdgeOne**：源站组按权重分流，没有健康检查，xun 宕机不会自动切到 rua。回源协议 HTTPS:443，不校验源站证书。
-- **HTML 边缘缓存**：后台「页面缓存 → 边缘缓存时长」大于 0 时，白名单匿名页（`/`、`/archives`、`/friends`、`/about`、`/changelog`、`/post/*`、`/page/*`、`/tags/*`）返回 `public, max-age=0, s-maxage=<秒>`，由 EdgeOne 节点缓存。app 在内容写入和每次启动（发版）后调用 `CreatePurgeTask` 清这些目录与页面，凭据在两台 `.env` 的 `EDGEONE_ZONE_ID`、`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`（CAM 子账号，只授权该站点 `teo:CreatePurgeTask`）。故障切换到 rua 时它的 `.env` 也要有这三项，否则写入后边缘要等 `s-maxage` 到期。规则引擎的「静态文本-非br请求不缓存」（`rule-3wtak3mhfdrt`）已于 2026-11-10 扩展到这些路径（表达式不支持括号，按两个 OR 分支写：5 个固定页面用 `in`，`/post/`、`/page/`、`/tags/` 用 `matches '^/(post|page|tags)/[^/]+$'`），非 br 请求照常回源但不入缓存，节点只缓存源站的 br；否则节点可能缓存 EdgeOne 自己压的更大的 br。改前备份在工作站 `~/.local/share/ygg-ha/edgeone-backup-20261110-1709/`（`revert-rule.json` 可直接 `tccli teo ModifyL7AccRule --cli-input-json file://…` 回滚）。新增白名单路由时这条规则也要同步。
+- **角色文件** `/root/docker/yggdrasil/ROLE`：CI 的 deploy-xun / deploy-rua 先读它。deploy-rua 和 `RUA_*` 保留原有名称，发布目标是 lxq。primary 重建 app、健康检查、失败回滚；standby 只预拉 app 与 runner 镜像。deploy-rua 排在 deploy-xun 之后，standby 只在 xun 部署成功后预拉，保证故障切换时启动的版本与 xun 一致。
+- **复制**：lxq 的 `pg-tunnel.service` 用 SSH 本地转发把 xun 的 `127.0.0.1:5432` 映射到 lxq 的 podman 网关 `10.89.0.1:15432`，热备库经它流复制。xun 设 `max_slot_wal_keep_size = 2GB`，lxq 长时间断线时复制槽会被作废而不是写满 xun 的磁盘。
+- **文件**：xun 的 `ygg-standby-sync.timer` 每分钟推送一次。uploads 镜像同步（`--delete`，排除 `.cache/` 与 rsync 临时文件），backups 只增不删；lxq 的 `ygg-backup-prune.timer` 每天删除 30 天前的备份，所以 lxq 保留的备份历史比 xun（只留最近 2 份）更长。
+- **SSH**：两台之间没有 shell 互信。lxq 的 key 在 xun 的 `authorized_keys` 中限定为 `restrict,port-forwarding,permitopen="127.0.0.1:5432",command="/bin/false"`，只能建隧道。xun 的 `/etc/yggdrasil/lxq-sync.ssh.conf` 中的 `lxq-standby-sync` 别名指向当前 lxq 实例，且固定主机密钥。两把同步 key（`id_ygg_sync_uploads`、`id_ygg_sync_backups`）在 lxq 上用 `rrsync -wo` 限定为对应目录只写。
+- **独立备份**：rua 每小时拉取最新的成对 SQL 与上传归档，检查完整标记和归档结构，使用仅有的恢复证书加密并保留历史。主备节点没有 rua 上归档的写权限。南京的独立归档用于两台上海源站同时不可用时恢复。
+- **EdgeOne**：源站组按权重分流，没有健康检查，xun 宕机不会自动切到 lxq。回源协议 HTTPS:443，不校验源站证书。
+- **HTML 边缘缓存**：后台「页面缓存 → 边缘缓存时长」大于 0 时，白名单匿名页（`/`、`/archives`、`/friends`、`/about`、`/changelog`、`/post/*`、`/page/*`、`/tags/*`）返回 `public, max-age=0, s-maxage=<秒>`，由 EdgeOne 节点缓存。app 在内容写入和每次启动（发版）后调用 `CreatePurgeTask` 清这些目录与页面，凭据在两台 `.env` 的 `EDGEONE_ZONE_ID`、`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`（CAM 子账号，只授权该站点 `teo:CreatePurgeTask`）。故障切换到 lxq 时它的 `.env` 也要有这三项，否则写入后边缘要等 `s-maxage` 到期。规则引擎的「静态文本-非br请求不缓存」（`rule-3wtak3mhfdrt`）已于 2026-11-10 扩展到这些路径（表达式不支持括号，按两个 OR 分支写：5 个固定页面用 `in`，`/post/`、`/page/`、`/tags/` 用 `matches '^/(post|page|tags)/[^/]+$'`），非 br 请求照常回源但不入缓存，节点只缓存源站的 br；否则节点可能缓存 EdgeOne 自己压的更大的 br。改前备份在工作站 `~/.local/share/ygg-ha/edgeone-backup-20261110-1709/`（`revert-rule.json` 可直接 `tccli teo ModifyL7AccRule --cli-input-json file://…` 回滚）。新增白名单路由时这条规则也要同步。
 - **源站证书**：两台 nginx-proxy 证书目录里 `rua.plus.crt/.key/.chain.pem` 是 10 年期自签证书（普通文件，不是指向 Let's Encrypt 目录的链接）。compose 不设 `LETSENCRYPT_*`，acme-companion 不管 `rua.plus`。
 - **回源鉴权**：两台的 80/443 还承载其它不走 EdgeOne 的站点，不能按 IP 封端口。EdgeOne「修改 HTTP 回源请求头」给 `rua.plus` 加 `X-Ygg-Origin-Auth: <密钥>`，nginx `vhost.d/rua.plus` 中的 `ygg-origin-auth` 块校验，缺失或错误返回 403，`/readyz`、`/healthz` 放行。密钥存在两台的 `/root/.ygg-origin-auth`（权限 600，每行一个，任一匹配即放行）。
 - **响应头**：同一条规则「修改 HTTP 节点响应头」删除 `x-ssr-cache`。EdgeOne 会连同响应头缓存首次回源的结果，边缘命中时这个头永远停在 `MISS`，没有参考价值；看边缘用 `eo-cache-status` 和 `age`，看源站要直连源站。
@@ -54,19 +54,21 @@ flowchart LR
 | `xun/ygg-standby-sync.{service,timer}` | `/etc/systemd/system/` | xun |
 | `xun/ygg-network-recover` | `/usr/local/sbin/ygg-network-recover` | xun |
 | `xun/ygg-network-recover.{service,timer}` | `/etc/systemd/system/` | xun |
-| `rua/docker-compose.yml` | `/root/docker/yggdrasil/docker-compose.yml` | rua |
-| `rua/pg-tunnel.service` | `/etc/systemd/system/` | rua |
-| `rua/ygg-failover`、`rua/ygg-rebuild-standby` | `/usr/local/sbin/` | rua |
-| `rua/ygg-backup-prune.{service,timer}` | `/etc/systemd/system/` | rua |
+| `lxq/docker-compose.yml` | `/root/docker/yggdrasil/docker-compose.yml` | lxq |
+| `lxq/{pg-tunnel.service,yggdrasil.service}` | `/etc/systemd/system/` | lxq |
+| `lxq/ygg-failover`、`lxq/ygg-rebuild-standby` | `/usr/local/sbin/` | lxq |
+| `lxq/ygg-backup-prune.{service,timer}` | `/etc/systemd/system/` | lxq |
+| `lxq/rua.plus_location` | `/root/docker/nginx-proxy/vhost.d/rua.plus_location` | lxq |
 | `ygg-origin-auth` | `/usr/local/sbin/ygg-origin-auth` | 两台 |
-| `lxq/ygg-lxq-node` | `/usr/local/sbin/ygg-lxq-node` | xun、rua |
-| `lxq/{Dockerfile,docker-compose.yml,ygg-lxq}` | `/root/docker/ygg-lxq/` | lxq |
+| `rua/ygg-observer-node` | `/usr/local/sbin/ygg-observer-node` | xun、lxq |
+| `rua/{Dockerfile,docker-compose.yml,ygg-observer}` | `/root/docker/ygg-observer/` | rua |
+| `rua/ygg-observer.service` | `/etc/systemd/system/` | rua |
 
 本目录不包含的配置：
 
-- 两台 `/root/docker/yggdrasil/.env`：`POSTGRES_USER/PASSWORD/DB`、`VIRTUAL_HOST`、`VIRTUAL_PORT`、`MCP_TOKEN_ENC_KEY`、`KITE_PLAYER_*`。rua 处于 primary 时额外有 `COMPOSE_PROFILES=failover`。
-- rua `/root/.ssh/config` 的 `Host xun-pg`（xun 的 SSH 地址、端口与 `~/.ssh/id_ed25519`），供 `pg-tunnel.service` 使用。
-- xun 主库 `pg_hba.conf` 的 `host replication replicator all scram-sha-256` 与 `replicator` 角色；rua 热备库数据目录中的 `standby.signal` 与 `primary_conninfo`（由 `pg_basebackup -R` 写入）。
+- 两台 `/root/docker/yggdrasil/.env`：`POSTGRES_USER/PASSWORD/DB`、`VIRTUAL_HOST`、`VIRTUAL_PORT`、`MCP_TOKEN_ENC_KEY`、`KITE_PLAYER_*`。lxq 处于 primary 时额外有 `COMPOSE_PROFILES=failover`。
+- lxq `/etc/yggdrasil/xun-pg.ssh.conf` 的 `Host xun-pg`（xun 的 SSH 地址、端口与专用隧道密钥），供 `pg-tunnel.service` 使用。
+- xun 主库 `pg_hba.conf` 的 `host replication replicator all scram-sha-256` 与 `replicator` 角色；lxq 热备库数据目录中的 `standby.signal` 与 `primary_conninfo`（由 `pg_basebackup -R` 写入）。
 - `/usr/local/bin/rrsync`：从 `/usr/share/doc/rsync/support/rrsync` 安装。
 
 ## 日常检查
@@ -74,7 +76,7 @@ flowchart LR
 ```sh
 # xun：复制是否在流
 podman exec yggdrasil-postgres sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select application_name,state,replay_lag from pg_stat_replication" -c "select slot_name,active,wal_status from pg_replication_slots"'
-# rua：热备状态
+# lxq：热备状态
 podman exec yggdrasil-pgstandby sh -c 'psql -U "$POSTGRES_USER" -d postgres -c "select pg_is_in_recovery(), now()-pg_last_xact_replay_timestamp() as lag" -c "select status from pg_stat_wal_receiver"'
 # xun：同步日志
 journalctl -u ygg-standby-sync.service -n 20
@@ -82,25 +84,26 @@ journalctl -u ygg-standby-sync.service -n 20
 
 没有写入时 `lag` 会一直增长，属正常；`status` 必须是 `streaming`。xun 上 `wal_status = lost` 表示复制槽已作废，按「只重建热备」处理。
 
-### lxq 监控与备份
+### rua 监控与备份
 
-`/etc/yggdrasil/lxq/ssh.conf` 固定两台源站的 SSH 端点和主机公钥。`monitor.key` 在 xun、rua 上限权为 `ygg-lxq-node status`，`backup.key` 只在 rua 上限权为 `ygg-lxq-node backup`，两种授权都使用 `restrict,command="…"`。`backup-recipient.pem` 是公开恢复证书，恢复私钥单独存放。服务通过 Compose 部署在 lxq 的容器运行时。
+`/etc/yggdrasil/observer/ssh.conf` 固定两台源站的 SSH 端点和主机公钥。`monitor.key` 在 xun、lxq 上限权为 `ygg-observer-node status`，`backup.key` 只在 lxq 上限权为 `ygg-observer-node backup`，两种授权都使用 `restrict,command="…"`。`backup-recipient.pem` 是公开恢复证书，恢复私钥单独存放。服务通过 Compose 部署在 rua 的容器运行时。
 
 ```sh
-cd /root/docker/ygg-lxq
+cd /root/docker/ygg-observer
 podman compose up -d --no-build
+systemctl enable --now ygg-observer.service
 podman compose ps
 podman compose logs --tail=30 monitor backup
 ```
 
-镜像可在工作站或能访问基础镜像仓库的机器构建，再送入 lxq。部署目录里的 Compose 文件和脚本取自同一版本。
+镜像可在工作站或能访问基础镜像仓库的机器构建，再送入 rua。部署目录里的 Compose 文件和脚本取自同一版本。
 
 ```sh
-podman build --platform linux/amd64 -t localhost/ygg-lxq:latest 'docs/双机主备/lxq'
-podman save --format docker-archive localhost/ygg-lxq:latest | gzip -1 | ssh lxq 'podman load'
+podman build --platform linux/amd64 -t localhost/ygg-observer:latest 'docs/双机主备/rua'
+podman save --format docker-archive localhost/ygg-observer:latest | gzip -1 | ssh rua 'podman load'
 ```
 
-监控每分钟核对公网 `/readyz`、两端数据库角色、WAL 差距、文件同步和归档新鲜度。检查失败记录到容器日志，并反映在健康状态里。备份在 `/var/lib/ygg-lxq/backups/`，容器保存加密归档与 SHA-256 校验文件。
+监控每分钟核对公网 `/readyz`、两端数据库角色、WAL 差距、文件同步和归档新鲜度。检查失败记录到容器日志，并反映在健康状态里。备份在 `/var/lib/ygg-observer/backups/`，容器保存加密归档与 SHA-256 校验文件。
 
 恢复演练时，把选中的 `.cms` 与 `.sha256` 取到持有恢复私钥的机器，先校验再解密到受保护的目录。把归档里的 SQL 和上传文件恢复到独立 PostgreSQL 16 和临时上传目录，核对表记录数和素材文件。演练结果记录在运维日志里。
 
@@ -126,27 +129,27 @@ journalctl -u ygg-network-recover.service -n 20
 systemctl disable --now ygg-network-recover.timer
 ```
 
-## 故障切换（xun → rua）
+## 故障切换（xun → lxq）
 
 已接入自动控制器的节点走 [停机确认与接续流程](ha/README.md#启用自动接管)。下列步骤用于人工管理的节点。
 
 1. 判断：xun 整机或主库不可恢复，不是 app 短暂重启。
 2. 确认旧主停写。xun 还能登录时，先停应用和数据库并改角色：`docker stop yggdrasil-app yggdrasil-postgres && echo standby > /root/docker/yggdrasil/ROLE`。SSH 不可达时，从云控制台确认实例已关机，恢复后先处理旧库和容器自启动策略。
-3. rua 上执行 `ygg-failover`。脚本依次停 `pg-tunnel`、`pg_promote`、清理 rsync 临时文件、在 `.env` 写入 `COMPOSE_PROFILES=failover`、`ROLE=primary`、启动 app 并等待 `/readyz`。
-4. EdgeOne 源站组：rua 源站权重改 100，xun 源站改 0。
+3. lxq 上执行 `ygg-failover`。脚本依次停 `pg-tunnel`、`pg_promote`、清理 rsync 临时文件、在 `.env` 写入 `COMPOSE_PROFILES=failover`、`ROLE=primary`、启动 app 并等待 `/readyz`。
+4. EdgeOne 源站组：lxq 源站权重改 100，xun 源站改 0。
 5. 记录切换时间。复制是异步的，切换前最后几秒的写入可能丢失。
 
-## 回切（rua → xun），在计划维护窗口内进行
+## 回切（lxq → xun），在计划维护窗口内进行
 
-xun 的旧库已与 rua 分叉，不能直接启动。数据只有几十 MB，用导出/导入重建 xun 主库，再从 xun 重建 rua 热备。
+xun 的旧库已与 lxq 分叉，不能直接启动。数据只有几十 MB，用导出/导入重建 xun 主库，再从 xun 重建 lxq 热备。
 
 1. **xun 保持停机**：确认 `yggdrasil-app`、`yggdrasil-postgres` 都已停止，`ROLE=standby`。
-2. **rua 停写**：`podman stop yggdrasil-app`，维护开始。
+2. **lxq 停写**：`podman stop yggdrasil-app`，维护开始。
 3. **导出**（两台之间没有 shell 互信，从工作站中转）：
    ```sh
-   ssh rua 'podman exec yggdrasil-pgstandby sh -c "pg_dumpall -U \$POSTGRES_USER --globals-only"' > globals.sql
-   ssh rua 'podman exec yggdrasil-pgstandby sh -c "pg_dump -U \$POSTGRES_USER -Fc \$POSTGRES_DB"' > ygg.dump
-   ssh rua 'tar -C /var/lib/containers/storage/volumes/yggdrasil_uploads_data/_data -cf - --exclude=.cache .' > uploads.tar
+   ssh lxq 'podman exec yggdrasil-pgstandby sh -c "pg_dumpall -U \$POSTGRES_USER --globals-only"' > globals.sql
+   ssh lxq 'podman exec yggdrasil-pgstandby sh -c "pg_dump -U \$POSTGRES_USER -Fc \$POSTGRES_DB"' > ygg.dump
+   ssh lxq 'tar -C /var/lib/containers/storage/volumes/yggdrasil_uploads_data/_data -cf - --exclude=.cache .' > uploads.tar
    ```
 4. **xun 重建主库**：
    ```sh
@@ -166,13 +169,13 @@ xun 的旧库已与 rua 分叉，不能直接启动。数据只有几十 MB，�
    echo 'host replication replicator all scram-sha-256' >> "$PGDATA/pg_hba.conf"
    psql -U "$POSTGRES_USER" -d postgres -c "alter system set max_slot_wal_keep_size = '2GB'" -c 'select pg_reload_conf()'
    ```
-5. **xun 启动 app**：`echo primary > ROLE && docker compose --env-file .env up -d --no-deps app`，`/readyz` 返回 200 后在 EdgeOne 把权重改回 xun 100、rua 0。
-6. **rua 重建热备**：`ygg-rebuild-standby --yes`（删除 app 容器、`ROLE=standby`、去掉 `COMPOSE_PROFILES`、`pg_basebackup` 建槽并开始流复制）。
-7. 确认 xun 的 `ygg-standby-sync.timer` 恢复推送；旧数据目录（xun `*.split-*`、rua `*.old-*`）核对后删除。
+5. **xun 启动 app**：`echo primary > ROLE && docker compose --env-file .env up -d --no-deps app`，`/readyz` 返回 200 后在 EdgeOne 把权重改回 xun 100、lxq 0。
+6. **lxq 重建热备**：`ygg-rebuild-standby --yes`（删除 app 容器、`ROLE=standby`、去掉 `COMPOSE_PROFILES`、`pg_basebackup` 建槽并开始流复制）。
+7. 确认 xun 的 `ygg-standby-sync.timer` 恢复推送；旧数据目录（xun `*.split-*`、lxq `*.old-*`）核对后删除。
 
 ## 只重建热备
 
-热备损坏或复制槽已作废时，在 rua 执行 `ygg-rebuild-standby --yes`，不影响 xun 对外服务。复制账号密码取自旧数据目录的 `primary_conninfo`，旧目录不可用时用环境变量 `REPL_PASSWORD` 提供。
+热备损坏或复制槽已作废时，在 lxq 执行 `ygg-rebuild-standby --yes`，不影响 xun 对外服务。复制账号密码取自旧数据目录的 `primary_conninfo`，旧目录不可用时用环境变量 `REPL_PASSWORD` 提供。
 
 ## 轮换回源密钥
 

@@ -1,0 +1,18 @@
+[Unit]
+Description=Yggdrasil 监控和加密备份
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/root/docker/ygg-observer
+ExecStart=/usr/bin/podman compose up -d --no-build
+ExecStop=/usr/bin/podman compose stop
+TimeoutStartSec=180
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

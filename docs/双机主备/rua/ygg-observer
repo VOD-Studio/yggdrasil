@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 在 lxq 检查站点和主备链路，并将 rua 的备份加密留存。
+# 在 rua 检查站点和主备链路，并将 lxq 的备份加密留存。
 set -euo pipefail
 umask 077
 
-config=/etc/yggdrasil/lxq
-backups=/var/lib/ygg-lxq/backups
+config=/etc/yggdrasil/observer
+backups=/var/lib/ygg-observer/backups
 
 read_node() {
   timeout 120s ssh -n -T -F "$config/ssh.conf" -o BatchMode=yes -o ConnectTimeout=5 \
@@ -13,24 +13,24 @@ read_node() {
 
 check_status() {
   local output now newest
-  local -a xun rua
+  local -a xun lxq
   curl --noproxy '*' -fsS --max-time 12 -o /dev/null https://rua.plus/readyz
   output=$(read_node ygg-monitor-xun)
   mapfile -t xun <<< "$output"
-  output=$(read_node ygg-monitor-rua)
-  mapfile -t rua <<< "$output"
-  [[ ${#xun[@]} == 4 && ${#rua[@]} == 4 ]] || { echo '节点状态格式错误' >&2; return 1; }
+  output=$(read_node ygg-monitor-lxq)
+  mapfile -t lxq <<< "$output"
+  [[ ${#xun[@]} == 4 && ${#lxq[@]} == 4 ]] || { echo '节点状态格式错误' >&2; return 1; }
   now=$(date +%s)
-  if [[ ${xun[0]} == primary && ${xun[1]} == writer && ${rua[0]} == standby && ${rua[1]} == recovery ]]; then
-    [[ ${rua[2]} == streaming && ${xun[2]} =~ ^[0-9]+$ && ${xun[2]} -le 1048576 ]] || {
-      echo 'rua 流复制中断或 WAL 差距超过 1 MiB' >&2; return 1;
+  if [[ ${xun[0]} == primary && ${xun[1]} == writer && ${lxq[0]} == standby && ${lxq[1]} == recovery ]]; then
+    [[ ${lxq[2]} == streaming && ${xun[2]} =~ ^[0-9]+$ && ${xun[2]} -le 1048576 ]] || {
+      echo 'lxq 流复制中断或 WAL 差距超过 1 MiB' >&2; return 1;
     }
     [[ ${xun[3]} =~ ^[0-9]+$ && $((now - xun[3])) -le 180 ]] || {
-      echo 'xun 到 rua 的文件同步已超过 3 分钟未成功' >&2; return 1;
+      echo 'xun 到 lxq 的文件同步已超过 3 分钟未成功' >&2; return 1;
     }
-    printf '站点就绪，rua 流复制正常，WAL 差距 %s 字节\n' "${xun[2]}"
-  elif [[ ${rua[0]} == primary && ${rua[1]} == writer ]]; then
-    echo 'rua 正在提供服务，需要核对 xun 隔离状态，并恢复热备' >&2
+    printf '站点就绪，lxq 流复制正常，WAL 差距 %s 字节\n' "${xun[2]}"
+  elif [[ ${lxq[0]} == primary && ${lxq[1]} == writer ]]; then
+    echo 'lxq 正在提供服务，需要核对 xun 隔离状态，并恢复热备' >&2
     return 1
   else
     echo '主备角色或数据库状态与预期不符' >&2
@@ -38,7 +38,7 @@ check_status() {
   fi
   newest=$(find "$backups" -maxdepth 1 -type f -name 'auto_*.cms' -printf '%T@\n' | sort -nr | sed -n '1p')
   [[ "$newest" && $((now - ${newest%.*})) -le 104400 ]] || {
-    echo 'lxq 的独立备份超过 29 小时未更新' >&2; return 1;
+    echo 'rua 的独立备份超过 29 小时未更新' >&2; return 1;
   }
 }
 
@@ -47,7 +47,7 @@ pull_backup() (
   install -d -m 700 "$backups"
   temporary=$(mktemp -d "$backups/.pull.XXXXXX")
   trap 'rm -rf -- "$temporary"' EXIT
-  read_node ygg-backup-rua > "$temporary/pair.tar"
+  read_node ygg-backup-lxq > "$temporary/pair.tar"
   info=$(python3 - "$temporary/pair.tar" <<'PY'
 import re
 import sys
@@ -91,8 +91,8 @@ check_loop() {
   trap 'exit 0' TERM INT
   while true; do
     if "$0" "$task"; then
-      date +%s > /run/ygg-lxq-ok.tmp
-      mv /run/ygg-lxq-ok.tmp /run/ygg-lxq-ok
+      date +%s > /run/ygg-observer-ok.tmp
+      mv /run/ygg-observer-ok.tmp /run/ygg-observer-ok
     else
       printf '%s %s 检查失败\n' "$(date -Is)" "$task" >&2
     fi
@@ -106,7 +106,7 @@ case "${1:-}" in
   backup) pull_backup ;;
   loop) check_loop "$2" "$3" ;;
   healthy)
-    last=$(cat /run/ygg-lxq-ok)
+    last=$(cat /run/ygg-observer-ok)
     [[ $(( $(date +%s) - last )) -le "$2" ]]
     ;;
   *) exit 2 ;;

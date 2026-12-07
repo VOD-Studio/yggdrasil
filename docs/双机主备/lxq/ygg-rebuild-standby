@@ -1,8 +1,8 @@
 #!/bin/bash
-# 从 xun 主库重建 rua 热备（回切后、或热备损坏/落后过多时使用）。
+# 从 xun 主库重建 lxq 热备（回切后、或热备损坏/落后过多时使用）。
 #
 # 用法：ygg-rebuild-standby --yes
-#   前提：xun 是 primary 且经 pg-tunnel 可达。脚本会删除 rua 上的 app 容器、
+#   前提：xun 是 primary 且经 pg-tunnel 可达。脚本会删除 lxq 上的 app 容器、
 #   把 ROLE 改回 standby、移除 COMPOSE_PROFILES，旧数据目录改名保留（确认无误后手动删除）。
 #   复制账号密码取自旧数据目录的 primary_conninfo；旧目录不可用时通过环境变量 REPL_PASSWORD 提供。
 set -euo pipefail
@@ -13,7 +13,7 @@ IMAGE=docker.io/library/postgres:16-alpine
 NET=yggdrasil_network
 VOLUME=yggdrasil_pgstandby_data
 DATA=/var/lib/containers/storage/volumes/$VOLUME/_data
-SLOT=rua_standby
+SLOT=lxq_standby
 PRIMARY="host=10.89.0.1 port=15432 user=replicator"
 
 [[ "${1:-}" == --yes ]] || { sed -n '2,8p' "$0"; exit 1; }
@@ -58,7 +58,7 @@ podman start "$PG" >/dev/null
 for _ in $(seq 1 30); do
   status="$(podman exec "$PG" sh -c 'psql -U "$POSTGRES_USER" -d postgres -Atc "select status from pg_stat_wal_receiver"' 2>/dev/null || true)"
   if [[ "$status" == streaming ]]; then
-    echo "完成：rua 热备已从 xun 流复制。旧数据目录确认无用后删除：rm -rf $backup"
+    echo "完成：lxq 热备已从 xun 流复制。旧数据目录确认无用后删除：rm -rf $backup"
     exit 0
   fi
   sleep 2

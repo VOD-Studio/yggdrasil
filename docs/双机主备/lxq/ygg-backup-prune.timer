@@ -1,5 +1,5 @@
 [Unit]
-Description=Daily prune of Yggdrasil backups on rua
+Description=Daily prune of Yggdrasil backups on lxq
 
 [Timer]
 OnCalendar=*-*-* 05:30:00

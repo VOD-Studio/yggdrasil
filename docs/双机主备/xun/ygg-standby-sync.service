@@ -1,5 +1,5 @@
 [Unit]
-Description=Yggdrasil one-way sync of uploads/backups to rua standby
+Description=Yggdrasil one-way sync of uploads/backups to lxq standby
 After=network-online.target
 Wants=network-online.target
 

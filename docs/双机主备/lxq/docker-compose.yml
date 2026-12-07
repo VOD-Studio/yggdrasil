@@ -1,39 +1,84 @@
-x-service: &service
-  image: localhost/ygg-lxq:latest
-  build: .
-  restart: always
-  read_only: true
-  cap_drop: [ALL]
-  security_opt: [no-new-privileges:true]
-  tmpfs:
-    - /run:size=4m,mode=0700
-
+# Yggdrasil lxq 节点 — 冷备 app + PG 热备
+# 平时只运行 pg-standby（经 pg-tunnel 从 xun 流式复制，只读）；app 属于 failover profile，
+# 不随 `podman compose up -d` 启动。故障切换由 /usr/local/sbin/ygg-failover 执行：
+# pg_promote → .env 写入 COMPOSE_PROFILES=failover → 启动 app（连本机已提升的库）。
+# 角色见同目录 ROLE（standby|primary），CI 据此决定只预拉镜像还是重建 app。
 services:
-  monitor:
-    <<: *service
-    container_name: ygg-lxq-monitor
-    command: [loop, status, '60']
+  app:
+    image: localhost/yggdrasil:latest
+    container_name: yggdrasil-app
+    restart: ${YGG_HA_RESTART_POLICY:-always}
+    profiles: ["failover"]
+    # Podman socket 为 root:root 0660，给应用补充套接字所属的组。
+    group_add: ["0"]
+    expose:
+      - "3000"
+    depends_on:
+      pg-standby:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@pg-standby:5432/${POSTGRES_DB}
+      APP_BASE_URL: https://${VIRTUAL_HOST}
+      KITE_PLAYER_API_URL: ${KITE_PLAYER_API_URL:-}
+      KITE_PLAYER_PLAYLISTS: ${KITE_PLAYER_PLAYLISTS:-}
+      COOKIE_SECURE: "true"
+      TRUSTED_PROXY_COUNT: "1"
+      # 动态响应 brotli/gzip（质量 7）；预压缩 .br 静态资源不受影响
+      COMPRESSION_ALGORITHMS: "br, gzip"
+      RUST_LOG: info
+      MCP_TOKEN_ENC_KEY: ${MCP_TOKEN_ENC_KEY}
+      # 内容变更与发版后清 EdgeOne 上的公开页 HTML（.env 留空则不清；CAM 子账号只授权 teo:CreatePurgeTask）
+      EDGEONE_ZONE_ID: ${EDGEONE_ZONE_ID:-}
+      TENCENTCLOUD_SECRET_ID: ${TENCENTCLOUD_SECRET_ID:-}
+      TENCENTCLOUD_SECRET_KEY: ${TENCENTCLOUD_SECRET_KEY:-}
+      DOCKER_SOCKET_PATH: /var/run/docker.sock
+      CODE_RUNNER_ALLOW_NETWORK: "false"
+      CODE_RUNNER_MAX_CONCURRENT: "1"
+      CODE_RUNNER_MAX_CPU_CORES: "1.0"
+      CODE_RUNNER_MAX_MEMORY_MB: "512"
+      VIRTUAL_HOST: ${VIRTUAL_HOST}
+      VIRTUAL_PORT: ${VIRTUAL_PORT}
+      # 不签 Let's Encrypt：EdgeOne 回源 HTTPS 不校验源站证书，nginx-proxy 使用
+      # certs 目录下的自签 rua.plus.crt/.key（10 年期）。
     volumes:
-      - /etc/yggdrasil/lxq/ssh.conf:/etc/yggdrasil/lxq/ssh.conf:ro,z
-      - /etc/yggdrasil/lxq/known_hosts:/etc/yggdrasil/lxq/known_hosts:ro,z
-      - /etc/yggdrasil/lxq/monitor.key:/etc/yggdrasil/lxq/monitor.key:ro,z
-      - /var/lib/ygg-lxq/backups:/var/lib/ygg-lxq/backups:ro,z
-    healthcheck:
-      test: [CMD, /usr/local/bin/ygg-lxq, healthy, '180']
-      interval: 30s
-      start_period: 30s
+      - uploads_data:/app/uploads
+      - backups_data:/app/backups
+      - /run/podman/podman.sock:/var/run/docker.sock
+    networks:
+      - backend
+      - proxy
 
-  backup:
-    <<: *service
-    container_name: ygg-lxq-backup
-    command: [loop, backup, '3600']
+  pg-standby:
+    image: docker.io/library/postgres:16-alpine
+    container_name: yggdrasil-pgstandby
+    restart: ${YGG_HA_RESTART_POLICY:-always}
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - /etc/yggdrasil/lxq/ssh.conf:/etc/yggdrasil/lxq/ssh.conf:ro,z
-      - /etc/yggdrasil/lxq/known_hosts:/etc/yggdrasil/lxq/known_hosts:ro,z
-      - /etc/yggdrasil/lxq/backup.key:/etc/yggdrasil/lxq/backup.key:ro,z
-      - /etc/yggdrasil/lxq/backup-recipient.pem:/etc/yggdrasil/lxq/backup-recipient.pem:ro,z
-      - /var/lib/ygg-lxq/backups:/var/lib/ygg-lxq/backups:rw,z
+      - pgstandby_data:/var/lib/postgresql/data
+    expose:
+      - "5432"
     healthcheck:
-      test: [CMD, /usr/local/bin/ygg-lxq, healthy, '4000']
-      interval: 1m
-      start_period: 2m
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    networks:
+      - backend
+
+volumes:
+  uploads_data:
+    name: yggdrasil_uploads_data
+  backups_data:
+    name: yggdrasil_backups_data
+  pgstandby_data:
+    name: yggdrasil_pgstandby_data
+
+networks:
+  backend:
+    name: yggdrasil_network
+  proxy:
+    name: nginx-proxy
+    external: true

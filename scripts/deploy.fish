@@ -1,6 +1,6 @@
 #!/usr/bin/env fish
 
-# 在本机构建镜像并部署到生产 xun / rua（与 CI 的 deploy-xun / deploy-rua 同一流程）。
+# 在本机构建镜像并部署到生产 xun / lxq（与 CI 的 deploy-xun / deploy-rua 同一流程）。
 #
 # 构建走国内镜像源：`make docker-amd64 CN_MIRROR=true`，Debian 用清华源，rustup/crates 用
 # rsproxy，npm 用 npmmirror，GitHub 下载走 gh-proxy；
@@ -13,13 +13,13 @@
 #            x-yggdrasil-hash；失败自动回滚到部署前镜像（不回退数据库迁移）
 #   standby  只上传并打 tag，不启动 app；仅在 primary 部署成功后进行，
 #            保证故障切换时启动的版本与主节点一致
-# primary 先部署、standby 后部署（平时即先 xun 再 rua，同 CI）。
+# primary 先部署、standby 后部署（平时即先 xun 再 lxq，同 CI）。
 #
 # 用法：
-#   fish scripts/deploy.fish                  构建并部署到 xun、rua
+#   fish scripts/deploy.fish                  构建并部署到 xun、lxq
 #   fish scripts/deploy.fish --skip-build     用本机已有的 yggdrasil:amd64（不是 HEAD 构建的会在健康检查失败并回滚）
 #   fish scripts/deploy.fish --with-runners   同时构建并上传 6 个代码运行器镜像（rust 约 900 MB）
-#   fish scripts/deploy.fish --only xun       只部署一台（xun 或 rua）
+#   fish scripts/deploy.fish --only xun       只部署一台（xun 或 lxq）
 #   fish scripts/deploy.fish --allow-dirty    允许工作区有未提交改动
 #
 # 部署的是本机 HEAD；线上响应头 x-yggdrasil-hash 会是这个 commit，未推送的提交也会上线。
@@ -27,7 +27,7 @@
 set -l root (path resolve (status dirname)/..)
 cd $root; or exit 1
 
-set -l hosts xun rua
+set -l hosts xun lxq
 set -l deploy_dir /root/docker/yggdrasil
 set -l skip_build false
 set -l with_runners false
@@ -45,8 +45,8 @@ while test $i -le (count $argv)
             set allow_dirty true
         case --only
             set i (math $i + 1)
-            if not contains -- "$argv[$i]" xun rua
-                echo "--only 只接受 xun 或 rua" >&2
+            if not contains -- "$argv[$i]" xun lxq
+                echo "--only 只接受 xun 或 lxq" >&2
                 exit 1
             end
             set hosts $argv[$i]
@@ -187,7 +187,7 @@ for host in $primaries $standbys
     contains -- $host $standbys; and set role standby
     echo "==> $host（$role）"
 
-    # standby 只跟随已成功的 primary；本次没有要部署的 primary（如 --only rua）时直接部署。
+    # standby 只跟随已成功的 primary；本次没有要部署的 primary（如 --only lxq）时直接部署。
     if test $role = standby; and test (count $primaries) -gt 0; and test $primary_ok = false
         echo "  primary 未部署成功，跳过 standby（保留旧镜像）"
         set -a failed $host

@@ -1,5 +1,5 @@
 [Unit]
-Description=Monitor Yggdrasil failover from rua
+Description=Monitor Yggdrasil failover from lxq
 
 [Timer]
 OnBootSec=45s

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在 rua 监测 xun，并在腾讯云确认旧主停机后接管。"""
+"""在 lxq 监测 xun，并在腾讯云确认旧主停机后接管。"""
 
 import argparse
 import fcntl
@@ -17,7 +17,7 @@ DIRECTORY = Path("/var/lib/ygg-ha")
 DEPLOY = Path("/root/docker/yggdrasil")
 CONFIG = Path("/etc/yggdrasil/ha.json")
 STATE = DIRECTORY / "state.json"
-OWNERS = {"monitoring": "xun", "fencing": "none", "promoting": "rua", "routing": "rua", "complete": "rua"}
+OWNERS = {"monitoring": "xun", "fencing": "none", "promoting": "lxq", "routing": "lxq", "complete": "lxq"}
 FAILURES_REQUIRED = 8
 MAX_POLL_GAP = 60
 MAX_SAMPLE_AGE = 60
@@ -51,12 +51,12 @@ def load_config():
         raise Error("mode 必须是 observe 或 automatic")
     if config["stop_type"] not in ("SOFT", "SOFT_FIRST"):
         raise Error("stop_type 必须是 SOFT 或 SOFT_FIRST")
-    if IPv4Address(config["xun_ip"]) == IPv4Address(config["rua_ip"]):
+    if IPv4Address(config["xun_ip"]) == IPv4Address(config["lxq_ip"]):
         raise Error("主备源站地址必须不同")
     for key in ("domain", "xun_status_ssh", "cvm_profile", "teo_profile", "cvm_region", "cvm_instance", "edge_zone", "edge_group"):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]+", config[key]):
             raise Error(f"{key} 格式无效")
-    for key in ("xun_ca", "rua_ca"):
+    for key in ("xun_ca", "lxq_ca"):
         if not Path(config[key]).is_absolute() or not Path(config[key]).is_file():
             raise Error(f"{key} 必须是本机可信源站证书文件的绝对路径")
     ssh_config = config.get("xun_status_ssh_config")
@@ -69,7 +69,7 @@ def load_config():
 
 
 def topology(config):
-    keys = ("domain", "xun_ip", "rua_ip", "cvm_region", "cvm_instance", "edge_zone", "edge_group")
+    keys = ("domain", "xun_ip", "lxq_ip", "cvm_region", "cvm_instance", "edge_zone", "edge_group")
     return {key: config[key] for key in keys}
 
 
@@ -154,7 +154,7 @@ class Hosts:
         if len(matching) != 1:
             raise Error("指定 HTTP 源站组不存在")
         records = matching[0]["Records"]
-        addresses = {self.config["xun_ip"], self.config["rua_ip"]}
+        addresses = {self.config["xun_ip"], self.config["lxq_ip"]}
         if len(records) != 2 or {record["Record"] for record in records} != addresses:
             raise Error("源站组的地址与主备配置不符")
         if any(record["Type"] != "IP_DOMAIN" for record in records):
@@ -164,16 +164,16 @@ class Hosts:
     def desired_route(self, records, primary):
         return all(record["Weight"] == (100 if record["Record"] == self.config[f"{primary}_ip"] else 0) for record in records)
 
-    def route_to_rua(self, records):
-        updated = [dict(record, Weight=100 if record["Record"] == self.config["rua_ip"] else 0) for record in records]
+    def route_to_lxq(self, records):
+        updated = [dict(record, Weight=100 if record["Record"] == self.config["lxq_ip"] else 0) for record in records]
         self.api("teo", "ModifyOriginGroup", ZoneId=self.config["edge_zone"], GroupId=self.config["edge_group"], Records=updated)
 
     def http_ready(self, node=None, path="/readyz"):
         domain = self.config["domain"]
         arguments = []
         if node:
-            # 控制器与 rua 的反代在同一台宿主机，直接检查发布到本机的 HTTPS 端口。
-            address = "127.0.0.1" if node == "rua" else self.config["xun_ip"]
+            # 控制器与 lxq 的反代在同一台宿主机，直接检查发布到本机的 HTTPS 端口。
+            address = "127.0.0.1" if node == "lxq" else self.config["xun_ip"]
             arguments.extend(("--resolve", f"{domain}:443:{address}", "--cacert", self.config[f"{node}_ca"]))
         try:
             content = checked("curl", "-fsS", "--noproxy", "*", "--connect-timeout", "3", "--max-time", "5",
@@ -218,7 +218,7 @@ class Hosts:
                 and psql("select pg_is_in_recovery() and not pg_is_wal_replay_paused()") == "t"
                 and image_id("localhost/yggdrasil:latest") == image)
 
-    def activate_rua(self):
+    def activate_lxq(self):
         result = command("/usr/local/sbin/ygg-failover", "--automatic", timeout=240)
         if result.stdout:
             print(result.stdout.rstrip(), flush=True)
@@ -276,7 +276,7 @@ def monitor(hosts, state, now, automatic):
         print("xun 持续不可达，缺少足够新的复制和同步证据，等待人工处理")
         return
     if not hosts.standby_ok(sample["image"]):
-        print("rua 的备库、镜像或启动保护未就绪，等待人工处理")
+        print("lxq 的备库、镜像或启动保护未就绪，等待人工处理")
         return
     if not hosts.desired_route(hosts.route_records(), "xun"):
         raise Error("源站权重与 xun 主节点不一致")
@@ -291,13 +291,13 @@ def advance(hosts, state, now):
     phase = state["phase"]
     if phase == "fencing":
         if not hosts.standby_ok(state["image"]):
-            raise Error("rua 未就绪，暂停隔离")
+            raise Error("lxq 未就绪，暂停隔离")
         if not 0 <= now - state["fence_started"] <= MAX_FENCE_AGE:
             raise Error("旧主隔离超过等待窗口，等待人工确认复制缺口")
         power = hosts.cvm_state()
         if power == "STOPPED":
             state["phase"] = "promoting"
-            print("云端确认 xun 已关机，授权 rua 接管")
+            print("云端确认 xun 已关机，授权 lxq 接管")
         elif power == "RUNNING":
             previous = state.get("stop_requested")
             if hosts.xun_status() is not None or hosts.http_ready("xun"):
@@ -318,25 +318,25 @@ def advance(hosts, state, now):
         raise Error("尚无法确认 xun 仍处于停机状态")
     if phase == "promoting":
         if image_id("localhost/yggdrasil:latest") != state["image"]:
-            raise Error("rua 镜像与切换前记录不符")
-        hosts.activate_rua()
-        if hosts.http_ready("rua"):
+            raise Error("lxq 镜像与切换前记录不符")
+        hosts.activate_lxq()
+        if hosts.http_ready("lxq"):
             state["phase"] = "routing"
-            print("rua 已升主且源站就绪，准备切流")
+            print("lxq 已升主且源站就绪，准备切流")
     elif phase == "routing":
-        if not hosts.http_ready("rua"):
-            raise Error("rua 源站未就绪")
+        if not hosts.http_ready("lxq"):
+            raise Error("lxq 源站未就绪")
         records = hosts.route_records()
-        if hosts.desired_route(records, "rua"):
+        if hosts.desired_route(records, "lxq"):
             if hosts.http_ready() and hosts.http_ready(path="/"):
                 state["phase"] = "complete"
-                print("源站组已切到 rua，公网 /readyz 和首页复测通过")
+                print("源站组已切到 lxq，公网 /readyz 和首页复测通过")
         elif hosts.desired_route(records, "xun"):
             previous = state.get("route_requested")
             if previous is None or now - previous >= ROUTE_RETRY_INTERVAL:
                 state["route_requested"] = now
                 write_state(state)
-                hosts.route_to_rua(records)
+                hosts.route_to_lxq(records)
                 print("已提交 EdgeOne 切流，等待读回和公网复测")
         else:
             raise Error("源站组处于未知权重，等待人工处理")
@@ -360,8 +360,8 @@ def main():
     if action == "preflight":
         preflight(hosts)
         return
-    if DEPLOY.joinpath(".ha-node").read_text().strip() != "rua":
-        raise Error("故障切换控制器只运行在 rua")
+    if DEPLOY.joinpath(".ha-node").read_text().strip() != "lxq":
+        raise Error("故障切换控制器只运行在 lxq")
     if action == "fenced":
         state = read_state()
         if (state["topology"] != topology(config) or state["phase"] != "promoting" or config["mode"] != "automatic"
@@ -380,7 +380,7 @@ def main():
                 raise Error("只能在观测模式下初始化不存在的状态")
             current_image = image_id("localhost/yggdrasil:latest")
             if not hosts.standby_ok(current_image):
-                raise Error("初始化要求 rua 备库及启动保护就绪")
+                raise Error("初始化要求 lxq 备库及启动保护就绪")
             preflight(hosts)
             write_state({"phase": "monitoring", "topology": topology(config)})
             return
@@ -392,12 +392,12 @@ def main():
                 raise Error("人工确认停机只用于切换尚未提升的自动模式")
             current_image = image_id("localhost/yggdrasil:latest")
             if not hosts.standby_ok(current_image) or hosts.cvm_state() != "STOPPED":
-                raise Error("rua 备库未就绪，或云端尚未确认 xun 已停机")
+                raise Error("lxq 备库未就绪，或云端尚未确认 xun 已停机")
             if not hosts.desired_route(hosts.route_records(), "xun"):
                 raise Error("源站组权重与 xun 主节点不一致")
             state.update(phase="promoting", image=current_image)
             write_state(state)
-            print("已确认 xun 停机，下一次运行将提升 rua")
+            print("已确认 xun 停机，下一次运行将提升 lxq")
             return
         now = int(time.time())
         automatic = config["mode"] == "automatic"

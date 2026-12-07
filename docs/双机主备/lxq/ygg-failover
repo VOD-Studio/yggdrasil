@@ -1,13 +1,13 @@
 #!/bin/bash
-# 故障切换：把 rua 从 standby 提升为 primary 并启动 app。
+# 故障切换：把 lxq 从 standby 提升为 primary 并启动 app。
 #
 # 用法：ygg-failover [--force|--automatic]
 #   默认先经 pg-tunnel 探测 xun 主库：xun 仍可写时拒绝执行，避免两个主库同时接受写入。
 #   xun 整机不可达时探测自然失败，直接切换；xun 还活着但需要切走时，先在 xun 上
 #   停掉 yggdrasil-app 与 yggdrasil-postgres，或确认 xun 不会再接收流量后加 --force。
-#   --automatic 由 rua 控制器调用，启动前重新确认云端隔离，可接续上次未完成的升主。
+#   --automatic 由 lxq 控制器调用，启动前重新确认云端隔离，可接续上次未完成的升主。
 #
-# 完成后：EdgeOne 源站组把 rua 源站权重改 100、xun 源站改 0。xun 恢复后按 RUNBOOK.md「回切」处理，
+# 完成后：EdgeOne 源站组把 lxq 源站权重改 100、xun 源站改 0。xun 恢复后按 RUNBOOK.md「回切」处理，
 # 不要直接启动 xun 上的 app 或 postgres。
 set -euo pipefail
 
@@ -23,7 +23,7 @@ exec 9>/run/ygg-failover.lock
 flock -n 9 || { echo "升主操作正在运行" >&2; exit 1; }
 
 if [[ "$mode" == --automatic ]]; then
-  [[ "$(cat .ha-node)" == rua && ( "$role" == standby || "$role" == primary ) ]]
+  [[ "$(cat .ha-node)" == lxq && ( "$role" == standby || "$role" == primary ) ]]
   [[ "$(sed -n 's/^YGG_HA_RESTART_POLICY=//p' .env)" == on-failure ]]
   /usr/local/sbin/ygg-ha-controller fenced
   [[ "$(podman inspect --format '{{.HostConfig.RestartPolicy.Name}}' "$PG")" == on-failure ]]
@@ -82,7 +82,7 @@ podman compose --env-file .env up -d --no-deps app
 echo "==> 等待 /readyz（最多 120s）"
 for _ in $(seq 1 24); do
   if podman exec nginx-proxy curl -fsS -o /dev/null http://yggdrasil-app:3000/readyz 2>/dev/null; then
-    echo "完成：rua 已是 primary，app 就绪。下一步：EdgeOne 源站组把 rua 源站权重改 100、xun 源站改 0。"
+    echo "完成：lxq 已是 primary，app 就绪。下一步：EdgeOne 源站组把 lxq 源站权重改 100、xun 源站改 0。"
     exit 0
   fi
   sleep 5

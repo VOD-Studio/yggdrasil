@@ -1,5 +1,5 @@
 [Unit]
-Description=Evaluate the Yggdrasil xun to rua failover
+Description=Evaluate the Yggdrasil xun to lxq failover
 Wants=network-online.target
 After=network-online.target ygg-ha-start.service
 

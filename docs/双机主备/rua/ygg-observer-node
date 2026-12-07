@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 专用 SSH 密钥只能读取节点状态，或从 rua 拉取一组完整的应用备份。
+# 专用 SSH 密钥只能读取节点状态，或从 lxq 拉取一组完整的应用备份。
 set -euo pipefail
 
 cd /root/docker/yggdrasil
@@ -32,7 +32,7 @@ select case when pg_is_in_recovery() then
                          then 'streaming' else 'stale' end from pg_stat_wal_receiver), 'missing')
     else coalesce((select (pg_wal_lsn_diff(pg_current_wal_flush_lsn(), r.replay_lsn))::text
                    from pg_stat_replication r join pg_replication_slots s on r.pid = s.active_pid
-                   where s.slot_name = 'rua_standby' and r.state = 'streaming'), 'missing')
+                   where s.slot_name = 'lxq_standby' and r.state = 'streaming'), 'missing')
 end;
 SQL
 )

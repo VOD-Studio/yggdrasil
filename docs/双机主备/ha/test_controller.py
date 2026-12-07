@@ -77,16 +77,16 @@ class FailoverTests(unittest.TestCase):
         self.hosts.cvm_state.return_value = "STOPPING"
         controller.advance(self.hosts, state, 230)
         self.assertEqual(state["phase"], "fencing")
-        self.hosts.activate_rua.assert_not_called()
+        self.hosts.activate_lxq.assert_not_called()
         self.hosts.cvm_state.return_value = "STOPPED"
         controller.advance(self.hosts, state, 245)
         self.assertEqual(state["phase"], "promoting")
-        self.assertEqual(controller.OWNERS[state["phase"]], "rua")
-        self.hosts.activate_rua.assert_not_called()
+        self.assertEqual(controller.OWNERS[state["phase"]], "lxq")
+        self.hosts.activate_lxq.assert_not_called()
         self.hosts.cvm_state.return_value = "RUNNING"
         with self.assertRaises(controller.Error):
             controller.advance(self.hosts, state, 260)
-        self.hosts.activate_rua.assert_not_called()
+        self.hosts.activate_lxq.assert_not_called()
 
     def test_stop_intent_written_before_stop_and_retries_throttled(self):
         state = {"phase": "fencing", "fence_started": 100, "image": IMAGE}
@@ -121,26 +121,26 @@ class FailoverTests(unittest.TestCase):
             self.assertEqual(state["phase"], "promoting")
             controller.advance(self.hosts, state, 125)
         self.assertEqual(state["phase"], "routing")
-        self.hosts.route_to_rua.assert_not_called()
+        self.hosts.route_to_lxq.assert_not_called()
 
     def test_route_is_reconciled_and_public_check_required(self):
         state = {"phase": "routing", "image": IMAGE}
-        self.hosts.desired_route.side_effect = lambda records, primary: primary == "rua"
-        self.hosts.http_ready.side_effect = lambda node=None, path="/readyz": node == "rua"
+        self.hosts.desired_route.side_effect = lambda records, primary: primary == "lxq"
+        self.hosts.http_ready.side_effect = lambda node=None, path="/readyz": node == "lxq"
         controller.advance(self.hosts, state, 110)
         self.assertEqual(state["phase"], "routing")
         self.hosts.http_ready.side_effect = None
         self.hosts.http_ready.return_value = True
         controller.advance(self.hosts, state, 125)
         self.assertEqual(state["phase"], "complete")
-        self.hosts.route_to_rua.assert_not_called()
+        self.hosts.route_to_lxq.assert_not_called()
 
     def test_edge_write_preserves_record_attributes(self):
-        hosts = controller.Hosts({"rua_ip": "192.0.2.20", "edge_zone": "zone-test", "edge_group": "og-test"})
+        hosts = controller.Hosts({"lxq_ip": "192.0.2.20", "edge_zone": "zone-test", "edge_group": "og-test"})
         records = [{"Record": "192.0.2.10", "Weight": 100, "RecordId": "primary", "Private": False},
                    {"Record": "192.0.2.20", "Weight": 0, "RecordId": "backup", "PrivateParameters": []}]
         with patch.object(hosts, "api") as api:
-            hosts.route_to_rua(records)
+            hosts.route_to_lxq(records)
         updated = api.call_args.kwargs["Records"]
         self.assertEqual(updated, [dict(records[0], Weight=0), dict(records[1], Weight=100)])
         self.assertEqual(records[0]["Weight"], 100)
@@ -159,16 +159,16 @@ class FailoverTests(unittest.TestCase):
         with patch.object(hosts, "api", return_value={"InstanceSet": [expected]}):
             self.assertEqual(hosts.cvm_state(), "STOPPED")
 
-    def test_origin_probes_check_xun_externally_and_rua_on_local_published_port(self):
-        hosts = controller.Hosts({"domain": "rua.plus", "xun_ip": "192.0.2.10", "rua_ip": "192.0.2.20",
-                                  "xun_ca": "/trust/xun.crt", "rua_ca": "/trust/rua.crt"})
+    def test_origin_probes_check_xun_externally_and_lxq_on_local_published_port(self):
+        hosts = controller.Hosts({"domain": "rua.plus", "xun_ip": "192.0.2.10", "lxq_ip": "192.0.2.20",
+                                  "xun_ca": "/trust/xun.crt", "lxq_ca": "/trust/lxq.crt"})
         with patch.object(controller, "checked", return_value='{"status":"ready"}') as curl:
             self.assertTrue(hosts.http_ready("xun"))
             self.assertIn("rua.plus:443:192.0.2.10", curl.call_args.args)
             self.assertIn("/trust/xun.crt", curl.call_args.args)
-            self.assertTrue(hosts.http_ready("rua"))
+            self.assertTrue(hosts.http_ready("lxq"))
             self.assertIn("rua.plus:443:127.0.0.1", curl.call_args.args)
-            self.assertIn("/trust/rua.crt", curl.call_args.args)
+            self.assertIn("/trust/lxq.crt", curl.call_args.args)
 
     def test_preflight_checks_all_paths_and_needs_no_node_enrollment(self):
         self.hosts.cvm_state.side_effect = controller.Error("CVM 实例身份不匹配")
@@ -183,7 +183,7 @@ class FailoverTests(unittest.TestCase):
         self.hosts.route_records.assert_called_once()
         self.hosts.http_ready.assert_called_once_with("xun")
         self.hosts.stop_xun.assert_not_called()
-        self.hosts.route_to_rua.assert_not_called()
+        self.hosts.route_to_lxq.assert_not_called()
 
     def test_preflight_accepts_authenticated_local_origin_without_enrollment(self):
         self.hosts.cvm_state.return_value = "RUNNING"
@@ -212,11 +212,11 @@ class FailoverTests(unittest.TestCase):
 
     def test_switch_continues_across_controller_invocations(self):
         config = dict(self.hosts.config, mode="automatic", domain="rua.plus", xun_ip="192.0.2.10",
-                      rua_ip="192.0.2.20", cvm_region="ap-nanjing", cvm_instance="ins-test",
+                      lxq_ip="192.0.2.20", cvm_region="ap-shanghai", cvm_instance="ins-test",
                       edge_zone="zone-test", edge_group="og-test")
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            path.joinpath(".ha-node").write_text("rua\n")
+            path.joinpath(".ha-node").write_text("lxq\n")
             with (patch.object(controller, "DIRECTORY", path), patch.object(controller, "STATE", path / "state.json"),
                   patch.object(controller, "DEPLOY", path), patch.object(controller, "load_config", return_value=config),
                   patch.object(controller, "Hosts", return_value=self.hosts),
@@ -232,7 +232,7 @@ class FailoverTests(unittest.TestCase):
                 now.return_value = 235
                 controller.main()
                 self.hosts.stop_xun.assert_called_once()
-                self.hosts.activate_rua.assert_not_called()
+                self.hosts.activate_lxq.assert_not_called()
                 self.hosts.cvm_state.return_value = "STOPPED"
                 now.return_value = 250
                 controller.main()
@@ -240,13 +240,13 @@ class FailoverTests(unittest.TestCase):
                 self.hosts.http_ready.return_value = True
                 now.return_value = 265
                 controller.main()
-                self.hosts.activate_rua.assert_called_once()
+                self.hosts.activate_lxq.assert_called_once()
                 self.assertEqual(controller.read_state()["phase"], "routing")
                 self.hosts.desired_route.side_effect = lambda records, primary: primary == "xun"
                 now.return_value = 280
                 controller.main()
-                self.hosts.route_to_rua.assert_called_once()
-                self.hosts.desired_route.side_effect = lambda records, primary: primary == "rua"
+                self.hosts.route_to_lxq.assert_called_once()
+                self.hosts.desired_route.side_effect = lambda records, primary: primary == "lxq"
                 now.return_value = 295
                 controller.main()
                 self.assertEqual(controller.read_state()["phase"], "complete")
@@ -268,7 +268,7 @@ class BootGuardTests(unittest.TestCase):
         self.mock("podman", '''case "$1" in
   inspect) echo on-failure ;;
   exec) exit 0 ;;
-  start) echo "$2" >> "$HA_STARTED"; if [ "$HA_REVOKE" = yes ]; then echo rua > "$HA_OWNER_FILE"; fi ;;
+  start) echo "$2" >> "$HA_STARTED"; if [ "$HA_REVOKE" = yes ]; then echo lxq > "$HA_OWNER_FILE"; fi ;;
 esac''')
 
     def mock(self, name, text):
@@ -288,7 +288,7 @@ esac''')
 
     def test_xun_only_starts_with_live_ownership(self):
         self.assertEqual(self.start("xun"), (0, ["yggdrasil-postgres", "yggdrasil-app"]))
-        for owner in ("none", "rua", "unavailable"):
+        for owner in ("none", "lxq", "unavailable"):
             with self.subTest(owner=owner):
                 status, started = self.start(owner)
                 self.assertNotEqual(status, 0)

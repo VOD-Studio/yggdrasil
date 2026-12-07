@@ -1,5 +1,5 @@
 [Unit]
-Description=Prune Yggdrasil backups older than 30 days on rua
+Description=Prune Yggdrasil backups older than 30 days on lxq
 
 [Service]
 Type=oneshot
