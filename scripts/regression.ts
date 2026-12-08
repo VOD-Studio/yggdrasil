@@ -57,10 +57,20 @@ async function main() {
     return;
   }
 
-  const serverBin = path.join(ROOT, 'target/debug/yggdrasil');
-  const siteRoot = path.join(ROOT, 'target/site');
+  const release = process.env.REGRESSION_RELEASE_DIR;
+  let serverBin = path.join(ROOT, 'target/debug/yggdrasil');
+  let siteRoot = path.join(ROOT, 'target/site');
+  if (release) {
+    const assembledServer = path.resolve(release, 'server');
+    serverBin = fs.existsSync(assembledServer)
+      ? assembledServer
+      : path.resolve(release, 'yggdrasil');
+    siteRoot = path.resolve(release, 'public');
+  }
   if (!fs.existsSync(serverBin) || !fs.existsSync(siteRoot)) {
-    throw new Error('Run make regression-build first');
+    throw new Error(
+      release ? `发布目录缺少程序或 public 目录：${release}` : 'Run make regression-build first',
+    );
   }
   await guard.run(['createdb', 'ygg_browser_test'], { env: pg.pgEnv });
 
