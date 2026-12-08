@@ -538,17 +538,19 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      # tag 推送时额外提取 x86_64 musl 静态二进制 + public/ 静态资源（供 release 发布）。
-      # scratch 镜像无 shell，docker create + docker cp 只读拷贝层文件即可。
+      # tag 推送时提取 x86_64 musl 静态二进制及配套的 hash.txt、public/（供 release 发布）。
+      # docker create + docker cp 不必启动容器即可拷贝这些文件。
       - name: Extract x86_64 musl binary
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           mkdir -p /tmp/musl
           id=$(docker create yggdrasil:amd64)
+          trap 'docker rm "$id" >/dev/null' EXIT
           docker cp "$id:/app/server" /tmp/musl/yggdrasil
+          docker cp "$id:/app/hash.txt" /tmp/musl/hash.txt
           docker cp "$id:/app/public" /tmp/musl/public
-          docker rm "$id"
-          tar czf /tmp/musl/yggdrasil-x86_64-musl.tar.gz -C /tmp/musl yggdrasil public
+          test -s /tmp/musl/hash.txt
+          tar czf /tmp/musl/yggdrasil-x86_64-musl.tar.gz -C /tmp/musl yggdrasil hash.txt public
           ls -lh /tmp/musl/yggdrasil-x86_64-musl.tar.gz
 
       - name: Upload musl binary artifact
