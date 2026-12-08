@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { launchBrowser, openPage, runCli, navigateTo, waitPageReady, watchPage } from './lib/pw.ts';
+import { launchBrowser, navigateTo, openPage, runCli, waitPageReady, watchPage } from './lib/pw.ts';
 
 const BASE = (process.env.VT_BASE || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const SEARCH_QUERY = process.env.VT_SEARCH_QUERY || 'Rust';
@@ -617,6 +617,8 @@ async function runPublic(state: BrowserState) {
       location.assign('/about/components/icon-button');
       location.assign('/about/components');
     });
+    // 第二次导航会取消第一条请求。先等目标文档提交，再等待过渡结束。
+    await page.waitForFunction((url) => location.href === url, `${BASE}/about/components`);
   } else {
     await page.evaluate(() => {
       __routeTransitions.push('/about/components/icon-button');
