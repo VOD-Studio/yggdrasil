@@ -36,6 +36,7 @@ macro_rules! post_endpoints {
 }
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    use crate::api::code_runner::{execute as runner, ExecRequest};
     use crate::api::{changelog, comments, friends, notes, posts, settings, writing_guide};
     use crate::models::note::NoteFilter;
     use crate::pages::components_showcase;
@@ -68,6 +69,9 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "list_notebooks" => ListNotebooks {} => notes::list_notebooks,
         "get_comments" => GetComments { post_id: i32 } => comments::get_comments,
         "check_pending_status" => CheckPendingStatus { ids: Vec<i64> } => comments::check_pending_status_request [headers],
+        "start_exec" => StartExec { req: ExecRequest } => runner::start_exec_request [headers],
+        "start_exec_stream" => StartExecStream { req: ExecRequest } => runner::start_exec_stream_request [headers],
+        "get_exec_result" => GetExecResult { task_id: String } => runner::get_exec_result,
     }
     .route("/api/create_comment", post(|request| {
         legacy_json("/api/create_comment", request, |args: comments::CreateComment, headers| async move {
