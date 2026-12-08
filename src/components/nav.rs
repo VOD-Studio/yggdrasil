@@ -2,12 +2,25 @@
 //!
 //! 根据当前路径生成前台 Header 所需的导航项列表。
 
-use crate::components::header::NavItemConfig;
 use crate::routes::{is_showcase_path, Route};
 
-/// 生成前台导航项列表，当前访问的路径会被标记为激活。
+/// 导航项配置，用于描述 Header 中的一个链接。
 ///
-/// 纯数据转换函数，可在任意响应式闭包里调用。
+/// 字段：
+/// - `route`：目标路由
+/// - `label`：显示文本
+/// - `is_active`：当前是否处于激活状态
+#[derive(Debug, Clone, PartialEq)]
+pub struct NavItemConfig {
+    /// 目标路由。
+    pub route: Route,
+    /// 显示文本。
+    pub label: &'static str,
+    /// 当前是否处于激活状态。
+    pub is_active: bool,
+}
+
+/// 生成前台导航项列表，当前访问的路径会被标记为激活。
 ///
 /// 参数：
 /// - `path`：当前显示页面的路径（不含查询串；尾斜杠会被忽略）

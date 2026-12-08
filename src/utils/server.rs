@@ -2,8 +2,6 @@
 //!
 //! 集中跨模块重复的服务端常量与工具函数（issue #7 重复常量去重）。
 
-#![cfg(feature = "server")]
-
 use sha2::{Digest, Sha256};
 
 /// 明文 token / 任意字符串 → SHA-256 hex。

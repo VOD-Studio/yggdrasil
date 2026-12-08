@@ -18,7 +18,7 @@ export function summarize(values: (number | null)[]) {
   };
 }
 
-export const MIN_REQUESTS = { p50: 20, p90: 100, p99: 1_000, p999: 10_000 } as const;
+export const MIN_REQUESTS = { p50: 20, p90: 100, p95: 200, p99: 1_000, p999: 10_000 } as const;
 
 type Round = { round: number; saturated?: boolean };
 export interface PairedComparison {

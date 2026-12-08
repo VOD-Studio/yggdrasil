@@ -59,21 +59,11 @@ pub enum AdminPage {
     Profile,
 }
 
-/// 浏览器的 decodeURIComponent 遇到非法编码保留原文，服务端沿用有损 UTF-8 解码。
+/// 以百分号编码解码路径及查询参数。
 fn decode_parameter(value: &str) -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        js_sys::decode_uri_component(value)
-            .ok()
-            .and_then(|decoded| decoded.as_string())
-            .unwrap_or_else(|| value.to_owned())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        percent_encoding::percent_decode_str(value)
-            .decode_utf8_lossy()
-            .into_owned()
-    }
+    percent_encoding::percent_decode_str(value)
+        .decode_utf8_lossy()
+        .into_owned()
 }
 
 /// 查询串里第一个名为 `key` 的参数值（键、值都解码）。

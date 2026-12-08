@@ -4,11 +4,8 @@
 //! 可选过期时间。明文 token 经 AES-GCM 静态加密存储（`token_enc`），可由管理员
 //! 解密重查；同时存 SHA-256 哈希（`token_hash`）做每请求 O(1) 常量查找。
 //!
-//! 与 assets 一致：id 以 String 承载（SQL 侧 `id::text` 读出、`$1::uuid` 写入），
-//! 避免把 server-only 的 uuid crate 引入 WASM 前端构建。chrono 用于两端共享。
+//! 令牌 ID 在 JSON 中是字符串，数据库字段保持 UUID。
 
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 use serde::{Deserialize, Serialize};
 
 /// 前后端共用的令牌名称校验，按去除首尾空白后的字符数计算。
@@ -100,16 +97,12 @@ pub struct McpToken {
     /// 明文 SHA-256 hex。仅服务端查找用，不向前端暴露。
     #[serde(skip)]
     pub token_hash: String,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -121,16 +114,12 @@ pub struct McpTokenSummary {
     pub scope: TokenScope,
     #[serde(default)]
     pub notes: NoteGrant,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: chrono::DateTime<chrono::Utc>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -180,16 +169,12 @@ impl<'de> Deserialize<'de> for CreateTokenResponse {
             scope: TokenScope,
             #[serde(default)]
             notes: NoteGrant,
-            #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
             created_at: DateTime<Utc>,
             #[serde(default)]
-            #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
             expires_at: Option<DateTime<Utc>>,
             #[serde(default)]
-            #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
             last_used_at: Option<DateTime<Utc>>,
             #[serde(default)]
-            #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
             revoked_at: Option<DateTime<Utc>>,
             plaintext: String,
         }

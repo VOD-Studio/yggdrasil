@@ -23,6 +23,12 @@ const libraries = {
   },
 } as const;
 
+declare global {
+  interface Window {
+    __loadBrowserLibrary?: typeof loadBrowserLibrary;
+  }
+}
+
 export type BrowserLibrary = keyof typeof libraries;
 const pending = new Map<BrowserLibrary, Promise<void>>();
 let codeMirrorRetry = 0;

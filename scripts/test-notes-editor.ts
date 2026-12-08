@@ -19,7 +19,7 @@ import {
   launchBrowser,
   openPage,
   runCli,
-  spaPush,
+  navigateTo,
   waitPageReady,
   withPage,
 } from './lib/pw.ts';
@@ -603,7 +603,7 @@ async function main() {
     await bodyEditor.waitFor();
     const nativeEditor = (await page.locator('[data-note-editor-initial]').count()) > 0;
     const goEditor = (route: string) =>
-      nativeEditor ? page.goto(`${base}${route}`) : spaPush(page, route);
+      nativeEditor ? page.goto(`${base}${route}`) : navigateTo(page, route);
     await titleInput.fill('第一版');
     await bodyEditor.fill('正文保持私密');
     await saved(page);

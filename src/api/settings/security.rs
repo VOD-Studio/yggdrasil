@@ -1,19 +1,14 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
 use crate::models::settings::SecuritySettings;
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use crate::models::settings as m;
 
 /// 启动时用 `APP_BASE_URL` / `COOKIE_SECURE` / `TRUSTED_PROXY_COUNT` /
 /// `MAX_SESSIONS_PER_USER` 环境变量播种安全配置（仅键缺失时插入）。
-#[cfg(feature = "server")]
 pub(crate) async fn seed_security_settings_from_env(
     client: &tokio_postgres::Client,
 ) -> Result<(), AppError> {
@@ -46,7 +41,6 @@ pub(crate) async fn seed_security_settings_from_env(
 }
 
 /// 从 settings 表读取安全配置（缺键回退默认值）。
-#[cfg(feature = "server")]
 pub(crate) async fn load_security_settings(
     client: &tokio_postgres::Client,
 ) -> Result<SecuritySettings, AppError> {
@@ -95,7 +89,6 @@ pub(crate) async fn load_security_settings(
 }
 
 /// 运行时读取安全配置：先查 moka 缓存，未命中查 DB 并回填，全失败回退默认值。
-#[cfg(feature = "server")]
 pub(crate) async fn runtime_security_settings() -> SecuritySettings {
     super::runtime_cached_settings(
         "安全",
@@ -106,65 +99,62 @@ pub(crate) async fn runtime_security_settings() -> SecuritySettings {
     .await
 }
 
-admin_endpoint! {
-    GetSecuritySettings, "get_security_settings", get_security_settings_request(headers);
-    /// 读取安全配置（面板用）。
-    pub async fn get_security_settings() -> Result<SecuritySettings, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let cache_gen = crate::cache::security_settings_generation();
-        let s = load_security_settings(&client).await?;
-        crate::cache::set_security_settings(cache_gen, s.clone()).await;
-        Ok(s)
-    }
+/// 读取安全配置（面板用）。
+pub(crate) async fn get_security_settings_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<SecuritySettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let cache_gen = crate::cache::security_settings_generation();
+    let s = load_security_settings(&client).await?;
+    crate::cache::set_security_settings(cache_gen, s.clone()).await;
+    Ok(s)
 }
 
-admin_endpoint! {
-    UpdateSecuritySettings, "update_security_settings", update_security_settings_request(headers);
-    /// 更新安全配置，写入后失效缓存并同步跨节点状态。
-    pub async fn update_security_settings(
-        app_base_url: String,
-        cookie_secure: bool,
-        trusted_proxy_count: u32,
-        max_sessions_per_user: u32,
-    ) -> Result<SecuritySettings, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
+/// 更新安全配置，写入后失效缓存并同步跨节点状态。
+pub(crate) async fn update_security_settings_request(
+    headers: Option<&http::HeaderMap>,
+    app_base_url: String,
+    cookie_secure: bool,
+    trusted_proxy_count: u32,
+    max_sessions_per_user: u32,
+) -> Result<SecuritySettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
-        let app_base_url = SecuritySettings::parse_app_base_url(&app_base_url).ok_or_else(|| {
-            AppError::BadRequest(
-                "站点地址需以 http:// 或 https:// 开头，例如 https://example.com；留空则按请求主机校验"
-                    .to_string(),
-            )
-        })?;
-        let trusted_proxy_count = SecuritySettings::clamp_trusted_proxy_count(trusted_proxy_count);
-        let max_sessions_per_user = SecuritySettings::clamp_max_sessions(max_sessions_per_user);
-
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        super::upsert_settings(
-            &**client,
-            &[
-                ("security_app_base_url", app_base_url.clone()),
-                ("security_cookie_secure", cookie_secure.to_string()),
-                (
-                    "security_trusted_proxy_count",
-                    trusted_proxy_count.to_string(),
-                ),
-                (
-                    "security_max_sessions_per_user",
-                    max_sessions_per_user.to_string(),
-                ),
-            ],
+    let app_base_url = SecuritySettings::parse_app_base_url(&app_base_url).ok_or_else(|| {
+        AppError::BadRequest(
+            "站点地址需以 http:// 或 https:// 开头，例如 https://example.com；留空则按请求主机校验"
+                .to_string(),
         )
-        .await?;
+    })?;
+    let trusted_proxy_count = SecuritySettings::clamp_trusted_proxy_count(trusted_proxy_count);
+    let max_sessions_per_user = SecuritySettings::clamp_max_sessions(max_sessions_per_user);
 
-        crate::tasks::cache_sync::sync_after_write(&client).await;
-        let settings = SecuritySettings {
-            app_base_url,
-            cookie_secure,
-            trusted_proxy_count,
-            max_sessions_per_user,
-        };
-        tracing::info!("Security settings updated: {:?}", settings);
-        Ok(settings)
-    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    super::upsert_settings(
+        &**client,
+        &[
+            ("security_app_base_url", app_base_url.clone()),
+            ("security_cookie_secure", cookie_secure.to_string()),
+            (
+                "security_trusted_proxy_count",
+                trusted_proxy_count.to_string(),
+            ),
+            (
+                "security_max_sessions_per_user",
+                max_sessions_per_user.to_string(),
+            ),
+        ],
+    )
+    .await?;
+
+    crate::tasks::cache_sync::sync_after_write(&client).await;
+    let settings = SecuritySettings {
+        app_base_url,
+        cookie_secure,
+        trusted_proxy_count,
+        max_sessions_per_user,
+    };
+    tracing::info!("Security settings updated: {:?}", settings);
+    Ok(settings)
 }

@@ -16,13 +16,12 @@ const packages = [
   'yggdrasil-core',
 ];
 // Mock builds write exactly the outputs Make checks, so new outputs cannot drift from mk/assets.mk.
-const outputs = Object.fromEntries(
-  [
-    ...fs
-      .readFileSync(path.join(__dirname, '../mk/assets.mk'), 'utf8')
-      .matchAll(/^DEV_OUTPUTS_(\S+) := (.+)$/gm),
-  ].map(([, name, files]) => [name, files.trim().split(/\s+/)]),
-);
+const outputs: Record<string, string[]> = {};
+const assetsMakefile = fs.readFileSync(path.join(__dirname, '../mk/assets.mk'), 'utf8');
+for (const [, name, files] of assetsMakefile.matchAll(/^DEV_OUTPUTS_(\S+) (?::|\+)= (.+)$/gm)) {
+  outputs[name] ??= [];
+  outputs[name].push(...files.trim().split(/\s+/));
+}
 for (const name of packages.filter((name) => name !== 'shared')) {
   assert.ok(outputs[name]?.length, `mk/assets.mk has no DEV_OUTPUTS_${name}`);
 }
@@ -118,11 +117,9 @@ if (command === 'bun' && args[0] === 'install') {
     fs.writeFileSync(path.join(root, 'public/codemirror/.vite/manifest.json'),
       JSON.stringify({ python: { file: chunk } }, null, 2));
   }
-} else if (command === 'cargo-leptos' || (command === 'cargo' && args[0] === 'leptos')) {
-  console.log('cargo-leptos 0.3.13');
-} else if (command === 'rustup') console.log('llvm-tools-aarch64-apple-darwin');
+}
 `;
-  for (const tool of ['bun', 'cargo', 'rustup', 'cargo-leptos']) {
+  for (const tool of ['bun', 'cargo']) {
     write(`bin/${tool}`, mock);
     fs.chmodSync(path.join(root, `bin/${tool}`), 0o755);
   }

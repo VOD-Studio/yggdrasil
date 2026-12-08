@@ -1,13 +1,11 @@
 //! 笔记、不可变版本和有序笔记本的共享模型。
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 use chrono::{DateTime, Utc};
-#[cfg(feature = "server")]
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "server", derive(rmcp::schemars::JsonSchema))]
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, rmcp::schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum NoteKind {
     #[default]
@@ -30,8 +28,7 @@ impl NoteKind {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "server", derive(rmcp::schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct NoteDraft {
     pub id: Option<i32>,
     /// 更新必须携带读到的版本；过期写入被拒绝。
@@ -62,12 +59,9 @@ pub struct Note {
     pub toc_html: String,
     pub summary: String,
     pub tags: Vec<String>,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
     /// 仅管理接口填充。公开接口不暴露工作稿或知识库版本。
     #[serde(default)]
@@ -75,7 +69,6 @@ pub struct Note {
     #[serde(default)]
     pub knowledge_version: Option<i32>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub deleted_at: Option<DateTime<Utc>>,
     #[serde(default)]
     pub notebook_ids: Vec<i32>,
@@ -120,15 +113,11 @@ pub struct NotePage {
     pub total: i64,
 }
 
-#[cfg(feature = "server")]
 pub(crate) const NOTES_PER_PAGE: i32 = 20;
-#[cfg(feature = "server")]
 pub(crate) const MAX_NOTEBOOKS_PER_NOTE: usize = 30;
-#[cfg(feature = "server")]
 pub(crate) const MAX_NOTE_BATCH_SIZE: usize = 100;
 
 /// 将界面明确勾选或取消的归属合并到当前已保存的归属。
-#[cfg(feature = "server")]
 pub(crate) fn merge_notebook_ids(current: &mut Vec<i32>, before: &[i32], after: &[i32]) {
     current.retain(|id| !before.contains(id) || after.contains(id));
     current.extend(after.iter().filter(|id| !before.contains(id)).copied());
@@ -145,7 +134,6 @@ pub struct NotebookNote {
     pub title: String,
     pub summary: String,
     pub sections: u32,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
 }
 
@@ -156,7 +144,6 @@ pub struct NotebookPageEntries {
 }
 
 /// 首页最近笔记的标题、链接和显示日期。
-#[cfg(feature = "server")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentNote {
     pub slug: String,
@@ -164,8 +151,7 @@ pub struct RecentNote {
     pub date: DateTime<Utc>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(feature = "server", derive(rmcp::schemars::JsonSchema))]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, rmcp::schemars::JsonSchema)]
 pub struct NoteFilter {
     #[serde(default)]
     pub query: String,
@@ -189,10 +175,8 @@ pub struct Notebook {
     pub description: String,
     pub is_public: bool,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub archived_at: Option<DateTime<Utc>>,
     pub note_count: i64,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
 }
 
@@ -229,7 +213,6 @@ pub struct NoteContext {
     pub siblings: Vec<NoteLink>,
 }
 
-#[cfg(any(feature = "server", test))]
 impl NoteContext {
     /// 在有序的同级笔记里定位本篇；本篇不在其中时返回 `None`。
     pub fn locate(notebook: Notebook, siblings: Vec<NoteLink>, slug: &str) -> Option<Self> {
@@ -246,7 +229,6 @@ impl NoteContext {
 }
 
 /// 阅读页的笔记本：`requested` 是公开候选之一时用它；否则只属于一个公开笔记本时用那一个。
-#[cfg(any(feature = "server", test))]
 pub fn choose_notebook(candidates: &[i32], requested: Option<i32>) -> Option<i32> {
     match requested {
         Some(id) if candidates.contains(&id) => Some(id),
@@ -279,7 +261,6 @@ impl NotebookEntry {
     }
 }
 
-#[cfg(feature = "server")]
 pub(crate) const MAX_NOTEBOOK_TITLE_LENGTH: usize = 100;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -319,7 +300,6 @@ pub struct NotebookAddResult {
 pub struct NoteRevision {
     pub version: i32,
     pub title: String,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
 }
 

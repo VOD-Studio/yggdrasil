@@ -4,8 +4,6 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use super::post::{Post, PostNav, PostStatus};
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PublicPost {
@@ -16,11 +14,8 @@ pub struct PublicPost {
     pub summary: Option<String>,
     pub content_html: Option<String>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     pub tags: Vec<String>,
     pub cover_image: Option<String>,

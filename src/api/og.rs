@@ -7,7 +7,6 @@
 //! `spawn_blocking` 并限制同时渲染数。文章不存在或渲染失败时回退为站点图；站点
 //! 标语缺字时改用默认标语，保证总能返回一张图。地址里的 `?v=` 只用于让外部缓存
 //! 换图，服务端不读取。
-#![cfg(feature = "server")]
 
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;

@@ -24,7 +24,7 @@ import {
   launchBrowser,
   openPage,
   runCli,
-  spaPush,
+  navigateTo,
   waitSettled,
 } from './lib/pw.ts';
 
@@ -195,7 +195,7 @@ async function spa(page: Playwright.Page, route: string) {
     else await page.goto(`${BASE}${route}`);
   } else {
     await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
-    await spaPush(page, route);
+    await navigateTo(page, route);
   }
   await page.waitForURL(`${BASE}${route}`);
   await waitSettled(page);

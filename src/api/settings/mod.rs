@@ -12,40 +12,19 @@ mod site;
 mod system;
 mod trash;
 
-#[cfg(feature = "server")]
-pub(crate) use backup::{get_backup_settings_request, update_backup_settings_request};
-#[cfg(feature = "server")]
-pub(crate) use groups::{
-    get_asset_purge_settings_request, get_image_cache_settings_request,
-    get_image_limit_settings_request, get_rate_limit_settings_request,
-    get_ssr_cache_settings_request, get_upload_settings_request, get_webp_settings_request,
-    update_asset_purge_settings_request, update_image_cache_settings_request,
-    update_image_limit_settings_request, update_rate_limit_settings_request,
-    update_ssr_cache_settings_request, update_upload_settings_request,
-    update_webp_settings_request,
-};
-#[cfg(feature = "server")]
-pub(crate) use runner::{get_runner_settings_request, update_runner_settings_request};
-#[cfg(feature = "server")]
-pub(crate) use security::{get_security_settings_request, update_security_settings_request};
-#[cfg(feature = "server")]
-pub(crate) use site::update_site_settings_request;
-#[cfg(feature = "server")]
-pub(crate) use system::get_system_info_request;
-#[cfg(feature = "server")]
-pub(crate) use trash::{get_trash_settings_request, update_trash_settings_request};
+pub(crate) use backup::*;
+pub(crate) use groups::*;
+pub(crate) use runner::*;
+pub(crate) use security::*;
+pub(crate) use system::*;
+pub(crate) use trash::*;
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use std::collections::HashMap;
-#[cfg(feature = "server")]
 use std::future::Future;
-#[cfg(feature = "server")]
 use std::pin::Pin;
 
 /// 批量播种首次启动环境变量配置（单次往返，`ON CONFLICT DO NOTHING`）。
-#[cfg(feature = "server")]
 pub(crate) async fn insert_env_seeds(
     client: &tokio_postgres::Client,
     seeds: Vec<(&'static str, String)>,
@@ -73,7 +52,6 @@ pub(crate) async fn insert_env_seeds(
 }
 
 /// 写入（或覆盖）单个 settings 键，同时刷新 `updated_at`。
-#[cfg(feature = "server")]
 pub(crate) async fn upsert_setting(
     client: &(impl tokio_postgres::GenericClient + Sync),
     key: &str,
@@ -91,7 +69,6 @@ pub(crate) async fn upsert_setting(
 }
 
 /// 一条 SQL 原子写入（或覆盖）多个 settings 键，同时刷新 `updated_at`。
-#[cfg(feature = "server")]
 pub(crate) async fn upsert_settings(
     client: &(impl tokio_postgres::GenericClient + Sync),
     pairs: &[(&str, String)],
@@ -111,7 +88,6 @@ pub(crate) async fn upsert_settings(
 }
 
 /// 单次索引查询批量读取一组 settings 键。
-#[cfg(feature = "server")]
 pub(crate) async fn load_setting_values(
     client: &tokio_postgres::Client,
     keys: &[&str],
@@ -137,7 +113,6 @@ pub(crate) async fn load_setting_values(
 }
 
 /// 从已读取的 settings 映射解析键值，缺失或解析失败时回退默认值。
-#[cfg(feature = "server")]
 pub(super) fn read_parsed<T: std::str::FromStr>(
     values: &HashMap<String, String>,
     key: &str,
@@ -150,7 +125,6 @@ pub(super) fn read_parsed<T: std::str::FromStr>(
 }
 
 /// 从已读取的 settings 映射解析并钳制键值，缺失或解析失败时回退默认值。
-#[cfg(feature = "server")]
 pub(super) fn read_clamped<T: std::str::FromStr>(
     values: &HashMap<String, String>,
     key: &str,
@@ -165,7 +139,6 @@ pub(super) fn read_clamped<T: std::str::FromStr>(
 }
 
 /// 解析单个环境变量并按需钳制后追加到播种列表；非法值告警跳过。
-#[cfg(feature = "server")]
 pub(super) fn push_env_parsed<T>(
     seeds: &mut Vec<(&'static str, String)>,
     env_key: &str,
@@ -184,7 +157,6 @@ pub(super) fn push_env_parsed<T>(
 }
 
 /// 解析布尔环境变量并追加到播种列表；非法值告警跳过。
-#[cfg(feature = "server")]
 pub(super) fn push_env_bool(
     seeds: &mut Vec<(&'static str, String)>,
     env_key: &str,
@@ -194,7 +166,6 @@ pub(super) fn push_env_bool(
 }
 
 /// 运行时配置读取公共流程：先查 moka 缓存，未命中且有 `DATABASE_URL` 时查库回填，失败回退默认值。
-#[cfg(feature = "server")]
 pub(crate) async fn runtime_cached_settings<T, FGet, FSet>(
     label: &str,
     cache_get: impl FnOnce() -> FGet,
@@ -238,7 +209,6 @@ where
 /// 启动期完成全部首次部署环境变量播种，并将 Tier B 配置烘焙进进程级 `OnceLock`。
 ///
 /// 环境变量播种按设计允许告警跳过；Tier B 读取属于启动关键路径，失败直接中止启动。
-#[cfg(feature = "server")]
 pub(crate) async fn bootstrap_startup_settings(
     client: &tokio_postgres::Client,
 ) -> Result<(), AppError> {
@@ -306,15 +276,9 @@ pub(crate) async fn bootstrap_startup_settings(
     Ok(())
 }
 
-pub use backup::*;
-pub use groups::*;
-pub use runner::*;
-pub use security::*;
 pub use site::*;
-pub use system::*;
-pub use trash::*;
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

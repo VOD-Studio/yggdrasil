@@ -27,37 +27,24 @@
 //! 恢复到已有表的数据库会在「relation already exists」处中止并回滚，
 //! 需重新创建完整备份才能覆盖已有数据库。
 
-#[cfg(feature = "server")]
 mod commands;
-#[cfg(feature = "server")]
 mod creation;
-#[cfg(feature = "server")]
 mod files;
-#[cfg(feature = "server")]
 mod restore;
-#[cfg(feature = "server")]
 mod transfer;
 
 use crate::api::error::ApiError;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
 use crate::api::database::tasks::{self, TaskKind};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 pub(crate) use creation::run_auto_backup;
-#[cfg(feature = "server")]
 use files::{backup_path, is_valid_backup_filename, read_backup_header};
-#[cfg(feature = "server")]
 use std::{fs::File, io::Seek};
-#[cfg(feature = "server")]
 pub(crate) use transfer::import_max_bytes;
-#[cfg(feature = "server")]
 pub use transfer::{download_backup, import_backup};
 
 /// multipart 框架开销宽限，加在路由 body limit 上；流式计数只计算载荷。
-#[cfg(feature = "server")]
 pub(crate) const MULTIPART_FRAME_SLACK: u64 = 1024 * 1024;
 
 /// 备份文件元信息（列表展示用）。
@@ -76,7 +63,6 @@ pub struct BackupInfo {
 }
 
 /// 旧 CSV 导出仅供数据抢救；已知的模式优先于文件名。
-#[cfg(any(feature = "server", test))]
 pub(crate) fn is_salvage_only(filename: &str, mode: &str) -> bool {
     mode == "sql-fallback" || (mode == "unknown" && filename.ends_with("_sqlfallback.sql"))
 }
@@ -95,7 +81,6 @@ mod tests {
 }
 
 /// 备份来源：决定文件名前缀与是否参与自动轮转。
-#[cfg(feature = "server")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BackupOrigin {
     /// admin 面板手动触发（`backup_` 前缀，永不自动删除）。
@@ -104,7 +89,6 @@ pub(crate) enum BackupOrigin {
     Auto,
 }
 
-#[cfg(feature = "server")]
 impl BackupOrigin {
     fn file_prefix(self) -> &'static str {
         match self {
@@ -115,7 +99,6 @@ impl BackupOrigin {
 }
 
 /// 一次备份运行的结果（调度任务据此落库 last_run）。
-#[cfg(feature = "server")]
 #[derive(Debug)]
 pub(crate) struct BackupRunOutcome {
     /// 数据库 SQL 文件名。
@@ -126,81 +109,80 @@ pub(crate) struct BackupRunOutcome {
     pub warning: Option<String>,
 }
 
-admin_endpoint! {
-    CreateBackup, "create_backup", create_backup_request(headers);
-    /// 发起备份，立即返回 task_id，后台任务执行。已有备份在跑时拒绝。
-    pub async fn create_backup() -> Result<String, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        let guard = creation::BackupGuard::try_acquire()
-            .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
-        let task_id = uuid::Uuid::new_v4().to_string();
-        tasks::insert(task_id.clone(), TaskKind::Backup);
-        let tid = task_id.clone();
-        tokio::spawn(async move {
-            let _ = creation::run_backup(&tid, BackupOrigin::Manual, guard).await;
-        });
-        Ok(task_id)
-    }
+/// 发起备份，立即返回 task_id，后台任务执行。已有备份在跑时拒绝。
+pub(crate) async fn create_backup_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<String, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    let guard = creation::BackupGuard::try_acquire()
+        .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
+    let task_id = uuid::Uuid::new_v4().to_string();
+    tasks::insert(task_id.clone(), TaskKind::Backup);
+    let tid = task_id.clone();
+    tokio::spawn(async move {
+        let _ = creation::run_backup(&tid, BackupOrigin::Manual, guard).await;
+    });
+    Ok(task_id)
 }
 
-admin_endpoint! {
-    RestoreBackup, "restore_backup", restore_backup_request(headers);
-    /// 发起恢复：校验签名 + 路径穿越防护 + 二次确认，立即返回 task_id。
-    pub async fn restore_backup(filename: String, confirm: bool) -> Result<String, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        if !confirm {
-            return Err(AppError::BadRequest("需确认恢复（会覆盖现有数据）".to_string()).into());
-        }
-        if !is_valid_backup_filename(&filename) {
-            return Err(AppError::BadRequest("无效的文件名".to_string()).into());
-        }
-        let mut source = File::open(backup_path(&filename)).map_err(|error| {
-            if error.kind() == std::io::ErrorKind::NotFound {
-                AppError::NotFound("备份文件不存在")
-            } else {
-                AppError::Internal("无法打开备份文件")
-            }
-        })?;
-        let (valid_signature, mode) =
-            read_backup_header(&mut source).map_err(|_| AppError::Internal("读取备份文件头失败"))?;
-        if !valid_signature {
-            return Err(AppError::BadRequest("非本系统生成的备份文件，拒绝恢复".to_string()).into());
-        }
-        if is_salvage_only(&filename, &mode) {
-            return Err(AppError::BadRequest(
-                "这是仅供数据抢救的旧导出，不能直接恢复数据库".to_string(),
-            )
-            .into());
-        }
-        source
-            .rewind()
-            .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
-
-        let task_id = uuid::Uuid::new_v4().to_string();
-        tasks::insert(task_id.clone(), TaskKind::Restore);
-        let tid = task_id.clone();
-        // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
-        tokio::spawn(async move {
-            restore::run_restore(&tid, source).await;
-        });
-        Ok(task_id)
+/// 发起恢复：校验签名 + 路径穿越防护 + 二次确认，立即返回 task_id。
+pub(crate) async fn restore_backup_request(
+    headers: Option<&http::HeaderMap>,
+    filename: String,
+    confirm: bool,
+) -> Result<String, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    if !confirm {
+        return Err(AppError::BadRequest("需确认恢复（会覆盖现有数据）".to_string()).into());
     }
+    if !is_valid_backup_filename(&filename) {
+        return Err(AppError::BadRequest("无效的文件名".to_string()).into());
+    }
+    let mut source = File::open(backup_path(&filename)).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            AppError::NotFound("备份文件不存在")
+        } else {
+            AppError::Internal("无法打开备份文件")
+        }
+    })?;
+    let (valid_signature, mode) =
+        read_backup_header(&mut source).map_err(|_| AppError::Internal("读取备份文件头失败"))?;
+    if !valid_signature {
+        return Err(AppError::BadRequest("非本系统生成的备份文件，拒绝恢复".to_string()).into());
+    }
+    if is_salvage_only(&filename, &mode) {
+        return Err(AppError::BadRequest(
+            "这是仅供数据抢救的旧导出，不能直接恢复数据库".to_string(),
+        )
+        .into());
+    }
+    source
+        .rewind()
+        .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
+
+    let task_id = uuid::Uuid::new_v4().to_string();
+    tasks::insert(task_id.clone(), TaskKind::Restore);
+    let tid = task_id.clone();
+    // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
+    tokio::spawn(async move {
+        restore::run_restore(&tid, source).await;
+    });
+    Ok(task_id)
 }
 
-admin_endpoint! {
-    ListBackups, "list_backups", list_backups_request(headers);
-    /// 列出 SQL 备份，并附带配对 uploads 归档的元信息。
-    pub async fn list_backups() -> Result<Vec<BackupInfo>, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        Ok(files::list_backup_files())
-    }
+/// 列出 SQL 备份，并附带配对 uploads 归档的元信息。
+pub(crate) async fn list_backups_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<Vec<BackupInfo>, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    Ok(files::list_backup_files())
 }
 
-admin_endpoint! {
-    DeleteBackup, "delete_backup", delete_backup_request(headers);
-    /// 管理员删除备份文件，并清理配对的 uploads 归档。
-    pub async fn delete_backup(filename: String) -> Result<(), ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        files::delete_backup_files(&filename).map_err(Into::into)
-    }
+/// 管理员删除备份文件，并清理配对的 uploads 归档。
+pub(crate) async fn delete_backup_request(
+    headers: Option<&http::HeaderMap>,
+    filename: String,
+) -> Result<(), ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    files::delete_backup_files(&filename).map_err(Into::into)
 }

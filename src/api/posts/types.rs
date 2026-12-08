@@ -1,6 +1,5 @@
 //! 文章 API 的请求与响应数据结构。
 
-#[cfg(feature = "server")]
 use crate::api::error::ApiError;
 use crate::models::post::{Post, PostListItem, PostStats, PostStatus, Tag};
 
@@ -16,14 +15,7 @@ pub struct CreatePostResponse {
     /// 最终 slug，失败时为 None。
     pub slug: Option<String>,
     /// 最新更新时间（供编辑器同步乐观锁版本）。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
-    #[cfg_attr(not(target_arch = "wasm32"), serde(default))]
+    #[serde(default)]
     pub updated_at: Option<chrono::DateTime<chrono::Utc>>,
 }
 
@@ -66,7 +58,6 @@ pub struct BatchPostResult {
 
 /// 这些构造器只在 server function body 内调用，WASM 端因 cfg gate 剥离了调用点，
 /// 故对非 server 构建允许 dead_code。
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 impl CreatePostResponse {
     /// 构造失败响应（post_id / slug 均为 None）。
     pub fn err(message: impl Into<String>) -> Self {
@@ -126,7 +117,6 @@ pub struct TagListResponse {
 
 /// 搜索面板（⌘K）里的一条文章建议：只含标题、摘要、发布时间与标签。
 // 浏览器端只经反序列化构造，静态分析看不到。
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PostSuggestion {
     /// URL slug。
@@ -136,20 +126,12 @@ pub struct PostSuggestion {
     /// 摘要，可选。
     pub summary: Option<String>,
     /// 发布时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(
-            default,
-            deserialize_with = "crate::models::rfc3339::deserialize_option"
-        )
-    )]
     pub published_at: Option<chrono::DateTime<chrono::Utc>>,
     /// 标签名（按名称排序）。
     pub tags: Vec<String>,
 }
 
 /// 文章建议响应。
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PostSuggestionResponse {
     /// 最多 8 条。
@@ -157,11 +139,9 @@ pub struct PostSuggestionResponse {
 }
 
 /// 文章建议的条数上限。
-#[cfg(feature = "server")]
 pub const SUGGESTION_LIMIT: i64 = 8;
 
 /// 首页「最新一篇」的目录预览：一级小节总数与前几个小节标题。
-#[cfg(feature = "server")]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PostOutline {
     /// 对应文章的 slug；前台据此确认与列表首篇一致。
@@ -173,7 +153,6 @@ pub struct PostOutline {
 }
 
 /// 目录预览列出的小节数。
-#[cfg(feature = "server")]
 pub const OUTLINE_PREVIEW_LIMIT: usize = 6;
 
 /// 文章统计响应。
@@ -210,7 +189,6 @@ pub struct RebuildResult {
 }
 
 /// 浏览器协议适配：业务拒绝保留 success=false，内部错误使用统一脱敏转换。
-#[cfg(feature = "server")]
 pub(super) fn write_response(
     result: Result<super::service::WriteOutcome, super::service::WriteError>,
     message: &str,

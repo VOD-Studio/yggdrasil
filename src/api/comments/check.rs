@@ -1,11 +1,8 @@
 //! 评论审核状态批量查询，供前端轮询刚提交评论的审核状态。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 单个评论的待审核状态结果。
@@ -17,14 +14,13 @@ pub struct PendingStatusItem {
     pub status: String,
 }
 
-/// 查询一组评论的当前审核状态（不存在的 id 返回 `"gone"`）。
-#[cfg_attr(not(feature = "server"), server(CheckPendingStatus, endpoint = "check_pending_status", input = leptos::server_fn::codec::Json))]
-pub async fn check_pending_status(ids: Vec<i64>) -> Result<Vec<PendingStatusItem>, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    check_pending_status_request(headers.as_ref(), ids).await
+#[cfg(test)]
+pub(crate) async fn check_pending_status(
+    ids: Vec<i64>,
+) -> Result<Vec<PendingStatusItem>, ApiError> {
+    check_pending_status_request(None, ids).await
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn check_pending_status_request(
     headers: Option<&http::HeaderMap>,
     ids: Vec<i64>,

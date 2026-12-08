@@ -5,33 +5,24 @@
 //! WebP 编解码走 `zenwebp`（`image` crate 未启用 WebP feature）。
 //! 本模块属于手动注册的 Axum 路由，仅在 `feature = "server"` 时可用。
 
-#[cfg(feature = "server")]
 use axum::{
     extract::{ConnectInfo, Extension, Path, Query},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-#[cfg(feature = "server")]
 use bytes::Bytes;
-#[cfg(feature = "server")]
 use moka::future::Cache;
-#[cfg(feature = "server")]
 use moka::sync::Cache as SyncCache;
-#[cfg(feature = "server")]
 use serde::Deserialize;
-#[cfg(feature = "server")]
 use std::net::SocketAddr;
-#[cfg(feature = "server")]
 use std::sync::LazyLock;
 
-#[cfg(feature = "server")]
 fn etag_for(data: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     let hash = Sha256::digest(data);
     format!("\"{}\"", hex::encode(&hash[..16]))
 }
 
-#[cfg(feature = "server")]
 fn etag_matches(if_none_match: &str, etag: &str) -> bool {
     let trimmed = if_none_match.trim();
     if trimmed == "*" {
@@ -43,12 +34,9 @@ fn etag_matches(if_none_match: &str, etag: &str) -> bool {
         .any(|candidate| candidate == etag)
 }
 
-#[cfg(feature = "server")]
 use crate::config::{MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
-#[cfg(feature = "server")]
 const DEFAULT_JPEG_QUALITY: u8 = 85;
 
-#[cfg(feature = "server")]
 #[derive(Debug, Clone)]
 /// 缓存条目，保存处理后的图片字节与 Content-Type。
 struct CachedImage {
@@ -56,7 +44,6 @@ struct CachedImage {
     content_type: HeaderValue,
 }
 
-#[cfg(feature = "server")]
 static IMAGE_CACHE: LazyLock<Cache<String, CachedImage>> = LazyLock::new(|| {
     Cache::builder()
         .max_capacity(100)
@@ -64,7 +51,6 @@ static IMAGE_CACHE: LazyLock<Cache<String, CachedImage>> = LazyLock::new(|| {
         .build()
 });
 
-#[cfg(feature = "server")]
 /// 图片处理（解码/缩放/编码）的全局并发上限。
 ///
 /// 取 CPU 核数 clamp 到 [2, 8]：单图处理大致单线程吃满一个核，下限保证小
@@ -78,7 +64,6 @@ static IMAGE_PROCESSING_PERMITS: LazyLock<tokio::sync::Semaphore> = LazyLock::ne
     tokio::sync::Semaphore::new(cores.clamp(2, 8))
 });
 
-#[cfg(feature = "server")]
 #[derive(Debug, Deserialize, Clone, Hash, Eq, PartialEq, Default)]
 /// 图片处理查询参数。
 pub struct ImageParams {
@@ -96,7 +81,6 @@ pub struct ImageParams {
     pub quality: Option<u8>,
 }
 
-#[cfg(feature = "server")]
 impl ImageParams {
     fn is_empty(&self) -> bool {
         self.w.is_none()
@@ -184,7 +168,6 @@ impl ImageParams {
     }
 }
 
-#[cfg(feature = "server")]
 fn detect_format(path: &str) -> ImageFmt {
     // 仅对路径后缀做大小写不敏感匹配，避免 to_lowercase() 对整条路径的 String 分配。
     // path 形如 `uploads/2026/06/22/abc.webp`，rsplit('.') 取最后一段后缀即可。
@@ -203,10 +186,8 @@ fn detect_format(path: &str) -> ImageFmt {
 }
 
 /// detect_format 的轻量返回类型，避免在热路径上构造 image::ImageFormat。
-#[cfg(feature = "server")]
 type ImageFmt = image::ImageFormat;
 
-#[cfg(feature = "server")]
 fn content_type(format: image::ImageFormat) -> HeaderValue {
     match format {
         image::ImageFormat::Jpeg => HeaderValue::from_static("image/jpeg"),
@@ -217,7 +198,6 @@ fn content_type(format: image::ImageFormat) -> HeaderValue {
     }
 }
 
-#[cfg(feature = "server")]
 fn image_response(
     data: Bytes,
     content_type: HeaderValue,
@@ -272,7 +252,6 @@ fn image_response(
         .into_response()
 }
 
-#[cfg(feature = "server")]
 fn check_image_dimensions(width: u32, height: u32) -> Result<(), StatusCode> {
     if width == 0 || height == 0 {
         return Err(StatusCode::BAD_REQUEST);
@@ -291,7 +270,6 @@ fn check_image_dimensions(width: u32, height: u32) -> Result<(), StatusCode> {
     Ok(())
 }
 
-#[cfg(feature = "server")]
 /// 仅读取 header 校验上传图片的尺寸/像素是否超限，并返回 (width, height)。
 ///
 /// - 输入是原始字节 + MIME,内部按 MIME 分发只解析 header 拿尺寸(不解码像素)
@@ -324,7 +302,6 @@ pub(crate) fn upload_dimensions(data: &[u8], mime_type: &str) -> Result<(u32, u3
     Ok(dims)
 }
 
-#[cfg(feature = "server")]
 /// 按 MIME 只读 header 拿 (width, height)。失败返回损坏错误。
 fn read_dimensions_by_mime(data: &[u8], mime_type: &str) -> Result<(u32, u32), &'static str> {
     match mime_type {
@@ -349,7 +326,6 @@ fn read_dimensions_by_mime(data: &[u8], mime_type: &str) -> Result<(u32, u32), &
 /// - `VP8 `（lossy）：byte 26-27 width、28-29 height，`u16_le & 0x3FFF`
 /// - `VP8L`（lossless）：byte 21-24 为 `u32_le`，`width=(1+h)&0x3FFF`、`height=(1+(h>>14))&0x3FFF`
 /// - `VP8X`（extended）：byte 24-26 / 27-29 各为 24-bit LE，`+1` 得画布尺寸
-#[cfg(feature = "server")]
 fn read_webp_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     // RIFF(4) + size(4) + WEBP(4) + chunk(4) = 16 字节签名；VP8X 尺寸到 byte 29。
     if data.len() < 30 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
@@ -382,14 +358,12 @@ fn read_webp_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// 读 image crate 支持格式（jpeg/png/gif）的 header 拿尺寸。
-#[cfg(feature = "server")]
 fn read_image_dimensions(data: &[u8], format: image::ImageFormat) -> Option<(u32, u32)> {
     let reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
     reader.into_dimensions().ok()
 }
 
 /// 构造统一的 image::Limits（宽度/高度/分配上限），供 upload 与 image serving 共享。
-#[cfg(feature = "server")]
 pub(crate) fn image_reader_limits() -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(*MAX_IMAGE_DIMENSION);
@@ -400,7 +374,6 @@ pub(crate) fn image_reader_limits() -> image::Limits {
 
 /// 仅扫描容器 header 检测多帧动图（WebP `ANMF` / GIF `NETSCAPE2.0`），不做像素解码。
 /// 单帧解码管线会丢帧，因此在处理入口识别后原样返回。
-#[cfg(feature = "server")]
 fn is_animated_image(data: &[u8], format: image::ImageFormat) -> bool {
     match format {
         image::ImageFormat::WebP => {
@@ -437,7 +410,6 @@ fn is_animated_image(data: &[u8], format: image::ImageFormat) -> bool {
     }
 }
 
-#[cfg(feature = "server")]
 fn process_image(
     img: image::DynamicImage,
     params: &ImageParams,
@@ -510,7 +482,6 @@ fn process_image(
     Ok((buf.into_inner(), ct))
 }
 
-#[cfg(feature = "server")]
 fn process_image_blocking(
     data: Vec<u8>,
     params: ImageParams,
@@ -552,7 +523,6 @@ fn process_image_blocking(
     process_image(img, &params, original_format)
 }
 
-#[cfg(feature = "server")]
 /// 校验请求路径不会逃出 uploads 目录。
 ///
 /// 两层校验：① 子串级拒绝 `..`/`\0`/绝对路径前缀；② 对已存在文件用 canonicalize
@@ -573,13 +543,10 @@ async fn is_path_safe(path: &str) -> bool {
     }
 }
 
-#[cfg(feature = "server")]
 use axum::http::HeaderMap;
 
-#[cfg(feature = "server")]
 const CACHE_DIR: &str = "uploads/.cache";
 
-#[cfg(feature = "server")]
 /// 素材删除时清理其派生缓存。
 ///
 /// - 内存处理缓存 `IMAGE_CACHE`：key 形如 `{path}|w=..|thumb=..`，按前缀批量失效；
@@ -599,7 +566,6 @@ pub async fn invalidate_asset_caches(rel_path: &str) {
 ///
 /// 数据库恢复可能让同一路径对应不同的 assets/文件内容，不能只递增 SSR
 /// generation；必须同时删除磁盘 `.cache`，否则缓存命中会返回恢复前的图片。
-#[cfg(feature = "server")]
 pub async fn invalidate_all_caches() {
     IMAGE_CACHE.invalidate_all();
     IMAGE_DIMENSIONS_CACHE.invalidate_all();
@@ -610,7 +576,6 @@ pub async fn invalidate_all_caches() {
     }
 }
 
-#[cfg(feature = "server")]
 fn disk_cache_base(cache_key: &str) -> String {
     // 使用 SHA-256 生成稳定的磁盘缓存文件名，避免进程重启后 DefaultHasher 随机 seed
     // 导致旧缓存无法命中且文件无限累积。
@@ -620,7 +585,6 @@ fn disk_cache_base(cache_key: &str) -> String {
     format!("{}/cache_{}", CACHE_DIR, hash_hex)
 }
 
-#[cfg(feature = "server")]
 async fn read_disk_cache(cache_key: &str) -> Option<CachedImage> {
     let base = disk_cache_base(cache_key);
     let data = tokio::fs::read(format!("{}.dat", base)).await.ok()?;
@@ -635,7 +599,6 @@ async fn read_disk_cache(cache_key: &str) -> Option<CachedImage> {
     })
 }
 
-#[cfg(feature = "server")]
 async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
     let base = disk_cache_base(cache_key);
     if let Err(e) = tokio::fs::create_dir_all(CACHE_DIR).await {
@@ -674,7 +637,6 @@ async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
     }
 }
 
-#[cfg(feature = "server")]
 async fn load_processed_image(
     cache: &Cache<String, CachedImage>,
     cache_key: &str,
@@ -712,7 +674,6 @@ async fn load_processed_image(
         .map_err(|status| *status)
 }
 
-#[cfg(feature = "server")]
 /// 图片访问与动态处理的 Axum handler。
 ///
 /// 路径/参数校验后：无参数原图直返（限流）；处理路径先查内存/磁盘缓存（命中不计费，
@@ -799,7 +760,6 @@ pub async fn serve_image(
 
 /// 图片尺寸缓存（moka sync）。key = 相对路径如 "2026/06/22/x.webp"。
 /// 用 sync cache 而非 future cache：render_markdown_enhanced 是同步函数，不能 .await。
-#[cfg(feature = "server")]
 static IMAGE_DIMENSIONS_CACHE: LazyLock<SyncCache<String, (u32, u32)>> = LazyLock::new(|| {
     let ttl =
         std::time::Duration::from_secs(crate::config::image_limit().dimensions_cache_ttl_secs);
@@ -811,7 +771,6 @@ static IMAGE_DIMENSIONS_CACHE: LazyLock<SyncCache<String, (u32, u32)>> = LazyLoc
 /// - `rel_path`：相对路径如 "2026/06/22/x.webp"（不含 /uploads/ 前缀和 query）
 /// - 优先查缓存；miss 时读文件、解析 header、写入缓存
 /// - 失败返回 None（调用方回退到不设 aspect-ratio）
-#[cfg(feature = "server")]
 pub fn get_image_dimensions(rel_path: &str) -> Option<(u32, u32)> {
     if let Some(dims) = IMAGE_DIMENSIONS_CACHE.get(rel_path) {
         return Some(dims);
@@ -830,7 +789,6 @@ pub fn get_image_dimensions(rel_path: &str) -> Option<(u32, u32)> {
 }
 
 /// 按扩展名分发：webp 走 zenwebp header，gif/png/jpeg 走 image crate。
-#[cfg(feature = "server")]
 fn read_dimensions_from_bytes(data: &[u8], path: &str) -> Option<(u32, u32)> {
     let ext = std::path::Path::new(path)
         .extension()?
@@ -845,7 +803,7 @@ fn read_dimensions_from_bytes(data: &[u8], path: &str) -> Option<(u32, u32)> {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use image::ImageFormat as Fmt;

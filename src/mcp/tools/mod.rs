@@ -9,20 +9,12 @@
 //! 每个子模块用 `#[tool_router]` 实现一个工具组结构体；`server.rs` 在最终装配时
 //! 把它们组合成单一 `ServerHandler`（Main 负责 wire-up）。
 
-#[cfg(feature = "server")]
 pub mod comments;
-#[cfg(feature = "server")]
 pub(super) mod common;
-#[cfg(feature = "server")]
 pub mod media;
 pub mod notes;
-#[cfg(feature = "server")]
 pub mod posts;
-#[cfg(feature = "server")]
 pub mod read;
-#[cfg(feature = "server")]
 pub mod runner;
-#[cfg(feature = "server")]
 pub mod settings;
-#[cfg(feature = "server")]
 pub mod tags;

@@ -1,20 +1,15 @@
 //! 文章模块内部辅助函数。
 //!
 //! 提供数据库行到 `Post` 模型的转换、标签同步与标签清洗等工具函数。
-//! 仅在 `feature = "server"` 启用的服务端构建中可用。
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::models::post::{Post, PostListItem, PostStatus};
-#[cfg(feature = "server")]
 use crate::utils::text::{auto_summary, count_words, reading_time};
 
 /// 将数据库行转换为轻量列表项 DTO。
 ///
 /// 不包含 `content_md`/`content_html`；字数与阅读时长直接读取已持久化的列。
 /// 同步函数，不依赖数据库连接。
-#[cfg(feature = "server")]
 pub(crate) fn row_to_post_list_item(row: &tokio_postgres::Row) -> PostListItem {
     let id: i32 = row.get("id");
     let status_str: String = row.get("status");
@@ -49,7 +44,6 @@ pub(crate) fn row_to_post_list_item(row: &tokio_postgres::Row) -> PostListItem {
 ///
 /// 相比列表项额外包含上一篇/下一篇导航，
 /// 并在 content_html 为空时重新渲染 Markdown 以兼容旧数据。
-#[cfg(feature = "server")]
 pub(crate) async fn row_to_post_full(row: &tokio_postgres::Row) -> Result<Post, AppError> {
     let id: i32 = row.get("id");
     let role_str: String = row.get("status");
@@ -130,7 +124,6 @@ pub(crate) async fn row_to_post_full(row: &tokio_postgres::Row) -> Result<Post, 
 }
 
 /// 在事务中批量同步新旧标签的差集。更新时调用方已锁定文章行。
-#[cfg(feature = "server")]
 pub(crate) async fn sync_tags(
     tx: &deadpool_postgres::Transaction<'_>,
     post_id: i32,
@@ -182,7 +175,6 @@ pub(crate) async fn sync_tags(
 }
 
 /// 清洗标签列表：去头尾空白、过滤空字符串并去重（保留原始顺序）。
-#[cfg(feature = "server")]
 pub(crate) fn clean_tags(tags: &[String]) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     tags.iter()
@@ -191,7 +183,6 @@ pub(crate) fn clean_tags(tags: &[String]) -> Vec<String> {
         .filter(|t| seen.insert(t.to_lowercase()))
         .collect()
 }
-#[cfg(feature = "server")]
 /// 稳定事务中的标签名称，避免比较差集后被并发重命名。
 pub(crate) async fn lock_post_tags(
     client: &impl deadpool_postgres::GenericClient,
@@ -208,7 +199,7 @@ pub(crate) async fn lock_post_tags(
     Ok(rows.iter().map(|r| (r.get(1), r.get(0))).collect())
 }
 
-#[cfg(all(feature = "server", test))]
+#[cfg(test)]
 pub(crate) async fn fetch_post_tags(
     client: &impl deadpool_postgres::GenericClient,
     post_id: i32,
@@ -222,7 +213,6 @@ pub(crate) async fn fetch_post_tags(
 /// 匹配 HTML/Markdown 中出现的本地上传图片路径，捕获组为相对路径
 /// （如 `2026/07/24/153000.<uuid>.webp`，不含 /uploads/ 前缀与 query）。
 /// 覆盖 blur-img 双层结构的 src 与 data-src。
-#[cfg(feature = "server")]
 static ASSET_PATH_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r#"/uploads/(\d{4}/\d{2}/\d{2}/[^\"'\s?#\)]+)"#)
         .expect("ASSET_PATH_RE 正则模式应在编译期通过校验")
@@ -232,7 +222,6 @@ static ASSET_PATH_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::n
 ///
 /// 外链图（非 /uploads/ 路径）与无法识别的路径自然被忽略。
 /// pub(crate)：重建素材索引（api::assets::rebuild）复用同一提取逻辑。
-#[cfg(feature = "server")]
 pub(crate) fn extract_asset_paths(content_html: &str, cover_image: Option<&str>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     let mut paths: Vec<String> = ASSET_PATH_RE
@@ -257,7 +246,6 @@ pub(crate) fn extract_asset_paths(content_html: &str, cover_image: Option<&str>)
 ///
 /// 删除旧关联，再按 content_html + cover_image 中出现的 /uploads/ 路径重建。
 /// 未登记到 assets 表的路径（如回填前的旧图）静默跳过，由重建索引兜底。
-#[cfg(feature = "server")]
 pub(crate) async fn sync_asset_refs(
     tx: &deadpool_postgres::Transaction<'_>,
     post_id: i32,
@@ -286,7 +274,6 @@ pub(crate) async fn sync_asset_refs(
 ///
 /// `auto_summary` 为正文自动摘要（非用户填写值），调用方负责与用户 summary 合并。
 /// `word_count` / `reading_time` 已转为 `i32` 以直接绑定 SQL 参数。
-#[cfg(feature = "server")]
 pub(crate) struct RenderedFields {
     pub content_html: String,
     pub toc_html: Option<String>,
@@ -302,7 +289,6 @@ pub(crate) struct RenderedFields {
 /// 收敛 create / update / MCP 写操作中重复的「spawn_blocking 渲染 → 7 步派生」：
 /// content_html、toc_html（空则 None）、auto_summary、status（from_str 回退 Draft）、
 /// cover_image（trim 后非空则保留）、word_count、reading_time。
-#[cfg(feature = "server")]
 pub(crate) async fn render_post_fields(
     content_md: &str,
     status_str: &str,
@@ -333,7 +319,6 @@ pub(crate) async fn render_post_fields(
 ///
 /// rebuild 仅需 content_html / toc_html / word_count / reading_time，
 /// 不计算 summary / status / cover_image，避免无谓开销。
-#[cfg(feature = "server")]
 pub(crate) async fn render_post_fields_minimal(
     content_md: &str,
 ) -> Result<(String, Option<String>, i32, i32), AppError> {
@@ -361,7 +346,7 @@ pub(crate) async fn render_post_fields_minimal(
     ))
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::{clean_tags, extract_asset_paths};
 

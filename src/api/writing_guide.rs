@@ -57,7 +57,7 @@ pub async fn get_writing_guide() -> Result<WritingGuideData, ApiError> {
     })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

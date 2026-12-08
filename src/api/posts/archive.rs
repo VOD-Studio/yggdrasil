@@ -94,7 +94,6 @@ pub async fn posts_per_year() -> Result<Vec<YearCount>, ApiError> {
 }
 
 /// 补齐首尾之间缺失的年份（篇数为 0），柱状图才不会跳年。
-#[cfg(any(feature = "server", test))]
 fn fill_years(counts: Vec<(i32, i64)>) -> Vec<YearCount> {
     let (Some(&(first, _)), Some(&(last, _))) = (counts.first(), counts.last()) else {
         return Vec::new();

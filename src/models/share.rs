@@ -74,7 +74,6 @@ impl PostShareCard {
 pub const SEPARATOR: &str = "·";
 
 /// 站点分享图地址；标语变化时版本号改变。
-#[cfg(any(feature = "server", test))]
 pub fn site_image_path(title: &str, subtitle: &str) -> String {
     format!("/og/site.png?v={}", version_of(&[title, subtitle]))
 }

@@ -482,7 +482,7 @@ fn migrate_katex_classes(html: &str) -> Result<Option<String>, lol_html::errors:
     Ok(changed.then_some(rewritten))
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

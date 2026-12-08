@@ -1,52 +1,48 @@
 //! 后台文章的批量操作：发布、转为草稿、移到回收站。
 //!
 //! 逐篇走文章写入业务（各自事务与缓存失效），返回成功与失败篇数；某一篇失败不影响其余。
-//! Leptos server function，注册在 `/api` 路径下。
 
 use crate::api::error::ApiError;
 
 use super::types::{BatchPostAction, BatchPostResult};
 
 /// 单次批量操作的篇数上限。
-#[cfg(feature = "server")]
 const MAX_BATCH: usize = 200;
 
-admin_endpoint! {
-    BatchPosts, "batch_posts", batch_posts_request(headers);
-    /// 对多篇文章执行同一操作。需要 admin 权限。
-    pub async fn batch_posts(
-        post_ids: Vec<i32>,
-        action: BatchPostAction,
-    ) -> Result<BatchPostResult, ApiError> {
-        use super::service::{act, PostAction};
+/// 对多篇文章执行同一操作。需要 admin 权限。
+pub(crate) async fn batch_posts_request(
+    headers: Option<&http::HeaderMap>,
+    post_ids: Vec<i32>,
+    action: BatchPostAction,
+) -> Result<BatchPostResult, ApiError> {
+    use super::service::{act, PostAction};
 
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        if post_ids.len() > MAX_BATCH {
-            return Err(ApiError::BadRequest(format!("一次最多操作 {MAX_BATCH} 篇")));
-        }
-        let mut ids = post_ids;
-        ids.sort_unstable();
-        ids.dedup();
-        let mut result = BatchPostResult { done: 0, failed: 0 };
-        for id in ids {
-            let action = match action {
-                BatchPostAction::Publish => PostAction::Publish,
-                BatchPostAction::Unpublish => PostAction::Unpublish,
-                BatchPostAction::Trash => PostAction::Trash,
-            };
-            match act(id, None, action).await {
-                Ok(_) => result.done += 1,
-                Err(_) => result.failed += 1,
-            }
-        }
-        Ok(result)
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    if post_ids.len() > MAX_BATCH {
+        return Err(ApiError::BadRequest(format!("一次最多操作 {MAX_BATCH} 篇")));
     }
+    let mut ids = post_ids;
+    ids.sort_unstable();
+    ids.dedup();
+    let mut result = BatchPostResult { done: 0, failed: 0 };
+    for id in ids {
+        let action = match action {
+            BatchPostAction::Publish => PostAction::Publish,
+            BatchPostAction::Unpublish => PostAction::Unpublish,
+            BatchPostAction::Trash => PostAction::Trash,
+        };
+        match act(id, None, action).await {
+            Ok(_) => result.done += 1,
+            Err(_) => result.failed += 1,
+        }
+    }
+    Ok(result)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::posts::{list_posts, AdminPostQuery};
+    use crate::api::posts::{list_posts_request, AdminPostQuery};
     use crate::db::pool::get_conn;
     use crate::models::post::PostStatus;
 
@@ -100,7 +96,7 @@ mod tests {
             .await
             .unwrap();
         let list = |query: AdminPostQuery| async move {
-            crate::request_ctx::scope_with_request(web_context(), list_posts(1, 20, query))
+            list_posts_request(Some(&web_context().headers), 1, 20, query)
                 .await
                 .unwrap()
         };
@@ -133,9 +129,10 @@ mod tests {
             .await
             .unwrap()
             .get(0);
-        let res = crate::request_ctx::scope_with_request(
-            web_context(),
-            batch_posts(vec![1, 1, 2, 99], BatchPostAction::Unpublish),
+        let res = batch_posts_request(
+            Some(&web_context().headers),
+            vec![1, 1, 2, 99],
+            BatchPostAction::Unpublish,
         )
         .await
         .unwrap();
@@ -150,9 +147,10 @@ mod tests {
             Some(first_published)
         );
         // 发布草稿：补上首次发布时间。
-        let res = crate::request_ctx::scope_with_request(
-            web_context(),
-            batch_posts(vec![3], BatchPostAction::Publish),
+        let res = batch_posts_request(
+            Some(&web_context().headers),
+            vec![3],
+            BatchPostAction::Publish,
         )
         .await
         .unwrap();
@@ -165,18 +163,20 @@ mod tests {
         assert!(row
             .get::<_, Option<chrono::DateTime<chrono::Utc>>>("published_at")
             .is_some());
-        let res = crate::request_ctx::scope_with_request(
-            web_context(),
-            batch_posts(vec![2, 3], BatchPostAction::Trash),
+        let res = batch_posts_request(
+            Some(&web_context().headers),
+            vec![2, 3],
+            BatchPostAction::Trash,
         )
         .await
         .unwrap();
         assert_eq!(res, BatchPostResult { done: 2, failed: 0 });
         assert_eq!(ids(&list(AdminPostQuery::default()).await), [1]);
         // 已在回收站的文章不能再转为草稿。
-        let res = crate::request_ctx::scope_with_request(
-            web_context(),
-            batch_posts(vec![2], BatchPostAction::Unpublish),
+        let res = batch_posts_request(
+            Some(&web_context().headers),
+            vec![2],
+            BatchPostAction::Unpublish,
         )
         .await
         .unwrap();

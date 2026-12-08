@@ -12,8 +12,6 @@
 //!
 //! 仅在 `server` feature 启用时编译。
 
-#![cfg(feature = "server")]
-
 use std::borrow::Cow;
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-//! 个人信息（当前登录账号的资料与密码）的 Leptos server function。
+//! 个人信息（当前登录账号的资料与密码）的 JSON 接口。
 //!
 //! 支撑 `/admin/profile` 页面：
 //! - `get_profile`：读取当前用户公开信息 + `ADMIN_*` 环境变量是否激活
@@ -16,21 +16,15 @@
 
 use crate::api::error::ApiError;
 
-#[cfg(feature = "server")]
 use crate::api::assets::refs::{self, AvatarLock, AvatarOwner};
-#[cfg(feature = "server")]
 use crate::api::auth::{
     admin_env_active, hash_password_blocking, validate_email, validate_password,
     verify_password_blocking,
 };
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::auth::session;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 use crate::models::user::PublicUser;
-#[cfg(feature = "server")]
 use crate::models::user::SessionUser;
 
 /// 个人信息查询响应。
@@ -62,7 +56,6 @@ pub struct ChangePasswordResponse {
     pub message: String,
 }
 
-#[cfg(feature = "server")]
 /// 归一化显示名称：trim 后为空 → None；超过 50 字符报错。
 fn normalize_display_name(input: Option<String>) -> Result<Option<String>, String> {
     let trimmed = input.unwrap_or_default().trim().to_string();
@@ -75,7 +68,6 @@ fn normalize_display_name(input: Option<String>) -> Result<Option<String>, Strin
     Ok(Some(trimmed))
 }
 
-#[cfg(feature = "server")]
 /// 归一化头像 URL：trim 后为空 → None；否则必须为 http(s) 链接或
 /// 安全的 `/uploads/` 素材路径（与友链头像共用 [`crate::api::friends::is_local_asset_url`]），
 /// 上限 512 字符。
@@ -96,215 +88,212 @@ fn normalize_avatar_url(input: Option<String>) -> Result<Option<String>, String>
     Ok(Some(trimmed))
 }
 
-admin_endpoint! {
-    GetProfile, "get_profile", get_profile_request(headers);
-    /// 获取当前登录用户的资料。
-    pub async fn get_profile() -> Result<GetProfileResponse, ApiError> {
-        let user = crate::api::auth::admin_user_request(headers).await?;
-        Ok(GetProfileResponse {
-            admin_env_active: admin_env_active(),
-            user: user.into(),
-        })
-    }
+/// 获取当前登录用户的资料。
+pub(crate) async fn get_profile_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<GetProfileResponse, ApiError> {
+    let user = crate::api::auth::admin_user_request(headers).await?;
+    Ok(GetProfileResponse {
+        admin_env_active: admin_env_active(),
+        user: user.into(),
+    })
 }
 
-admin_endpoint! {
-    UpdateProfile, "update_profile", update_profile_request(headers);
-    /// 更新当前登录用户的资料（邮箱 / 显示名称 / 头像）。
-    ///
-    /// 校验失败或邮箱被占用返回 `Ok(UpdateProfileResponse{success:false,...})`。
-    pub async fn update_profile(
-        email: String,
-        display_name: Option<String>,
-        avatar_url: Option<String>,
-    ) -> Result<UpdateProfileResponse, ApiError> {
-        let fail = |message: String| UpdateProfileResponse {
-            success: false,
-            message,
-            user: None,
-        };
+/// 更新当前登录用户的资料（邮箱 / 显示名称 / 头像）。
+///
+/// 校验失败或邮箱被占用返回 `Ok(UpdateProfileResponse{success:false,...})`。
+pub(crate) async fn update_profile_request(
+    headers: Option<&http::HeaderMap>,
+    email: String,
+    display_name: Option<String>,
+    avatar_url: Option<String>,
+) -> Result<UpdateProfileResponse, ApiError> {
+    let fail = |message: String| UpdateProfileResponse {
+        success: false,
+        message,
+        user: None,
+    };
 
-        let user = crate::api::auth::admin_user_request(headers).await?;
+    let user = crate::api::auth::admin_user_request(headers).await?;
 
-        if let Err(e) = validate_email(&email) {
-            return Ok(fail(e));
-        }
-        let display_name = match normalize_display_name(display_name) {
-            Ok(v) => v,
-            Err(e) => return Ok(fail(e)),
-        };
-        let avatar_url = match normalize_avatar_url(avatar_url) {
-            Ok(v) => v,
-            Err(e) => return Ok(fail(e)),
-        };
+    if let Err(e) = validate_email(&email) {
+        return Ok(fail(e));
+    }
+    let display_name = match normalize_display_name(display_name) {
+        Ok(v) => v,
+        Err(e) => return Ok(fail(e)),
+    };
+    let avatar_url = match normalize_avatar_url(avatar_url) {
+        Ok(v) => v,
+        Err(e) => return Ok(fail(e)),
+    };
 
-        let mut client = get_conn().await.map_err(AppError::db_conn)?;
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
 
-        let email_taken: bool = client
-            .query_one(
-                "SELECT EXISTS (SELECT 1 FROM users WHERE email = $1 AND id <> $2)",
-                &[&email, &user.id],
-            )
-            .await
-            .map_err(AppError::query)?
-            .get(0);
-        if email_taken {
-            return Ok(fail("邮箱已被占用".to_string()));
-        }
-
-        // 资料与头像引用在同一事务写入；头像素材先加锁核对，防止与素材删除竞态。
-        let tx = client.transaction().await.map_err(AppError::tx)?;
-        let current: Option<String> = tx
-            .query_one(
-                "SELECT avatar_url FROM users WHERE id = $1 FOR UPDATE",
-                &[&user.id],
-            )
-            .await
-            .map_err(AppError::query)?
-            .get(0);
-        let asset_id =
-            match refs::lock_avatar_asset(&tx, avatar_url.as_deref(), current.as_deref()).await? {
-                AvatarLock::Ready(id) => id,
-                AvatarLock::Missing => return Ok(fail(refs::MISSING_AVATAR_ASSET.to_string())),
-            };
-        tx.execute(
-            "UPDATE users SET email = $2, display_name = $3, avatar_url = $4 WHERE id = $1",
-            &[&user.id, &email, &display_name, &avatar_url],
+    let email_taken: bool = client
+        .query_one(
+            "SELECT EXISTS (SELECT 1 FROM users WHERE email = $1 AND id <> $2)",
+            &[&email, &user.id],
         )
         .await
-        .map_err(AppError::tx)?;
-        refs::sync_avatar_ref(&tx, AvatarOwner::User, user.id, asset_id).await?;
-        tx.commit().await.map_err(AppError::tx)?;
-
-        // 失效全部会话缓存，确保同一账号其他已登录会话同步看到新资料，
-        // 并失效评论缓存（评论经 LEFT JOIN users 读取头像/显示名）。
-        let updated = SessionUser {
-            email,
-            display_name,
-            avatar_url,
-            ..user
-        };
-        crate::cache::invalidate_all_sessions();
-        crate::cache::invalidate_all_comments();
-
-        Ok(UpdateProfileResponse {
-            success: true,
-            message: "资料已保存".to_string(),
-            user: Some(updated.into()),
-        })
+        .map_err(AppError::query)?
+        .get(0);
+    if email_taken {
+        return Ok(fail("邮箱已被占用".to_string()));
     }
+
+    // 资料与头像引用在同一事务写入；头像素材先加锁核对，防止与素材删除竞态。
+    let tx = client.transaction().await.map_err(AppError::tx)?;
+    let current: Option<String> = tx
+        .query_one(
+            "SELECT avatar_url FROM users WHERE id = $1 FOR UPDATE",
+            &[&user.id],
+        )
+        .await
+        .map_err(AppError::query)?
+        .get(0);
+    let asset_id =
+        match refs::lock_avatar_asset(&tx, avatar_url.as_deref(), current.as_deref()).await? {
+            AvatarLock::Ready(id) => id,
+            AvatarLock::Missing => return Ok(fail(refs::MISSING_AVATAR_ASSET.to_string())),
+        };
+    tx.execute(
+        "UPDATE users SET email = $2, display_name = $3, avatar_url = $4 WHERE id = $1",
+        &[&user.id, &email, &display_name, &avatar_url],
+    )
+    .await
+    .map_err(AppError::tx)?;
+    refs::sync_avatar_ref(&tx, AvatarOwner::User, user.id, asset_id).await?;
+    tx.commit().await.map_err(AppError::tx)?;
+
+    // 失效全部会话缓存，确保同一账号其他已登录会话同步看到新资料，
+    // 并失效评论缓存（评论经 LEFT JOIN users 读取头像/显示名）。
+    let updated = SessionUser {
+        email,
+        display_name,
+        avatar_url,
+        ..user
+    };
+    crate::cache::invalidate_all_sessions();
+    crate::cache::invalidate_all_comments();
+
+    Ok(UpdateProfileResponse {
+        success: true,
+        message: "资料已保存".to_string(),
+        user: Some(updated.into()),
+    })
 }
 
-admin_endpoint! {
-    ChangePassword, "change_password", change_password_request(headers);
-    /// 修改当前登录用户的密码。
-    ///
-    /// 校验当前密码 → 更新哈希并 bump `session_generation`（使其他设备会话失效）→
-    /// 刷新当前 token 缓存保留本端登录；`revoke_mcp_tokens` 为真时同事务吊销本人全部 MCP 令牌。
-    pub async fn change_password(
-        current_password: String,
-        new_password: String,
-        revoke_mcp_tokens: bool,
-    ) -> Result<ChangePasswordResponse, ApiError> {
-        if let Some(headers) = headers {
-            let ip = crate::api::rate_limit::get_client_ip(headers).await;
-            if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
-                return Ok(ChangePasswordResponse {
-                    success: false,
-                    message: msg,
-                });
-            }
+/// 修改当前登录用户的密码。
+///
+/// 校验当前密码 → 更新哈希并 bump `session_generation`（使其他设备会话失效）→
+/// 刷新当前 token 缓存保留本端登录；`revoke_mcp_tokens` 为真时同事务吊销本人全部 MCP 令牌。
+pub(crate) async fn change_password_request(
+    headers: Option<&http::HeaderMap>,
+    current_password: String,
+    new_password: String,
+    revoke_mcp_tokens: bool,
+) -> Result<ChangePasswordResponse, ApiError> {
+    if let Some(headers) = headers {
+        let ip = crate::api::rate_limit::get_client_ip(headers).await;
+        if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
+            return Ok(ChangePasswordResponse {
+                success: false,
+                message: msg,
+            });
         }
+    }
 
-        let fail = |message: &str| ChangePasswordResponse {
-            success: false,
-            message: message.to_string(),
-        };
+    let fail = |message: &str| ChangePasswordResponse {
+        success: false,
+        message: message.to_string(),
+    };
 
-        let token = headers.and_then(session::session_from_headers).ok_or(AppError::Unauthorized("未登录"))?;
-        let user = crate::api::auth::admin_user_request(headers).await?;
+    let token = headers
+        .and_then(session::session_from_headers)
+        .ok_or(AppError::Unauthorized("未登录"))?;
+    let user = crate::api::auth::admin_user_request(headers).await?;
 
-        if let Err(e) = validate_password(&new_password) {
-            return Ok(fail(&e));
-        }
-        if current_password == new_password {
-            return Ok(fail("新密码不能与当前密码相同"));
-        }
+    if let Err(e) = validate_password(&new_password) {
+        return Ok(fail(&e));
+    }
+    if current_password == new_password {
+        return Ok(fail("新密码不能与当前密码相同"));
+    }
 
-        let mut client = get_conn().await.map_err(AppError::db_conn)?;
+    let mut client = get_conn().await.map_err(AppError::db_conn)?;
 
-        let password_hash: String = client
-            .query_one("SELECT password_hash FROM users WHERE id = $1", &[&user.id])
-            .await
-            .map_err(AppError::query)?
-            .get(0);
+    let password_hash: String = client
+        .query_one("SELECT password_hash FROM users WHERE id = $1", &[&user.id])
+        .await
+        .map_err(AppError::query)?
+        .get(0);
 
-        if !verify_password_blocking(current_password, password_hash.clone()).await? {
-            return Ok(fail("当前密码不正确"));
-        }
+    if !verify_password_blocking(current_password, password_hash.clone()).await? {
+        return Ok(fail("当前密码不正确"));
+    }
 
-        let new_hash = hash_password_blocking(new_password).await?;
-        let token_hash = session::hash_token(token);
+    let new_hash = hash_password_blocking(new_password).await?;
+    let token_hash = session::hash_token(token);
 
-        // 事务内复核旧哈希防并发改密覆盖，同步当前会话世代并删除其余会话。
-        let tx = client.transaction().await.map_err(AppError::query)?;
-        let Some(row) = tx
-            .query_opt(
-                "UPDATE users SET password_hash = $2, session_generation = session_generation + 1 \
-                 WHERE id = $1 AND password_hash = $3 RETURNING session_generation",
-                &[&user.id, &new_hash, &password_hash],
-            )
-            .await
-            .map_err(AppError::query)?
-        else {
-            return Ok(fail("当前密码不正确"));
-        };
-        let new_generation: i32 = row.get(0);
-        let kept = tx
-            .execute(
-                "UPDATE sessions SET generation = $3 WHERE user_id = $1 AND token_hash = $2",
-                &[&user.id, &token_hash, &new_generation],
-            )
-            .await
-            .map_err(AppError::query)?;
-        if kept == 0 {
-            return Err(AppError::Unauthorized("未登录").into());
-        }
-        tx.execute(
-            "DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
-            &[&user.id, &token_hash],
+    // 事务内复核旧哈希防并发改密覆盖，同步当前会话世代并删除其余会话。
+    let tx = client.transaction().await.map_err(AppError::query)?;
+    let Some(row) = tx
+        .query_opt(
+            "UPDATE users SET password_hash = $2, session_generation = session_generation + 1 \
+             WHERE id = $1 AND password_hash = $3 RETURNING session_generation",
+            &[&user.id, &new_hash, &password_hash],
+        )
+        .await
+        .map_err(AppError::query)?
+    else {
+        return Ok(fail("当前密码不正确"));
+    };
+    let new_generation: i32 = row.get(0);
+    let kept = tx
+        .execute(
+            "UPDATE sessions SET generation = $3 WHERE user_id = $1 AND token_hash = $2",
+            &[&user.id, &token_hash, &new_generation],
         )
         .await
         .map_err(AppError::query)?;
-        let revoked = if revoke_mcp_tokens {
-            tx.execute(
-                "UPDATE mcp_tokens SET revoked_at = NOW() \
-                 WHERE user_id = $1 AND revoked_at IS NULL",
-                &[&user.id],
-            )
-            .await
-            .map_err(AppError::query)?
-        } else {
-            0
-        };
-        tx.commit().await.map_err(AppError::query)?;
-
-        // 失效全部会话缓存：其余设备已删库，本端下次鉴权按新世代回源填充最新资料，避免旧快照回写。
-        crate::cache::invalidate_all_sessions();
-
-        let message = if revoke_mcp_tokens {
-            format!("密码已修改，其他设备已退出登录，已吊销 {revoked} 个 MCP 令牌")
-        } else {
-            "密码已修改，其他设备已退出登录".to_string()
-        };
-        Ok(ChangePasswordResponse {
-            success: true,
-            message,
-        })
+    if kept == 0 {
+        return Err(AppError::Unauthorized("未登录").into());
     }
+    tx.execute(
+        "DELETE FROM sessions WHERE user_id = $1 AND token_hash <> $2",
+        &[&user.id, &token_hash],
+    )
+    .await
+    .map_err(AppError::query)?;
+    let revoked = if revoke_mcp_tokens {
+        tx.execute(
+            "UPDATE mcp_tokens SET revoked_at = NOW() \
+             WHERE user_id = $1 AND revoked_at IS NULL",
+            &[&user.id],
+        )
+        .await
+        .map_err(AppError::query)?
+    } else {
+        0
+    };
+    tx.commit().await.map_err(AppError::query)?;
+
+    // 失效全部会话缓存：其余设备已删库，本端下次鉴权按新世代回源填充最新资料，避免旧快照回写。
+    crate::cache::invalidate_all_sessions();
+
+    let message = if revoke_mcp_tokens {
+        format!("密码已修改，其他设备已退出登录，已吊销 {revoked} 个 MCP 令牌")
+    } else {
+        "密码已修改，其他设备已退出登录".to_string()
+    };
+    Ok(ChangePasswordResponse {
+        success: true,
+        message,
+    })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

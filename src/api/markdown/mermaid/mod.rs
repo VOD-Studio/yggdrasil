@@ -215,7 +215,7 @@ pub(crate) fn strip_dark_variants(html: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::markdown::render_markdown_enhanced;

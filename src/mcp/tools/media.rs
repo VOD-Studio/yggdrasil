@@ -13,8 +13,6 @@
 //!
 //! 本模块仅 `feature = "server"` 编译。
 
-#![cfg(feature = "server")]
-
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;

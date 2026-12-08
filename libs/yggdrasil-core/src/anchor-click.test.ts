@@ -3,7 +3,9 @@
  * 黑盒驱动:加载站点 bundle 后直接派发真实 DOM 事件，不依赖文章组件初始化。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import './index';
+import { initAnchorClick } from './anchor-click';
+
+initAnchorClick();
 
 // 模拟路由器监听器:挂在 document 的 bubble 阶段 click
 // 会被触发时的副作用（preventDefault + 整页跳转）。测试用它验证拦截器确实阻止了冒泡。
@@ -15,7 +17,7 @@ describe('initAnchorClick', () => {
     history.replaceState(null, '', '#');
     vi.restoreAllMocks();
     routerInterceptorCalled = false;
-    // 模拟 Leptos 路由器在冒泡阶段的 click 监听器。
+    // 模拟文档冒泡阶段的 click 监听器。
     // 拦截器在 window capture 阶段 stopPropagation 后，这个监听器不应被触发。
     document.addEventListener(
       'click',
@@ -35,7 +37,6 @@ describe('initAnchorClick', () => {
       <a class="home-reading-link" href="#home-posts">开始阅读 <span>↓</span></a>
       <section id="home-posts" tabindex="-1">文章列表</section>`;
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-    const sync = vi.spyOn(window.__routeTransitions, 'syncHash');
     const arrow = document.querySelector<HTMLElement>('.home-reading-link span')!;
 
     arrow.click();
@@ -47,7 +48,6 @@ describe('initAnchorClick', () => {
     scroll.mockClear();
     arrow.click();
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ top: 0, behavior: 'smooth' });
-    expect(sync).toHaveBeenCalledOnce();
     expect(routerInterceptorCalled).toBe(false);
   });
 
@@ -173,10 +173,8 @@ describe('initAnchorClick', () => {
   it('锚点替换保留导航记录及其它 history state', () => {
     history.replaceState({ __yggdrasilNavigation: 'entry-7', unrelated: 42 }, '', '#');
     document.body.innerHTML = '<h2 id="chapter">Chapter</h2><a href="#chapter">Jump</a>';
-    const sync = vi.spyOn(window.__routeTransitions, 'syncHash');
     document.querySelector<HTMLAnchorElement>('a')!.click();
     expect(history.state).toEqual({ __yggdrasilNavigation: 'entry-7', unrelated: 42 });
-    expect(sync).toHaveBeenCalledOnce();
   });
 
   it('非 hash 链接不拦截（外链/路径链接交给原行为）', () => {
@@ -218,8 +216,8 @@ describe('initAnchorClick', () => {
     document.body.appendChild(anchor);
 
     // 再次调用（模拟 PostContent 多次挂载）。
-    window.__initAnchorClick();
-    window.__initAnchorClick();
+    initAnchorClick();
+    initAnchorClick();
 
     const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     anchor.click();

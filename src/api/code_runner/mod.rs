@@ -1,17 +1,8 @@
 //! 代码运行接口（Code Runner）。
 //!
-//! 三层架构的最上层 API 模块：
-//! - [`mod@code_runner`] 本文件：双目标（server / wasm）共享的可序列化数据结构。
-//! - `progress`：内存任务缓冲表（DashMap + GC），server-only。
-//! - `languages`：语言注册表与围栏代码块 info 解析，server-only。
-//! - `execute`：Leptos server function（StartExec / GetExecResult），server-only。
-//!
-//! 为避免 WASM 构建引入 server 依赖，数据结构在模块顶层无 cfg 门禁定义，
-//! 而引用的 `ResourceLimits` 同样位于无门禁的 [`crate::infra::runner_config`]。
+//! JSON 接口与 SSE 共享请求、状态和结果类型。执行、语言注册、进度与容器就绪分别由子模块处理。
 
 use crate::infra::runner_config::ResourceLimits;
-#[cfg(target_arch = "wasm32")]
-use crate::models::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -70,20 +61,13 @@ pub struct ExecTask {
     pub status: ExecStatus,
     /// 人类可读的当前阶段描述（如「启动容器」「执行完毕」）。
     pub stage: String,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 终态时填充。
     pub result: Option<ExecResult>,
 }
 
-// execute.rs 含 server function，需对双目标可见（不能 cfg-gate）；其 server-only
-// 依赖在文件内单独 gate。languages / progress 是纯 server 辅助，整体 gate。
 pub mod execute;
-#[cfg(feature = "server")]
 pub mod languages;
-#[cfg(feature = "server")]
 pub mod progress;
-#[cfg(feature = "server")]
 pub mod readiness;
-#[cfg(feature = "server")]
 pub mod sse;

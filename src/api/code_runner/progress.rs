@@ -75,7 +75,7 @@ pub fn gc_old_tasks() {
     });
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

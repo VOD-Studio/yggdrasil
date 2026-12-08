@@ -4,8 +4,6 @@
 //! 评论、会话用户以及搜索结果提供按键缓存与失效能力。
 //! 缓存使用 `std::sync::LazyLock` 全局实例，按不同业务数据设置独立的 TTL。
 
-#![cfg(feature = "server")]
-
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};

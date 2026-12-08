@@ -5,14 +5,13 @@
 //! （例如测试），因此后台任务启动必须具备进程级幂等性。
 
 use std::future::IntoFuture;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 
 use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
 use axum::serve::ListenerExt;
-use leptos::config::{Env, LeptosOptions};
 
 const IMAGE_UPLOAD_MAX_BYTES: usize = 10 * 1024 * 1024;
 const IMAGE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
@@ -315,18 +314,14 @@ fn previous_public_dir() -> Option<PathBuf> {
     Some(dir)
 }
 
-/// 站点根目录（`public/` 资源与 `pkg/` 前端产物所在）。
-///
-/// `LEPTOS_SITE_ROOT` 非空则用它（cargo-leptos 在 watch/serve 时自动设置，
-/// Docker 镜像显式设置）；否则是可执行文件旁的 `public/`。
+/// 站点根目录。旧部署使用的 LEPTOS_SITE_ROOT 继续作为兼容别名。
 pub(crate) fn site_root() -> PathBuf {
-    match std::env::var_os("LEPTOS_SITE_ROOT").filter(|v| !v.is_empty()) {
-        Some(root) => PathBuf::from(root),
-        None => exe_dir().join("public"),
-    }
+    ["YGG_SITE_ROOT", "LEPTOS_SITE_ROOT"]
+        .into_iter()
+        .find_map(|key| std::env::var_os(key).filter(|value| !value.is_empty()))
+        .map_or_else(|| exe_dir().join("public"), PathBuf::from)
 }
 
-/// 可执行文件所在目录；`hash.txt` 与它同目录。
 fn exe_dir() -> PathBuf {
     let mut dir = std::env::current_exe().unwrap_or_else(|e| {
         panic!("无法定位可执行文件以推导站点目录：{e}");
@@ -357,96 +352,10 @@ fn server_addr() -> std::net::SocketAddr {
     std::net::SocketAddr::new(ip, port)
 }
 
-/// Leptos 运行配置，与 `Cargo.toml` 的 `[package.metadata.leptos]` 保持一致。
-fn leptos_options() -> LeptosOptions {
-    LeptosOptions::builder()
-        .output_name("yggdrasil")
-        .site_root(site_root().to_string_lossy().into_owned())
-        .site_pkg_dir("pkg")
-        .site_addr(server_addr())
-        .reload_port(3001)
-        .hash_files(true)
-        .env(if cfg!(debug_assertions) {
-            Env::DEV
-        } else {
-            Env::PROD
-        })
-        .build()
-}
-
-/// 校验前端产物与服务端二进制配套：`hash.txt`（与可执行文件同目录）指向的
-/// 脚本、WASM 与分包清单必须在 `<site_root>/pkg/` 下真实存在，缺失即拒绝启动，
-/// 不静默拼出混合版本。debug 与 release 都执行。
-///
-/// 返回入口是否已按内容重命名（hash.txt 的 `entry: content-addressed`，由发布装配写入）。
-fn validate_site_assets(options: &LeptosOptions) -> bool {
-    let hash_path = exe_dir().join("hash.txt");
-    let hashes = std::fs::read_to_string(&hash_path).unwrap_or_else(|_| {
-        panic!(
-            "hash.txt 缺失（{}）：前端产物与服务端二进制不配套，拒绝启动",
-            hash_path.display()
-        )
-    });
-
-    let (mut js, mut wasm, mut split, mut manifest, mut entry_content_addressed) =
-        (None, None, None, None, false);
-    for line in hashes.lines() {
-        if let Some((key, value)) = line.trim().split_once(':') {
-            let value = value.trim().to_string();
-            match key.trim() {
-                "js" => js = Some(value),
-                "wasm" => wasm = Some(value),
-                "split" => split = Some(value),
-                "manifest" => manifest = Some(value),
-                "entry" => entry_content_addressed = value == "content-addressed",
-                _ => {}
-            }
-        }
-    }
-
-    let pkg = Path::new(options.site_root.as_ref()).join(options.site_pkg_dir.as_ref());
-    let name = options.output_name.as_ref();
-    let mut missing: Vec<String> = Vec::new();
-    match js {
-        Some(hash) => {
-            let file = pkg.join(format!("{name}.{hash}.js"));
-            if !file.is_file() {
-                missing.push(file.display().to_string());
-            }
-        }
-        None => missing.push(format!("{}（缺少 js 行）", hash_path.display())),
-    }
-    match wasm {
-        Some(hash) => {
-            let file = pkg.join(format!("{name}.{hash}.wasm"));
-            if !file.is_file() {
-                missing.push(file.display().to_string());
-            }
-        }
-        None => missing.push(format!("{}（缺少 wasm 行）", hash_path.display())),
-    }
-    if let Some(hash) = split {
-        let file = pkg.join(format!("__wasm_split.{hash}.js"));
-        if !file.is_file() {
-            missing.push(file.display().to_string());
-        }
-    }
-    if let Some(hash) = manifest {
-        let file = pkg.join(format!("__wasm_split_manifest.{hash}.json"));
-        if !file.is_file() {
-            missing.push(file.display().to_string());
-        }
-    }
-    if !missing.is_empty() {
-        panic!("前端产物缺失：{missing:?}——前端产物与服务端二进制不配套，拒绝启动");
-    }
-    entry_content_addressed
-}
-
 /// 未匹配任何路由的请求：先查站点目录里的静态文件（带 `.br` 预压缩协商），
 /// 其余返回原生 404 文档。`/pkg/` 下缺失的文件
 /// 直接返回空 404，不渲染页面。
-async fn site_fallback(req: Request) -> Response {
+async fn site_fallback(site: tower_http::services::ServeDir, req: Request) -> Response {
     use axum::http::{Method, StatusCode};
     use tower::ServiceExt;
 
@@ -461,11 +370,7 @@ async fn site_fallback(req: Request) -> Response {
         static_request = static_request.header(name, value);
     }
     if let Ok(static_request) = static_request.body(axum::body::Body::empty()) {
-        let served = tower_http::services::ServeDir::new(site_root())
-            .append_index_html_on_directories(false)
-            .precompressed_br()
-            .oneshot(static_request)
-            .await;
+        let served = site.oneshot(static_request).await;
         // ServeDir 的错误类型是 Infallible，解构不会失败。
         let Ok(asset) = served;
         if asset.status() != StatusCode::NOT_FOUND {
@@ -496,15 +401,19 @@ fn build_router(options: ServerOptions) -> axum::Router {
     use axum::http::StatusCode;
     use tower_http::timeout::TimeoutLayer;
 
-    let leptos_opts = leptos_options();
-    let entry_content_addressed = validate_site_assets(&leptos_opts);
+    let root = site_root();
+    crate::static_assets::load_release(&root)
+        .unwrap_or_else(|error| panic!("无法初始化站点资源（{}）：{error}", root.display()));
+    let site = tower_http::services::ServeDir::new(root)
+        .append_index_html_on_directories(false)
+        .precompressed_br();
 
     spawn_background_tasks_once();
 
     let app = axum::Router::new()
         .merge(crate::api::web::routes())
         .merge(crate::web::routes())
-        .fallback(site_fallback);
+        .fallback(move |req| site_fallback(site, req));
 
     // 旧发布资源保留窗口（plan §6.7）：滚动更新后，已打开标签页与缓存 HTML
     // 仍引用上一发布的带 hash 资源（含按路由懒加载的 WASM 分包）；当前发布未收录时
@@ -515,9 +424,12 @@ fn build_router(options: ServerOptions) -> axum::Router {
                 dir = %previous_root.display(),
                 "旧发布资源保留窗口已启用（分包与旧版浏览器资源缺失时回退）"
             );
+            let previous =
+                std::sync::Arc::new(crate::middleware::PreviousAssets::new(previous_root));
             app.layer(axum::middleware::from_fn(
                 move |req: axum::extract::Request, next: axum::middleware::Next| {
-                    crate::middleware::previous_release_assets(previous_root.clone(), req, next)
+                    let previous = previous.clone();
+                    async move { previous.serve(req, next).await }
                 },
             ))
         }
@@ -617,9 +529,7 @@ fn build_router(options: ServerOptions) -> axum::Router {
             crate::middleware::ssr_generation_middleware,
         ))
         .layer(axum::middleware::from_fn(
-            move |req: axum::extract::Request, next: axum::middleware::Next| {
-                crate::middleware::add_cache_control(entry_content_addressed, req, next)
-            },
+            crate::middleware::add_cache_control,
         ))
         .layer(axum::middleware::from_fn(
             crate::middleware::strip_trailing_slash,
@@ -646,7 +556,7 @@ fn build_router(options: ServerOptions) -> axum::Router {
             "/note-media/{id}",
             axum::routing::get(crate::api::notes::attachments::read),
         )
-        // 旧收藏链接直接返回永久重定向；Leptos 路由表不注册 /tags（同一路径注册两次会让 merge panic）。
+        // 为旧收藏和导航链接保留 /tags 的永久重定向。
         .route(
             "/tags",
             axum::routing::get(|| async { axum::response::Redirect::permanent("/archives") }),

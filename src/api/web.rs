@@ -9,12 +9,11 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{routing::post, RequestExt, Router};
 use base64::{engine::general_purpose::URL_SAFE, Engine};
-use leptos::prelude::ServerFnError;
 use reqwest::Url;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::auth::{self, AuthResponse};
-use crate::api::error::ApiError;
+use crate::api::error::{ApiError, FrameworkError};
 
 // 参数结构名也是旧 JSON 解码错误的一部分。这里保留请求形状，业务函数不持有传输状态。
 macro_rules! post_endpoints {
@@ -40,10 +39,10 @@ mod feedback;
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     use crate::api::code_runner::{execute as runner, ExecRequest};
-    use crate::api::notes::request as owner_notes;
+    use crate::api::notes::owner as owner_notes;
     use crate::api::{changelog, comments, friends, notes, posts, settings, writing_guide};
     use crate::models::note::{NoteAction, NoteBatchTarget, NoteDraft, NoteFilter, NotebookInput};
-    use crate::pages::components_showcase;
+    use crate::web::showcase;
 
     post_endpoints! {
         "get_site_settings" => GetSiteSettings {} => settings::get_site_settings,
@@ -63,7 +62,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "get_changelog" => GetChangelog {} => changelog::changelog_data,
         "latest_release" => LatestRelease {} => changelog::latest_release,
         "get_writing_guide" => GetWritingGuide {} => writing_guide::get_writing_guide,
-        "get_showcase_data" => GetShowcaseData {} => components_showcase::get_showcase_data,
+        "get_showcase_data" => GetShowcaseData {} => showcase::get_showcase_data,
         "list_notes" => ListNotes { filter: NoteFilter } => notes::list_notes,
         "list_notebook_entries" => ListNotebookEntries { id: i32, page: i32 } => notes::list_notebook_entries,
         "recent_public_notes" => RecentPublicNotes {} => notes::recent_public_notes,
@@ -229,13 +228,15 @@ where
     let (output, mut headers) = match args {
         Ok(args) => handler(args, parts.headers).await,
         Err(message) => (
-            Err(ApiError::Framework(ServerFnError::Deserialization(message))),
+            Err(ApiError::Framework(FrameworkError::Deserialization(
+                message,
+            ))),
             HeaderMap::new(),
         ),
     };
     let output = output.and_then(|output| {
         serde_json::to_vec(&output)
-            .map_err(|error| ApiError::Framework(ServerFnError::Serialization(error.to_string())))
+            .map_err(|error| ApiError::Framework(FrameworkError::Serialization(error.to_string())))
     });
     if let Some(key) = feedback_key {
         feedback::record(key, output.as_ref().err()).await;

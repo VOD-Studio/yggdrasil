@@ -27,7 +27,7 @@ import {
   launchBrowser,
   type OpenPageOptions,
   runCli,
-  spaPush,
+  navigateTo,
   waitPageReady,
   withPage,
 } from './lib/pw.ts';
@@ -78,7 +78,7 @@ const CARD_SHOTS = new Set(
 const CARD_EL_SHOTS = new Set(['asset-picker-modal', 'asset-upload-modal', 'code-runner']);
 const REMOVED_LAYOUT = ['admin-layout', 'frontend-layout', 'header', 'footer', 'search-icon-link'];
 const CATALOG: Catalog = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '../src/pages/components_showcase_data.json'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../src/web/showcase/data.json'), 'utf8'),
 );
 const MODES = new Map(CATALOG.components.map((c) => [c.slug, c.preview_mode]));
 const HEAVY = new Set(['tiptap-editor', 'code-mirror-editor', 'xterm-terminal']);
@@ -206,7 +206,7 @@ async function push(page: Page, route: string) {
     Boolean((window as ScriptWindow).__routeTransitions),
   );
   await navigateBy(page, route, () =>
-    hasClientRouter ? spaPush(page, route) : page.evaluate((path) => location.assign(path), route),
+    hasClientRouter ? navigateTo(page, route) : page.evaluate((path) => location.assign(path), route),
   );
   await waitPageReady(page);
 }

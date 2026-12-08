@@ -6,22 +6,16 @@
 //! Axum 提供 `/api/suggest_posts`，旧浏览器继续调用同一端点。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 use super::types::PostSuggestionResponse;
-#[cfg(feature = "server")]
 use super::types::{PostSuggestion, SUGGESTION_LIMIT};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 查询长度上限：超出时视为无效查询，直接返回空。
-#[cfg(feature = "server")]
 const MAX_QUERY_CHARS: usize = 100;
 
 /// 文章建议的 SQL：`$1` 为已转义 LIKE 通配符的查询词。
-#[cfg(feature = "server")]
 const SUGGEST_SQL: &str = "SELECT p.slug, p.title, p.summary, p.published_at,
         COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags,
         CASE
@@ -43,7 +37,6 @@ const SUGGEST_SQL: &str = "SELECT p.slug, p.title, p.summary, p.published_at,
      LIMIT $2";
 
 /// 执行建议查询（不经缓存与限流），供接口与数据库回归测试共用。
-#[cfg(feature = "server")]
 pub(crate) async fn query_suggestions(
     client: &deadpool_postgres::Client,
     query: &str,
@@ -69,16 +62,6 @@ pub(crate) async fn query_suggestions(
         .collect())
 }
 
-/// 搜索面板的文章建议。
-///
-/// 空查询或超长查询返回空结果；被限流时同样返回空，让面板保留上一次结果。
-#[cfg_attr(not(feature = "server"), server(SuggestPosts, endpoint = "suggest_posts", input = leptos::server_fn::codec::Json))]
-pub async fn suggest_posts(query: String) -> Result<PostSuggestionResponse, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    suggest_posts_request(headers.as_ref(), query).await
-}
-
-#[cfg(feature = "server")]
 pub(crate) async fn suggest_posts_request(
     headers: Option<&http::HeaderMap>,
     query: String,
@@ -106,7 +89,7 @@ pub(crate) async fn suggest_posts_request(
     Ok(PostSuggestionResponse { posts })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -174,7 +157,6 @@ mod tests {
 }
 
 /// 404 页「也许你在找」：从地址里拆出的词。
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PathRecommendations {
     /// 参与匹配的词（去掉了路由前缀、数字与过短的片段）。
@@ -183,18 +165,15 @@ pub struct PathRecommendations {
 }
 
 /// 404 推荐最多列出的文章数。
-#[cfg(feature = "server")]
 const PATH_RECOMMEND_LIMIT: i64 = 3;
 
 /// 地址里不代表内容的段：路由前缀与常见文件名。
-#[cfg(any(feature = "server", test))]
 const ROUTE_WORDS: [&str; 10] = [
     "post", "posts", "page", "tags", "tag", "notes", "book", "about", "index", "html",
 ];
 
 /// 把地址拆成用于匹配的词：按 `/ - _ .` 与空白切分，解码百分号编码，
 /// 去掉路由前缀、纯数字与不足两个字符的片段，最多保留 5 个、去重。
-#[cfg(any(feature = "server", test))]
 fn path_words(path: &str) -> Vec<String> {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let decoded = percent_decode(path);
@@ -217,7 +196,6 @@ fn path_words(path: &str) -> Vec<String> {
 }
 
 /// 解码 `%XX`；不是合法 UTF-8 时退回原文。
-#[cfg(any(feature = "server", test))]
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -241,7 +219,6 @@ fn percent_decode(text: &str) -> String {
 
 /// 按地址里的词匹配已发布文章的标题与 slug，命中词多的排前，最多 3 篇。
 /// 地址里没有可用的词时不查询。公开接口，结果不缓存（只在 404 时调用）。
-#[cfg_attr(not(feature = "server"), server(RecommendForPath, endpoint = "recommend_for_path", input = leptos::server_fn::codec::Json))]
 pub async fn recommend_for_path(path: String) -> Result<PathRecommendations, ApiError> {
     let words = path_words(&path);
     if words.is_empty() {

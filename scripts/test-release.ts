@@ -1,62 +1,64 @@
 #!/usr/bin/env bun
-// 真实 release 产物验收（先 make build）：分包按需加载、SPA 导航、SSR/缓存与水合、后台鉴权、滚动发布兜底与首屏体积门槛。
+// 使用实际发布包验证路由、浏览器交互、资源、缓存与滚动更新。
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type * as Playwright from 'playwright';
-import {
-  launchBrowser,
-  type PageWatch,
-  spaPush,
-  waitHydrated,
-  waitPageReady,
-  watchPage,
-  withPage,
-} from './lib/pw.ts';
+import { launchBrowser, type PageWatch, waitPageReady, watchPage, withPage } from './lib/pw.ts';
 import { EnvGuard, freePort, ROOT, startAppServer, startPostgres } from './lib/test-env.ts';
 
 const RELEASE_OUT = path.resolve(ROOT, process.env.RELEASE_OUT || 'target/release-dist');
 const SITE = path.join(RELEASE_OUT, 'public');
 const SERVER_BIN = path.join(RELEASE_OUT, 'server');
-const SIZE_LIMIT = 594603;
-const WASM_FILE_LIMIT = 40;
-const DOCUMENT_ROUTES = new Set([
-  '/',
-  '/about',
-  '/about/writing',
-  '/archives',
-  '/changelog',
-  '/friends',
-  '/notes',
-  '/notes/book/1',
-  '/notes/split-moment-1?book=1',
-  '/page/2',
-  '/post/split-a',
-  '/search',
-  '/tags/split',
-]);
-const SIZE_ROUTES = [
+const PUBLIC_ROUTES = [
   '/',
   '/page/2',
   '/post/split-a',
   '/archives',
+  '/tags',
   '/tags/split',
   '/notes',
   '/notes/book/1',
   '/notes/split-moment-1?book=1',
   '/about',
+  '/about/components',
+  '/about/components/button',
   '/about/writing',
   '/friends',
   '/changelog',
   '/search',
+  '/login',
+  '/register',
+];
+const ADMIN_ROUTES = [
+  '/admin',
+  '/admin/assets',
+  '/admin/comments',
+  '/admin/comments/2',
+  '/admin/friends',
+  '/admin/logs',
+  '/admin/mcp',
+  '/admin/notebooks',
+  '/admin/notes',
+  '/admin/notes/new',
+  '/admin/notes/edit/1',
+  '/admin/posts',
+  '/admin/posts/trash',
+  '/admin/preview/split-a',
+  '/admin/profile',
+  '/admin/runner',
+  '/admin/settings',
+  '/admin/system',
+  '/admin/write',
+  '/admin/write/3',
 ];
 
 const artifacts = path.resolve(
   process.env.REGRESSION_ARTIFACT_DIR ||
-    path.join(ROOT, 'target/regressions', `${Date.now()}-release-split`),
+    path.join(ROOT, 'target/regressions', `${Date.now()}-release`),
 );
 fs.mkdirSync(artifacts, { recursive: true });
-const guard = new EnvGuard('ygg-release-split-');
+const guard = new EnvGuard('ygg-release-');
 
 const results: { name: string; ok: boolean; detail: string }[] = [];
 const check = (name: string, ok: boolean, detail = '') => {
@@ -69,9 +71,6 @@ const scriptErrors = (log: PageWatch) =>
     ...log.consoleErrors.map((e) => `console: ${e}`),
   ].filter((e) => !e.includes('Failed to load resource'));
 const names = (paths: string[]) => paths.map((p) => p.replace('/pkg/', '')).join(', ');
-const hydrated = (page: Playwright.Page) =>
-  waitHydrated(page, { networkIdle: true, timeout: 30000 });
-
 async function holdRoute(page: Playwright.Page, pattern: string) {
   const gate = Promise.withResolvers<void>();
   await page.route(pattern, async (route) => {
@@ -82,21 +81,18 @@ async function holdRoute(page: Playwright.Page, pattern: string) {
 }
 
 async function main() {
-  for (const required of [SERVER_BIN, SITE, path.join(RELEASE_OUT, 'hash.txt')]) {
+  for (const required of [SERVER_BIN, SITE, path.join(SITE, 'release-manifest.json')]) {
     if (!fs.existsSync(required)) throw new Error(`缺少 ${required}，先运行 make build`);
   }
-  const hashes = Object.fromEntries(
-    fs
-      .readFileSync(path.join(RELEASE_OUT, 'hash.txt'), 'utf8')
-      .split('\n')
-      .filter((l) => l.includes(':'))
-      .map((l) => {
-        const i = l.indexOf(':');
-        return [l.slice(0, i).trim(), l.slice(i + 1).trim()];
-      }),
+  const files = fs.readdirSync(SITE, { recursive: true, encoding: 'utf8' });
+  const legacyFiles = files.filter(
+    (file) => file.startsWith('pkg/') || /\.wasm(\.br)?$/.test(file),
   );
-  const mainWasm = `/pkg/yggdrasil.${hashes.wasm}.wasm`;
-  if (!fs.existsSync(path.join(SITE, mainWasm))) throw new Error(`主包缺失：${mainWasm}`);
+  check(
+    '0 发布包无旧浏览器运行时',
+    legacyFiles.length === 0 && !fs.existsSync(path.join(RELEASE_OUT, 'hash.txt')),
+    legacyFiles.join(', '),
+  );
 
   const sourceMaps = fs
     .readdirSync(SITE, { recursive: true, encoding: 'utf8' })
@@ -111,8 +107,8 @@ async function main() {
   );
 
   const pg = await startPostgres(guard, {
-    prefix: 'ygg-release-split',
-    dbName: 'ygg_release_split',
+    prefix: 'ygg-release',
+    dbName: 'ygg_release_test',
     hint: artifacts,
   });
   const appPort = await freePort();
@@ -121,16 +117,28 @@ async function main() {
   const legacy = 'legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm';
   const oldParser = '/codemirror/chunks/python.oldChunk1234.js';
   const oldCoreStyle = '/yggdrasil-core/yggdrasil-core.css';
+  const oldCoreScript = '/yggdrasil-core/yggdrasil-core.js';
+  const oldEnhance = '/yggdrasil-core/yggdrasil-enhance.js';
+  const oldEnhanceSource = 'window.legacyEnhance = true;';
+  const oldEnhanceDigest = createHash('sha256').update(oldEnhanceSource).digest('hex');
   for (const [rel, content] of [
     [`pkg/${legacy}`, Buffer.alloc(16, 7)],
     [oldParser.slice(1), 'export {};'],
     ['codemirror/editor.js', 'var CodeMirrorEditor = {};'],
     [oldCoreStyle.slice(1), '.legacy-style{}'],
+    [oldCoreScript.slice(1), 'window.legacyCore = true;'],
+    [oldEnhance.slice(1), oldEnhanceSource],
   ] as const) {
     const dest = path.join(previous, rel);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, content);
   }
+  fs.writeFileSync(
+    path.join(previous, 'release-manifest.json'),
+    JSON.stringify({
+      assets: [{ path: oldEnhance, sha256: oldEnhanceDigest, bytes: oldEnhanceSource.length }],
+    }),
+  );
   fs.mkdirSync(path.join(guard.runtime, 'uploads'));
 
   await startAppServer(guard, {
@@ -138,13 +146,13 @@ async function main() {
     cwd: guard.runtime,
     env: {
       ...pg.pgEnv,
-      DATABASE_URL: pg.dbUrl('ygg_release_split'),
+      DATABASE_URL: pg.dbUrl('ygg_release_test'),
       IP: '127.0.0.1',
       PORT: String(appPort),
       APP_BASE_URL: base,
       COOKIE_SECURE: 'false',
       SSR_CACHE_SECS: '60',
-      LEPTOS_SITE_ROOT: SITE,
+      YGG_SITE_ROOT: SITE,
       MCP_TOKEN_ENC_KEY: '42'.repeat(32),
       ADMIN_USERNAME: '',
       ADMIN_PASSWORD: '',
@@ -208,7 +216,7 @@ SELECT setval('notes_id_seq',2);
 COMMIT;
 SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval('tags_id_seq',1);`,
   );
-  await guard.run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_release_split', '-f', fixture], {
+  await guard.run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_release_test', '-f', fixture], {
     env: pg.pgEnv,
   });
 
@@ -444,30 +452,22 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await waitPageReady(page);
     check('2 从文章进入笔记流也无需 WASM', log.wasm.length === 0, names(log.wasm));
     await page.goto(`${base}/about/components`);
-    await hydrated(page);
-    check(
-      '2 进入仍需水合的图鉴才加载主包及图鉴分包',
-      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('showcase_route')),
-      names(log.wasm),
-    );
-    await page.evaluate(() => {
-      (window as Window & { __marker?: number }).__marker = 1;
-    });
-    log.wasm.length = 0;
-    await spaPush(page, '/about/components/button');
+    await waitPageReady(page);
+    const search = page.locator('.showcase-search input');
+    await search.fill('Button');
+    await page.locator('a[href="/about/components/button"]').first().click();
     await page.waitForURL(`${base}/about/components/button`);
-    await page.waitForSelector('.showcase-detail', { timeout: 15000 });
-    await page.waitForLoadState('networkidle');
-    check(
-      '2 SPA 导航保留页面状态',
-      (await page.evaluate(() => (window as Window & { __marker?: number }).__marker)) === 1,
+    await waitPageReady(page);
+    check('2 图鉴清单及详情均为原生页面', log.wasm.length === 0, names(log.wasm));
+    check('2 图鉴详情预览已渲染', (await page.locator('#preview button').count()) > 0);
+    await page.goBack();
+    await page.waitForURL(`${base}/about/components`);
+    await waitPageReady(page);
+    await page.waitForFunction(
+      () => document.querySelector<HTMLInputElement>('.showcase-search input')?.value === 'Button',
     );
-    check(
-      '2 导航按需加载图鉴详情分包且不再请求主包',
-      log.wasm.some((p) => p.includes('showcase_detail_route')) && !log.wasm.includes(mainWasm),
-      names(log.wasm),
-    );
-    check('2 SPA 导航无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
+    check('2 返回图鉴保留筛选词', (await search.inputValue()) === 'Button');
+    check('2 跨文档导航无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
   });
 
   // 3. SSR 头部、404、缓存命中、评论编辑器按需加载、公开随记与后台样式按需补载
@@ -503,41 +503,14 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     );
 
     const homeBody = await (await fetch(`${base}/`)).text();
-    const showcaseHead = (await (await fetch(`${base}/about/components`)).text()).split(
-      '</head>',
-      1,
-    )[0];
-    const showcaseDetailHead = (
-      await (await fetch(`${base}/about/components/button`)).text()
-    ).split('</head>', 1)[0];
-    for (const [route, routeHead, view] of [
-      ['/about/components', showcaseHead, 'split___showcase_route_view_'],
-      ['/about/components/button', showcaseDetailHead, 'split___showcase_detail_route_view_'],
-    ]) {
-      const wasmPreloads = routeHead.match(/<link[^>]*type="application\/wasm"[^>]*>/g) ?? [];
+    for (const route of ['/about/components', '/about/components/button']) {
+      const markup = await (await fetch(`${base}${route}`)).text();
       check(
-        `3 ${route} 头部预载主包与本路由视图分包，不含取数函数分包`,
-        wasmPreloads.some((l) => l.includes(mainWasm)) &&
-          wasmPreloads.some((l) => l.includes(`/pkg/${view}`)) &&
-          !wasmPreloads.some((l) => l.includes('/pkg/split_fetch_')),
-        `${wasmPreloads.length} 条`,
-      );
-      check(
-        `3 ${route} 头部 modulepreload 分包加载器`,
-        routeHead.includes(`<link rel="modulepreload" href="/pkg/__wasm_split.${hashes.split}.js"`),
-      );
-    }
-    for (const entry of [
-      mainWasm,
-      `/pkg/yggdrasil.${hashes.js}.js`,
-      `/pkg/__wasm_split.${hashes.split}.js`,
-    ]) {
-      const r = await fetch(`${base}${entry}`);
-      await r.arrayBuffer();
-      check(
-        `3 内容寻址入口 ${entry} 为 immutable`,
-        r.status === 200 && (r.headers.get('cache-control') || '').includes('immutable'),
-        `status=${r.status} cache-control=${r.headers.get('cache-control')}`,
+        `3 ${route} 直接输出内容与版本化交互脚本`,
+        markup.includes('yggdrasil-showcase.js?v=') &&
+          markup.includes('admin.css?v=') &&
+          markup.includes('组件图鉴') &&
+          !/(?:\/pkg\/|application\/wasm)/.test(markup),
       );
     }
     const style = homeBody.match(
@@ -1046,6 +1019,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     [oldParser, 'public, max-age=31536000, immutable', false],
     ['/codemirror/editor.js', 'public, no-cache', false],
     [oldCoreStyle, 'public, no-cache', false],
+    [oldCoreScript, 'public, no-cache', false],
   ] as const) {
     const r = await fetch(`${base}${asset}`);
     await r.arrayBuffer();
@@ -1059,55 +1033,73 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     );
   }
 
-  // 6. 首屏 WASM 体积与预载复用门槛
+  const previousUrl = `${base}${oldEnhance}?v=${oldEnhanceDigest.slice(0, 16)}`;
+  const oldVersion = await fetch(previousUrl);
+  check(
+    '5 旧版固定路径按原内容摘要返回旧字节',
+    oldVersion.ok &&
+      oldVersion.headers.get('x-previous-release') === '1' &&
+      oldVersion.headers.get('cache-control')?.includes('immutable') === true &&
+      (await oldVersion.text()) === oldEnhanceSource,
+  );
+  const current = await fetch(base + oldEnhance);
+  check(
+    '5 无旧版本参数时返回当前脚本',
+    current.ok &&
+      !current.headers.has('x-previous-release') &&
+      (await current.text()) !== oldEnhanceSource,
+  );
+  const missingChunk = await fetch(base + '/pkg/missing.wasm');
+  check(
+    '5 两版皆不存在的分包为可重新校验的空 404',
+    missingChunk.status === 404 &&
+      !missingChunk.headers.get('cache-control')?.includes('immutable') &&
+      (await missingChunk.text()) === '',
+  );
+
   const sizes: Record<string, { files: string[]; brotli_bytes: number }> = {};
-  for (const route of SIZE_ROUTES) {
-    await withPage(browser, { blockFonts: false }, async ({ page }) => {
-      const log = watchPage(page);
-      await page.goto(`${base}${route}`);
-      if (DOCUMENT_ROUTES.has(route)) {
-        await page.locator('html[data-page-ready="true"]').waitFor({ state: 'attached' });
-        check(`6 ${route} 没有 WASM 请求`, log.wasm.length === 0, names(log.wasm));
-      } else {
-        await hydrated(page);
-      }
-      const files = [...new Set(log.wasm)].sort();
-      const preloaded = await page.$$eval('link[rel="preload"][type="application/wasm"]', (ls) =>
-        ls.map((l) => new URL((l as HTMLLinkElement).href).pathname),
-      );
-      const notPreloaded = files.filter((f) => !preloaded.includes(f));
-      check(
-        `6 ${route} 水合所需 .wasm 都已预载`,
-        notPreloaded.length === 0,
-        notPreloaded.length ? `未预载 ${names(notPreloaded)}` : `${preloaded.length} 条`,
-      );
-      check(
-        `6 ${route} 预载被复用，每个 .wasm 只请求一次`,
-        log.wasm.length === files.length,
-        `${log.wasm.length} 次请求 / ${files.length} 个文件`,
-      );
-      let brotli = 0;
-      for (const file of files) {
-        const br = path.join(SITE, `${file}.br`);
-        if (!fs.existsSync(br)) throw new Error(`缺 .br 旁车：${file}`);
-        brotli += fs.statSync(br).size;
-      }
-      sizes[route] = { files: files.map((f) => f.replace('/pkg/', '')), brotli_bytes: brotli };
-    });
+  for (const route of [...PUBLIC_ROUTES, ...ADMIN_ROUTES]) {
+    await withPage(
+      browser,
+      {
+        base,
+        adminSession: ADMIN_ROUTES.includes(route) ? sessionToken : undefined,
+      },
+      async ({ page }) => {
+        const log = watchPage(page, { base });
+        const response = await page.goto(base + route);
+        await waitPageReady(page);
+        const legacyRuntime = await page.evaluate(() => {
+          const wasmPreload = document.querySelector('link[type="application/wasm"]');
+          const hydration = [...document.scripts].some((script) =>
+            script.textContent?.includes('__RESOLVED_RESOURCES'),
+          );
+          return Boolean(wasmPreload || hydration);
+        });
+        const resources = [...new Set(log.requests.map((url) => url.split('?')[0]))];
+        const scripts = resources.filter(
+          (file) => file.startsWith('/yggdrasil-core/') && file.endsWith('.js'),
+        );
+        const bytes = scripts.reduce(
+          (total, script) => total + fs.statSync(path.join(SITE, script + '.br')).size,
+          0,
+        );
+        check(
+          `6 ${route} 正常打开，无 WASM、水合数据、旧入口或脚本错误`,
+          response?.ok() === true &&
+            (await page.evaluate(() => location.pathname)) ===
+              (route === '/tags' ? '/archives' : route.split('?')[0]) &&
+            resources.every((file) => !file.startsWith('/pkg/')) &&
+            log.wasm.length === 0 &&
+            !legacyRuntime &&
+            scriptErrors(log).length === 0,
+          `HTTP ${response?.status()}，交互脚本 ${bytes} B；${scriptErrors(log).join(' | ')}`,
+        );
+        sizes[route] = { files: scripts, brotli_bytes: bytes };
+      },
+    );
   }
   fs.writeFileSync(path.join(artifacts, 'sizes.json'), JSON.stringify(sizes, null, 2) + '\n');
-  for (const [route, info] of Object.entries(sizes)) {
-    check(
-      `6 体积 ${route} ≤ ${SIZE_LIMIT}`,
-      info.brotli_bytes <= SIZE_LIMIT,
-      `${info.brotli_bytes} B；${info.files.join(', ')}`,
-    );
-    check(
-      `6 分包数 ${route} ≤ ${WASM_FILE_LIMIT}`,
-      info.files.length <= WASM_FILE_LIMIT,
-      `${info.files.length} 个 .wasm`,
-    );
-  }
 }
 
 main()

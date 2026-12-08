@@ -14,14 +14,9 @@
 //! 仅 server feature 编译；WASM 前端构建不含本模块（无 `#[cfg(not)]` stub 需求，
 //! 整个模块用 `#[cfg(feature = "server")]` 门控，前端侧不引用任何 mcp 符号）。
 
-#[cfg(feature = "server")]
 pub mod auth;
 pub mod config;
-#[cfg(feature = "server")]
 pub mod crypto;
-#[cfg(feature = "server")]
 pub mod router;
-#[cfg(feature = "server")]
 pub mod server;
-#[cfg(feature = "server")]
 pub mod tools;

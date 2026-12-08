@@ -6,8 +6,6 @@ declare global {
   interface Window {
     __initLightbox: (selectors: string | string[]) => void;
     __closeLightboxFor: (owner: string) => void;
-    /** P5 §8.2：core 建立的增强调用队列 flush（yggdrasil-core 类型，此处可选）。 */
-    __flushEnhanceCalls?: () => void;
   }
 }
 
@@ -22,7 +20,7 @@ function open(node: HTMLElement, gallery: HTMLElement[], index: number | null): 
   active = controller;
 }
 
-// leptos_meta 的 <Script> 不按 src 去重：组件重新挂载会再次执行本 IIFE。
+// 保证按需装入或重复执行时继续使用同一个实例。
 // 全局函数已安装则保留首次实例（clickBindings / active 的模块状态随之保持唯一），
 // 否则新实例的空 WeakMap 查不到旧监听，同一节点会叠加点击处理器。
 if (!window.__initLightbox) {
@@ -86,4 +84,3 @@ if (!window.__initLightbox) {
 
 // P5 §8.2：本 IIFE 就绪后补执行队列中等待 `__initLightbox` 的调用
 // （脚本晚于 effect 加载时，Rust 端的调用已入队）。data-lb-bound 守卫保证重复初始化幂等。
-window.__flushEnhanceCalls?.();

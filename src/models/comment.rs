@@ -3,8 +3,6 @@
 //! 定义评论状态、服务端内部使用的 Comment 结构体，
 //! 以及面向前端展示的 PublicComment 与面向后台管理的 AdminComment。
 
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -24,7 +22,6 @@ pub enum CommentStatus {
 
 impl CommentStatus {
     /// 将数据库或 API 中的状态字符串解析为 CommentStatus，未知值默认回退到 Pending。
-    #[cfg(feature = "server")]
     // 返回值不是 Result（未知值回退/None），不能实现 std::str::FromStr。
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Self {
@@ -103,7 +100,6 @@ pub struct AdminComment {
     /// 当前审核状态。
     pub status: CommentStatus,
     /// 评论创建时间。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
 }
 
@@ -112,7 +108,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(feature = "server")]
     fn comment_status_from_str() {
         assert_eq!(CommentStatus::from_str("pending"), CommentStatus::Pending);
         assert_eq!(CommentStatus::from_str("approved"), CommentStatus::Approved);
@@ -121,7 +116,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "server")]
     fn comment_status_from_str_unknown_defaults_to_pending() {
         assert_eq!(CommentStatus::from_str("unknown"), CommentStatus::Pending);
         assert_eq!(CommentStatus::from_str(""), CommentStatus::Pending);

@@ -1,9 +1,6 @@
 (() => {
-  if (window.__yggNavigationEvents) return;
-  const events = {};
-  window.__yggNavigationEvents = events;
-  window.addEventListener('popstate', (event) => events.pop?.(event), true);
-  document.addEventListener('click', (event) => events.click?.(event));
+  if (window.__yggDocumentNavigation) return;
+  window.__yggDocumentNavigation = true;
   // 重定向或历史恢复可能跳过跨文档过渡，导航本身仍会完成。
   const observeTransition = (event) => {
     const transition = event.viewTransition;

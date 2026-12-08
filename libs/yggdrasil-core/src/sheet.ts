@@ -1,3 +1,9 @@
+declare global {
+  interface Window {
+    __skipViewTransition?: () => void;
+  }
+}
+
 /**
  * 底部抽屉（`.sheet[popover]`）的浏览器端行为。
  *

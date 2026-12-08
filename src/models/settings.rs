@@ -58,26 +58,21 @@ macro_rules! define_settings {
 macro_rules! impl_clamps {
     ($ty:ident { $($item:tt)* }) => {
         impl_clamps!(@consts $($item)*);
-        #[cfg(feature = "server")]
         impl $ty {
             impl_clamps!(@methods $($item)*);
         }
     };
     (@consts) => {};
     (@consts $fn_name:ident($t:ty) = [$min:ident = $min_val:expr, $max:ident = $max_val:expr] $(else $_nan:expr)?; $($rest:tt)*) => {
-        #[cfg(feature = "server")]
         pub const $min: $t = $min_val;
-        #[cfg(feature = "server")]
         pub const $max: $t = $max_val;
         impl_clamps!(@consts $($rest)*);
     };
     (@consts $fn_name:ident($t:ty) = [$min:ident, $max:ident = $max_val:expr]; $($rest:tt)*) => {
-        #[cfg(feature = "server")]
         pub const $max: $t = $max_val;
         impl_clamps!(@consts $($rest)*);
     };
     (@consts $fn_name:ident($t:ty) = min ($min:ident = $min_val:expr); $($rest:tt)*) => {
-        #[cfg(feature = "server")]
         pub const $min: $t = $min_val;
         impl_clamps!(@consts $($rest)*);
     };
@@ -85,7 +80,6 @@ macro_rules! impl_clamps {
         impl_clamps!(@consts $($rest)*);
     };
     (@consts $fn_name:ident($t:ty) = max ($max:ident = $max_val:expr); $($rest:tt)*) => {
-        #[cfg(feature = "server")]
         pub const $max: $t = $max_val;
         impl_clamps!(@consts $($rest)*);
     };
@@ -169,7 +163,6 @@ impl_clamps!(BackupSettings {
     clamp_retention(i32) = [MIN_BACKUP_RETENTION_COUNT = 1, MAX_BACKUP_RETENTION_COUNT = 365];
 });
 
-#[cfg(feature = "server")]
 impl BackupSettings {
     /// 校验 "HH:MM" 是否合法（env 播种等需要严格拒绝脏输入的场景用）。
     pub fn is_valid_time_utc(s: &str) -> bool {
@@ -205,7 +198,6 @@ impl BackupSettings {
     }
 }
 
-#[cfg(feature = "server")]
 fn parse_hhmm(s: &str) -> Option<(u8, u8)> {
     let mut parts = s.trim().split(':');
     let h: u8 = parts.next()?.trim().parse().ok()?;
@@ -254,13 +246,9 @@ pub const DEFAULT_HOME_INTRO: &str =
     "Rust、Go 与前端工程的源码剖析和长文笔记。每一篇，都试着把一个实现讲清楚。";
 pub const DEFAULT_SITE_DESCRIPTION: &str = "Rust、Go 与前端工程的源码剖析和长文笔记。";
 
-#[cfg(any(feature = "server", test))]
 pub const MAX_SITE_GITHUB_URL_LEN: usize = 500;
-#[cfg(any(feature = "server", test))]
 pub const MAX_SITE_DESCRIPTION_LEN: usize = 120;
-#[cfg(any(feature = "server", test))]
 pub const MAX_HOME_TITLE_LEN: usize = 40;
-#[cfg(any(feature = "server", test))]
 pub const MAX_HOME_INTRO_LEN: usize = 200;
 
 define_settings! {
@@ -311,7 +299,6 @@ impl SiteSettings {
     }
 
     /// 站点简介的展示值，未配置时用默认文案。
-    #[cfg(any(feature = "server", test))]
     pub fn description(&self) -> &str {
         if self.site_description.is_empty() {
             DEFAULT_SITE_DESCRIPTION
@@ -321,7 +308,6 @@ impl SiteSettings {
     }
 
     /// 规范化全部字段，写入前调用。
-    #[cfg(any(feature = "server", test))]
     pub fn normalized(&self) -> Self {
         Self {
             github_url: Self::normalize_github_url(&self.github_url),
@@ -336,14 +322,12 @@ impl SiteSettings {
     }
 
     /// 规范化首页标语文本：合并空白与换行为单个空格，再按字符数截断。
-    #[cfg(any(feature = "server", test))]
     pub fn normalize_home_text(text: &str, max_chars: usize) -> String {
         let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
         joined.chars().take(max_chars).collect()
     }
 
     /// 规范化 GitHub 链接：trim、截断、补全 scheme（同时中和 `javascript:`/`data:` 等危险 scheme）。
-    #[cfg(any(feature = "server", test))]
     pub fn normalize_github_url(url: &str) -> String {
         let trimmed = url.trim();
         if trimmed.is_empty() {
@@ -380,7 +364,6 @@ impl_clamps!(SecuritySettings {
 impl SecuritySettings {
     /// 规范化并校验 APP_BASE_URL：trim 后为空表示未配置（返回空串）；否则必须以
     /// `http://` 或 `https://` 开头且带主机名，不合法返回 None。
-    #[cfg(any(feature = "server", test))]
     pub fn parse_app_base_url(url: &str) -> Option<String> {
         let url = url.trim();
         if url.is_empty() {
@@ -503,7 +486,6 @@ impl_clamps!(SsrCacheSettings {
     clamp_edge_ttl_secs(u64) = max MAX_SSR_CACHE_EDGE_TTL_SECS;
 });
 
-#[cfg(feature = "server")]
 pub const MIN_RUNNER_MAX_BYTES: u64 = 1;
 
 define_settings! {
@@ -533,7 +515,6 @@ impl_clamps!(RunnerSettings {
     clamp_task_ttl_secs(u32) = min 1;
 });
 
-#[cfg(feature = "server")]
 impl RunnerSettings {
     /// 规范化语言白名单字符串：拆分、trim、转小写、去空；结果为空则返回 None。
     pub fn normalize_languages(s: &str) -> Option<String> {
@@ -678,7 +659,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "server")]
     fn clamp_bounds_enforce_limits() {
         macro_rules! check {
             ($f:expr => $($i:expr => $o:expr),+ $(,)?) => {
@@ -787,7 +767,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "server")]
     fn backup_time_normalization_and_schedule() {
         use chrono::{TimeZone, Utc};
 
@@ -846,7 +825,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "server")]
     fn runner_normalize_languages() {
         assert!(RunnerSettings::normalize_languages("").is_none());
         assert!(RunnerSettings::normalize_languages("  ,,  ").is_none());

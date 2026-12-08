@@ -90,15 +90,11 @@ RUN if [ "$CN_MIRROR" = "true" ]; then \
             > /usr/local/cargo/config.toml; \
     fi
 
-# 稳定工具链为 Clippy 和 cargo-leptos 提供 wasm32 目标。
+# 安装原生代码的检查与格式化组件。
 RUN if [ "$CN_MIRROR" = "true" ]; then \
         export RUSTUP_DIST_SERVER="${RS_PROXY}" \
         && export RUSTUP_UPDATE_ROOT="${RS_PROXY}/rustup"; \
     fi \
-    && rustup target add wasm32-unknown-unknown \
     && rustup component add clippy rustfmt
-
-# ── cargo-leptos（与生产 Dockerfile 一致）──────────────────────
-RUN cargo install cargo-leptos --version 0.3.13 --locked
 
 WORKDIR /build

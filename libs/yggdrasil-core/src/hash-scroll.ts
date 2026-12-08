@@ -31,7 +31,7 @@ const USER_INPUT_EVENTS: Array<keyof WindowEventMap> = ['wheel', 'touchmove', 'k
 /** 当前活跃的稳定器；重入时先 dispose 上一次，避免泄漏/叠加。 */
 let activeStabilizer: (() => void) | null = null;
 
-window.addEventListener('yggdrasil:navigation-start', () => {
+window.addEventListener('pagehide', () => {
   activeStabilizer?.();
   activeStabilizer = null;
 });
@@ -97,8 +97,11 @@ function stabilizeScrollOnResize(el: Element): void {
 }
 
 export function scrollToHash(): void {
-  // History traversal restores the actual reading position, which may be far below the hash.
-  if (window.__routeTransitions?.isRestoring()) return;
+  // 历史遍历由浏览器恢复实际阅读位置。
+  const navigation = performance.getEntriesByType('navigation')[0] as
+    | PerformanceNavigationTiming
+    | undefined;
+  if (navigation?.type === 'back_forward') return;
   const hash = window.location.hash.slice(1); // 去掉前导 #
   if (!hash) return;
 

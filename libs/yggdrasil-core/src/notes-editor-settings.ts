@@ -257,8 +257,14 @@ export function mountNoteSettings(
     const knowledge = note?.knowledge_version;
     const frozen = locked();
     const key = [
-      note?.id, work, published, knowledge, frozen, state.dirty,
-      note?.deleted_at, state.draft.notebook_ids.join(','),
+      note?.id,
+      work,
+      published,
+      knowledge,
+      frozen,
+      state.dirty,
+      note?.deleted_at,
+      state.draft.notebook_ids.join(','),
     ].join('|');
     if (key === renderedState) return;
     renderedState = key;

@@ -141,7 +141,7 @@ async fn collect_files(
     Ok(())
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};

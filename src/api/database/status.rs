@@ -3,17 +3,13 @@
 //! 数据库运行状态聚合查询（只读）。
 //!
 //! 全部查询走 `pg_catalog` / `pg_stat_*` / `schema_migrations`，零写、零风险。
-//! [`get_db_status`][crate::api::database::status::get_db_status] 在一次 server function 调用里聚合多组数据返回。
+//! /api/get_db_status 在一次 HTTP 请求里聚合多组数据返回。
 
 use crate::api::error::ApiError;
-#[cfg(target_arch = "wasm32")]
-use crate::models::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 数据库状态聚合数据。
@@ -29,7 +25,6 @@ pub struct DbStatus {
     pub migration_version: Option<String>,
     /// 最新迁移的应用时间。
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub migration_applied_at: Option<DateTime<Utc>>,
     /// 用户表清单（按总大小降序）。
     pub tables: Vec<TableInfo>,
@@ -51,10 +46,8 @@ pub struct TableInfo {
     pub index_size_bytes: i64,
     pub total_size_bytes: i64,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub last_vacuum: Option<DateTime<Utc>>,
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub last_analyze: Option<DateTime<Utc>>,
     pub dead_tuples: i64,
     pub live_tuples: i64,
@@ -79,16 +72,14 @@ pub struct ConnInfo {
     pub query_duration_secs: Option<f64>,
 }
 
-admin_endpoint! {
-    GetDbStatus, "get_db_status", get_db_status_request(headers);
-    /// 获取数据库运行状态（只读，管理员）。
-    pub async fn get_db_status() -> Result<DbStatus, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        load_db_status().await
-    }
+/// 获取数据库运行状态（只读，管理员）。
+pub(crate) async fn get_db_status_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<DbStatus, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    load_db_status().await
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
 

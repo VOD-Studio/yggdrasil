@@ -1,7 +1,5 @@
 //! 启动期代码运行器就绪探测（server-only，best-effort，不阻塞启动）。
 
-#![cfg(feature = "server")]
-
 use std::collections::HashSet;
 
 use bollard::query_parameters::ListImagesOptions;

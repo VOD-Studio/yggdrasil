@@ -1,19 +1,16 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
 use crate::models::settings::SystemInfo;
 
-admin_endpoint! {
-    GetSystemInfo, "get_system_info", get_system_info_request(headers);
-    /// 读取系统启动配置的只读快照（面板展示用，密钥类仅展示是否已设置）。
-    pub async fn get_system_info() -> Result<SystemInfo, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        Ok(read_system_info())
-    }
+/// 读取系统启动配置的只读快照（面板展示用，密钥类仅展示是否已设置）。
+pub(crate) async fn get_system_info_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<SystemInfo, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    Ok(read_system_info())
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn read_system_info() -> SystemInfo {
     fn env_parsed<T: std::str::FromStr>(key: &str, default: T) -> T {
         std::env::var(key)

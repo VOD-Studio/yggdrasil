@@ -12,7 +12,7 @@ if (!root) {
 }
 
 // 图片与字体已有压缩，.d.ts 和调试映射也无需生成旁车。
-const asset = /\.(?:js|css|wasm|svg|html|json|xml|webmanifest)$/;
+const asset = /\.(?:js|css|svg|html|json|xml|webmanifest)$/;
 const directories = [root];
 const files: string[] = [];
 for (const dir of directories) {
@@ -63,7 +63,9 @@ function cachedCompression(data: Buffer): Promise<Buffer> {
   const hash = new Bun.CryptoHasher('sha256').update(data).digest('hex');
   const active = inFlight.get(hash);
   if (active) return active;
-  const work = readOrCompress(join(cacheDir, `${hash}.br`), data).finally(() => inFlight.delete(hash));
+  const work = readOrCompress(join(cacheDir, `${hash}.br`), data).finally(() =>
+    inFlight.delete(hash),
+  );
   inFlight.set(hash, work);
   return work;
 }

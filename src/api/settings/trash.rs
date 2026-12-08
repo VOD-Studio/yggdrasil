@@ -1,18 +1,13 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
 #![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
 
 use crate::api::error::ApiError;
 use crate::models::settings::TrashSettings;
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use crate::models::settings as m;
 
 /// Web 与 MCP 共用的回收站配置读取；缺失或非法值回退默认值。
-#[cfg(feature = "server")]
 pub(crate) async fn load_trash_settings(
     client: &tokio_postgres::Client,
 ) -> Result<TrashSettings, AppError> {
@@ -38,7 +33,6 @@ pub(crate) async fn load_trash_settings(
 }
 
 /// Web 与 MCP 共用的配置写入；保留天数统一钳制后写入并返回。
-#[cfg(feature = "server")]
 pub(crate) async fn save_trash_settings(
     client: &tokio_postgres::Client,
     auto_purge_enabled: bool,
@@ -60,36 +54,33 @@ pub(crate) async fn save_trash_settings(
     })
 }
 
-admin_endpoint! {
-    GetTrashSettings, "get_trash_settings", get_trash_settings_request(headers);
-    /// 读取回收站配置。
-    pub async fn get_trash_settings() -> Result<TrashSettings, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        Ok(load_trash_settings(&client).await?)
-    }
+/// 读取回收站配置。
+pub(crate) async fn get_trash_settings_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<TrashSettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    Ok(load_trash_settings(&client).await?)
 }
 
-admin_endpoint! {
-    UpdateTrashSettings, "update_trash_settings", update_trash_settings_request(headers);
-    /// 更新回收站配置（retention_days 会被 clamp 到合法范围后写入）。
-    pub async fn update_trash_settings(
-        auto_purge_enabled: bool,
-        retention_days: i32,
-    ) -> Result<TrashSettings, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let settings = save_trash_settings(&client, auto_purge_enabled, retention_days).await?;
-        tracing::info!(
-            "Trash settings updated: auto_purge={}, retention_days={}",
-            settings.auto_purge_enabled,
-            settings.retention_days
-        );
-        Ok(settings)
-    }
+/// 更新回收站配置（retention_days 会被 clamp 到合法范围后写入）。
+pub(crate) async fn update_trash_settings_request(
+    headers: Option<&http::HeaderMap>,
+    auto_purge_enabled: bool,
+    retention_days: i32,
+) -> Result<TrashSettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let settings = save_trash_settings(&client, auto_purge_enabled, retention_days).await?;
+    tracing::info!(
+        "Trash settings updated: auto_purge={}, retention_days={}",
+        settings.auto_purge_enabled,
+        settings.retention_days
+    );
+    Ok(settings)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

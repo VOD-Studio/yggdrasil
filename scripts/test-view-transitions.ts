@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { launchBrowser, openPage, runCli, spaPush, waitPageReady, watchPage } from './lib/pw.ts';
+import { launchBrowser, openPage, runCli, navigateTo, waitPageReady, watchPage } from './lib/pw.ts';
 
 const BASE = (process.env.VT_BASE || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const SEARCH_QUERY = process.env.VT_SEARCH_QUERY || 'Rust';
@@ -272,7 +272,7 @@ async function ready(page: Page, route: string) {
 async function push(page: Page, route: string) {
   await waitPageReady(page);
   if (await page.locator('html[data-page-ready="true"]').count()) await page.goto(BASE + route);
-  else await spaPush(page, route);
+  else await navigateTo(page, route);
   await ready(page, route);
 }
 
@@ -353,7 +353,7 @@ async function assertLateChunkSkeleton(
     passName: string;
   },
 ) {
-  await spaPush(page, opts.route);
+  await navigateTo(page, opts.route);
   await waitPending(page, true);
   await page.waitForTimeout(200);
   const slot = await page.evaluate(
@@ -611,25 +611,34 @@ async function runPublic(state: BrowserState) {
   console.log('PASS hash-preserves-history-and-skips-animation', hash);
 
   await push(page, '/about/components/button');
-  await page.evaluate(() => {
-    __routeTransitions.push('/about/components/icon-button');
-    __routeTransitions.push(window.location.pathname);
-    __routeTransitions.push('/about/components');
-  });
+  const native = (await page.locator('html[data-page-ready="true"]').count()) > 0;
+  if (native) {
+    await page.evaluate(() => {
+      location.assign('/about/components/icon-button');
+      location.assign('/about/components');
+    });
+  } else {
+    await page.evaluate(() => {
+      __routeTransitions.push('/about/components/icon-button');
+      __routeTransitions.push(window.location.pathname);
+      __routeTransitions.push('/about/components');
+    });
+  }
   await ready(page, '/about/components');
   await page.locator('.showcase-gallery').waitFor();
   console.log('PASS rapid-programmatic-navigation');
 
-  await page.evaluate(() => {
-    __routeTransitions.push('/notes');
-    // 点与当前明暗相反的一段，确保触发圆形扩散。
+  await page.evaluate((nativeNavigation) => {
     const label = document.documentElement.classList.contains('dark') ? '浅色' : '深色';
-    document
-      .querySelector<HTMLElement>(
-        `[data-vt-shell="frontend-header"] .theme-seg [aria-label="${label}"]`,
-      )!
-      .click();
-  });
+    const selector = '[data-vt-shell="frontend-header"] .theme-seg [aria-label="' + label + '"]';
+    if (nativeNavigation) {
+      document.querySelector<HTMLElement>(selector)!.click();
+      location.assign('/notes');
+    } else {
+      __routeTransitions.push('/notes');
+      document.querySelector<HTMLElement>(selector)!.click();
+    }
+  }, native);
   await ready(page, '/notes');
   console.log('PASS navigation-theme-race');
   assert.equal(
@@ -891,8 +900,47 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
   console.log('PASS chunk-late-fade-out');
 }
 
+async function runNativeDelayedDocument({ page, errors }: BrowserState) {
+  await push(page, '/about/components/button');
+  const before = await docId(page);
+  const release = Promise.withResolvers<void>();
+  const scriptRequested = page.waitForRequest('**/yggdrasil-showcase.js*');
+  await page.route('**/yggdrasil-showcase.js*', async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.locator('main a[href="/about/components"]').first().click({ noWaitAfter: true });
+    await page.waitForURL(BASE + '/about/components', { waitUntil: 'commit' });
+    await scriptRequested;
+    await page.locator('.showcase-gallery .showcase-card').first().waitFor();
+    assert.notEqual(await docId(page), before);
+    assert.equal(await page.locator('.route-pending').count(), 0);
+    const scope = page.locator('.showcase-gallery');
+    assert.equal(await scope.locator('.showcase-card').count(), 56);
+    release.resolve();
+    await waitPageReady(page);
+    await scope.locator('.showcase-search input').fill('Checkbox');
+    await scope.locator('#showcase-checkbox').waitFor();
+    assert.equal(await scope.locator('.showcase-card').count(), 1);
+    await page.goBack();
+    await ready(page, '/about/components/button');
+    assert.equal(await page.locator('[style*="view-transition-name: vt-"]').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS delayed-showcase-controller');
+  } finally {
+    release.resolve();
+    await page.unroute('**/yggdrasil-showcase.js*');
+  }
+}
+
 async function chunkLate() {
-  await withScenario(runChunkLateFadeOut);
+  let native = false;
+  await withScenario(async (state) => {
+    native = (await state.page.locator('html[data-page-ready="true"]').count()) > 0;
+    await (native ? runNativeDelayedDocument(state) : runChunkLateFadeOut(state));
+  });
+  if (native) return;
   // 旧页面已滚到页底时，路由骨架仍须在视口内（sticky 槽位贴在页头下方）。
   await withScenario(async ({ page, errors }) => {
     await legacyGalleryLink(page);
@@ -934,7 +982,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await route.continue();
       });
       const requested = page.waitForRequest(chunk);
-      await spaPush(page, '/about/components');
+      await navigateTo(page, '/about/components');
       await requested;
       await waitPending(page, true);
       assert.equal(
@@ -989,7 +1037,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
 
       // 真实点击并检查正文与文档身份，防止 URL 改变或整页刷新掩盖 WASM 已失效。
-      await spaPush(page, '/about/components');
+      await navigateTo(page, '/about/components');
       await ready(page, '/about/components');
       await waitPending(page, false);
       await page.locator('.showcase-gallery').waitFor();
@@ -1073,21 +1121,27 @@ async function admin() {
     await settle(page);
     await push(page, '/admin/assets');
     await page.locator('.admin-assets').waitFor();
-    const settingsChunk = /\/pkg\/split___settings_route_view_.*\.wasm(?:\?|$)/;
-    await delayRoute(page, settingsChunk, 1200);
-    try {
-      await assertLateChunkSkeleton(page, {
-        route: '/admin/settings',
-        slotSelector: 'main > .admin-route-pending',
-        skeletonSelector: 'main .admin-route-pending .skeleton',
-        slotMissingMsg: 'admin route skeleton slot must be displayed',
-        skeletonMsg: 'admin route skeleton must be visible in the viewport',
-        waitDone: () => ready(page, '/admin/settings'),
-        assertSlotRemoved: true,
-        passName: 'admin-chunk-late-skeleton',
-      });
-    } finally {
-      await page.unroute(settingsChunk);
+    if (await page.locator('html[data-page-ready="true"]').count()) {
+      await push(page, '/admin/settings');
+      assert.equal(await page.locator('#settings-scroll').count(), 1);
+      assert.equal(await page.locator('.admin-route-pending').count(), 0);
+    } else {
+      const settingsChunk = /\/pkg\/split___settings_route_view_.*\.wasm(?:\?|$)/;
+      await delayRoute(page, settingsChunk, 1200);
+      try {
+        await assertLateChunkSkeleton(page, {
+          route: '/admin/settings',
+          slotSelector: 'main > .admin-route-pending',
+          skeletonSelector: 'main .admin-route-pending .skeleton',
+          slotMissingMsg: 'admin route skeleton slot must be displayed',
+          skeletonMsg: 'admin route skeleton must be visible in the viewport',
+          waitDone: () => ready(page, '/admin/settings'),
+          assertSlotRemoved: true,
+          passName: 'admin-chunk-late-skeleton',
+        });
+      } finally {
+        await page.unroute(settingsChunk);
+      }
     }
 
     await push(page, '/admin/posts');

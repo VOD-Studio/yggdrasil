@@ -4,12 +4,8 @@
 //! 本表承载路径、尺寸、alt 等管理性字段。`asset_refs` 记录文章引用关系。
 //! 这些结构体通过 serde 在服务端与客户端之间共享序列化。
 //!
-//! id 以 String 承载（SQL 侧 `id::text` 读出、`$1::uuid` 写入），
-//! 避免把 server-only 的 uuid crate 引入 WASM 前端构建。
+//! 素材 ID 在 JSON 中是字符串，数据库字段保持 UUID。
 
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
-#[cfg(feature = "server")]
 use rmcp::schemars;
 use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
@@ -26,7 +22,6 @@ pub struct Asset {
     pub width: i32,
     pub height: i32,
     pub alt: Option<String>,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: chrono::DateTime<chrono::Utc>,
 }
 
@@ -151,7 +146,6 @@ pub enum AssetRefPostStatus {
 impl AssetRefPostStatus {
     /// 由 posts.status + deleted_at 推导（纯函数，便于单测）。
     /// 未识别的 status 一律按草稿处理（保守：不链向前台）。
-    #[cfg(any(feature = "server", test))]
     pub fn resolve(status: &str, deleted_at: Option<chrono::DateTime<chrono::Utc>>) -> Self {
         if deleted_at.is_some() {
             Self::Trashed
@@ -196,7 +190,6 @@ impl<'de> Deserialize<'de> for AssetDto {
             width: i32,
             height: i32,
             alt: Option<String>,
-            #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
             created_at: chrono::DateTime<chrono::Utc>,
             ref_count: i64,
             refs: Vec<AssetRef>,
@@ -222,8 +215,9 @@ impl<'de> Deserialize<'de> for AssetDto {
 }
 
 /// 列表筛选：按引用状态。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
-#[cfg_attr(feature = "server", derive(rmcp::schemars::JsonSchema))]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default, rmcp::schemars::JsonSchema,
+)]
 pub enum AssetFilter {
     #[default]
     All,
@@ -232,8 +226,9 @@ pub enum AssetFilter {
 }
 
 /// 列表排序。
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default)]
-#[cfg_attr(feature = "server", derive(rmcp::schemars::JsonSchema))]
+#[derive(
+    Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Default, rmcp::schemars::JsonSchema,
+)]
 pub enum AssetSort {
     #[default]
     CreatedDesc,

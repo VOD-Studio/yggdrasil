@@ -1,17 +1,4 @@
-/**
- * 拦截文章正文/目录里的 hash 锚点点击，避免被 Leptos 路由器或视图过渡协调器当成站内导航。
- *
- * 背景：Leptos 路由器在 window 上监听 click 拦截站内链接，视图过渡协调器
- * （route-transitions.ts）在 document 冒泡阶段接管站内链接。点击 inner_html 注入的
- * 原生 <a href="#id"> 时，两者都会把它当作一次路由请求，原生 fragment-scroll 被
- * preventDefault 掉，表现为「点击锚点不滚动」或整页重绘。
- *
- * 修复：在 capture 阶段（早于上述两个冒泡监听器）拦截指向同页 hash 的 <a> 点击，
- * stopPropagation 阻止事件到达它们，自行滚动到标题（scrollToHeading 手动扣除 header
- * 高度）并用 history.replaceState 更新 URL hash（不触发 popstate/hashchange，避免抖动）。
- *
- * 例外：带 data-app-anchor 祖先的链接不接管，由所在组件的 on:click 自行滚动。
- */
+// 同页锚点保留地址并平滑滚动，计入固定页头高度。
 
 import { scrollToHeading } from './scroll-to-heading';
 
@@ -20,8 +7,7 @@ let installed = false;
 /**
  * 安装全局 hash 锚点点击拦截器。幂等：重复调用安全。
  *
- * 用 capture 阶段 + 在 window 上注册，保证在路由器与协调器的监听器之前执行；
- * stopPropagation 阻止事件继续传播，路由器不会收到这个事件。
+ * 在捕获阶段处理同页链接，防止下层监听器再次处理。
  */
 export function initAnchorClick(): void {
   if (installed) return;
@@ -70,7 +56,7 @@ export function initAnchorClick(): void {
       const el = document.getElementById(id);
       if (!el) return; // 目标不存在：放行，交还原生行为（不滚动但不刷新）
 
-      // 阻止事件继续传播到路由器与协调器的监听器。
+      // 阻止重复处理同一链接。
       event.stopPropagation();
       event.preventDefault();
 
@@ -81,9 +67,8 @@ export function initAnchorClick(): void {
       // 这样地址栏显示当前章节，刷新页面也能 scrollToHash 回到原位。
       if (window.location.hash !== href) {
         history.replaceState(history.state, '', href);
-        window.__routeTransitions?.syncHash();
       }
     },
-    true, // capture：在路由器的冒泡监听器之前执行
+    true, // capture
   );
 }

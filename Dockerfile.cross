@@ -9,8 +9,8 @@
 # The build is split into TWO native-arm64 builder stages because the two
 # toolchains it needs cannot live in one base image:
 #
-#   Stage A (frontend, rust:1.100-trixie / glibc)  — cargo-leptos + nightly wasm32.
-#     Builds the WASM client + JS libs + syntax highlighting, KaTeX and site CSS.
+#   Stage A (assets, rust:1.100-trixie / glibc) uses Bun.
+#     Builds browser libraries, syntax highlighting, KaTeX and site CSS.
 #
 #   Stage B (server, rust:1.100-alpine3.24 / musl) — the ONLY reliable zig
 #     source in China is Alpine's apk (TUNA mirror). ziglang.org is unreachable,
@@ -68,7 +68,7 @@ RUN if [ "$CN_MIRROR" = "true" ]; then \
 #   - cmake/clang/nasm/libssl-dev: libwebp (zenwebp), ring, syntect
 #   - curl/gnupg/ca-certificates: download tooling
 # (musl-tools / the x86_64 musl target are NOT needed here — the server
-# binary is built in Stage B now; this stage only emits the WASM client.)
+# binary is built in Stage B now; this stage only assembles static assets.)
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         build-essential \
@@ -119,27 +119,7 @@ RUN if [ "$CN_MIRROR" = "true" ]; then \
 
 WORKDIR /build
 
-# 独立文档出口共用 Bun 与宿主 Rust，WASM 工具只装到应用构建阶段。
-FROM doc-toolchain AS frontend-toolchain
-
-# Release WASM is compiled with a pinned nightly (-Zbuild-std, panic=immediate-abort;
-# see WASM_NIGHTLY in the Makefile). Keep this ARG in sync with that variable.
-ARG WASM_NIGHTLY=nightly-2026-12-02
-
-# The frontend stage only builds the WASM client bundle — it needs just the
-# wasm32 target on the pinned nightly. (Server musl targets moved to Stage B.)
-# RUSTUP_DIST_SERVER is exported inline (only rustup-download that needs it).
-RUN if [ "$CN_MIRROR" = "true" ]; then \
-        export RUSTUP_DIST_SERVER="${RS_PROXY}" \
-        && export RUSTUP_UPDATE_ROOT="${RS_PROXY}/rustup"; \
-    fi \
-    && rustup toolchain install "$WASM_NIGHTLY" --profile minimal \
-        --component rust-src --target wasm32-unknown-unknown
-
-# --- cargo-leptos: 前端构建（wasm-bindgen、分包、CSS）。版本与 Makefile 同步。 ---
-RUN cargo install cargo-leptos --version 0.3.13 --locked
-
-FROM frontend-toolchain AS frontend
+FROM doc-toolchain AS frontend
 
 # 只复制发布安装需要的清单与补丁，依赖层可跨源码改动复用。
 COPY libs/package.json libs/bunfig.toml libs/bun.lock libs/
@@ -180,24 +160,13 @@ COPY . .
 # rendering as bare spans without KaTeX fonts).
 RUN make build-assets RELEASE_LIBS_READY=1
 
-# 用 cargo-leptos 构建分包前端（wasm/js/css → target/site，hash.txt → target/release）。
-# make build-frontend 使用固定 nightly + build-std（见 Makefile 的 LEPTOS_WASM_ENV）。
-# 发布的 musl 服务端由 server stage 构建。cache mount（fe-target）只在本 RUN 期间存在，
-# 因此 hash.txt 在同一 RUN 内先拷到 /build/hash.txt，再由 build-release.ts 把
-# target/site 与 hash.txt 装配进 /build/dist。
-ARG WASM_FRONTEND_JOBS=2
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,id=fe-target,target=/build/target,sharing=locked \
-    make build-frontend && \
-    cp target/release/hash.txt /build/hash.txt && \
-    bun scripts/build-release.ts --out /build/dist --hash /build/hash.txt
+RUN bun scripts/build-release.ts --out /build/dist
 
 # 与本地发布共用预压缩规则；查找或压缩失败时立即终止构建。
 RUN --mount=type=cache,id=ygg-precompress,target=/build/target/precompress-cache \
     make precompress RELEASE_OUT=/build/dist
 
-# 校验发布产物：清单摘要、hash.txt 指向的产物、分包清单闭包与 .br 旁车。
+# 校验发布清单与预压缩资源。
 RUN bun scripts/build-release.ts --verify --out /build/dist
 
 
@@ -283,14 +252,10 @@ COPY . .
 # the host `cross` toolchain are gone — the binary is produced entirely inside
 # this container now, so `make docker-amd64` needs nothing on the host but
 # Docker itself.
-# cargo zigbuild 交叉编译 server 到 x86_64-musl。srv-target cache id 独立于
-# frontend 的 fe-target(产物架构不同,混用会让 cargo 困惑)。registry/git 共享。
-# erase_components 必须与前端 WASM 一致（见 .cargo/config.toml），这里显式给出，
-# 不依赖 zigbuild 对 [build] rustflags 的合并方式。
+# x86_64-musl 交叉编译缓存独立于文档构建。
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=srv-target,target=/build/target,sharing=locked \
-    RUSTFLAGS="--cfg erase_components" \
     cargo zigbuild --release --locked --target x86_64-unknown-linux-musl --bin yggdrasil \
     && cp target/x86_64-unknown-linux-musl/release/yggdrasil /build/server
 
@@ -313,15 +278,13 @@ WORKDIR /app
 # Copy the static x86_64 musl server binary and the bundled public assets.
 COPY --from=server --chown=65534:65534 /build/server /app/server
 COPY --from=frontend --chown=65534:65534 /build/dist/public /app/public
-# 服务端启动时从可执行文件同目录读取 hash.txt，校验前端产物与二进制配套。
-COPY --from=frontend --chown=65534:65534 /build/dist/hash.txt /app/hash.txt
 COPY --from=frontend --chown=65534:65534 /build/uploads /app/uploads
 COPY --from=frontend --chown=65534:65534 /build/backups /app/backups
 
 # The app checks for DATABASE_URL on startup even though this image is intended
 # to run without a real database. A placeholder is enough to let the server boot.
 ENV DATABASE_URL=postgres://postgres:postgres@localhost:5432/yggdrasil
-ENV LEPTOS_SITE_ROOT=/app/public
+ENV YGG_SITE_ROOT=/app/public
 ENV IP=0.0.0.0
 ENV PORT=3000
 ENV RUST_LOG=info

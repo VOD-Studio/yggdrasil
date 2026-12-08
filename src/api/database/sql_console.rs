@@ -14,15 +14,10 @@
 use crate::api::error::ApiError;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
 use crate::api::database::read_only::{executed_statements, is_read_only_statement};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use sqlparser::dialect::PostgreSqlDialect;
-#[cfg(feature = "server")]
 use sqlparser::parser::Parser;
 
 #[derive(Deserialize, Serialize, Debug, Clone, Copy)]
@@ -55,7 +50,6 @@ pub struct SqlResult {
 // 故这些符号也需 gate，否则非 server 构建会报 dead_code）。
 
 /// 结果行数上限（超出截断 + 提示）。
-#[cfg(feature = "server")]
 const MAX_ROWS: usize = 500;
 
 /// 绝对禁止的语句关键词（字符串预检，sqlparser 无 ObjectType::Database/Schema）。
@@ -66,7 +60,6 @@ const MAX_ROWS: usize = 500;
 /// `DROP\tDATABASE`、`DROP\nDATABASE` 等绕过单空格子串的写法都能命中。
 /// 关键背景：sqlparser 的 PostgreSqlDialect 无法解析 DROP/CREATE DATABASE，
 /// 这类语句【没有 AST 兜底】，字符串预检是唯一防线，故必须 token 级鲁棒。
-#[cfg(feature = "server")]
 const ABSOLUTELY_FORBIDDEN: &[&[&str]] = &[
     &["drop", "database"],
     &["drop", "schema"],
@@ -80,7 +73,6 @@ const ABSOLUTELY_FORBIDDEN: &[&[&str]] = &[
 ///
 /// 用 token 序列而非 `contains()` 是为了拦多空格/制表符/换行绕过——
 /// `drop   database` 在子串匹配下漏，在 token 序列下命中。
-#[cfg(feature = "server")]
 fn is_absolutely_forbidden(sql: &str) -> Option<&'static str> {
     // 规范化：小写 + 按任意空白拆分 + 去掉 token 尾部的 , ; ( )
     let lowered = sql.to_lowercase();
@@ -105,7 +97,6 @@ fn is_absolutely_forbidden(sql: &str) -> Option<&'static str> {
 }
 
 /// 护栏检查返回值。
-#[cfg(feature = "server")]
 #[derive(Debug)]
 enum GuardResult {
     Allowed,
@@ -119,7 +110,6 @@ enum GuardResult {
 ///
 /// 逐条检查语句本身及其内部会被执行的语句（`EXPLAIN ANALYZE` 内层、WITH 中的
 /// INSERT/UPDATE/DELETE），防止包一层就绕过护栏。
-#[cfg(feature = "server")]
 fn check_guards(asts: &[sqlparser::ast::Statement], confirm_dangerous: bool) -> GuardResult {
     use sqlparser::ast::{ObjectType, Statement};
 
@@ -174,7 +164,6 @@ fn check_guards(asts: &[sqlparser::ast::Statement], confirm_dangerous: bool) -> 
 }
 
 /// 提取语句类型名（AST 变体名，如 "Select"/"Insert"/"Update"）。
-#[cfg(feature = "server")]
 fn statement_type_name(stmt: &sqlparser::ast::Statement) -> String {
     use sqlparser::ast::Statement;
     let name = match stmt {
@@ -196,7 +185,6 @@ fn statement_type_name(stmt: &sqlparser::ast::Statement) -> String {
 ///
 /// 查询与 EXPLAIN 的判定与数据导出共用 [`is_read_only_statement`]：
 /// `EXPLAIN ANALYZE <DML>`、data-modifying CTE、`SELECT INTO`、行锁查询都算写。
-#[cfg(feature = "server")]
 fn is_read_only(stmt: &sqlparser::ast::Statement) -> bool {
     use sqlparser::ast::Statement;
     is_read_only_statement(stmt)
@@ -226,12 +214,10 @@ fn is_read_only(stmt: &sqlparser::ast::Statement) -> bool {
 /// SQL 控制台执行写操作（INSERT/UPDATE/DELETE/TRUNCATE/ALTER/DROP 等）可能直改
 /// posts/comments/tags 等业务表，绕过 server function 的正常缓存失效路径。
 /// 抽成纯函数便于单测「哪些语句集合应触发兜底失效」。
-#[cfg(feature = "server")]
 fn writes_affect_cache(stmts: &[sqlparser::ast::Statement]) -> bool {
     stmts.iter().any(|s| !is_read_only(s))
 }
 
-#[cfg(feature = "server")]
 fn col_json<'a, T: tokio_postgres::types::FromSql<'a> + serde::Serialize>(
     row: &'a tokio_postgres::Row,
     idx: usize,
@@ -244,7 +230,6 @@ fn col_json<'a, T: tokio_postgres::types::FromSql<'a> + serde::Serialize>(
 }
 
 /// 把一列的值转成 JSON（按 PG 类型名分发）。
-#[cfg(feature = "server")]
 fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
     match row
         .columns()
@@ -263,61 +248,62 @@ fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
     }
 }
 
-admin_endpoint! {
-    ExecuteSql, "execute_sql", execute_sql_request(headers);
-    /// 执行 SQL（全读写，管理员）。护栏见模块文档。
-    pub async fn execute_sql(sql: String, opts: ExecuteSqlOpts) -> Result<SqlResult, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
+/// 执行 SQL（全读写，管理员）。护栏见模块文档。
+pub(crate) async fn execute_sql_request(
+    headers: Option<&http::HeaderMap>,
+    sql: String,
+    opts: ExecuteSqlOpts,
+) -> Result<SqlResult, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
-        // 护栏 1（绝禁）：token 序列预检（防多空格绕过）
-        if let Some(name) = is_absolutely_forbidden(&sql) {
-            return Err(AppError::BadRequest(format!("禁止的操作：{}", name)).into());
-        }
-
-        let asts = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
-            .map_err(|e| AppError::BadRequest(format!("SQL 解析失败：{e}")))?;
-        if asts.is_empty() {
-            return Err(AppError::BadRequest("空的 SQL 语句".into()).into());
-        }
-
-        if asts.len() > 1 && !opts.allow_multi {
-            return Err(
-                AppError::BadRequest("检测到多条语句，请勾选「允许多语句」后再执行".into()).into(),
-            );
-        }
-
-        // 护栏 1+2：AST 检查
-        match check_guards(&asts, opts.confirm_dangerous) {
-            GuardResult::Forbidden(msg) => return Err(AppError::BadRequest(msg).into()),
-            GuardResult::NeedsConfirm => {
-                return Err(AppError::BadRequest(
-                    "高危操作（DROP/TRUNCATE/ALTER），需勾选「我了解后果」".into(),
-                )
-                .into());
-            }
-            GuardResult::Allowed => {}
-        }
-
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let start = std::time::Instant::now;
-
-        // 逐条执行 AST 重序列化结果，确保执行语句与护栏检查完全一致。
-        let mut last_result = SqlResult::default();
-        for stmt in &asts {
-            let stmt_sql = stmt.to_string();
-            last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
-            if last_result.error.is_some() {
-                break;
-            }
-        }
-        // 含写语句时全量兜底失效缓存，避免控制台直改业务表后读到陈旧数据。
-        if writes_affect_cache(&asts) {
-            crate::cache::invalidate_all_post_caches();
-            crate::cache::invalidate_all_comments();
-            crate::ssr_cache::invalidate_ssr_all_public();
-        }
-        Ok(last_result)
+    // 护栏 1（绝禁）：token 序列预检（防多空格绕过）
+    if let Some(name) = is_absolutely_forbidden(&sql) {
+        return Err(AppError::BadRequest(format!("禁止的操作：{}", name)).into());
     }
+
+    let asts = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
+        .map_err(|e| AppError::BadRequest(format!("SQL 解析失败：{e}")))?;
+    if asts.is_empty() {
+        return Err(AppError::BadRequest("空的 SQL 语句".into()).into());
+    }
+
+    if asts.len() > 1 && !opts.allow_multi {
+        return Err(
+            AppError::BadRequest("检测到多条语句，请勾选「允许多语句」后再执行".into()).into(),
+        );
+    }
+
+    // 护栏 1+2：AST 检查
+    match check_guards(&asts, opts.confirm_dangerous) {
+        GuardResult::Forbidden(msg) => return Err(AppError::BadRequest(msg).into()),
+        GuardResult::NeedsConfirm => {
+            return Err(AppError::BadRequest(
+                "高危操作（DROP/TRUNCATE/ALTER），需勾选「我了解后果」".into(),
+            )
+            .into());
+        }
+        GuardResult::Allowed => {}
+    }
+
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let start = std::time::Instant::now;
+
+    // 逐条执行 AST 重序列化结果，确保执行语句与护栏检查完全一致。
+    let mut last_result = SqlResult::default();
+    for stmt in &asts {
+        let stmt_sql = stmt.to_string();
+        last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
+        if last_result.error.is_some() {
+            break;
+        }
+    }
+    // 含写语句时全量兜底失效缓存，避免控制台直改业务表后读到陈旧数据。
+    if writes_affect_cache(&asts) {
+        crate::cache::invalidate_all_post_caches();
+        crate::cache::invalidate_all_comments();
+        crate::ssr_cache::invalidate_ssr_all_public();
+    }
+    Ok(last_result)
 }
 
 /// 执行单条语句，返回结果。
@@ -325,12 +311,10 @@ admin_endpoint! {
 /// `stmt_sql` 必须是 `stmt` 重序列化后的**单条**语句 SQL（不含其他语句），
 /// 保证护栏检查的 AST 与实际执行的语句一致。
 /// 把 admin-only SQL 执行错误限制在可控长度，避免异常文本撑大 server function 响应。
-#[cfg(feature = "server")]
 fn format_sql_error(error: impl std::fmt::Display) -> String {
     error.to_string().chars().take(2_000).collect()
 }
 
-#[cfg(feature = "server")]
 async fn execute_one(
     client: &deadpool_postgres::Object,
     stmt: &sqlparser::ast::Statement,
@@ -419,7 +403,7 @@ async fn execute_one(
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

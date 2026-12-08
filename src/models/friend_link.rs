@@ -1,7 +1,5 @@
 //! 友链模型。
 
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -15,8 +13,6 @@ pub struct FriendLink {
     pub description: String,
     pub sort_order: i32,
     pub is_active: bool,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
 }

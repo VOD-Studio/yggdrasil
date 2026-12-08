@@ -7,22 +7,14 @@
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
-#[cfg(feature = "server")]
-use http::{header::SET_COOKIE, HeaderMap, HeaderValue};
-#[cfg(not(feature = "server"))]
-use leptos::prelude::*;
+use http::{HeaderMap, HeaderValue};
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::auth::{password, session};
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 use crate::models::user::PublicUser;
-#[cfg(feature = "server")]
 use crate::models::user::{SessionUser, UserRole};
 
-#[cfg(feature = "server")]
 fn validate_username(username: &str) -> Result<(), String> {
     let len = username.chars().count();
     if !(3..=50).contains(&len) {
@@ -34,7 +26,6 @@ fn validate_username(username: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(feature = "server")]
 pub(crate) fn validate_email(email: &str) -> Result<(), String> {
     if !crate::utils::server::EMAIL_REGEX.is_match(email) {
         return Err("邮箱格式不正确".to_string());
@@ -42,12 +33,10 @@ pub(crate) fn validate_email(email: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(feature = "server")]
 /// 密码长度上限（字节）：纵深防御，避免 Argon2 对超大输入做无意义的线性哈希扫描
 /// （Argon2 本身的 memory_cost 才是主要开销，这里只是零成本兜底）。
 const MAX_PASSWORD_BYTES: usize = 256;
 
-#[cfg(feature = "server")]
 pub(crate) fn validate_password(password: &str) -> Result<(), String> {
     if password.len() < 8 {
         return Err("密码长度至少 8 位".to_string());
@@ -59,7 +48,6 @@ pub(crate) fn validate_password(password: &str) -> Result<(), String> {
 }
 
 /// Argon2 是 memory-hard 计算，统一在 `spawn_blocking` 中执行，避免阻塞 Tokio worker。
-#[cfg(feature = "server")]
 pub(crate) async fn hash_password_blocking(pw: String) -> Result<String, AppError> {
     tokio::task::spawn_blocking(move || password::hash_password(&pw))
         .await
@@ -67,7 +55,6 @@ pub(crate) async fn hash_password_blocking(pw: String) -> Result<String, AppErro
         .map_err(|_| AppError::Internal("密码处理失败"))
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn verify_password_blocking(pw: String, hash: String) -> Result<bool, AppError> {
     tokio::task::spawn_blocking(move || password::verify_password(&pw, &hash))
         .await
@@ -86,7 +73,6 @@ pub struct AuthResponse {
     pub token: Option<String>,
 }
 
-#[cfg(feature = "server")]
 impl AuthResponse {
     pub(crate) fn ok(message: impl Into<String>) -> Self {
         Self {
@@ -105,22 +91,6 @@ impl AuthResponse {
     }
 }
 
-/// 用户注册。
-///
-/// 校验用户名、邮箱、密码；仅在 `users` 表为空（站点未初始化）时允许注册，
-/// 首个用户成为 admin。之后一律返回 "Registration is closed"，
-/// 不随管理员角色变化（如被降级为 blocked）重新开放。
-#[cfg_attr(not(feature = "server"), server(Register, endpoint = "register", input = leptos::server_fn::codec::Json))]
-pub async fn register(
-    username: String,
-    email: String,
-    password: String,
-) -> Result<AuthResponse, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    register_request(headers.as_ref(), username, email, password).await
-}
-
-#[cfg(feature = "server")]
 pub(crate) async fn register_request(
     headers: Option<&HeaderMap>,
     username: String,
@@ -178,22 +148,6 @@ pub(crate) async fn register_request(
     })
 }
 
-/// 用户登录。
-///
-/// 验证用户名/邮箱与密码，生成会话并写入 HttpOnly Cookie；
-/// 同一用户活跃会话数超过 `MAX_SESSIONS_PER_USER` 时删除最早会话。
-#[cfg_attr(not(feature = "server"), server(Login, endpoint = "login", input = leptos::server_fn::codec::Json))]
-pub async fn login(username: String, password: String) -> Result<AuthResponse, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    let mut set_cookie = None;
-    let result = login_request(headers.as_ref(), username, password, &mut set_cookie).await;
-    if let Some(value) = set_cookie {
-        crate::request_ctx::append_response_header(SET_COOKIE, value);
-    }
-    result
-}
-
-#[cfg(feature = "server")]
 pub(crate) async fn login_request(
     headers: Option<&HeaderMap>,
     username: String,
@@ -299,19 +253,6 @@ pub(crate) async fn login_request(
     Ok(AuthResponse::ok("登录成功"))
 }
 
-/// 用户登出：清空客户端 session Cookie 并删除数据库中对应会话记录。
-#[cfg_attr(not(feature = "server"), server(Logout, endpoint = "logout", input = leptos::server_fn::codec::Json))]
-pub async fn logout() -> Result<AuthResponse, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    let mut set_cookie = None;
-    let result = logout_request(headers.as_ref(), &mut set_cookie).await;
-    if let Some(value) = set_cookie {
-        crate::request_ctx::append_response_header(SET_COOKIE, value);
-    }
-    result
-}
-
-#[cfg(feature = "server")]
 pub(crate) async fn logout_request(
     headers: Option<&HeaderMap>,
     set_cookie: &mut Option<HeaderValue>,
@@ -348,7 +289,6 @@ pub struct CurrentUserResponse {
     pub user: Option<PublicUser>,
 }
 
-#[cfg(feature = "server")]
 /// 根据会话 token 查询对应用户（不含密码哈希，供会话缓存使用）。
 ///
 /// 优先命中内存缓存，避免每次请求都执行完整用户查询；未命中时回查数据库并回填缓存。
@@ -446,14 +386,6 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
     Ok(user)
 }
 
-/// 获取当前登录用户的公开信息。
-#[cfg_attr(not(feature = "server"), server(GetCurrentUser, endpoint = "get_current_user", input = leptos::server_fn::codec::Json))]
-pub async fn get_current_user() -> Result<CurrentUserResponse, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    current_user_request(headers.as_ref()).await
-}
-
-#[cfg(feature = "server")]
 pub(crate) async fn current_user_request(
     headers: Option<&HeaderMap>,
 ) -> Result<CurrentUserResponse, ApiError> {
@@ -467,16 +399,6 @@ pub(crate) async fn current_user_request(
     Ok(CurrentUserResponse { user })
 }
 
-#[cfg(feature = "server")]
-/// 获取当前登录用户并要求其为 admin，否则返回 401/403。
-///
-/// 供其它服务端接口内部调用。
-pub async fn get_current_admin_user() -> Result<SessionUser, ApiError> {
-    let headers = crate::request_ctx::request_headers();
-    admin_user_request(headers.as_ref()).await
-}
-
-#[cfg(feature = "server")]
 pub(crate) async fn admin_user_request(
     headers: Option<&HeaderMap>,
 ) -> Result<SessionUser, ApiError> {
@@ -498,7 +420,6 @@ pub(crate) async fn admin_user_request(
 /// 初始管理员配置（来自 `ADMIN_*` 环境变量）。
 ///
 /// 不实现 `Debug`，避免日志意外泄露密码。
-#[cfg(feature = "server")]
 struct AdminEnvConfig {
     username: String,
     email: String,
@@ -509,7 +430,6 @@ struct AdminEnvConfig {
 ///
 /// 三个变量任一缺失或为空 → 返回 `None`（特性关闭）。
 /// 用户名/邮箱会 trim；密码原样保留（允许含空格）。
-#[cfg(feature = "server")]
 fn parse_admin_env() -> Option<AdminEnvConfig> {
     let username = std::env::var("ADMIN_USERNAME").ok()?;
     let username = username.trim().to_string();
@@ -535,7 +455,6 @@ fn parse_admin_env() -> Option<AdminEnvConfig> {
 /// `ADMIN_*` 初始管理员环境变量是否全部就位（即启动同步特性是否激活）。
 ///
 /// 激活时每次启动都会用 env 覆盖邮箱与密码——个人信息页据此显示提示横幅。
-#[cfg(feature = "server")]
 pub(crate) fn admin_env_active() -> bool {
     parse_admin_env().is_some()
 }
@@ -554,7 +473,6 @@ pub(crate) fn admin_env_active() -> bool {
 ///    创建失败（`idx_one_admin` 部分唯一索引保证全库仅一个 admin），warn 提示。
 ///
 /// 失败只告警不阻断启动（与 BACKUP_* 播种一致）。
-#[cfg(feature = "server")]
 pub(crate) async fn sync_admin_from_env(client: &tokio_postgres::Client) -> Result<(), AppError> {
     let Some(cfg) = parse_admin_env() else {
         return Ok(());
@@ -679,7 +597,6 @@ pub(crate) async fn sync_admin_from_env(client: &tokio_postgres::Client) -> Resu
     Ok(())
 }
 
-#[cfg(feature = "server")]
 /// 原生 Axum 路由的 admin 前置校验：cookie → session → role。
 ///
 /// 这些路由不经过 server fn 上下文，只能从请求头取 session。失败返回
@@ -704,7 +621,7 @@ pub(crate) async fn require_admin_from_headers(
     Ok(user)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -716,7 +633,8 @@ mod tests {
                 crate::db::fresh_db("ygg_mcp_test", "TRUNCATE users RESTART IDENTITY CASCADE")
                     .await;
             let submit = |name: &'static str| {
-                register(
+                register_request(
+                    None,
                     name.into(),
                     format!("{name}@example.com"),
                     "test-password".into(),
@@ -783,7 +701,7 @@ mod tests {
                 .await.unwrap();
             crate::cache::invalidate_security_settings();
 
-            assert!(login("session@example.com".into(), password.into()).await.unwrap().success);
+            assert!(login_request(None, "session@example.com".into(), password.into(), &mut None).await.unwrap().success);
             let sessions = client.query(
                 "SELECT token_hash::text, generation FROM sessions WHERE user_id = 1 AND expires_at > NOW()
                  ORDER BY created_at, id",
@@ -930,7 +848,9 @@ mod tests {
                 .await
                 .unwrap()
                 .get(0);
-            let pending = tokio::spawn(login("race_admin".into(), before.into()));
+            let pending = tokio::spawn(async move {
+                login_request(None, "race_admin".into(), before.into(), &mut None).await
+            });
             crate::db::wait_for_db_lock(&client, blocker).await;
             tx.execute(
                 "UPDATE users SET password_hash = $1, session_generation = session_generation + 1
@@ -952,7 +872,7 @@ mod tests {
                 0
             );
             assert!(
-                login("race_admin".into(), after.into())
+                login_request(None, "race_admin".into(), after.into(), &mut None)
                     .await
                     .unwrap()
                     .success

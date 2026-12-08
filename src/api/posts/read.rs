@@ -2,40 +2,30 @@
 //!
 //! 提供按 id（管理员）、按 slug（公开，含上下篇导航）、管理员预览（含草稿）以及
 //! 首页最新一篇目录预览四种读接口。
-//! Leptos server function，注册在 `/api` 路径下。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
-#[cfg(feature = "server")]
 use std::sync::Arc;
 
-#[cfg(feature = "server")]
 use super::helpers::row_to_post_full;
-#[cfg(feature = "server")]
 use super::queries::{self, POST_TAGS_AGG, POST_TAGS_FROM};
-#[cfg(feature = "server")]
 use super::types::{PostOutline, OUTLINE_PREVIEW_LIMIT};
 use super::types::{PublicPostResponse, SinglePostResponse};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use crate::models::{post::Post, public_post::PublicPost};
 
-admin_endpoint! {
-    GetPostById, "get_post_by_id", get_post_by_id_request(headers);
-    /// 根据文章 id 获取详情（admin 权限，不缓存）。
-    pub async fn get_post_by_id(post_id: i32) -> Result<SinglePostResponse, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let post = queries::fetch_post_by_id(&client, post_id, None).await?;
-        Ok(SinglePostResponse { post })
-    }
+/// 根据文章 id 获取详情（admin 权限，不缓存）。
+pub(crate) async fn get_post_by_id_request(
+    headers: Option<&http::HeaderMap>,
+    post_id: i32,
+) -> Result<SinglePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let post = queries::fetch_post_by_id(&client, post_id, None).await?;
+    Ok(SinglePostResponse { post })
 }
 
 /// 旧客户端的公开文章详情接口，返回包含 Markdown 的完整响应。
-#[cfg_attr(not(feature = "server"), server(GetPostBySlug, endpoint = "get_post_by_slug", input = leptos::server_fn::codec::Json))]
 pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiError> {
     Ok(SinglePostResponse {
         post: read_published_post(&slug, true).await?,
@@ -43,7 +33,6 @@ pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiErr
 }
 
 /// 阅读页使用独立协议，避免新部署破坏已打开页面的旧客户端。
-#[cfg_attr(not(feature = "server"), server(GetPublicPostBySlug, endpoint = "get_public_post_by_slug", input = leptos::server_fn::codec::Json))]
 pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
     Ok(PublicPostResponse {
         post: load_public_post(&slug).await?.as_deref().cloned(),
@@ -51,7 +40,6 @@ pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse,
 }
 
 /// 阅读页直接使用缓存中的正文，不复制整篇文章。
-#[cfg(feature = "server")]
 pub(crate) async fn load_public_post(slug: &str) -> Result<Option<Arc<PublicPost>>, ApiError> {
     let (cache_gen, cached) = crate::cache::get_post_by_slug(slug).await;
     if let Some(post) = cached {
@@ -66,7 +54,6 @@ pub(crate) async fn load_public_post(slug: &str) -> Result<Option<Arc<PublicPost
     Ok(post)
 }
 
-#[cfg(feature = "server")]
 async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Option<Post>, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
@@ -117,22 +104,21 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
     }
 }
 
-admin_endpoint! {
-    GetPostPreview, "get_post_preview", get_post_preview_request(headers);
-    /// 管理员按 slug 预览文章（含草稿），不缓存、不带上下篇导航。
-    pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let post = queries::fetch_post_by_slug(&client, &slug, false).await?;
-        Ok(SinglePostResponse { post })
-    }
+/// 管理员按 slug 预览文章（含草稿），不缓存、不带上下篇导航。
+pub(crate) async fn get_post_preview_request(
+    headers: Option<&http::HeaderMap>,
+    slug: String,
+) -> Result<SinglePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let post = queries::fetch_post_by_slug(&client, &slug, false).await?;
+    Ok(SinglePostResponse { post })
 }
 
 /// 获取最新一篇已发布文章的目录预览；没有文章或文章没有小节时返回 `None`。
 ///
 /// 排序与 `list_published_posts` 一致，前台再用 slug 核对首篇，防止两次读取之间
 /// 有新文章发布造成错配。
-#[cfg(feature = "server")]
 pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
     let (cache_gen, cached) = crate::cache::get_latest_outline().await;
     if let Some(cached) = cached {
@@ -157,7 +143,6 @@ pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
     Ok(outline)
 }
 
-#[cfg(feature = "server")]
 fn outline_from_toc(slug: String, toc_html: &str) -> Option<PostOutline> {
     let sections = crate::utils::toc::toc_sections(toc_html, OUTLINE_PREVIEW_LIMIT);
     (sections.total > 0).then(|| PostOutline {
@@ -167,7 +152,7 @@ fn outline_from_toc(slug: String, toc_html: &str) -> Option<PostOutline> {
     })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

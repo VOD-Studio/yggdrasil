@@ -11,8 +11,7 @@
  * 且事件在 applyDarkClass 之前触发(编辑器换肤先于 class 翻转,同一 reflow 捕获)。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { THEME_CHANGE_EVENT } from './theme-transition';
-import './index';
+import { applyResolvedTheme, startThemeTransition, THEME_CHANGE_EVENT } from './theme-transition';
 import { beginTransition } from './view-transition-lifecycle';
 import {
   clearNativeTransitions,
@@ -36,7 +35,7 @@ describe('startThemeTransition', () => {
   it('降级:无 startViewTransition 时,亮→暗(无 dark class 时 add)', () => {
     expect(document.documentElement.classList.contains('dark')).toBe(false);
 
-    window.__startThemeTransition(100, 200);
+    startThemeTransition(100, 200);
 
     expect(document.documentElement.classList.contains('dark')).toBe(true);
   });
@@ -44,7 +43,7 @@ describe('startThemeTransition', () => {
   it('降级:无 startViewTransition 时,暗→亮(有 dark class 时 remove)', () => {
     document.documentElement.classList.add('dark');
 
-    window.__startThemeTransition(100, 200);
+    startThemeTransition(100, 200);
 
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
@@ -63,7 +62,7 @@ describe('startThemeTransition', () => {
       writable: true,
     });
 
-    window.__startThemeTransition(100, 200);
+    startThemeTransition(100, 200);
 
     expect(startVT).toHaveBeenCalledTimes(1);
 
@@ -115,7 +114,7 @@ describe('startThemeTransition', () => {
       })),
     );
 
-    window.__startThemeTransition(0, 0);
+    startThemeTransition(0, 0);
 
     expect(startVT).not.toHaveBeenCalled();
     expect(document.documentElement.classList.contains('dark')).toBe(true);
@@ -146,7 +145,7 @@ describe('startThemeTransition', () => {
     window.addEventListener(THEME_CHANGE_EVENT, listener);
 
     // 亮→暗:无 dark class,isDark=true
-    window.__startThemeTransition(0, 0);
+    startThemeTransition(0, 0);
     await cbRef.cb?.();
 
     expect(eventSnapshots).toHaveLength(1);
@@ -168,12 +167,12 @@ describe('startThemeTransition', () => {
     window.addEventListener(THEME_CHANGE_EVENT, listener);
 
     // 亮→暗
-    window.__startThemeTransition(0, 0);
+    startThemeTransition(0, 0);
     expect(calls).toEqual([true]);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
     // 暗→亮
-    window.__startThemeTransition(0, 0);
+    startThemeTransition(0, 0);
     expect(calls).toEqual([true, false]);
     expect(document.documentElement.classList.contains('dark')).toBe(false);
 
@@ -191,11 +190,11 @@ describe('startThemeTransition', () => {
     };
     window.addEventListener(THEME_CHANGE_EVENT, listener);
 
-    window.__applyResolvedTheme(true);
+    applyResolvedTheme(true);
     expect(calls).toEqual([{ isDark: true, darkClassAtDispatch: false }]);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
 
-    window.__applyResolvedTheme(false);
+    applyResolvedTheme(false);
     expect(calls).toEqual([
       { isDark: true, darkClassAtDispatch: false },
       { isDark: false, darkClassAtDispatch: true },
@@ -226,8 +225,8 @@ describe('theme and route transition interruptions', () => {
   });
 
   it('two clicks before the first update commit both toggles, and stale callbacks cannot revert the latest color', async () => {
-    window.__startThemeTransition(10, 20);
-    window.__startThemeTransition(30, 40);
+    startThemeTransition(10, 20);
+    startThemeTransition(30, 40);
     const [first, second] = nativeTransitions;
     expect(first.skip).toHaveBeenCalledOnce();
     expect(document.documentElement.classList.contains('dark')).toBe(true);
@@ -246,7 +245,7 @@ describe('theme and route transition interruptions', () => {
   });
 
   it('navigation commits a pending theme before taking over its snapshots', async () => {
-    window.__startThemeTransition(10, 20);
+    startThemeTransition(10, 20);
     const route = beginTransition('route');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
@@ -261,21 +260,21 @@ describe('theme and route transition interruptions', () => {
     const route = beginTransition('route');
     const cleanup = vi.fn();
     route.onCancel(cleanup);
-    window.__startThemeTransition(10, 20);
+    startThemeTransition(10, 20);
     expect(cleanup).toHaveBeenCalledOnce();
     expect(route.isCurrent()).toBe(false);
   });
 
   it('system preference overrides pending manual callbacks', async () => {
-    window.__startThemeTransition(10, 20);
-    window.__applyResolvedTheme(false);
+    startThemeTransition(10, 20);
+    applyResolvedTheme(false);
     await nativeTransitions[0].update();
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
   });
 
   it('failed native promises clean scoped styles without unhandled rejections', async () => {
-    window.__startThemeTransition(10, 20);
+    startThemeTransition(10, 20);
     await nativeTransitions[0].update();
     nativeTransitions[0].ready.reject(new Error('capture failed'));
     nativeTransitions[0].done.reject(new Error('update failed'));
@@ -293,7 +292,7 @@ describe('theme and route transition interruptions', () => {
         throw new Error('native setup failed');
       },
     });
-    window.__startThemeTransition(10, 20);
+    startThemeTransition(10, 20);
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
   });

@@ -10,10 +10,10 @@ name: CI
 # - pull_request 和非 master 的手动触发始终使用 GitHub-hosted runner：本仓库公开，避免不受信任代码污染持久 runner。
 # - release/publish/deploy 保持 GitHub-hosted：这些 job 使用写权限或部署密钥，不把 secrets 带到持久 runner。
 # - arm64 构建保持 ubuntu-24.04-arm（组织 runner-1 是 X64，不能替代）。
-# - tag 推送：快速检查 → build-amd64（与 browser、release-split 并行）→ checks 全部通过后
+# - tag 推送：快速检查 → build-amd64（与 browser、release-check 并行）→ checks 全部通过后
 #   publish-amd64-ghcr + publish-runners → deploy-gate → deploy-xun/deploy-rua；
 #   同时 build-arm64 → release + publish-ghcr（同样需 checks）。
-# - master 上的 dispatch：快速检查 → build-amd64（与 browser、release-split 并行）→ checks 通过后
+# - master 上的 dispatch：快速检查 → build-amd64（与 browser、release-check 并行）→ checks 通过后
 #   publish-amd64-ghcr + publish-runners → deploy
 #   （不发 Release，不更新 latest 多架构清单）。
 # - 非 master 的 dispatch：只跑检查和 build-amd64。
@@ -125,15 +125,7 @@ jobs:
           echo "::notice::x64 runner selected: $runner ($reason)"
 
   # ── 检查阶段：拆成 3 个并行 job（按工具链与产物共享切分）──
-  # 原 test job 串行跑 fmt/clippy/wasm/biome/test。cargo 对 target/ 持排他锁，同 job 内
-  # 并行无效；真正并行只能拆 job（多 runner）。按「能否真正并行 / 是否共享产物」切分：
-  #   test       — fmt + clippy + cargo test（clippy 只做 check（rmeta），不产出可链接产物，
-  #                cargo test 仍需编译；三步放同一 job 是为共享依赖缓存与 target/）
-  #   lint-js    — Biome + TypeScript + Vitest（仅 Bun，不装 Rust）
-  #   check-wasm — wasm32 check（hydrate feature + 独立 triple，与 server 产物不相交）
-  #   test-db    — 真实 PostgreSQL 回归（固定 GitHub-hosted，见下方说明）
-  # 两个 cargo job 用独立 cache key 后缀（-rust- / -wasm-），避免并行写同一 GHA cache key
-  # 每次 push / PR 都严格执行检查，失败即阻断下游构建与发布。
+  # 原生 Rust 代码与 Bun 前端分别检查，写缓存的任务只在主分支运行。
   test:
     needs: select_runner
     runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
@@ -148,7 +140,6 @@ jobs:
 
       # Swatinem/rust-cache：cache key 自动含 rustc 版本 + Cargo.lock hash，
       # 防止 toolchain 升级后命中过期缓存（旧手动方案会命中 → 全量重编）。
-      # prefix 区分 test（host target）与 check-wasm（wasm32 target），避免缓存互踩。仅 master 写缓存，PR/tag 只读。
       # test 与 test-db 共享 host-debug 缓存（同为 dev profile、默认 features、host target），只由本 job 写入。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -240,33 +231,6 @@ jobs:
       - name: Frontend tests
         run: cd libs && bun run test
 
-  check-wasm:
-    needs: select_runner
-    runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      # dtolnay/rust-toolchain：走 GitHub CDN，比 curl|sh 快 ~10-15s。
-      # CI runner 在美国/欧洲，不配 rsproxy（国内镜像从国外访问反而更慢）。
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: wasm32-unknown-unknown
-          components: clippy
-
-      # Swatinem/rust-cache：prefix 与 test job（host target）隔离；仅 master 写缓存，PR/tag 只读。
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          prefix-key: wasm
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      # 浏览器目标的 clippy 同时完成编译检查（hydrate feature，无 server）。test job 的
-      # clippy 是原生 target，#[cfg(target_arch = "wasm32")] 门控的代码（含 src/bridges
-      # 的 wasm 子模块）完全不会被那边编译到，所以这里单独 lint。
-      - name: Clippy (wasm32 hydrate)
-        run: cargo clippy --locked --target wasm32-unknown-unknown --no-default-features --features hydrate -- -D warnings
-
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -304,8 +268,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: wasm32-unknown-unknown
-      # cargo-leptos 单独按版本缓存，禁止 rust-cache 缓存 ~/.cargo/bin，避免恢复旧版二进制。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: browser
@@ -314,15 +276,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: libs/package.json
-      - name: Cache cargo-leptos
-        id: cargo-leptos-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-leptos
-          key: cargo-leptos-0.3.13-${{ runner.os }}-${{ runner.arch }}
-      - name: Install cargo-leptos
-        if: steps.cargo-leptos-cache.outputs.cache-hit != 'true'
-        run: make install-cargo-leptos
       - name: Install browser build tools
         run: |
           sudo apt-get update
@@ -359,12 +312,8 @@ jobs:
           name: browser-regressions
           path: target/regressions/
 
-  # ── release-split：真实 release 产物验收（分包、水合、SSR 缓存、滚动发布兜底、体积门槛）──
-  # make build 走与 Docker 相同的流水线（固定 nightly + build-std + cargo-leptos --split），
-  # test-release-split.ts 再起临时 PostgreSQL 与 release 服务端做 Playwright 断言。
-  # PR 也跑：体积门槛与分包粒度只有真实 release 构建才能验证。
-  # 与镜像构建并行；发布前由 checks 汇总把关。
-  release-split:
+  # 真实发布包在临时 PostgreSQL 和 Chromium 中验证路由、缓存和滚动兼容。
+  release-check:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -372,27 +321,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: wasm32-unknown-unknown
-      - name: Install pinned nightly for the release WASM build
-        run: make wasm-toolchain
-      # cargo-leptos 单独按版本缓存，禁止 rust-cache 缓存 ~/.cargo/bin，避免恢复旧版二进制。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          prefix-key: release-split
+          prefix-key: release-check
           cache-bin: false
           save-if: ${{ github.ref == 'refs/heads/master' }}
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: libs/package.json
-      - name: Cache cargo-leptos
-        id: cargo-leptos-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-leptos
-          key: cargo-leptos-0.3.13-${{ runner.os }}-${{ runner.arch }}
-      - name: Install cargo-leptos
-        if: steps.cargo-leptos-cache.outputs.cache-hit != 'true'
-        run: make install-cargo-leptos
       - name: Install release build tools
         run: |
           sudo apt-get update
@@ -409,12 +345,12 @@ jobs:
           bun scripts/test-dev-assets.ts
       - name: Release build (no warnings or errors)
         run: bun scripts/check-build.ts
-      - name: Release split acceptance
-        run: bun scripts/test-release-split.ts
+      - name: Release acceptance
+        run: bun scripts/test-release.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: release-split-regressions
+          name: release-check-regressions
           path: target/regressions/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
@@ -423,12 +359,12 @@ jobs:
           path: target/build.log
 
   # ── checks：汇总全部检查，所有发布类 job 只经它放行 ──
-  # 镜像构建只等 5 分钟内的快速检查，与 browser/release-split 并行。
+  # 镜像构建只等 5 分钟内的快速检查，与 browser/release-check 并行。
   # !cancelled()：有检查失败时本 job 仍然运行并明确失败，而不是被跳过；
   # 被跳过的 job 在分支保护里会被视为通过。
   checks:
     if: ${{ !cancelled() }}
-    needs: [test, test-db, lint-js, check-wasm, audit, lint-workflows, browser, release-split]
+    needs: [test, test-db, lint-js, audit, lint-workflows, browser, release-check]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -443,14 +379,14 @@ jobs:
           fi
           echo "全部检查通过"
 
-  # ── build-amd64：Docker in-container 全量构建（libs/WASM/rustdoc/静态 musl server）──
+  # ── build-amd64：Docker in-container 全量构建（静态资源、rustdoc 与 musl 程序）──
   # GitHub x86_64 runner，原生 Dockerfile（非 Dockerfile.cross），宿主仅需 Docker。
-  # PR 之外的每次运行都跑（= 编译验证）。只等快速检查，与 browser/release-split 并行；
+  # PR 之外的每次运行都跑（= 编译验证）。只等快速检查，与 browser/release-check 并行；
   # 它不是发布门禁，门禁是 checks。用 cargo-chef + GHA 层缓存（只由 master 写入）：
   # 依赖不变时 cooker 层 cache-hit(秒级),cargo build 只编 app(~2min)。
   build-amd64:
     runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
-    needs: [select_runner, test, test-db, lint-js, check-wasm, audit, lint-workflows]
+    needs: [select_runner, test, test-db, lint-js, audit, lint-workflows]
     timeout-minutes: 60
     # PR 不构建完整镜像，仅靠检查 job 做门槛，省下 CI 分钟与 GHA 缓存配额。
     # master push、tag、任意分支手动触发都构建（= 编译验证）；
@@ -541,7 +477,7 @@ jobs:
           retention-days: 3
           if-no-files-found: error
 
-      # tag 推送时提取 x86_64 musl 静态二进制及配套的 hash.txt、public/（供 release 发布）。
+      # tag 推送时提取 x86_64 musl 静态二进制及配套的 public/（供 release 发布）。
       # docker create + docker cp 不必启动容器即可拷贝这些文件。
       - name: Extract x86_64 musl binary
         if: startsWith(github.ref, 'refs/tags/')
@@ -550,10 +486,8 @@ jobs:
           id=$(docker create yggdrasil:amd64)
           trap 'docker rm "$id" >/dev/null' EXIT
           docker cp "$id:/app/server" /tmp/musl/yggdrasil
-          docker cp "$id:/app/hash.txt" /tmp/musl/hash.txt
           docker cp "$id:/app/public" /tmp/musl/public
-          test -s /tmp/musl/hash.txt
-          tar czf /tmp/musl/yggdrasil-x86_64-musl.tar.gz -C /tmp/musl yggdrasil hash.txt public
+          tar czf /tmp/musl/yggdrasil-x86_64-musl.tar.gz -C /tmp/musl yggdrasil public
           ls -lh /tmp/musl/yggdrasil-x86_64-musl.tar.gz
 
       - name: Upload musl binary artifact
@@ -625,7 +559,7 @@ jobs:
   # 比 QEMU 交叉编译快 4-8 倍。仅 tag 推送时运行（省 CI 分钟）。
   build-arm64:
     runs-on: ubuntu-24.04-arm
-    needs: [test, test-db, lint-js, check-wasm, audit, lint-workflows]
+    needs: [test, test-db, lint-js, audit, lint-workflows]
     timeout-minutes: 60
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:

@@ -6,17 +6,15 @@
 //! 3. 全表扫 posts（含回收站）、笔记快照、评论（含回收站）与头像，重建文章、笔记、评论、头像引用。
 //!
 //! 幂等：重跑结果相同（技术字段无变化时 updated 为 0，alt 与 filename 不被覆盖）。
-//! 幂等性由「手动触发」语义承载，非常态路径。Leptos server function，仅 admin 可用。
+//! 幂等性由「手动触发」语义承载，非常态路径。JSON 接口，仅 admin 可用。
 
 use crate::api::error::ApiError;
 
 use super::types::RebuildAssetsResponse;
 
 /// 可登记的图片扩展名（与 upload.rs 的 ALLOWED_MIME_TYPES 对应）。
-#[cfg(feature = "server")]
 const IMAGE_EXTS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
 
-#[cfg(feature = "server")]
 /// 扫描到的磁盘文件信息（spawn_blocking 产物）。
 struct ScannedFile {
     /// 相对路径 "2026/07/24/x.webp"。
@@ -28,7 +26,6 @@ struct ScannedFile {
     height: i32,
 }
 
-#[cfg(feature = "server")]
 /// 递归收集 dir 下的图片文件（跳过以 `.` 开头的目录/文件）。
 /// `out` 收集可读文件；`unreadable` 收集磁盘存在但尺寸读取失败的路径
 /// （保护其 DB 行不被删除步骤误删——见 issue #30）。
@@ -89,17 +86,15 @@ fn walk_images(
     Ok(())
 }
 
-admin_endpoint! {
-    RebuildAssetsIndex, "rebuild_assets_index", rebuild_assets_index_request(headers);
-    /// 全量重建素材索引。
-    pub async fn rebuild_assets_index() -> Result<RebuildAssetsResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        rebuild_assets_index_impl().await
-    }
+/// 全量重建素材索引。
+pub(crate) async fn rebuild_assets_index_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<RebuildAssetsResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    rebuild_assets_index_impl().await
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
-#[cfg(feature = "server")]
 pub(crate) async fn rebuild_assets_index_impl() -> Result<RebuildAssetsResponse, ApiError> {
     use crate::api::error::AppError;
     use crate::db::pool::get_conn;
@@ -306,7 +301,7 @@ pub(crate) async fn rebuild_assets_index_impl() -> Result<RebuildAssetsResponse,
     })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::walk_images;
 

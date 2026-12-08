@@ -128,7 +128,7 @@ pub(crate) async fn sync_avatar_ref(
     Ok(())
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::lock_assets_by_path;
     use crate::db::pool::get_conn;

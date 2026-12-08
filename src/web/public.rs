@@ -29,7 +29,7 @@ pub(super) fn load_failed(route: &str, share: ShareContext, github: String) -> R
 }
 
 pub(super) struct PublicShell {
-    pub(super) nav: Vec<crate::components::header::NavItemConfig>,
+    pub(super) nav: Vec<crate::components::nav::NavItemConfig>,
     pub(super) main_width: &'static str,
     pub(super) search_active: bool,
     pub(super) github_url: String,

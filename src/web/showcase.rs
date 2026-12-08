@@ -9,8 +9,9 @@ use axum::extract::{OriginalUri, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
+use crate::api::error::ApiError;
 use crate::api::settings;
 use crate::models::share::ShareContext;
 use crate::static_assets;
@@ -30,25 +31,25 @@ const SECTIONS: [(&str, &str); 4] = [
 ];
 const MASONRY: &str = include_str!("../../libs/yggdrasil-core/src/showcase-preload.js");
 
-#[derive(Deserialize)]
-struct Catalogue {
+#[derive(Deserialize, Serialize)]
+pub(crate) struct Catalogue {
     groups: Vec<[String; 2]>,
     components: Vec<Component>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Component {
-    slug: String,
     name: String,
+    slug: String,
     label: String,
     group: String,
     summary: String,
-    description: String,
     states: String,
+    description: String,
     props: Vec<[String; 4]>,
     keys: Vec<[String; 2]>,
-    code: String,
     source: String,
+    code: String,
     preview_mode: String,
     usage_kind: String,
 }
@@ -61,8 +62,7 @@ struct Preview {
 }
 
 static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("../pages/components_showcase_data.json"))
-        .expect("组件图鉴清单必须是有效 JSON")
+    serde_json::from_str(include_str!("showcase/data.json")).expect("组件图鉴清单必须是有效 JSON")
 });
 static PREVIEWS: LazyLock<HashMap<String, Preview>> = LazyLock::new(|| {
     serde_json::from_str(include_str!("showcase/fixtures.json"))
@@ -82,6 +82,10 @@ static CARDS: LazyLock<Vec<Card<'static>>> = LazyLock::new(|| {
         })
         .collect()
 });
+
+pub(crate) async fn get_showcase_data() -> Result<&'static Catalogue, ApiError> {
+    Ok(&CATALOGUE)
+}
 
 struct Card<'a> {
     spec: &'a Component,
@@ -266,4 +270,48 @@ fn runner(index: usize) -> String {
     Runnable::new(index, "python", "print('让想法生根')\n", None, "")
         .render()
         .expect("本地运行器样例可以渲染")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::HashSet;
+
+    use super::*;
+
+    #[test]
+    fn catalogue_has_one_complete_preview_per_entry() {
+        let groups: HashSet<_> = CATALOGUE.groups.iter().map(|[id, _]| id.as_str()).collect();
+        let mut slugs = HashSet::new();
+        for entry in &CATALOGUE.components {
+            assert!(
+                slugs.insert(entry.slug.as_str()),
+                "重复组件：{}",
+                entry.slug
+            );
+            assert!(
+                groups.contains(entry.group.as_str()),
+                "缺少分组：{}",
+                entry.group
+            );
+            assert!(!entry.code.is_empty(), "缺少使用示例：{}", entry.slug);
+            let preview = &PREVIEWS[&entry.slug];
+            let mut variants = HashSet::new();
+            for [name, _] in &preview.variants {
+                assert!(variants.insert(name), "重复的 {} 状态：{name}", entry.slug);
+            }
+            let markup = [&preview.card, &preview.detail]
+                .into_iter()
+                .chain(preview.variants.iter().map(|[_, html]| html));
+            for html in markup {
+                assert!(!html.is_empty(), "缺少预览：{}", entry.slug);
+                assert!(!html.contains("<script"), "预览含有脚本：{}", entry.slug);
+                assert!(
+                    !html.contains("<iframe"),
+                    "预览含有内嵌文档：{}",
+                    entry.slug
+                );
+            }
+        }
+        assert_eq!(slugs.len(), PREVIEWS.len());
+    }
 }

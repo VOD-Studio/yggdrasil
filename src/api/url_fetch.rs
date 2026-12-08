@@ -22,8 +22,6 @@
 //! 抓取在异步 reqwest 中执行（不阻塞 worker；转码/校验仍走 spawn_blocking）。
 //! 仅 `feature = "server"` 编译。
 
-#![cfg(feature = "server")]
-
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
 
@@ -229,7 +227,7 @@ fn transition_embedded_ipv4(v6: &Ipv6Addr) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)))
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::is_forbidden_ip;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

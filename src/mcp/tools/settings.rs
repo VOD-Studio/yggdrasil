@@ -8,8 +8,6 @@
 //! 明确保留不动）和后台清理任务，没有公开页缓存表面，故无需失效。
 //! （约束 #5 要求「按 web admin server fn 的方式失效」——该 fn 的方式就是不失效。）
 
-#![cfg(feature = "server")]
-
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;

@@ -33,14 +33,13 @@ test('发布预压缩覆盖静态资源，保留原件与修改时间', () => {
     const assets = [
       '含空格的 目录/app.js',
       'empty.css',
-      'entry.wasm',
       'icon.svg',
       'index.html',
       'data.json',
       'feed.xml',
       'manifest.webmanifest',
     ];
-    const ignored = ['app.js.map', 'entry.d.ts', 'icon.png', 'font.woff2'];
+    const ignored = ['app.js.map', 'entry.d.ts', 'entry.wasm', 'icon.png', 'font.woff2'];
     const mtime = new Date('2026-01-01T00:00:00Z');
     for (const file of [...assets, ...ignored]) {
       const path = join(site, file);

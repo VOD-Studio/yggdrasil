@@ -1,6 +1,6 @@
 /**
  * hash-scroll 测试:钉住锚点跳转的解码与手动偏移滚动行为。
- * 黑盒驱动:只通过 window.__scrollToHash 入口。
+ * 黑盒驱动:只通过 scrollToHash 入口。
  *
  * 现在用 window.scrollTo 手动扣除 sticky header 高度（不再依赖 scrollIntoView +
  * scroll-margin-top，因为浏览器原生 fragment-scroll 对后者的应用时序不稳定）。
@@ -9,7 +9,7 @@
  * 图片/字体加载撑高内容）后落点会重新校正，且用户主动滚动后停止校正。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import './index';
+import { scrollToHash } from './hash-scroll';
 
 // --- ResizeObserver mock：happy-dom 不实现，手动提供回调钩子 ---
 let resizeCallback:
@@ -45,9 +45,11 @@ describe('scrollToHash', () => {
   it('历史返回恢复阅读位置时不会重新跳到旧 hash', () => {
     document.body.innerHTML = '<h2 id="chapter">Chapter</h2>';
     history.replaceState(null, '', '#chapter');
-    vi.spyOn(window.__routeTransitions, 'isRestoring').mockReturnValue(true);
+    vi.spyOn(window.performance, 'getEntriesByType').mockReturnValue([
+      { type: 'back_forward' } as PerformanceNavigationTiming,
+    ]);
     const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
-    window.__scrollToHash();
+    scrollToHash();
     expect(scroll).not.toHaveBeenCalled();
   });
 
@@ -59,7 +61,7 @@ describe('scrollToHash', () => {
     const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     history.replaceState(null, '', `#${encodeURIComponent(heading.id)}`);
 
-    window.__scrollToHash();
+    scrollToHash();
 
     expect(spy).toHaveBeenCalled();
   });
@@ -72,7 +74,7 @@ describe('scrollToHash', () => {
     const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     history.replaceState(null, '', '#getting-started');
 
-    window.__scrollToHash();
+    scrollToHash();
 
     expect(spy).toHaveBeenCalled();
   });
@@ -118,7 +120,7 @@ describe('scrollToHash', () => {
     const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     history.replaceState(null, '', '#mid');
 
-    window.__scrollToHash();
+    scrollToHash();
 
     // 第一帧调用（smooth）：top = 1000 + 500 - 80 - 16 = 1404
     expect(spy).toHaveBeenCalled();
@@ -130,14 +132,14 @@ describe('scrollToHash', () => {
   it('hash 为空时不滚动也不报错', () => {
     const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     history.replaceState(null, '', '#');
-    expect(() => window.__scrollToHash()).not.toThrow();
+    expect(() => scrollToHash()).not.toThrow();
     expect(spy).not.toHaveBeenCalled();
   });
 
   it('目标元素不存在时不报错', () => {
     const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
     history.replaceState(null, '', '#no-such-heading');
-    expect(() => window.__scrollToHash()).not.toThrow();
+    expect(() => scrollToHash()).not.toThrow();
     expect(spy).not.toHaveBeenCalled();
   });
 
@@ -175,7 +177,7 @@ describe('scrollToHash', () => {
     setupPostWithHeading('mermaid-tu-biao');
     history.replaceState(null, '', '#mermaid-tu-biao');
 
-    window.__scrollToHash();
+    scrollToHash();
     // 推进两帧校正的 rAF（fake rAF 周期 ~16ms），不触发 2s 超时。
     await vi.advanceTimersByTimeAsync(40);
     spy.mockClear();
@@ -203,7 +205,7 @@ describe('scrollToHash', () => {
     setupPostWithHeading('h2');
     history.replaceState(null, '', '#h2');
 
-    window.__scrollToHash();
+    scrollToHash();
     expect(roDisconnect).not.toHaveBeenCalled();
 
     // 用户主动滚动：派发 wheel，应触发 dispose（RO 断开、监听移除、超时清除）。
@@ -221,11 +223,11 @@ describe('scrollToHash', () => {
     setupPostWithHeading('h3');
     history.replaceState(null, '', '#h3');
 
-    window.__scrollToHash();
+    scrollToHash();
     expect(roDisconnect).not.toHaveBeenCalled();
 
     // 第二次调用（模拟主题切换触发 use_effect 重跑）。
-    window.__scrollToHash();
+    scrollToHash();
     expect(roDisconnect).toHaveBeenCalled();
     vi.useRealTimers();
   });

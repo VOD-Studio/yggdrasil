@@ -13,8 +13,6 @@
 //! 配套资源：前端必须加载 `public/katex/katex.min.css` + `fonts/`（见 Makefile
 //! `katex-css`），否则只有裸 span、无数学字体排版。crate 本身不打包 CSS。
 
-#![cfg(feature = "server")]
-
 use std::borrow::Cow;
 
 use katex::macros::MacroDefinition;

@@ -3,27 +3,21 @@
 use crate::api::comments::types::*;
 use crate::api::error::ApiError;
 
-#[cfg(feature = "server")]
 use crate::api::comments::helpers::row_to_admin_comment;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
-admin_endpoint! {
-    GetAllComments, "get_all_comments", get_all_comments_request(headers);
-    /// 获取全部评论分页列表（支持按状态筛选；未指定状态时返回所有未删除评论）。
-    pub async fn get_all_comments(
-        page: i32,
-        status: Option<String>,
-    ) -> Result<AllCommentsResponse, ApiError> {
-        let _admin = crate::api::auth::admin_user_request(headers).await?;
-        Ok(list_admin_comments_impl(page, status).await?)
-    }
+/// 获取全部评论分页列表（支持按状态筛选；未指定状态时返回所有未删除评论）。
+pub(crate) async fn get_all_comments_request(
+    headers: Option<&http::HeaderMap>,
+    page: i32,
+    status: Option<String>,
+) -> Result<AllCommentsResponse, ApiError> {
+    let _admin = crate::api::auth::admin_user_request(headers).await?;
+    Ok(list_admin_comments_impl(page, status).await?)
 }
 
 /// 后台评论分页列表与各状态条数（不鉴权，供 web 与 MCP 工具共用）。
-#[cfg(feature = "server")]
 pub(crate) async fn list_admin_comments_impl(
     page: i32,
     status: Option<String>,
@@ -34,7 +28,6 @@ pub(crate) async fn list_admin_comments_impl(
 }
 
 /// 后台页面未指定筛选时优先打开待审，空时打开已通过。
-#[cfg(feature = "server")]
 pub(crate) async fn load_admin_comments_page(
     page: i32,
     status: Option<String>,
@@ -43,7 +36,6 @@ pub(crate) async fn load_admin_comments_page(
     Ok((selected.unwrap_or_default(), result))
 }
 
-#[cfg(feature = "server")]
 async fn load_list(
     page: i32,
     status: Option<String>,

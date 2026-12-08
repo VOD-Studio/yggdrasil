@@ -7,7 +7,6 @@
 //! 字体随二进制嵌入（`scripts/subset-og-fonts.ts` 裁剪的 Noto Serif / Sans SC），不读
 //! 系统字体，渲染结果与部署环境无关。SVG 文字不会自动折行，这里按字体字宽量出每行；
 //! 字体缺字时返回 [`OgError::MissingGlyph`]，由调用方改用站点图。
-#![cfg(feature = "server")]
 
 use std::fmt;
 use std::sync::{Arc, LazyLock};

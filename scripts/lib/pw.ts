@@ -146,14 +146,17 @@ export async function waitSettled(page: Playwright.Page): Promise<void> {
   });
 }
 
-export async function spaPush(page: Playwright.Page, route: string): Promise<void> {
-  await page.evaluate(
-    (r) =>
-      (
-        window as unknown as { __routeTransitions: { push(path: string): void } }
-      ).__routeTransitions.push(r),
-    route,
-  );
+/** 在实际文档内触发导航，旧发布基线仍使用其既有的历史控制器。 */
+export async function navigateTo(page: Playwright.Page, route: string): Promise<void> {
+  await page.evaluate((target) => {
+    const legacy = (
+      window as unknown as {
+        __routeTransitions?: { push(path: string): void };
+      }
+    ).__routeTransitions;
+    if (legacy) legacy.push(target);
+    else location.assign(target);
+  }, route);
 }
 
 export function apiName(url: string): string {

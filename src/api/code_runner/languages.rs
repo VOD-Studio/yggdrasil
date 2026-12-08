@@ -225,7 +225,7 @@ pub fn parse_fence_info(info: &str) -> (String, bool, Option<ResourceLimits>) {
     (lang, runnable, overrides)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

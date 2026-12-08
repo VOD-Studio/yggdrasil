@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
 import * as path from 'node:path';
-import { createReporter, launchBrowser, openPage, runCli, spaPush } from './lib/pw.ts';
+import { createReporter, launchBrowser, openPage, runCli, navigateTo } from './lib/pw.ts';
 
 type EditorWindow = Window & {
   TiptapEditor: { _instances: Map<HTMLElement, { getMarkdown(): string }> };
@@ -82,13 +82,27 @@ async function main() {
       fullPage: true,
     });
 
+    const native = await page.locator('html[data-page-ready="true"]').count();
+    if (native) {
+      await page.evaluate(() => {
+        sessionStorage.removeItem('slash-editor-cleanup');
+        window.addEventListener('pagehide', () => {
+          const editor = (window as unknown as EditorWindow).TiptapEditor;
+          sessionStorage.setItem('slash-editor-cleanup', String(editor._instances.size));
+        }, { once: true });
+      });
+    }
     page.once('dialog', (d) => d.accept());
-    await spaPush(page, '/admin/posts');
+    await navigateTo(page, '/admin/posts');
     await page.waitForURL('**/admin/posts');
     await modal.waitFor({ state: 'detached' });
-    await page.waitForFunction(
-      () => (window as unknown as EditorWindow).TiptapEditor._instances.size === 0,
-    );
+    if (native) {
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('slash-editor-cleanup')), '0');
+    } else {
+      await page.waitForFunction(
+        () => (window as unknown as EditorWindow).TiptapEditor._instances.size === 0,
+      );
+    }
     await page.keyboard.press('Escape');
     assert.deepEqual(report.errors, []);
     pass('unmounting the editor closes its modal and leaves no late keyboard callback');

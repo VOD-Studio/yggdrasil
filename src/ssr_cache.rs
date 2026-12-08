@@ -4,7 +4,6 @@
 //! 透传响应流，在完整成功读完后保存；取消、超大响应和跨失效世代的响应不会回填。
 //! 写入后在阻塞线程池按已启用的算法高档压缩一次（`Effort::Cached`），命中时按
 //! `Accept-Encoding` 直接返回预压缩变体，不再每次现压。
-#![cfg(feature = "server")]
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};

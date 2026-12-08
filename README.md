@@ -2,7 +2,7 @@
 
 ![CI](https://github.com/DefectingCat/yggdrasil/actions/workflows/ci.yml/badge.svg)
 
-基于 Leptos 0.8 的全栈博客与内容管理系统。一套 Rust 代码，同时编译为浏览器端 WASM（路由级分包）与原生 Axum 服务端。
+自托管博客、内容管理系统与知识笔记站。Axum 与 Askama 在服务端直接输出 HTML，按需加载 TypeScript 交互与编辑器。
 
 在线实例：<https://rua.plus>
 
@@ -15,16 +15,16 @@
 - **MCP**：内置 MCP 服务器（`POST /mcp`），AI 客户端可检索文章并按作用域管理内容，详见 [MCP 文档](docs/mcp.md)。
 - **代码沙箱**：文章内 `runnable` 代码块与 `/admin/runner` 在隔离 Docker 容器中运行 Python / Node / Go / Rust / Bun，SSE 实时回显。
 - **运维**：数据库状态、服务器监控、SQL 控制台、数据导出与 `pg_dump` 备份恢复。
-- **性能与安全**：增量 SSR 与 moka 多级缓存；Argon2、CSRF 防护、按 IP 限流。
+- **性能与安全**：服务端 HTML 与 moka 多级缓存；Argon2、CSRF 防护、按 IP 限流。
 - **外观**：陶土橙暖调明暗双主题，系统字体与 Lucide 图标，响应式布局。
 
 ## 技术栈
 
-Leptos 0.8 · cargo-leptos · Axum · PostgreSQL · Bun workspace（Tiptap / CodeMirror / xterm.js）· merman（服务端 Mermaid）· bollard
+Rust · Axum · Askama · TypeScript · PostgreSQL · Bun workspace（Tiptap / CodeMirror / xterm.js）· merman（服务端 Mermaid）· bollard
 
 ## 快速开始
 
-准备 Rust、`wasm32-unknown-unknown` 目标、cargo-leptos 0.3.13（`make install-cargo-leptos`）和 Bun。复制 `.env.example` 为 `.env`，将 `DATABASE_URL` 指向开发用 PostgreSQL，再运行以下命令。
+准备 Rust 与 Bun。复制 `.env.example` 为 `.env`，将 `DATABASE_URL` 指向开发用 PostgreSQL，再运行以下命令。
 
 ```sh
 make dev     # 增量构建前端资源并启动开发服务
@@ -35,9 +35,9 @@ make build   # 发布构建
 
 `make dev` 默认监听 `http://127.0.0.1:8080`。直接运行 `make` 可列出全部目标，包括 `make docker-test` 和 `make docker-lint` 等一次性工具命令。
 
-发布前先运行 `make wasm-toolchain` 安装固定的 WASM nightly 工具链。发布按 `libs/bun.lock` 冻结安装打包与类型检查所需依赖，开发和 CI 则安装完整工作区依赖。
+发布按 `libs/bun.lock` 冻结安装打包与类型检查所需依赖，开发和 CI 则安装完整工作区依赖。
 
-默认发布包含 `/doc/`。如果要把文档和应用分开发布，本地用 `make build RELEASE_DOCS=0` 构建应用，用 `make doc-release` 把文档和 Brotli 旁车装配到 `target/doc-dist/doc/`。使用 Docker 时，`app` 目标构建应用镜像，`rustdoc` 目标导出文档。
+发布目录包含 `server` 和 `public/`，静态文件由内容清单定版。默认发布包含 `/doc/`。如果要把文档和应用分开发布，本地用 `make build RELEASE_DOCS=0` 构建应用，用 `make doc-release` 把文档和 Brotli 旁车装配到 `target/doc-dist/doc/`。使用 Docker 时，`app` 目标构建应用镜像，`rustdoc` 目标导出文档。
 
 ```sh
 docker buildx build --target app --load -t yggdrasil .
@@ -46,7 +46,7 @@ docker buildx build --target rustdoc --output type=local,dest=target/doc-dist .
 
 独立部署时，让站点的同源 `/doc/` 路径指向导出的文档目录，关于页和文档内的站点链接即可继续使用。
 
-CI 的 release-split 阶段通过 `bun scripts/check-build.ts` 执行完整 `make build`：构建退出失败，或标准输出/错误输出出现 warning、WARN、error、`(!)` 等诊断时均阻断发布，即使工具返回成功也不放行；检查前会去除 ANSI 颜色码。可在本地运行同一命令，完整原始日志写入 `target/build.log`，CI 无论成功失败都会上传。
+CI 的发布验收阶段通过 `bun scripts/check-build.ts` 执行完整 `make build`：构建退出失败，或标准输出/错误输出出现 warning、WARN、error、`(!)` 等诊断时均阻断发布，即使工具返回成功也不放行；检查前会去除 ANSI 颜色码。可在本地运行同一命令，完整原始日志写入 `target/build.log`，CI 无论成功失败都会上传。
 
 `scripts/` 中的 JavaScript 工具已统一为 Bun TypeScript，直接运行 `bun scripts/<name>.ts`；测试文件使用 `bun test scripts/check-build.test.ts`。先在 `libs/` 执行 `bun install --frozen-lockfile`，然后可用 `cd libs && bun run typecheck:scripts` 单独做严格类型检查；`bun run typecheck`、`make lint` 与 CI 也包含此检查。现有 Bash／Fish 运维脚本保持原运行方式。
 

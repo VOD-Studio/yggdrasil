@@ -2,8 +2,7 @@
 //! 供 src/build_info.rs 在编译期内联读取(env! 宏,零运行时开销)。
 //!
 //! 设计取舍见 src/build_info.rs 顶部注释。要点:
-//! - 只用 std,不引入 build-dependencies(项目所有 server 依赖都 optional,
-//!   为启动 banner 拉 vergen/git2 不划算)。
+//! - 只用 std，构建信息采集无需额外依赖。
 //! - git 不可用(非仓库 / tarball 构建)时降级为 "unknown",不 fail the build。
 //! - 声明 rerun-if-changed=.git/HEAD,否则 cargo 默认仅在 build.rs 自身变化时
 //!   重跑,会导致打印的还是旧 hash。
@@ -15,11 +14,6 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
-    // 构建信息只由服务端读取，WASM 构建不跟踪 Git 状态。
-    if std::env::var_os("CARGO_FEATURE_SERVER").is_none() {
-        return;
-    }
-
     // 切换提交 / 分支后重新采集(读取 .git/HEAD 指向的新 ref)。
     println!("cargo:rerun-if-changed=.git/HEAD");
     // 工作区脏状态变化时 describe 的 --dirty 后缀也会变,重跑一次。

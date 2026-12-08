@@ -6,10 +6,8 @@
 
 #![allow(clippy::unused_unit, deprecated)]
 
-#[cfg(feature = "server")]
 use pinyin::ToPinyin;
 
-#[cfg(feature = "server")]
 /// 将标题转换为 URL 友好的 slug。
 ///
 /// 汉字转为无声调拼音（每字独立成词，用 `-` 分隔，如 `你好` → `ni-hao`）；
@@ -92,7 +90,6 @@ pub fn slugify(title: &str) -> String {
     out
 }
 
-#[cfg(feature = "server")]
 /// 校验 slug 是否为空且仅含合法字符、长度不超过 200。
 pub fn is_valid_slug(slug: &str) -> bool {
     if slug.is_empty() || slug.len() > 200 {
@@ -103,11 +100,9 @@ pub fn is_valid_slug(slug: &str) -> bool {
 }
 
 /// 并发自动分配 slug 时遇到 `idx_posts_slug_unique` 唯一冲突的最大重试次数。
-#[cfg(feature = "server")]
 pub const SLUG_RETRY_LIMIT: usize = 32;
 
 /// 判断 PostgreSQL 错误是否由文章未删除 slug 唯一索引冲突引起。
-#[cfg(feature = "server")]
 pub fn is_slug_unique_violation(error: &tokio_postgres::Error) -> bool {
     error.as_db_error().is_some_and(|db| {
         db.code() == &tokio_postgres::error::SqlState::UNIQUE_VIOLATION
@@ -120,7 +115,6 @@ pub fn is_slug_unique_violation(error: &tokio_postgres::Error) -> bool {
 /// 若 `exclude_id` 不为空，则排除该文章自身；当冲突时依次尝试 `base-2`、`base-3` ……
 /// 读已提交隔离级别下并发事务可能选中相同候选，调用方应在 `SAVEPOINT` 内执行写入，
 /// 命中 [`is_slug_unique_violation`] 时回滚 savepoint 并重新调用本函数选取下一个后缀。
-#[cfg(feature = "server")]
 pub async fn ensure_unique_slug(
     tx: &deadpool_postgres::Transaction<'_>,
     base: &str,
@@ -165,7 +159,7 @@ pub async fn ensure_unique_slug(
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

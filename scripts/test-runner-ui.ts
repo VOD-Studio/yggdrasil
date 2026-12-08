@@ -6,7 +6,7 @@ import {
   launchBrowser,
   openPage,
   runCli,
-  spaPush,
+  navigateTo,
   waitPageReady,
 } from './lib/pw.ts';
 
@@ -188,7 +188,7 @@ async function main() {
       (window as ScriptWindow).__runnerStreams.some((s) => !s.closed),
     );
     if (native) await page.locator('.admin-side-slot a[href="/admin/notes"]').click();
-    else await spaPush(page, '/admin/notes');
+    else await navigateTo(page, '/admin/notes');
     await page.getByLabel('快速记录').waitFor();
     if (native) {
       const result = await page.evaluate(() =>
@@ -213,7 +213,7 @@ async function main() {
     if (native) {
       await page.locator('.admin-side-slot a[href="/admin/runner"]').click();
       await waitPageReady(page);
-    } else await spaPush(page, '/admin/runner');
+    } else await navigateTo(page, '/admin/runner');
     await page.locator('.cm-editor').waitFor();
     await code('print("after re-entry")');
     await runUntil('成功');

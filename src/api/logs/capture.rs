@@ -197,7 +197,7 @@ fn truncate_message(s: &mut String) {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

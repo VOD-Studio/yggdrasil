@@ -6,9 +6,9 @@
 //! 才返回 immutable；滚动发布期间旧页面带旧版本号来请求，拿到的新内容仍须每次校验，
 //! 不会以旧地址被长期缓存。
 //!
-//! 服务端按文件内容计算摘要，按修改时间和长度缓存。`make dev-assets` 改了文件，下一次
+//! 正式包启动时读取资产清单；开发环境按文件内容计算摘要，按修改时间和长度缓存。`make dev-assets` 改了文件，下一次
 //! 渲染就会换新版本号。版本表经 `shell` 里的 `<script type="application/json">`
-//! （id 为 [`VERSIONS_ELEMENT_ID`]）下发给浏览器：Rust 端用 [`url`] 读取，libs 用
+//! （id 为 [`VERSIONS_ELEMENT_ID`]）下发给浏览器：模板用 [`url`] 输出链接，libs 用
 //! `@yggdrasil/shared` 的 `assetUrl` 读取。文件不存在时（未构建 libs 的测试或开发环境）
 //! 返回不带版本号的地址，缓存策略也退回 no-cache。
 
@@ -16,14 +16,10 @@
 pub const STYLE_CSS: &str = "/style.css";
 /// 后台与组件图鉴样式（Bun 构建产物，入口 input-admin.css）。
 pub const ADMIN_CSS: &str = "/admin.css";
-/// 后台样式 `<link>` 的 id：SSR 写入与客户端补插共用，避免重复插入。
-pub const ADMIN_CSS_ELEMENT_ID: &str = "ygg-admin-css";
 /// 代码高亮样式。
 pub const HIGHLIGHT_CSS: &str = "/highlight.css";
 /// KaTeX 样式。
 pub const KATEX_CSS: &str = "/katex/katex.min.css";
-/// yggdrasil-core 启动脚本（导航协调器、主题、浏览器库加载器）。
-pub const CORE_JS: &str = "/yggdrasil-core/yggdrasil-core.js";
 /// 正文增强脚本（mermaid、目录、changelog、瀑布流）。
 pub const ENHANCE_JS: &str = "/yggdrasil-core/yggdrasil-enhance.js";
 /// 登录与注册页的表单交互。
@@ -107,7 +103,6 @@ pub const ALL: &[&str] = &[
     ADMIN_CSS,
     HIGHLIGHT_CSS,
     KATEX_CSS,
-    CORE_JS,
     ENHANCE_JS,
     AUTH_JS,
     PUBLIC_JS,
@@ -159,6 +154,17 @@ pub const ALL: &[&str] = &[
     "/xterm/terminal.css",
 ];
 
+/// 已删除的旧浏览器入口，只经上一发布保留窗口提供。
+pub(crate) const LEGACY: &[&str] = &[
+    "/codemirror/editor.js",
+    "/yggdrasil-core/yggdrasil-core.css",
+    "/yggdrasil-core/yggdrasil-core.js",
+];
+
+pub(crate) fn requested_version(query: Option<&str>) -> Option<&str> {
+    query?.split('&').find_map(|pair| pair.strip_prefix("v="))
+}
+
 /// 带版本号的地址；没有版本号（文件缺失）时原样返回。
 pub fn url(path: &'static str) -> String {
     match version(path) {
@@ -168,50 +174,126 @@ pub fn url(path: &'static str) -> String {
 }
 
 /// 该路径是否需要后台样式：后台 `/admin…` 与组件图鉴 `/about/components…`。
-#[cfg(feature = "server")]
 pub fn needs_admin_css(path: &str) -> bool {
     crate::routes::is_admin_path(path) || crate::routes::is_showcase_path(path)
 }
 
-/// 客户端导航进入需要后台样式的路由时补插 `<link>`：已存在（SSR 写入或之前插过）就不动，
-/// 离开后也不移除。由这些路由的 `LazyRoute::data()` 调用，样式与视图分包并行下载。
-pub fn ensure_admin_css() {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let Some(document) = web_sys::window().and_then(|w| w.document()) else {
-            return;
-        };
-        if document.get_element_by_id(ADMIN_CSS_ELEMENT_ID).is_some() {
-            return;
-        }
-        let (Ok(link), Ok(Some(head))) = (
-            document.create_element("link"),
-            document.query_selector("head"),
-        ) else {
-            return;
-        };
-        let _ = link.set_attribute("id", ADMIN_CSS_ELEMENT_ID);
-        let _ = link.set_attribute("rel", "stylesheet");
-        let _ = link.set_attribute("href", &url(ADMIN_CSS));
-        let _ = head.append_child(&link);
-    }
-}
-
-#[cfg(feature = "server")]
 pub use server::{is_current, versions_json};
+pub(crate) use server::{load_release, read_previous_versions};
 
-#[cfg(feature = "server")]
 use server::version;
 
-#[cfg(feature = "server")]
 mod server {
     use std::collections::HashMap;
-    use std::sync::{LazyLock, Mutex, PoisonError};
+    use std::path::Path;
+    use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
     use std::time::SystemTime;
 
     use sha2::Digest;
 
     use super::ALL;
+
+    use serde::Deserialize;
+
+    #[derive(Deserialize)]
+    struct Manifest {
+        format_version: Option<u32>,
+        #[serde(default)]
+        assets: Vec<ManifestAsset>,
+    }
+
+    #[derive(Deserialize)]
+    struct ManifestAsset {
+        path: String,
+        sha256: String,
+        bytes: u64,
+    }
+
+    struct ReleaseAssets {
+        versions: HashMap<&'static str, String>,
+        json: String,
+    }
+
+    static RELEASE: OnceLock<ReleaseAssets> = OnceLock::new();
+
+    /// 从上一发布清单读取允许回退的固定路径及其内容版本。
+    pub(crate) fn read_previous_versions(
+        root: &Path,
+    ) -> Result<HashMap<&'static str, String>, String> {
+        let bytes = match std::fs::read(root.join("release-manifest.json")) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let manifest: Manifest =
+            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let known = ALL.iter().copied().chain(super::LEGACY.iter().copied());
+        let entries: HashMap<_, _> = manifest
+            .assets
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry))
+            .collect();
+        Ok(known
+            .filter_map(|path| {
+                let hash = entries.get(path)?.sha256.get(..16)?;
+                hash.bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+                    .then(|| (path, hash.to_owned()))
+            })
+            .collect())
+    }
+
+    pub(crate) fn load_release(root: &Path) -> Result<(), String> {
+        for path in [super::STYLE_CSS, super::ADMIN_CSS, super::PUBLIC_JS] {
+            if !root.join(path.trim_start_matches('/')).is_file() {
+                return Err(format!("缺少 {path}，开发环境请先运行 make build-assets"));
+            }
+        }
+        let contents = match std::fs::read(root.join("release-manifest.json")) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        };
+        let header: serde_json::Value =
+            serde_json::from_slice(&contents).map_err(|error| error.to_string())?;
+        if header.get("format_version").is_none() {
+            return Ok(());
+        }
+        let manifest: Manifest =
+            serde_json::from_value(header).map_err(|error| error.to_string())?;
+        if manifest.format_version != Some(2) {
+            return Err("无法识别发布清单版本".into());
+        }
+        let entries: HashMap<_, _> = manifest
+            .assets
+            .iter()
+            .map(|entry| (entry.path.as_str(), entry))
+            .collect();
+        let mut versions = HashMap::with_capacity(ALL.len());
+        for &path in ALL {
+            let entry = entries
+                .get(path)
+                .ok_or_else(|| format!("发布清单缺少 {path}"))?;
+            let metadata = root
+                .join(path.trim_start_matches('/'))
+                .metadata()
+                .map_err(|error| format!("{path}：{error}"))?;
+            if !metadata.is_file()
+                || metadata.len() != entry.bytes
+                || entry.sha256.len() != 64
+                || !entry
+                    .sha256
+                    .bytes()
+                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+            {
+                return Err(format!("资源与发布清单不匹配：{path}"));
+            }
+            versions.insert(path, entry.sha256[..16].to_owned());
+        }
+        let json = versions_table(|path| versions.get(path).cloned());
+        let _ = RELEASE.set(ReleaseAssets { versions, json });
+        Ok(())
+    }
 
     struct Hashed {
         modified: SystemTime,
@@ -224,6 +306,9 @@ mod server {
 
     /// 当前文件内容的版本号：SHA-256 前 8 字节的十六进制。不在 [`ALL`] 里或文件不存在时为 None。
     pub(super) fn version(path: &str) -> Option<String> {
+        if let Some(release) = RELEASE.get() {
+            return release.versions.get(path).cloned();
+        }
         let path = *ALL.iter().find(|known| **known == path)?;
         let file = crate::startup::site_root().join(path.trim_start_matches('/'));
         let meta = std::fs::metadata(&file).ok()?;
@@ -251,11 +336,7 @@ mod server {
 
     /// 请求的 `v` 参数是否等于该资源当前的版本号。
     pub fn is_current(path: &str, query: Option<&str>) -> bool {
-        let Some(requested) = query
-            .into_iter()
-            .flat_map(|query| query.split('&'))
-            .find_map(|pair| pair.strip_prefix("v="))
-        else {
+        let Some(requested) = super::requested_version(query) else {
             return false;
         };
         version(path).is_some_and(|current| current == requested)
@@ -263,36 +344,21 @@ mod server {
 
     /// 版本表 JSON（`{"/style.css":"…",…}`），只含存在的文件。路径与摘要都不含需转义的字符。
     pub fn versions_json() -> String {
+        RELEASE
+            .get()
+            .map_or_else(|| versions_table(version), |release| release.json.clone())
+    }
+
+    fn versions_table(get_version: impl Fn(&str) -> Option<String>) -> String {
         let entries: Vec<String> = ALL
             .iter()
-            .filter_map(|path| version(path).map(|version| format!("\"{path}\":\"{version}\"")))
+            .filter_map(|path| get_version(path).map(|version| format!("\"{path}\":\"{version}\"")))
             .collect();
         format!("{{{}}}", entries.join(","))
     }
 }
 
-/// 浏览器端从 SSR 下发的版本表里读取。
-#[cfg(not(feature = "server"))]
-fn version(path: &str) -> Option<String> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let text = web_sys::window()?
-            .document()?
-            .get_element_by_id(VERSIONS_ELEMENT_ID)?
-            .text_content()?;
-        let versions = js_sys::JSON::parse(&text).ok()?;
-        js_sys::Reflect::get(&versions, &path.into())
-            .ok()?
-            .as_string()
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        let _ = path;
-        None
-    }
-}
-
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -6,7 +6,6 @@
 //! 本模块仅 `feature = "server"` 编译；`server.rs` 在最终装配时把 `posts_router`
 //! 组合进单一 `ServerHandler`。
 
-#![cfg(feature = "server")]
 #![allow(clippy::too_many_arguments)]
 
 use rmcp::handler::server::tool::Extension;

@@ -1,14 +1,11 @@
 //! 评论模块的辅助函数：数据转换、校验、哈希与头像生成。
 //!
-//! 所有工具函数仅在 `feature = "server"` 启用的服务端构建中使用。
 
 #![allow(clippy::unused_unit, deprecated)]
 
-#[cfg(feature = "server")]
 use crate::models::comment::{AdminComment, CommentStatus, PublicComment};
 
 /// 计算字符串的 MD5 哈希，用于 Gravatar。
-#[cfg(feature = "server")]
 pub fn md5_hash(input: &str) -> String {
     use md5::Digest;
     let hash = md5::Md5::digest(input.as_bytes());
@@ -16,7 +13,6 @@ pub fn md5_hash(input: &str) -> String {
 }
 
 /// 根据邮箱生成 Cravatar（Gravatar 国内镜像）头像 URL。
-#[cfg(feature = "server")]
 pub fn gravatar_url(email: &str) -> String {
     let hash = md5_hash(&email.trim().to_lowercase());
     format!("https://cravatar.cn/avatar/{}?d=mp&s=80", hash)
@@ -28,7 +24,6 @@ pub fn gravatar_url(email: &str) -> String {
 /// **实时**显示名与头像——改名/换头像后历史评论自动跟随；匿名评论
 /// （`user_id` 为 NULL）回退到评论行内快照名 + 邮箱 Gravatar。
 /// 返回的名称经 HTML 转义，与 `author_name` 列的存储口径一致。
-#[cfg(feature = "server")]
 pub fn resolve_author_display(
     author_name: &str,
     author_email: &str,
@@ -50,7 +45,6 @@ pub fn resolve_author_display(
     (name, avatar, is_author)
 }
 
-#[cfg(feature = "server")]
 fn author_display_from_row(row: &tokio_postgres::Row, email: &str) -> (String, String, bool) {
     let snapshot_name: String = row.get("author_name");
     let user_id: Option<i32> = row.get("user_id");
@@ -66,7 +60,6 @@ fn author_display_from_row(row: &tokio_postgres::Row, email: &str) -> (String, S
 }
 
 /// 将数据库行转换为前端展示的公开评论结构（查询须 LEFT JOIN users）。
-#[cfg(feature = "server")]
 pub fn row_to_public_comment(row: &tokio_postgres::Row) -> PublicComment {
     let email: String = row.get("author_email");
     let created_at_dt: chrono::DateTime<chrono::Utc> = row.get("created_at");
@@ -87,7 +80,6 @@ pub fn row_to_public_comment(row: &tokio_postgres::Row) -> PublicComment {
 }
 
 /// 将数据库行转换为后台管理使用的评论结构（查询须 LEFT JOIN users）。
-#[cfg(feature = "server")]
 pub fn row_to_admin_comment(row: &tokio_postgres::Row) -> AdminComment {
     let status_str: String = row.get("status");
     let email: String = row.get("author_email");
@@ -115,7 +107,6 @@ pub fn row_to_admin_comment(row: &tokio_postgres::Row) -> AdminComment {
 ///
 /// 分档规则与前端 `crate::utils::time::relative_label_from_millis` 完全一致，
 /// 通过共享分档函数保证服务端预渲染与前端实时计算的口径统一。
-#[cfg(feature = "server")]
 pub fn format_relative_time(dt: chrono::DateTime<chrono::Utc>) -> String {
     let now = chrono::Utc::now();
     let delta_millis = now.signed_duration_since(dt).num_milliseconds();
@@ -124,7 +115,6 @@ pub fn format_relative_time(dt: chrono::DateTime<chrono::Utc>) -> String {
 }
 
 /// 校验评论作者昵称：非空且不超过 50 字符。
-#[cfg(feature = "server")]
 pub fn validate_comment_name(name: &str) -> Result<(), String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
@@ -137,7 +127,6 @@ pub fn validate_comment_name(name: &str) -> Result<(), String> {
 }
 
 /// 校验评论作者邮箱格式。
-#[cfg(feature = "server")]
 pub fn validate_comment_email(email: &str) -> Result<(), String> {
     if !crate::utils::server::EMAIL_REGEX.is_match(email.trim()) {
         return Err("邮箱格式不正确".to_string());
@@ -147,7 +136,6 @@ pub fn validate_comment_email(email: &str) -> Result<(), String> {
 
 /// 校验评论作者网址：为空时允许，非空时必须以 http:// 或 https:// 开头、
 /// 不含 HTML 特殊字符与空白，且不超过 200 字符。
-#[cfg(feature = "server")]
 pub fn validate_comment_url(url: &str) -> Result<(), String> {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -170,7 +158,6 @@ pub fn validate_comment_url(url: &str) -> Result<(), String> {
 }
 
 /// 校验评论内容：非空且不超过 10000 字符。
-#[cfg(feature = "server")]
 pub fn validate_comment_content(content: &str) -> Result<(), String> {
     let trimmed = content.trim();
     if trimmed.is_empty() {
@@ -186,7 +173,6 @@ pub fn validate_comment_content(content: &str) -> Result<(), String> {
 ///
 /// 为空视为通过；一旦被填入内容即判定为机器人提交并拒绝。
 /// 这是禁用 JS / 无视前端校验的机器人也能在服务端被拦下的防线。
-#[cfg(feature = "server")]
 pub fn validate_comment_honeypot(value: &str) -> Result<(), String> {
     if value.is_empty() {
         Ok(())
@@ -196,7 +182,6 @@ pub fn validate_comment_honeypot(value: &str) -> Result<(), String> {
 }
 
 /// 计算评论内容哈希，用于检测短时间内的重复提交。
-#[cfg(feature = "server")]
 pub fn compute_content_hash(
     post_id: i32,
     parent_id: Option<i64>,
@@ -213,7 +198,7 @@ pub fn compute_content_hash(
     crate::utils::server::sha256_hex(&input)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

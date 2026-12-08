@@ -22,7 +22,7 @@ type CodeMirrorWindow = typeof window & {
 const serverBin = path.resolve(
   process.env.PUBLIC_TEST_SERVER || path.join(ROOT, 'target/debug/yggdrasil'),
 );
-const siteRoot = path.resolve(process.env.PUBLIC_TEST_SITE || path.join(ROOT, 'target/site'));
+const siteRoot = path.resolve(process.env.PUBLIC_TEST_SITE || path.join(ROOT, 'public'));
 const artifacts = path.join(ROOT, 'target/regressions', `${Date.now()}-public-performance`);
 const adminSession = '530c6daf-55ef-406f-8434-e8a779a41de0';
 const githubFixture = 'https://github.com/reader-test/fixture';
@@ -630,7 +630,8 @@ async function main() {
         APP_BASE_URL: base,
         COOKIE_SECURE: 'false',
         SSR_CACHE_SECS: i === 0 ? '2' : '60',
-        LEPTOS_SITE_ROOT: siteRoot,
+        YGG_SITE_ROOT: siteRoot,
+        LEPTOS_SITE_ROOT: siteRoot, // v1.5.2 基线
         MCP_TOKEN_ENC_KEY: '42'.repeat(32),
         ADMIN_USERNAME: '',
         ADMIN_PASSWORD: '',
@@ -974,7 +975,7 @@ COMMIT;`);
     invalidationMs,
     cache: 'HIT / MISS / BYPASS / 304 / TTL / coalescing / rollback / reconnect passed',
     homeAndLocalCacheWrite: 'passed',
-    noteHydrationAndInvalidation: 'passed',
+    noteRenderingAndInvalidation: 'passed',
     browserResults,
   };
   fs.writeFileSync(path.join(artifacts, 'results.json'), JSON.stringify(report, null, 2));

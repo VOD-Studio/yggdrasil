@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { BrowserContextOptions, Page } from 'playwright';
-import { launchBrowser, spaPush, withPage } from './lib/pw.ts';
+import { launchBrowser, navigateTo, withPage } from './lib/pw.ts';
 
 const base = process.env.ADMIN_BASE;
 const artifacts = process.env.REGRESSION_ARTIFACT_DIR;
@@ -63,7 +63,7 @@ try {
     page.on('pageerror', (error) => errors.push(`${page.url()} ${error.name}: ${error.message}`));
     await page.goto(`${base}/notes`);
     await page.locator('html[data-hydrated], html[data-page-ready]').waitFor({ state: 'attached' });
-    await spaPush(page, '/login');
+    await navigateTo(page, '/login');
     await authReady(page, '登录');
     await page.getByRole('button', { name: '登录', exact: true }).click();
     await page.getByRole('alert').getByText('请填写用户名和密码。').waitFor();

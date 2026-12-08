@@ -6,7 +6,6 @@
 ///
 /// `tokio_postgres::Error` 的 `Display` 仅输出占位串 `db error`，真正的
 /// SQLSTATE/约束名在 `source()` 链里的 `DbError` 中。
-#[cfg(feature = "server")]
 pub fn format_with_sources(e: &dyn std::error::Error) -> String {
     use std::fmt::Write;
     let mut s = e.to_string();
@@ -22,26 +21,23 @@ pub fn format_with_sources(e: &dyn std::error::Error) -> String {
     s
 }
 
-#[cfg(feature = "server")]
 pub mod pool;
 
-#[cfg(feature = "server")]
 pub mod retry;
 
-#[cfg(feature = "server")]
 pub mod migrate;
 
 /// 串行使用共享的一次性测试数据库，避免文章夹具清理与上传测试互相干扰。
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 pub(crate) static TEST_DATABASE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// 全局连接池的连接任务需跨测试存活，不能绑定到单个 #[tokio::test] 的 runtime。
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 pub(crate) static TEST_DATABASE_RUNTIME: std::sync::LazyLock<tokio::runtime::Runtime> =
     std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().unwrap());
 
 /// 串行获取一次性测试库连接、校验库名并执行迁移与可选初始化 SQL。
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 pub(crate) async fn fresh_db(
     expected_db: &str,
     seed_sql: &str,
@@ -65,7 +61,7 @@ pub(crate) async fn fresh_db(
 }
 
 /// 等业务请求抵达指定事务持有的锁，再提交夹具中的并发修改。
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 pub(crate) async fn wait_for_db_lock(client: &tokio_postgres::Client, blocker: i32) {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {

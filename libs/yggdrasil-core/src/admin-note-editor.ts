@@ -98,7 +98,6 @@ async function enhancePreview(preview: HTMLElement) {
   const selector = '#note-content .post-content';
   window.__initPostContent?.(selector);
   window.__initLightbox?.(selector);
-  window.__initAnchorClick?.();
 }
 
 function mountEditor(root: HTMLElement) {

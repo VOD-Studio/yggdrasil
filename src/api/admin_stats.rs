@@ -5,9 +5,7 @@
 use crate::api::error::ApiError;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 侧栏数量。
@@ -23,23 +21,20 @@ pub struct AdminNavCounts {
     pub pending_comments: i64,
 }
 
-admin_endpoint! {
-    GetAdminNavCounts, "get_admin_nav_counts", get_admin_nav_counts_request(headers);
-    /// 获取侧栏数量。需要 admin 权限。
-    pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        load_admin_nav_counts().await
-    }
+/// 获取侧栏数量。需要 admin 权限。
+pub(crate) async fn get_admin_nav_counts_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<AdminNavCounts, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    load_admin_nav_counts().await
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn load_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
     let stats = crate::api::posts::load_post_stats().await?;
     load_admin_nav_counts_for(stats.total).await
 }
 
 /// 文章页已经读取文章统计时，复用同一份总数。
-#[cfg(feature = "server")]
 pub(crate) async fn load_admin_nav_counts_for(posts: i64) -> Result<AdminNavCounts, ApiError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let row = client

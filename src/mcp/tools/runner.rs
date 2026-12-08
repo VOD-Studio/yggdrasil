@@ -7,8 +7,6 @@
 //! 鉴权与限流：MCP 走 bearer token → admin 作用域（跳过 IP 速率限制），仍受并发槽、
 //! 资源钳制与源码大小校验约束。
 
-#![cfg(feature = "server")]
-
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;

@@ -8,8 +8,6 @@
 //!
 //! 仅在 `server` feature 启用时编译。
 
-#![cfg(feature = "server")]
-
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};

@@ -8,27 +8,20 @@
 
 #![allow(clippy::unused_unit, deprecated)]
 
-#[cfg(feature = "server")]
 mod code_block;
-#[cfg(feature = "server")]
 mod footnote;
-#[cfg(feature = "server")]
 mod heading;
-#[cfg(feature = "server")]
 pub(crate) mod mermaid;
-#[cfg(feature = "server")]
 mod post_process;
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests;
 
-#[cfg(feature = "server")]
 /// 对外暴露的 HTML 清理函数，委托给 sanitizer 模块。
 pub(crate) fn clean_html(input: &str) -> String {
     crate::api::sanitizer::clean_html(input)
 }
 
 #[derive(Debug, Clone)]
-#[cfg(feature = "server")]
 /// Markdown 渲染结果。
 pub struct RenderedContent {
     /// 清理后的正文 HTML。
@@ -37,7 +30,6 @@ pub struct RenderedContent {
     pub toc_html: String,
 }
 
-#[cfg(feature = "server")]
 /// 把累积的普通事件交给 pulldown-cmark 默认渲染器输出并清空批次（保留容量）。
 fn flush_events(html: &mut String, events: &mut Vec<pulldown_cmark::Event<'_>>) {
     if !events.is_empty() {
@@ -45,7 +37,6 @@ fn flush_events(html: &mut String, events: &mut Vec<pulldown_cmark::Event<'_>>) 
     }
 }
 
-#[cfg(feature = "server")]
 /// 增强版 Markdown 渲染：生成 TOC、标题锚点与语法高亮代码块。
 pub fn render_markdown_enhanced(md: &str) -> RenderedContent {
     use pulldown_cmark::{Event, Options, Tag, TagEnd};

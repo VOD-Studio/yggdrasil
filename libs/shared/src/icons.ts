@@ -170,7 +170,7 @@ export function iconsRust(lucide: Record<string, IconNode>, version: string): st
     `// 由 libs/shared/scripts/generate-icons.ts 从 lucide-static ${version}（ISC）生成，勿手改。`,
     '// 新增图标：在 libs/shared/src/icons.ts 的 ICONS 中添加后运行 `bun run icons`。',
     '',
-    '/// Lucide 图标名。渲染见 [`super::Icon`]。',
+    '/// Lucide 图标名，供站点 SVG 模板使用。',
     '#[allow(dead_code)] // 图标随页面重写逐步启用',
     '#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]',
     'pub enum IconName {',

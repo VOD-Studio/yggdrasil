@@ -91,7 +91,7 @@ pub fn auto_summary(md: &str) -> String {
     plain.chars().take(200).collect()
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

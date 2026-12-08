@@ -5,26 +5,17 @@
 //! （JPEG/PNG 仅在 WebP 更小时转）→ 按日期落盘 `uploads/` → assets 登记。
 //! 手动注册的 Axum 路由，仅 `feature = "server"` 可用。
 
-#[cfg(feature = "server")]
 use axum::extract::{ConnectInfo, Extension, Multipart};
-#[cfg(feature = "server")]
 use axum::http::{HeaderMap, StatusCode};
-#[cfg(feature = "server")]
 use axum::response::Response;
-#[cfg(feature = "server")]
 use axum::{response::IntoResponse, Json};
-#[cfg(feature = "server")]
 use serde_json::{json, Value};
-#[cfg(feature = "server")]
 use std::net::SocketAddr;
 
-#[cfg(feature = "server")]
 const ALLOWED_MIME_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
-#[cfg(feature = "server")]
 use crate::utils::server::MAX_FILE_SIZE;
 
 /// 构造统一的 JSON 错误响应：`{ "success": false, "error": msg }`（备份导入复用）。
-#[cfg(feature = "server")]
 pub(crate) fn upload_error<T: serde::Serialize>(
     status: StatusCode,
     msg: T,
@@ -32,7 +23,6 @@ pub(crate) fn upload_error<T: serde::Serialize>(
     (status, Json(json!({ "success": false, "error": msg })))
 }
 
-#[cfg(feature = "server")]
 async fn client_ip(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
@@ -42,7 +32,6 @@ async fn client_ip(
 }
 
 /// Web 端单文件 multipart 读取与入库（admin 与评论上传共用）。
-#[cfg(feature = "server")]
 async fn handle_web_upload(
     mut multipart: Multipart,
     log_ctx: &str,
@@ -88,7 +77,6 @@ async fn handle_web_upload(
 }
 
 /// Web 端图片上传 handler（cookie 鉴权 admin）；`ConnectInfo` 可选以兼容单测。
-#[cfg(feature = "server")]
 pub async fn upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
@@ -107,7 +95,6 @@ pub async fn upload_image(
 }
 
 /// 评论图片上传 handler（允许匿名，使用独立双层限流桶与 admin 隔离；孤儿图由后台任务回收）。
-#[cfg(feature = "server")]
 pub async fn comment_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
@@ -121,13 +108,11 @@ pub async fn comment_upload_image(
     handle_web_upload(multipart, "Comment").await
 }
 
-#[cfg(feature = "server")]
 fn mcp_upload_error<T: serde::Serialize>(status: StatusCode, msg: T) -> Response {
     upload_error(status, msg).into_response()
 }
 
 /// MCP 端图片上传 handler（bearer 鉴权 + 独立限流，不经 JSON-RPC 以绕开 4MiB 限制）。
-#[cfg(feature = "server")]
 pub async fn mcp_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
@@ -215,7 +200,6 @@ pub async fn mcp_upload_image(
 }
 
 /// 单条图片入库的结果。
-#[cfg(feature = "server")]
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct UploadOutcome {
     /// 可直接嵌入 Markdown 的相对 URL：`/uploads/YYYY/MM/DD/HHMMSS.uuid.ext`。
@@ -232,7 +216,6 @@ pub(crate) struct UploadOutcome {
 }
 
 /// 流水线错误：映射到 HTTP 状态 + 脱敏消息（不泄露 SQL/路径细节）。
-#[cfg(feature = "server")]
 #[derive(Debug)]
 pub(crate) enum UploadError {
     Empty,
@@ -245,7 +228,6 @@ pub(crate) enum UploadError {
     Internal(&'static str),
 }
 
-#[cfg(feature = "server")]
 impl UploadError {
     /// 包装底层错误：服务端日志记完整 `{e}`，客户端只见静态 `ctx`。
     fn internal<E: std::fmt::Display>(e: E, ctx: &'static str) -> Self {
@@ -267,7 +249,6 @@ impl UploadError {
 }
 
 /// 单一图片入库流水线（以 magic bytes 为唯一 MIME 真相，含 CAS 去重与并发竞态补偿）。
-#[cfg(feature = "server")]
 pub(crate) async fn process_image_upload(
     data: bytes::Bytes,
     original_filename: Option<String>,
@@ -446,12 +427,10 @@ pub(crate) async fn process_image_upload(
 }
 
 /// 落盘文件名：`HHMMSS.<uuid>.<ext>`（UTC 时分秒 + 连字符 UUID，不含空格）。
-#[cfg(feature = "server")]
 fn upload_file_name(now: chrono::DateTime<chrono::Utc>, id: uuid::Uuid, ext: &str) -> String {
     format!("{}.{}.{}", now.format("%H%M%S"), id, ext)
 }
 
-#[cfg(feature = "server")]
 fn upload_outcome(row: &tokio_postgres::Row, reused: bool) -> UploadOutcome {
     UploadOutcome {
         url: format!("/uploads/{}", row.get::<_, String>("path")),
@@ -465,7 +444,6 @@ fn upload_outcome(row: &tokio_postgres::Row, reused: bool) -> UploadOutcome {
 }
 
 /// 从 magic bytes 检测 MIME 类型（不信任客户端声明的扩展名/Content-Type）。
-#[cfg(feature = "server")]
 pub(crate) fn detect_mime(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
@@ -480,7 +458,6 @@ pub(crate) fn detect_mime(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-#[cfg(feature = "server")]
 fn mime_to_ext(mime: &str) -> &'static str {
     match mime {
         "image/jpeg" => "jpg",
@@ -491,7 +468,6 @@ fn mime_to_ext(mime: &str) -> &'static str {
     }
 }
 
-#[cfg(feature = "server")]
 fn mime_for_ext(ext: &str) -> &'static str {
     match ext {
         "jpg" => "image/jpeg",
@@ -502,7 +478,6 @@ fn mime_for_ext(ext: &str) -> &'static str {
 }
 
 /// 解码验证 GIF/WebP 原始字节，确保不是伪造扩展名的恶意文件。
-#[cfg(feature = "server")]
 fn validate_raw_image(data: &[u8], mime_type: &str) -> bool {
     match mime_type {
         "image/webp" => crate::infra::webp::decode(data).is_ok(),
@@ -512,7 +487,6 @@ fn validate_raw_image(data: &[u8], mime_type: &str) -> bool {
 }
 
 /// 转码核心（同步）：GIF/WebP 保持原格式，JPEG/PNG 尝试转 WebP（更小才采用）。
-#[cfg(feature = "server")]
 fn transcode_image_blocking(
     data: &[u8],
     mime: &'static str,
@@ -570,7 +544,6 @@ fn transcode_image_blocking(
 
 /// 在阻塞线程中执行转码，避免阻塞 async 运行时。
 /// Bytes clone 廉价（引用计数 +1）；join 失败（panic）时回退原格式。
-#[cfg(feature = "server")]
 async fn transcode(
     data: bytes::Bytes,
     mime: &'static str,
@@ -591,7 +564,7 @@ async fn transcode(
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

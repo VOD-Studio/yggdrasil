@@ -64,7 +64,7 @@ async function main() {
 
   const release = process.env.REGRESSION_RELEASE_DIR;
   let serverBin = path.join(ROOT, 'target/debug/yggdrasil');
-  let siteRoot = path.join(ROOT, 'target/site');
+  let siteRoot = path.join(ROOT, 'public');
   if (release) {
     const assembledServer = path.resolve(release, 'server');
     serverBin = fs.existsSync(assembledServer)
@@ -77,6 +77,7 @@ async function main() {
       release ? `发布目录缺少程序或 public 目录：${release}` : 'Run make regression-build first',
     );
   }
+  const nativeRelease = !release || !fs.existsSync(path.join(siteRoot, 'pkg'));
   await guard.run(['createdb', 'ygg_browser_test'], { env: pg.pgEnv });
 
   const appPort = await freePort();
@@ -95,7 +96,8 @@ async function main() {
     APP_BASE_URL: base,
     COOKIE_SECURE: 'false',
     SSR_CACHE_SECS: '0',
-    LEPTOS_SITE_ROOT: siteRoot,
+    YGG_SITE_ROOT: siteRoot,
+    LEPTOS_SITE_ROOT: siteRoot, // 供 v1.5.2 基线使用。
     MCP_TOKEN_ENC_KEY: '42'.repeat(32),
     ADMIN_USERNAME: '',
     ADMIN_PASSWORD: '',
@@ -153,8 +155,10 @@ INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-0000000
       VT_BASE: base,
       SHOWCASE_BASE: base,
       SHOWCASE_ARTIFACT_DIR: artifacts,
-      REGRESSION_PUBLIC_NATIVE: process.env.REGRESSION_PUBLIC_NATIVE ?? (release ? '0' : '1'),
-      REGRESSION_CHANGELOG_NATIVE: process.env.REGRESSION_CHANGELOG_NATIVE ?? (release ? '0' : '1'),
+      REGRESSION_AUTH_NATIVE: process.env.REGRESSION_AUTH_NATIVE ?? (nativeRelease ? '1' : '0'),
+      REGRESSION_PUBLIC_NATIVE: process.env.REGRESSION_PUBLIC_NATIVE ?? (nativeRelease ? '1' : '0'),
+      REGRESSION_CHANGELOG_NATIVE:
+        process.env.REGRESSION_CHANGELOG_NATIVE ?? (nativeRelease ? '1' : '0'),
       CHANGELOG_BASE: base,
       CHANGELOG_SCREENSHOTS: artifacts,
       WRITING_QA_DIR: artifacts,

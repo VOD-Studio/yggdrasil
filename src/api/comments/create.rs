@@ -5,25 +5,18 @@
 
 use crate::api::comments::types::*;
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
 use crate::api::auth::get_user_by_token;
-#[cfg(feature = "server")]
 use crate::api::comments::helpers::{
     compute_content_hash, validate_comment_content, validate_comment_email,
     validate_comment_honeypot, validate_comment_name, validate_comment_url,
 };
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::auth::session::session_from_headers;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
-/// 创建一条新评论。
-#[cfg_attr(not(feature = "server"), server(CreateComment, endpoint = "create_comment", input = leptos::server_fn::codec::Json))]
-pub async fn create_comment(
+#[cfg(test)]
+pub(crate) async fn create_comment(
     post_id: i32,
     parent_id: Option<i64>,
     author_name: String,
@@ -32,9 +25,8 @@ pub async fn create_comment(
     content_md: String,
     honeypot: String,
 ) -> Result<CommentResponse, ApiError> {
-    let headers = crate::request_ctx::request_headers();
     create_comment_request(
-        headers.as_ref(),
+        None,
         CreateComment {
             post_id,
             parent_id,
@@ -48,7 +40,6 @@ pub async fn create_comment(
     .await
 }
 
-#[cfg(feature = "server")]
 #[derive(serde::Deserialize)]
 pub(crate) struct CreateComment {
     post_id: i32,
@@ -60,7 +51,6 @@ pub(crate) struct CreateComment {
     honeypot: String,
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn create_comment_request(
     headers: Option<&http::HeaderMap>,
     CreateComment {

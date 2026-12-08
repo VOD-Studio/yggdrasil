@@ -6,7 +6,6 @@ import type { BrowserContextOptions } from 'playwright';
 import {
   launchBrowser,
   runCli,
-  waitHydrated,
   waitPageReady,
   waitSettled,
   watchPage,
@@ -130,7 +129,7 @@ async function main() {
           }
           const missing = await page.goto(`${base}/post/missing-regression-post`);
           assert.equal(missing?.status(), 404);
-          await waitHydrated(page);
+          await waitPageReady(page);
           await page.getByRole('heading', { name: '这个页面不存在' }).waitFor();
           await page.getByRole('button', { name: '返回首页' }).click();
           await page.waitForURL(`${base}/`);

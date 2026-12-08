@@ -3,23 +3,23 @@
 //! 删除保护：被任何文章（含回收站文章）、笔记、评论（含回收站评论）或头像引用的素材禁删；
 //! 孤儿素材硬删除（文件 + DB 行 + 派生缓存）。一键清理仅作用于
 //! 无引用且超过 7 天保护窗的素材（保护未保存草稿的引用）。
-//! Leptos server function，注册在 `/api` 路径下，仅 admin 可用。
+//! JSON 接口，注册在 `/api` 路径下，仅 admin 可用。
 
 use crate::api::error::ApiError;
 
 use super::types::{AssetOpResponse, BatchDeleteAssetsResponse, PurgeOrphansResponse};
 
-admin_endpoint! {
-    UpdateAssetAlt, "update_asset_alt", update_asset_alt_request(headers);
-    /// 更新素材 alt（管理性备注，不回写已有文章 HTML）。
-    pub async fn update_asset_alt(id: String, alt: String) -> Result<AssetOpResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        update_asset_alt_impl(id, alt).await
-    }
+/// 更新素材 alt（管理性备注，不回写已有文章 HTML）。
+pub(crate) async fn update_asset_alt_request(
+    headers: Option<&http::HeaderMap>,
+    id: String,
+    alt: String,
+) -> Result<AssetOpResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    update_asset_alt_impl(id, alt).await
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
-#[cfg(feature = "server")]
 pub(crate) async fn update_asset_alt_impl(
     id: String,
     alt: String,
@@ -50,20 +50,19 @@ pub(crate) async fn update_asset_alt_impl(
     Ok(AssetOpResponse::ok("alt 已更新".to_string()))
 }
 
-admin_endpoint! {
-    DeleteAsset, "delete_asset", delete_asset_request(headers);
-    /// 删除单张素材。
-    ///
-    /// 引用中 → `Ok(success:false)` + 引用文章列表（业务拒绝不走 Err）；
-    /// 孤儿 → 物理删除文件、DB 行（refs 级联）与派生缓存。
-    pub async fn delete_asset(id: String) -> Result<AssetOpResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        delete_asset_impl(id).await
-    }
+/// 删除单张素材。
+///
+/// 引用中 → `Ok(success:false)` + 引用文章列表（业务拒绝不走 Err）；
+/// 孤儿 → 物理删除文件、DB 行（refs 级联）与派生缓存。
+pub(crate) async fn delete_asset_request(
+    headers: Option<&http::HeaderMap>,
+    id: String,
+) -> Result<AssetOpResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    delete_asset_impl(id).await
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
-#[cfg(feature = "server")]
 pub(crate) async fn delete_asset_impl(id: String) -> Result<AssetOpResponse, ApiError> {
     use crate::api::error::AppError;
     use crate::db::pool::get_conn;
@@ -185,21 +184,20 @@ pub(crate) async fn delete_asset_impl(id: String) -> Result<AssetOpResponse, Api
     Ok(AssetOpResponse::ok("已删除".to_string()))
 }
 
-admin_endpoint! {
-    BatchDeleteAssets, "batch_delete_assets", batch_delete_assets_request(headers);
-    /// 批量删除素材。
-    ///
-    /// 逐项做引用检查：被引用的跳过（保护语义与单删一致），无引用的硬删除
-    /// （文件 + DB 行 + 派生缓存）。非法 id 计入失败，不存在的 id 静默忽略。
-    /// 返回删除/跳过/失败统计，供批量操作条展示。
-    pub async fn batch_delete_assets(ids: Vec<String>) -> Result<BatchDeleteAssetsResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        batch_delete_assets_impl(ids).await
-    }
+/// 批量删除素材。
+///
+/// 逐项做引用检查：被引用的跳过（保护语义与单删一致），无引用的硬删除
+/// （文件 + DB 行 + 派生缓存）。非法 id 计入失败，不存在的 id 静默忽略。
+/// 返回删除/跳过/失败统计，供批量操作条展示。
+pub(crate) async fn batch_delete_assets_request(
+    headers: Option<&http::HeaderMap>,
+    ids: Vec<String>,
+) -> Result<BatchDeleteAssetsResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    batch_delete_assets_impl(ids).await
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
-#[cfg(feature = "server")]
 pub(crate) async fn batch_delete_assets_impl(
     ids: Vec<String>,
 ) -> Result<BatchDeleteAssetsResponse, ApiError> {
@@ -266,7 +264,6 @@ pub(crate) async fn batch_delete_assets_impl(
 /// 加锁语句里的 `NOT {ASSET_REF_CLAUSE}` 仍基于旧快照，会把刚提交的引用随
 /// ON DELETE CASCADE 一起删掉。本语句取新快照复核；锁已持有，之后的新引用
 /// 只能在删除提交后因外键失败而报错，不会被静默删除。
-#[cfg(feature = "server")]
 async fn delete_unreferenced_locked(
     tx: &deadpool_postgres::Transaction<'_>,
     locked_ids: &[uuid::Uuid],
@@ -292,7 +289,6 @@ async fn delete_unreferenced_locked(
 
 /// DB 删除提交后清理文件与派生缓存，返回非 NotFound 的文件删除失败数；
 /// 残留文件由重建索引兜底。
-#[cfg(feature = "server")]
 async fn remove_asset_files(deleted: Vec<(String, i64)>) -> i64 {
     let mut failures = 0;
     for (path, _) in deleted {
@@ -308,21 +304,19 @@ async fn remove_asset_files(deleted: Vec<(String, i64)>) -> i64 {
     failures
 }
 
-admin_endpoint! {
-    PurgeOrphanAssets, "purge_orphan_assets", purge_orphan_assets_request(headers);
-    /// 一键清理孤儿素材：无引用且 created_at 早于 7 天保护窗。
-    ///
-    /// 先提交 DB 删除，再逐项删文件（容忍单项失败）。
-    /// 返回清理数量、释放字节数与文件删除失败数。
-    pub async fn purge_orphan_assets() -> Result<PurgeOrphansResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        purge_orphan_assets_impl(super::list::PURGE_GRACE_DAYS).await
-    }
+/// 一键清理孤儿素材：无引用且 created_at 早于 7 天保护窗。
+///
+/// 先提交 DB 删除，再逐项删文件（容忍单项失败）。
+/// 返回清理数量、释放字节数与文件删除失败数。
+pub(crate) async fn purge_orphan_assets_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<PurgeOrphansResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    purge_orphan_assets_impl(super::list::PURGE_GRACE_DAYS).await
 }
 
 /// 删除超过 `retention_days` 的孤儿素材；管理端与定时任务共用。
 /// 调用方须先完成管理员鉴权（定时任务除外）。
-#[cfg(feature = "server")]
 pub(crate) async fn purge_orphan_assets_impl(
     retention_days: i32,
 ) -> Result<PurgeOrphansResponse, ApiError> {
@@ -374,7 +368,7 @@ pub(crate) async fn purge_orphan_assets_impl(
     })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::purge_orphan_assets_impl;
     use crate::db::pool::get_conn;

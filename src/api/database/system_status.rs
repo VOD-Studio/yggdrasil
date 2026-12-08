@@ -8,11 +8,8 @@
 use crate::api::error::ApiError;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::cache::cache_stats;
-#[cfg(feature = "server")]
 use crate::db::pool::{get_conn, DB_POOL};
 
 /// 单个缓存的统计快照（前端展示用）。
@@ -48,20 +45,17 @@ pub struct ServerStatus {
 }
 
 /// 进程启动时刻（LazyLock），用于计算运行时间。
-#[cfg(feature = "server")]
 static STARTED_AT: std::sync::LazyLock<std::time::Instant> =
     std::sync::LazyLock::new(std::time::Instant::now);
 
-admin_endpoint! {
-    GetServerStatus, "get_server_status", get_server_status_request(headers);
-    /// 获取服务器状态（只读，管理员）。
-    pub async fn get_server_status() -> Result<ServerStatus, ApiError> {
-        let _user = crate::api::auth::admin_user_request(headers).await?;
-        load_server_status().await
-    }
+/// 获取服务器状态（只读，管理员）。
+pub(crate) async fn get_server_status_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<ServerStatus, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+    load_server_status().await
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn load_server_status() -> Result<ServerStatus, ApiError> {
     let pool_status = DB_POOL.status();
     let client = get_conn().await.map_err(AppError::db_conn)?;

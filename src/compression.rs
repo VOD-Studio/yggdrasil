@@ -3,8 +3,6 @@
 //! 协商与跳过规则沿用 tower-http 0.7 的 `CompressionLayer`。动态响应由 [`compress`] 现压；
 //! SSR HTML 缓存命中时按同一协商挑选预压缩变体（`ssr_cache`）。
 
-#![cfg(feature = "server")]
-
 use std::io;
 use std::sync::LazyLock;
 

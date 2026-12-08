@@ -2,66 +2,60 @@
 //!
 //! 按引用状态（全部/引用中/孤儿）筛选、按文件名/alt 搜索、按时间或大小排序。
 //! 同时返回各筛选维度计数与可清理孤儿统计，供 tabs 与「清理孤儿」按钮展示。
-//! Leptos server function，注册在 `/api` 路径下，仅 admin 可用。
+//! JSON 接口，注册在 `/api` 路径下，仅 admin 可用。
 
 use crate::api::error::ApiError;
 
 use super::types::{AssetListResponse, AssetPickerResponse};
-#[cfg(feature = "server")]
 use super::types::{AssetPickerItem, ASSETS_PER_PAGE};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 use crate::models::asset::{AssetFilter, AssetSort};
 
 /// 孤儿清理保护窗：上传不满 7 天的无引用素材不可一键清理
 /// （保护尚未首次保存的草稿引用）。
-#[cfg(feature = "server")]
 pub(crate) const PURGE_GRACE_DAYS: i32 = 7;
 
-admin_endpoint! {
-    ListAssets, "list_assets", list_assets_request(headers);
-    /// 获取素材分页列表。
-    pub async fn list_assets(
-        filter: AssetFilter,
-        query: String,
-        sort: AssetSort,
-        page: i32,
-    ) -> Result<AssetListResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        list_assets_impl(filter, query, sort, page).await
-    }
+/// 获取素材分页列表。
+pub(crate) async fn list_assets_request(
+    headers: Option<&http::HeaderMap>,
+    filter: AssetFilter,
+    query: String,
+    sort: AssetSort,
+    page: i32,
+) -> Result<AssetListResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    list_assets_impl(filter, query, sort, page).await
 }
 
-admin_endpoint! {
-    ListPickerAssets, "list_picker_assets", list_picker_assets_request(headers);
-    /// 获取素材选择器使用的列表与分页总数。
-    pub async fn list_picker_assets(query: String, page: i32) -> Result<AssetPickerResponse, ApiError> {
-        crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let (rows, total) = query_asset_page(
-            &client,
-            AssetFilter::All,
-            &query,
-            AssetSort::CreatedDesc,
-            page,
-            "a.path, a.filename, a.alt",
-        )
-        .await?;
-        let assets = rows
-            .iter()
-            .map(|row| AssetPickerItem {
-                path: row.get("path"),
-                filename: row.get("filename"),
-                alt: row.get("alt"),
-            })
-            .collect();
-        Ok(AssetPickerResponse { assets, total })
-    }
+/// 获取素材选择器使用的列表与分页总数。
+pub(crate) async fn list_picker_assets_request(
+    headers: Option<&http::HeaderMap>,
+    query: String,
+    page: i32,
+) -> Result<AssetPickerResponse, ApiError> {
+    crate::api::auth::admin_user_request(headers).await?;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let (rows, total) = query_asset_page(
+        &client,
+        AssetFilter::All,
+        &query,
+        AssetSort::CreatedDesc,
+        page,
+        "a.path, a.filename, a.alt",
+    )
+    .await?;
+    let assets = rows
+        .iter()
+        .map(|row| AssetPickerItem {
+            path: row.get("path"),
+            filename: row.get("filename"),
+            alt: row.get("alt"),
+        })
+        .collect();
+    Ok(AssetPickerResponse { assets, total })
 }
 
-#[cfg(feature = "server")]
 async fn query_asset_page(
     client: &tokio_postgres::Client,
     filter: AssetFilter,
@@ -132,7 +126,6 @@ async fn query_asset_page(
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
-#[cfg(feature = "server")]
 pub(crate) async fn list_assets_impl(
     filter: AssetFilter,
     query: String,
@@ -186,7 +179,6 @@ pub(crate) async fn list_assets_impl(
     })
 }
 
-#[cfg(feature = "server")]
 fn asset_from_row(row: &tokio_postgres::Row) -> crate::models::asset::Asset {
     crate::models::asset::Asset {
         id: row.get::<_, uuid::Uuid>("id").to_string(),
@@ -201,7 +193,6 @@ fn asset_from_row(row: &tokio_postgres::Row) -> crate::models::asset::Asset {
     }
 }
 
-#[cfg(feature = "server")]
 async fn asset_details_for(
     client: &tokio_postgres::Client,
     rows: Vec<tokio_postgres::Row>,
@@ -343,7 +334,6 @@ async fn asset_details_for(
     Ok(assets)
 }
 
-#[cfg(feature = "server")]
 pub(crate) struct AssetCard {
     pub(crate) id: String,
     pub(crate) path: String,
@@ -356,7 +346,6 @@ pub(crate) struct AssetCard {
     pub(crate) reference_type: i32,
 }
 
-#[cfg(feature = "server")]
 pub(crate) struct AssetCardPage {
     pub(crate) cards: Vec<AssetCard>,
     pub(crate) total: i64,
@@ -367,7 +356,6 @@ pub(crate) struct AssetCardPage {
 }
 
 /// 素材网格只读取缩略图和引用概况。全局统计、筛选后的数量和本页素材来自同一次查询。
-#[cfg(feature = "server")]
 pub(crate) async fn list_asset_cards(
     filter: AssetFilter,
     query: &str,
@@ -464,7 +452,6 @@ pub(crate) async fn list_asset_cards(
     })
 }
 
-#[cfg(feature = "server")]
 pub(crate) async fn load_asset_detail(
     id: uuid::Uuid,
 ) -> Result<Option<crate::models::asset::AssetDto>, AppError> {

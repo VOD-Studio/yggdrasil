@@ -249,12 +249,13 @@ mod tests {
     fn query_values_survive_router_query_parsing() {
         for q in ["C++", "R&D", "a=b", "100%", "a b"] {
             let href = Route::Search { q: q.to_owned() }.to_string();
-            let url = leptos_router::location::RequestUrl::new(&href)
-                .parse()
-                .unwrap();
+
+            let url = reqwest::Url::parse(&format!("http://localhost{href}")).unwrap();
             assert_eq!(
-                url.search_params().get_all("q"),
-                Some(vec![q.to_owned()]),
+                url.query_pairs()
+                    .find(|(key, _)| key == "q")
+                    .map(|(_, value)| value),
+                Some(q.into()),
                 "{href}"
             );
         }

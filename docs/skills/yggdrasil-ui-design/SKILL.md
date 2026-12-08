@@ -56,7 +56,7 @@ description: 在 Yggdrasil 仓库中新增或修改前台、后台界面，调�
 
 ## 6. 组件图鉴
 
-新增或改名 `src/components/**` 下的公开组件（`pub fn` 大写开头，布局组件与 `skeletons/` 除外）时，同步更新 `src/pages/components_showcase_data.json`：slug 唯一、分组已知、`code` 非空，并补上预览分派。预览使用生产组件和本地数据，不发送鉴权、上传、评论或运行请求，卸载时清理浏览器实例。
+需要在组件图鉴公开的模板组件同步更新 `src/web/showcase/data.json` 和预览：slug 唯一、分组已知且 `code` 非空。预览使用生产组件和本地数据，不发送鉴权、上传、评论或运行请求，卸载时清理浏览器实例。
 
 ## 7. 验证
 

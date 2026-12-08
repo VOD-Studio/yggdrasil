@@ -5,7 +5,6 @@ import earlyNavigation from './early-navigation.js?raw';
 const testWindow = () =>
   Object.assign(new EventTarget(), {
     matchMedia: vi.fn(() => ({ matches: false })),
-    __yggNavigationEvents: undefined as Window['__yggNavigationEvents'],
   });
 let win: ReturnType<typeof testWindow>;
 let doc: Document;
@@ -92,19 +91,5 @@ describe('page entry snapshot handling', () => {
     install();
     reveal(nativeTransition());
     expect(mark).toHaveBeenCalledOnce();
-  });
-
-  it('在导航代码加载前保留原生事件，之后交给同一组监听器', () => {
-    const link = doc.createElement('a');
-    doc.body.appendChild(link);
-    const click = () =>
-      link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
-    expect(click()).toBe(true);
-    const events = win.__yggNavigationEvents!;
-    events.click = (event) => event.preventDefault();
-    events.pop = vi.fn();
-    expect(click()).toBe(false);
-    win.dispatchEvent(new Event('popstate'));
-    expect(events.pop).toHaveBeenCalledOnce();
   });
 });

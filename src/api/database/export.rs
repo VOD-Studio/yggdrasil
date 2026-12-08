@@ -355,7 +355,7 @@ fn sql_literal(ty: &Type, text: Option<&str>) -> String {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

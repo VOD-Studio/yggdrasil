@@ -1,7 +1,5 @@
 use serde::{Deserialize, Serialize};
-#[cfg(feature = "server")]
 use std::env;
-#[cfg(feature = "server")]
 use std::sync::LazyLock;
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
@@ -13,7 +11,6 @@ pub struct ResourceLimits {
     pub allow_network: bool,
 }
 
-#[cfg(feature = "server")]
 pub struct RunnerConfig {
     pub max_cpu_cores: f64,
     pub max_memory_mb: u64,
@@ -30,7 +27,6 @@ pub struct RunnerConfig {
     pub languages: Option<Vec<String>>,
 }
 
-#[cfg(feature = "server")]
 pub static RUNNER_CONFIG: LazyLock<RunnerConfig> = LazyLock::new(|| {
     let cfg = crate::config::runner();
     RunnerConfig {
@@ -55,12 +51,10 @@ pub static RUNNER_CONFIG: LazyLock<RunnerConfig> = LazyLock::new(|| {
     }
 });
 
-#[cfg(feature = "server")]
 pub fn clamp_limits(merged: ResourceLimits, lang_allows_network: bool) -> ResourceLimits {
     clamp_limits_impl(merged, lang_allows_network, &RUNNER_CONFIG)
 }
 
-#[cfg(feature = "server")]
 fn clamp_limits_impl(
     merged: ResourceLimits,
     lang_allows_network: bool,
@@ -95,7 +89,7 @@ fn clamp_limits_impl(
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
