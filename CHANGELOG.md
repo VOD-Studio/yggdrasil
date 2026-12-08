@@ -7,18 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.5.1] - 2026-12-08
+## [1.5.2] - 2026-12-08
 
-xun 继续作为主站，热备迁至 lxq，并新增可在 rua 部署的独立监控与加密备份。修复独立 musl 下载包无法启动的问题。
+xun 继续作为主站，热备迁至 lxq，并新增可在 rua 部署的独立监控与加密备份。修复独立 musl 下载包无法启动的问题，并更新 JSON 解析依赖。
 
 ### Changed
 
-- **主备部署与接管**。lxq 接替 rua 运行 PostgreSQL 热备。CI 与本地发布脚本改用 lxq 作为热备部署目标，热备状态下只准备镜像，不启动应用。可选的自动接管改由 lxq 控制，须按手册单独启用。[主备运维手册](https://github.com/VOD-Studio/yggdrasil/tree/v1.5.1/docs/%E5%8F%8C%E6%9C%BA%E4%B8%BB%E5%A4%87)
+- **主备部署与接管**。lxq 接替 rua 运行 PostgreSQL 热备。CI 与本地发布脚本改用 lxq 作为热备部署目标，热备状态下只准备镜像，不启动应用。可选的自动接管改由 lxq 控制，须按手册单独启用。[主备运维手册](https://github.com/VOD-Studio/yggdrasil/tree/v1.5.2/docs/%E5%8F%8C%E6%9C%BA%E4%B8%BB%E5%A4%87)
 - **独立监控与备份**。为 rua 提供独立容器，检查站点就绪、数据库复制和文件同步，每小时从 lxq 拉取最新的成对数据库与上传备份，校验后加密归档。
 
 ### Fixed
 
 - **独立 musl 下载包**。补齐与二进制、前端资源配套的 `hash.txt`，解包后可通过前端资源启动校验。
+
+### Security
+
+- 将 `serde_json` 升级到 `1.0.157`，修复 `RUSTSEC-2026-0649` 和 `RUSTSEC-2026-0650`。
 
 ## [1.5.0] - 2026-12-04
 
