@@ -911,6 +911,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await ready(page, href);
       };
       await page.waitForSelector('html[data-hydrated]');
+      await push(page, '/search');
       const original = await page.evaluate(() => ({
         document: __vtDocument,
         heading: document.querySelector('main h1')?.textContent,
@@ -925,11 +926,11 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       await waitPending(page, true);
       assert.equal(
         await page.locator('[data-vt-route]').getAttribute('data-vt-route'),
-        '/',
-        'blocked destination must not replace the home DOM',
+        '/search',
+        'blocked destination must not replace the search DOM',
       );
 
-      const recoveredRoute = kind === 'back' ? '/' : '/search';
+      const recoveredRoute = kind === 'back' ? '/search' : '/';
       if (kind === 'back') {
         await page.goBack();
         await ready(page, recoveredRoute);
@@ -958,10 +959,9 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         recoveredRoute,
         'late chunk must not commit the cancelled route',
       );
-      assert.equal(
-        await page.locator('main h1').textContent(),
-        kind === 'back' ? original.heading : '搜索',
-      );
+      if (kind === 'back')
+        assert.equal(await page.locator('main h1').textContent(), original.heading);
+      else assert(await page.locator('.home-hero').count(), '首页正文必须已恢复');
       assert.equal(
         await page.locator('main').evaluate((m) => Number(getComputedStyle(m).opacity)),
         1,
@@ -969,13 +969,9 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
 
       // 真实点击并检查正文与文档身份，防止 URL 改变或整页刷新掩盖 WASM 已失效。
-      if (kind === 'push') {
-        await clickNav('/');
-        assert.equal(await page.locator('main h1').textContent(), original.heading);
-      }
-      await clickNav('/search');
+      await clickNav('/notes');
       await waitPending(page, false);
-      assert.equal(await page.locator('main h1').textContent(), '搜索');
+      assert.equal(await page.locator('main h1').textContent(), '笔记');
       assert.deepEqual(
         await page.evaluate(() => ({
           path: location.pathname,
@@ -983,7 +979,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
           opacity: Number(getComputedStyle(document.querySelector('main')!).opacity),
           document: __vtDocument,
         })),
-        { path: '/search', route: '/search', opacity: 1, document: original.document },
+        { path: '/notes', route: '/notes', opacity: 1, document: original.document },
       );
       assertClean('subsequent navigation');
       console.log(`PASS chunk-late-${kind}-keeps-spa-alive`);
