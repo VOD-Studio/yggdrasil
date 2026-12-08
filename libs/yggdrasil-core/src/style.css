@@ -127,12 +127,24 @@ html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(v
 }
 
 /* 协调器在新快照就绪后按角色启用双向匹配，标题与封面独立降级。 */
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-group(vt-post-title),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-old(vt-post-title),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-new(vt-post-title),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-group(vt-post-cover),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-old(vt-post-cover),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-new(vt-post-cover) {
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-group(
+  vt-post-title
+),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-old(
+  vt-post-title
+),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-new(
+  vt-post-title
+),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-group(
+  vt-post-cover
+),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-old(
+  vt-post-cover
+),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-new(
+  vt-post-cover
+) {
   animation-duration: var(--spring-snappy-duration);
   animation-timing-function: var(--ease-spring-snappy);
 }
@@ -144,8 +156,12 @@ html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(v
 }
 
 /* 相同布局的固定外壳独立捕获；只展示新快照，避免文字重影。 */
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-frontend-header),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-frontend-footer),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(
+  vt-frontend-header
+),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(
+  vt-frontend-footer
+),
 html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-admin-sidebar) {
   animation: none;
   z-index: 2;
