@@ -43,12 +43,14 @@ pub use read::{
 pub use rebuild::{rebuild_content_html, rebuild_post_content_html};
 /// 全文搜索已发布文章。
 pub use search::search_posts;
+#[cfg(feature = "server")]
+pub(crate) use search::search_posts_request;
 /// 获取文章统计信息。
 pub use stats::get_post_stats;
 #[cfg(feature = "server")]
 pub(crate) use stats::load_post_stats;
 #[cfg(feature = "server")]
-pub(crate) use suggest::query_suggestions;
+pub(crate) use suggest::{query_suggestions, suggest_posts_request};
 /// 搜索面板（⌘K）与 404 页面的文章建议。
 pub use suggest::{recommend_for_path, suggest_posts, PathRecommendations};
 #[cfg(feature = "server")]

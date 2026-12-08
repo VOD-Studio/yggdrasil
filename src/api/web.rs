@@ -20,7 +20,7 @@ use crate::api::error::ApiError;
 
 // 参数结构名也是旧 JSON 解码错误的一部分。这里保留请求形状，业务函数不持有传输状态。
 macro_rules! post_endpoints {
-    ($($endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => $handler:path),* $(,)?) => {{
+    ($($endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => $handler:path $([ $headers:ident ])?),* $(,)?) => {{
         $(
             #[derive(serde::Deserialize)]
             struct $args { $($field: $ty),* }
@@ -28,8 +28,9 @@ macro_rules! post_endpoints {
         Router::new()
         $(
             .route(concat!("/api/", $endpoint), post(|request| {
-                legacy_json(concat!("/api/", $endpoint), request, |$args { $($field),* }, _| async move {
-                    ($handler($($field),*).await, HeaderMap::new())
+                legacy_json(concat!("/api/", $endpoint), request, |$args { $($field),* }, _headers| async move {
+                    $(let $headers = Some(&_headers);)?
+                    ($handler($($headers,)? $($field),*).await, HeaderMap::new())
                 })
             }))
         )*
@@ -52,6 +53,8 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "get_public_post_by_slug" => GetPublicPostBySlug { slug: String } => posts::get_public_post_by_slug,
         "latest_post_outline" => LatestPostOutline {} => posts::latest_post_outline,
         "recommend_for_path" => RecommendForPath { path: String } => posts::recommend_for_path,
+        "search_posts" => SearchPosts { query: String } => posts::search_posts_request [headers],
+        "suggest_posts" => SuggestPosts { query: String } => posts::suggest_posts_request [headers],
         "posts_per_year" => PostsPerYear {} => posts::posts_per_year,
         "list_tags" => ListTags {} => posts::list_tags,
         "get_changelog" => GetChangelog {} => changelog::get_changelog,

@@ -38,6 +38,12 @@ const endpoints: [name: string, payload?: object, status?: number][] = [
   ['get_public_post_by_slug', { slug: 'rpc-post' }],
   ['latest_post_outline'],
   ['recommend_for_path', { path: '/post/rpc' }],
+  ['search_posts', { query: '  公开文章  ' }],
+  ['search_posts', { query: ' ' }],
+  ['search_posts', { query: '长'.repeat(201) }],
+  ['suggest_posts', { query: '协议' }],
+  ['suggest_posts', { query: '%' }],
+  ['suggest_posts', { query: '长'.repeat(101) }],
   ['posts_per_year'],
   ['list_tags'],
   ['get_changelog'],
@@ -76,6 +82,7 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
       Origin: base,
       'Content-Type': entry.contentType ?? 'application/json',
       Accept: entry.accept ?? 'application/json',
+      'X-Real-IP': `192.0.2.${(report.length % 250) + 1}`,
     });
     if (entry.referer) requestHeaders.set('Referer', entry.referer);
     const response: Response = await fetch(`${base}/api/${endpoint}`, {
@@ -102,6 +109,30 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
         .digest('hex'),
     });
   }
+}
+
+// 使用测试环境配置的可信代理和独立地址，分别验证两个限流桶的空响应。
+for (const [endpoint, client, burst] of [
+  ['search_posts', '198.51.100.2', 5],
+  ['suggest_posts', '198.51.100.3', 30],
+] as const) {
+  const query = async (ip: string): Promise<string[]> => {
+    const response: Response = await fetch(`${base}/api/${endpoint}`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json', 'X-Real-IP': ip },
+      body: JSON.stringify({ query: '公开文章' }),
+    });
+    assert.equal(response.status, 200, endpoint);
+    const result: { posts: { slug: string }[] } = await response.json();
+    return result.posts.map((post) => post.slug);
+  };
+  assert.deepEqual(await query(client), ['rpc-post'], endpoint);
+  const responses = await Promise.all(Array.from({ length: burst * 2 }, () => query(client)));
+  assert(
+    responses.some((posts) => !posts.length),
+    `${endpoint}: 同地址的突发请求未受限流`,
+  );
+  assert.deepEqual(await query('198.51.100.4'), ['rpc-post'], endpoint);
 }
 
 if (process.env.REGRESSION_RPC_REFERENCE) {

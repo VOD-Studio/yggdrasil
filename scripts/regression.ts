@@ -99,6 +99,11 @@ async function main() {
     ADMIN_EMAIL: '',
     CODE_RUNNER_LANGUAGES: 'python',
   };
+  if (mode === 'public-rpc') {
+    env.TRUSTED_PROXY_COUNT = '1';
+    env.RATE_LIMIT_STRICT_PER_SEC = '1';
+    env.RATE_LIMIT_STRICT_BURST = '5';
+  }
   let appEnv = env;
   if (mode === 'backup') {
     const psql = Bun.which('psql');

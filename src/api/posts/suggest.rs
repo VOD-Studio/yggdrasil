@@ -3,7 +3,7 @@
 //! 与全文搜索不同：只匹配标题、摘要与标签名，最多返回 8 条，按「标题命中 >
 //! 摘要命中 > 标签命中」再按发布时间排序。面板逐字查询，所以另配一档宽松限流
 //! （见 `rate_limit::check_suggest_limit`），结果写入短 TTL 缓存，并随文章写操作失效。
-//! Leptos server function，注册在 `/api` 路径下。
+//! Axum 提供 `/api/suggest_posts`，旧浏览器继续调用同一端点。
 
 use crate::api::error::ApiError;
 use leptos::prelude::*;
@@ -72,12 +72,21 @@ pub(crate) async fn query_suggestions(
 /// 搜索面板的文章建议。
 ///
 /// 空查询或超长查询返回空结果；被限流时同样返回空，让面板保留上一次结果。
-#[server(SuggestPosts, endpoint = "suggest_posts", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(SuggestPosts, endpoint = "suggest_posts", input = leptos::server_fn::codec::Json))]
 pub async fn suggest_posts(query: String) -> Result<PostSuggestionResponse, ApiError> {
+    let headers = crate::request_ctx::request_headers();
+    suggest_posts_request(headers.as_ref(), query).await
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn suggest_posts_request(
+    headers: Option<&http::HeaderMap>,
+    query: String,
+) -> Result<PostSuggestionResponse, ApiError> {
     use crate::api::rate_limit;
 
-    if let Some(headers) = crate::request_ctx::request_headers() {
-        let ip = rate_limit::get_client_ip(&headers).await;
+    if let Some(headers) = headers {
+        let ip = rate_limit::get_client_ip(headers).await;
         if rate_limit::check_suggest_limit(&ip).is_err() {
             return Ok(PostSuggestionResponse { posts: Vec::new() });
         }
