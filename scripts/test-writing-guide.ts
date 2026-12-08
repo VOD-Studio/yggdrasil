@@ -3,11 +3,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { launchBrowser, runCli, waitSettled, withPage } from './lib/pw.ts';
+import {
+  launchBrowser,
+  runCli,
+  waitPageReady,
+  waitSettled,
+  watchPage,
+  withPage,
+} from './lib/pw.ts';
 
 const base = (process.env.VT_BASE || 'http://localhost:8080').replace(/\/$/, '');
 const output = process.env.WRITING_QA_DIR || '/tmp/yggdrasil-writing-qa';
-type GuideWindow = Window & { __routeTransitions?: { entryId(): string | undefined } };
 
 runCli(async () => {
   await fs.mkdir(output, { recursive: true });
@@ -53,9 +59,8 @@ runCli(async () => {
           permissions: ['clipboard-read', 'clipboard-write'],
         },
         async ({ context, page }) => {
-          const errors: string[] = [];
+          const requests = watchPage(page, { base });
           let documents = 0;
-          page.on('pageerror', (e) => errors.push(e.message));
           page.on('request', (r) => {
             if (
               r.isNavigationRequest() &&
@@ -67,15 +72,24 @@ runCli(async () => {
           });
           await page.goto(`${base}/about/writing`);
           await page.locator('.writing-content h2').first().waitFor();
-          await page.waitForFunction(
-            () => (window as GuideWindow).__routeTransitions?.entryId(),
-            null,
-            { timeout: 90000 },
-          );
+          await waitPageReady(page, 90_000);
+          const nativeGuide = await page.locator('html[data-page-ready="true"]').count();
+          if (nativeGuide) {
+            assert.deepEqual(requests.wasm, [], '写作指南首屏无需 WASM');
+            assert.equal(
+              requests.requests.filter((url) => url.includes('get_writing_guide')).length,
+              0,
+              '写作指南首屏无需重复读取正文',
+            );
+          }
           await page.getByRole('tab', { name: 'OMP', exact: true }).click();
           await page.waitForFunction(() =>
             document.querySelector('.writing-config-meta > code')?.textContent?.includes('.omp'),
           );
+          await page.keyboard.press('End');
+          assert.equal(await page.locator('[role="tab"]:focus').textContent(), 'OpenCode');
+          await page.keyboard.press('ArrowRight');
+          assert.equal(await page.locator('[role="tab"]:focus').textContent(), 'Codex');
 
           assert.equal(await page.locator('main h1').count(), 1);
           assert.equal(await page.locator('.writing-content table').count(), 1);
@@ -176,10 +190,12 @@ runCli(async () => {
 
           await page.locator('.writing-back').click();
           await page.locator('.about-entry[href="/about/writing"]').waitFor();
+          await waitSettled(page);
           const nativeAbout = await page.locator('html[data-page-ready="true"]').count();
           await page.locator('.about-entry[href="/about/writing"]').focus();
           await page.keyboard.press('Enter');
           await page.locator('.writing-content').waitFor();
+          await waitSettled(page);
           await page.goBack();
           await page.locator('.about-entry[href="/about/writing"]').waitFor();
           await waitSettled(page);
@@ -194,7 +210,7 @@ runCli(async () => {
             v.colorScheme === 'dark',
           );
           if (nativeAbout) {
-            assert(documents >= 3, '关于模板与旧写作指南之间应切换文档');
+            assert(documents >= 3, '关于与写作指南之间应切换文档');
           } else {
             assert.equal(documents, 1, '关于与写作指南从旧站点进入时应保留 SPA');
           }
@@ -227,7 +243,7 @@ runCli(async () => {
                 ?.textContent?.includes('复制失败'),
             );
           }
-          assert.deepEqual(errors, []);
+          assert.deepEqual(requests.errors, []);
           console.log(
             `PASS ${v.name}: render, copy, configs, download, anchors, SPA, clipboard failures`,
           );

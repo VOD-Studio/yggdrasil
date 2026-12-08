@@ -44,7 +44,6 @@ use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
 use crate::pages::post_detail::PostRoute;
 use crate::pages::search::SearchRoute;
 use crate::pages::tags::TagRoute;
-use crate::pages::writing_guide::WritingGuideRoute;
 use crate::theme::provide_theme;
 
 /// 服务端渲染的 HTML 文档外壳。
@@ -272,11 +271,6 @@ pub fn App() -> impl IntoView {
                             ssr=SsrMode::Async
                         />
                         <Route path=path!("search") view={Lazy::<SearchRoute>::new()}/>
-                        <Route
-                            path=path!("about/writing")
-                            view={Lazy::<WritingGuideRoute>::new()}
-                            ssr=SsrMode::Async
-                        />
                         <Route
                             path=path!("about/components")
                             view={Lazy::<ShowcaseRoute>::new()}

@@ -67,4 +67,5 @@ pub mod url_fetch;
 #[cfg(feature = "server")]
 pub(crate) mod web;
 /// 公开的 Agent 写作技能与客户端接入示例。
+#[cfg(feature = "server")]
 pub mod writing_guide;

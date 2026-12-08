@@ -1,27 +1,22 @@
 //! 公开写作指南。源码与下载共用 public 中的文件，不读取令牌或用户数据。
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
-#[cfg(not(feature = "server"))]
-use leptos::prelude::*;
+use crate::api::markdown::RenderedContent;
+use tokio::sync::OnceCell;
 
-// 源码只嵌入服务端二进制，经 server function 下发，避免每位访客的 WASM 都带上全文。
-#[cfg(feature = "server")]
 pub const SKILL_SOURCE: &str = include_str!("../../public/skills/yggdrasil-writing/SKILL.md");
 pub const SKILL_URL: &str = "/skills/yggdrasil-writing/SKILL.md";
 
-#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize)]
 pub struct WritingGuideData {
-    pub source: String,
-    pub html: String,
-    pub toc_html: String,
+    pub source: &'static str,
+    pub html: &'static str,
+    pub toc_html: &'static str,
     pub configs: [String; 3],
     pub install_prompt: String,
 }
 
 /// Frontmatter 留在下载及复制的原文中；阅读版从 Markdown 正文开始。
-#[cfg(feature = "server")]
-fn render_guide() -> crate::api::markdown::RenderedContent {
+fn render_guide() -> RenderedContent {
     let body = SKILL_SOURCE
         .strip_prefix("---\n")
         .and_then(|text| text.split_once("\n---\n"))
@@ -32,10 +27,15 @@ fn render_guide() -> crate::api::markdown::RenderedContent {
     crate::api::markdown::render_markdown_enhanced(body)
 }
 
-#[cfg_attr(not(feature = "server"), server(endpoint = "get_writing_guide", input = leptos::server_fn::codec::Json))]
 pub async fn get_writing_guide() -> Result<WritingGuideData, ApiError> {
-    static RENDERED: std::sync::LazyLock<crate::api::markdown::RenderedContent> =
-        std::sync::LazyLock::new(render_guide);
+    static RENDERED: OnceCell<RenderedContent> = OnceCell::const_new();
+    let rendered = RENDERED
+        .get_or_try_init(|| async {
+            tokio::task::spawn_blocking(render_guide)
+                .await
+                .map_err(|_| ApiError::Internal("写作指南渲染失败".into()))
+        })
+        .await?;
     let base_url = crate::api::settings::runtime_security_settings()
         .await
         .app_base_url;
@@ -46,9 +46,9 @@ pub async fn get_writing_guide() -> Result<WritingGuideData, ApiError> {
     };
     let configs = crate::mcp::config::generate_client_configs(&base_url, "YOUR_YGGDRASIL_TOKEN");
     Ok(WritingGuideData {
-        source: SKILL_SOURCE.to_string(),
-        html: RENDERED.html.clone(),
-        toc_html: RENDERED.toc_html.clone(),
+        source: SKILL_SOURCE,
+        html: &rendered.html,
+        toc_html: &rendered.toc_html,
         configs: [configs.codex_toml, configs.omp_json, configs.opencode_json],
         install_prompt: format!(
             "请从 {}{SKILL_URL} 下载完整的 SKILL.md，将 yggdrasil-writing 安装为用户全局 skill，保存到 ~/.agents/skills/yggdrasil-writing/SKILL.md（不要安装到项目目录），并确认当前 Agent 能发现该技能。",

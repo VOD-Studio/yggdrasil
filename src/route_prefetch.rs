@@ -20,11 +20,11 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Tag { .. } => &["tag"],
         RouteTarget::Post { .. } => &["post"],
         RouteTarget::Search => &["search"],
-        RouteTarget::WritingGuide => &["writing_guide"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Friends => &["friends"],
-        RouteTarget::About
+        RouteTarget::WritingGuide
+        | RouteTarget::About
         | RouteTarget::Changelog
         | RouteTarget::Login
         | RouteTarget::Register => &[],
@@ -94,7 +94,6 @@ mod wasm {
     use crate::pages::post_detail::PostRoute;
     use crate::pages::search::SearchRoute;
     use crate::pages::tags::TagRoute;
-    use crate::pages::writing_guide::WritingGuideRoute;
     use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
@@ -110,11 +109,11 @@ mod wasm {
             RouteTarget::Tag { .. } => spawn_local(TagRoute::preload()),
             RouteTarget::Post { .. } => spawn_local(PostRoute::preload()),
             RouteTarget::Search => spawn_local(SearchRoute::preload()),
-            RouteTarget::WritingGuide => spawn_local(WritingGuideRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Friends => spawn_local(FriendsRoute::preload()),
-            RouteTarget::About
+            RouteTarget::WritingGuide
+            | RouteTarget::About
             | RouteTarget::Changelog
             | RouteTarget::Login
             | RouteTarget::Register => {}
@@ -158,8 +157,8 @@ mod wasm {
             RouteTarget::Tag { tag } => TagRoute::prefetch_data(tag),
             RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
             RouteTarget::Friends => FriendsRoute::prefetch_data(),
-            RouteTarget::WritingGuide => WritingGuideRoute::prefetch_data(),
             RouteTarget::Search
+            | RouteTarget::WritingGuide
             | RouteTarget::About
             | RouteTarget::Changelog
             | RouteTarget::Showcase

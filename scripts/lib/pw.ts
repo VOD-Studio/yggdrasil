@@ -136,9 +136,13 @@ export async function waitPageReady(page: Playwright.Page, timeout = 30_000): Pr
 }
 
 export async function waitSettled(page: Playwright.Page): Promise<void> {
-  await page.waitForFunction(
-    () => !document.documentElement.classList.contains('is-route-transitioning'),
-  );
+  await page.waitForFunction(() => {
+    const html = document.documentElement;
+    return (
+      !html.classList.contains('is-route-transitioning') &&
+      !html.hasAttribute('data-vt-document-section')
+    );
+  });
 }
 
 export async function spaPush(page: Playwright.Page, route: string): Promise<void> {

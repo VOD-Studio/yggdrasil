@@ -24,7 +24,7 @@ use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::skeletons::public::{
     ArchiveSkeleton, FriendsSkeleton, HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton,
-    SearchSkeleton, TagDetailSkeleton, WritingGuideSkeleton,
+    SearchSkeleton, TagDetailSkeleton,
 };
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
@@ -54,8 +54,6 @@ enum SkeletonKind {
     Search,
     /// 文章详情。
     PostDetail,
-    /// 写作指南。
-    WritingGuide,
     /// 组件图鉴及其详情。
     Showcase,
     /// 其余路径：首页骨架。
@@ -94,7 +92,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
         "/archives" => SkeletonKind::Archives,
         "/friends" => SkeletonKind::Friends,
         "/search" => SkeletonKind::Search,
-        "/about/writing" => SkeletonKind::WritingGuide,
         _ => SkeletonKind::Fallback,
     }
 }
@@ -114,7 +111,6 @@ fn skeleton_view(path: &str) -> AnyView {
         .into_any(),
         SkeletonKind::Search => view! { <SearchSkeleton/> }.into_any(),
         SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
-        SkeletonKind::WritingGuide => view! { <WritingGuideSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
             view! { <div class="showcase-loading" role="status">"正在翻开组件图鉴…"</div> }
                 .into_any()
@@ -340,7 +336,6 @@ mod tests {
         assert_eq!(skeleton_kind("/friends"), SkeletonKind::Friends);
         assert_eq!(skeleton_kind("/search"), SkeletonKind::Search);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
-        assert_eq!(skeleton_kind("/about/writing"), SkeletonKind::WritingGuide);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
         assert_eq!(
             skeleton_kind("/about/components/button"),

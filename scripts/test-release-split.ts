@@ -26,6 +26,7 @@ const SIZE_ROUTES = [
   '/tags/split',
   '/notes',
   '/about',
+  '/about/writing',
   '/friends',
   '/changelog',
   '/search',
@@ -820,7 +821,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await withPage(browser, { blockFonts: false }, async ({ page }) => {
       const log = watchPage(page);
       await page.goto(`${base}${route}`);
-      if (route === '/about' || route === '/changelog') {
+      if (route === '/about' || route === '/about/writing' || route === '/changelog') {
         await page.locator('html[data-page-ready="true"]').waitFor({ state: 'attached' });
         check(`6 ${route} 没有 WASM 请求`, log.wasm.length === 0, names(log.wasm));
       } else {

@@ -34,6 +34,8 @@ pub const PUBLIC_JS: &str = "/yggdrasil-core/yggdrasil-public.js";
 pub const PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-palette.js";
 /// 更新日志版本目录。
 pub const CHANGELOG_JS: &str = "/yggdrasil-core/yggdrasil-changelog.js";
+/// 写作指南的配置切换、复制和展开。
+pub const WRITING_JS: &str = "/yggdrasil-core/yggdrasil-writing.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -55,6 +57,7 @@ pub const ALL: &[&str] = &[
     PUBLIC_JS,
     PALETTE_JS,
     CHANGELOG_JS,
+    WRITING_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

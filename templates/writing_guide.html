@@ -1,0 +1,120 @@
+{% extends "public.html" %}
+{% import "icons.html" as icons %}
+
+{% macro copy_button(label, source, primary) -%}
+<span class="writing-copy-wrap">
+    <button type="button" class="btn {% if primary %}btn-primary{% else %}btn-ghost{% endif %} btn-sm" data-copy="{{ source }}">{{ icons::icon(copy, 15) }}{{ label }}</button>
+    {# 空闲时保留原界面的 8 px 间距，复制结果出现时按钮位置保持一致。 #}
+    <span class="writing-copy-status" role="status" aria-live="polite"> </span>
+</span>
+{%- endmacro %}
+
+{% block public_head %}
+{% if let Some(css) = highlight %}<link rel="stylesheet" href="{{ css }}">{% endif %}
+{% if let Some(css) = katex %}<link rel="stylesheet" href="{{ css }}">{% endif %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+
+{% block main %}
+<article class="writing-page">
+    <a class="writing-back page-back" href="/about">{{ icons::icon(back, 14) }}关于</a>
+    <header class="writing-header page-enter">
+        <h1 class="writing-title page-title">写作指南</h1>
+        <p class="writing-lead">把这里的写作方式交给你的 AI：一份技能文件告诉它怎么排版，一条 MCP 连接让它能直接保存草稿。</p>
+    </header>
+    <ol class="writing-steps page-enter" style="--enter-index: 1">
+        <li class="writing-step">
+            <div class="writing-step-rail">
+                <span class="writing-step-number tabular-nums">1</span>
+                <span class="writing-step-line" aria-hidden="true"></span>
+            </div>
+            <div class="writing-step-body">
+                <h2 class="writing-step-title">安装写作技能</h2>
+                <p class="writing-step-description">把这句话发给你的 Agent。它会把 SKILL.md 安装到用户目录，之后在任何项目里都能用；Codex、Oh-My-Pi 与 OpenCode 都支持这个目录。</p>
+                <div class="writing-install">
+                    <p class="writing-install-prompt">{{ install_prompt }}</p>
+                    <div class="writing-install-actions">
+                        {{ copy_button("复制安装指令", "prompt", true) }}
+                        <a class="btn btn-ghost btn-sm" href="{{ skill_url }}" download="SKILL.md" rel="external">{{ icons::icon(download, 15) }}下载 SKILL.md</a>
+                        <a class="btn btn-ghost btn-sm" href="#skill">先读全文</a>
+                    </div>
+                </div>
+            </div>
+        </li>
+        <li class="writing-step">
+            <div class="writing-step-rail">
+                <span class="writing-step-number tabular-nums">2</span>
+                <span class="writing-step-line" aria-hidden="true"></span>
+            </div>
+            <div class="writing-step-body writing-connect">
+                <div class="writing-step-head">
+                    <h2 class="writing-step-title">连接站点</h2>
+                    <a href="/admin/mcp" class="writing-link">管理 MCP 令牌{{ icons::icon(external, 14) }}</a>
+                </div>
+                <p class="writing-step-description">选择客户端，把配置合并到它的配置文件，再把令牌占位符换成后台签发的令牌。</p>
+                <figure class="writing-config">
+                    <div class="writing-config-bar">
+                        <div class="segmented-wrap writing-config-tabs">
+                            <div class="segmented" role="tablist" aria-label="Agent 客户端">
+                                <span class="segmented-thumb" aria-hidden="true" style="opacity: 0;"></span>
+                                {% for client in clients %}
+                                <button type="button" class="segmented-item" role="tab" data-path="{{ client.path }}" data-help="{{ client.url }}"{% if loop.first %} aria-selected="true" data-active="true" tabindex="0"{% else %} aria-selected="false" tabindex="-1" data-config="{{ configs[loop.index0] }}"{% endif %}><span class="segmented-label">{{ client.name }}</span></button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="writing-config-meta">
+                            <code>{{ initial.path }}</code>
+                            {{ copy_button("复制配置", "config", false) }}
+                        </div>
+                    </div>
+                    <pre class="writing-config-code" aria-label="{{ initial.name }} MCP 配置"><code>{{ configs[0] }}</code></pre>
+                    <figcaption class="writing-config-foot">
+                        <span>将 YOUR_YGGDRASIL_TOKEN 替换为站点签发的令牌；已有配置请合并，保留其他服务。</span>
+                        <a href="{{ initial.url }}" target="_blank" rel="noopener noreferrer">{{ initial.name }} 文档{{ icons::icon(external, 13) }}</a>
+                    </figcaption>
+                </figure>
+                <p class="writing-permissions">技能可以公开阅读；通过 MCP 保存文章需要 write 令牌，执行代码验证需要 admin 权限。</p>
+            </div>
+        </li>
+        <li class="writing-step">
+            <div class="writing-step-rail">
+                <span class="writing-step-number is-last tabular-nums">3</span>
+            </div>
+            <div class="writing-step-body">
+                <h2 class="writing-step-title">开始写作</h2>
+                <p class="writing-step-description">AI 只会保存草稿，发布仍由你在后台确认。可以这样开头：</p>
+                <blockquote class="writing-example">让 Agent 使用 yggdrasil-writing，写一篇文章，先保存为草稿。</blockquote>
+            </div>
+        </li>
+    </ol>
+    <section class="writing-features" aria-labelledby="writing-features-title">
+        <h2 id="writing-features-title" class="writing-section-title">正文支持的功能</h2>
+        <div class="writing-feature-grid">
+            {% for (title, description, code) in features %}
+            <div class="writing-feature">
+                <p class="writing-feature-title">{{ title }}</p>
+                <p class="writing-feature-description">{{ description }}</p>
+                <pre class="writing-feature-code"><code>{{ code }}</code></pre>
+            </div>
+            {% endfor %}
+        </div>
+    </section>
+    <section id="skill" class="writing-skill" aria-labelledby="skill-title">
+        <div class="writing-skill-head">
+            <h2 id="skill-title" class="writing-section-title">技能全文</h2>
+            <div class="writing-actions">
+                <span class="writing-file-label">SKILL.md</span>
+                {{ copy_button("复制全文", "skill", false) }}
+            </div>
+        </div>
+        <div class="writing-skill-layout">
+            <nav class="writing-toc" aria-label="技能目录">{{ toc|safe }}</nav>
+            <div class="writing-skill-body">
+                <div id="skill-content" class="md-content post-content writing-content" data-expanded="false">{{ html|safe }}</div>
+                <div class="writing-expand"><button type="button" class="btn btn-secondary" aria-controls="skill-content" aria-expanded="false">展开全文</button></div>
+            </div>
+        </div>
+    </section>
+    <template id="writing-copy-check">{{ icons::icon(check, 15) }}</template>
+</article>
+{% endblock %}

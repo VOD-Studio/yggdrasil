@@ -36,4 +36,3 @@ pub mod notes;
 pub mod post_detail;
 pub mod search;
 pub mod tags;
-pub mod writing_guide;
