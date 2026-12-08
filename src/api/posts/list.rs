@@ -43,7 +43,7 @@ fn clamp_pagination(page: i32, per_page: i32) -> (i32, i32) {
 /// 获取已发布文章分页列表。
 ///
 /// 优先命中缓存；未命中时在单条 SQL 内同时获取总数与分页记录，保证列表与总数同快照。
-#[server(ListPublishedPosts, endpoint = "list_published_posts", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(ListPublishedPosts, endpoint = "list_published_posts", input = leptos::server_fn::codec::Json))]
 pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListResponse, ApiError> {
     // 钳制分页参数，防止无认证调用方请求超大每页数量导致内存放大 / DoS。
     let (page, per_page) = clamp_pagination(page, per_page);
@@ -149,7 +149,7 @@ pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResp
 
 /// 获取指定标签下的全部已发布文章（上限 200），用于无分页 UI 的标签详情页。
 /// 结果缓存于按标签的键空间。
-#[server(GetPostsByTag, endpoint = "get_posts_by_tag", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetPostsByTag, endpoint = "get_posts_by_tag", input = leptos::server_fn::codec::Json))]
 pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiError> {
     let (cache_gen, cached) = crate::cache::get_posts_by_tag(&tag_name).await;
     if let Some((cached_posts, cached_total)) = cached {

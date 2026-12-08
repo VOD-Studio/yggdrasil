@@ -31,7 +31,7 @@ pub async fn get_post_by_id(post_id: i32) -> Result<SinglePostResponse, ApiError
 }
 
 /// 旧客户端的公开文章详情接口，返回包含 Markdown 的完整响应。
-#[server(GetPostBySlug, endpoint = "get_post_by_slug", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetPostBySlug, endpoint = "get_post_by_slug", input = leptos::server_fn::codec::Json))]
 pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiError> {
     Ok(SinglePostResponse {
         post: read_published_post(&slug, true).await?,
@@ -39,7 +39,7 @@ pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiErr
 }
 
 /// 阅读页使用独立协议，避免新部署破坏已打开页面的旧客户端。
-#[server(GetPublicPostBySlug, endpoint = "get_public_post_by_slug", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetPublicPostBySlug, endpoint = "get_public_post_by_slug", input = leptos::server_fn::codec::Json))]
 pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
     let (cache_gen, cached) = crate::cache::get_post_by_slug(&slug).await;
     if let Some(post) = cached {
@@ -118,7 +118,7 @@ pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiErr
 ///
 /// 排序与 `list_published_posts` 一致，前台再用 slug 核对首篇，防止两次读取之间
 /// 有新文章发布造成错配。
-#[server(LatestPostOutline, endpoint = "latest_post_outline", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(LatestPostOutline, endpoint = "latest_post_outline", input = leptos::server_fn::codec::Json))]
 pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
     let (cache_gen, cached) = crate::cache::get_latest_outline().await;
     if let Some(cached) = cached {

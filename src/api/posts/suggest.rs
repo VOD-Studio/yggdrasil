@@ -232,7 +232,7 @@ fn percent_decode(text: &str) -> String {
 
 /// 按地址里的词匹配已发布文章的标题与 slug，命中词多的排前，最多 3 篇。
 /// 地址里没有可用的词时不查询。公开接口，结果不缓存（只在 404 时调用）。
-#[server(RecommendForPath, endpoint = "recommend_for_path", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(RecommendForPath, endpoint = "recommend_for_path", input = leptos::server_fn::codec::Json))]
 pub async fn recommend_for_path(path: String) -> Result<PathRecommendations, ApiError> {
     let words = path_words(&path);
     if words.is_empty() {

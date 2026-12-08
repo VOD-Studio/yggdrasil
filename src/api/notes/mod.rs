@@ -9,35 +9,35 @@ pub mod attachments;
 #[cfg(feature = "server")]
 pub mod store;
 
-#[server(ListNotes, endpoint = "list_notes", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(ListNotes, endpoint = "list_notes", input = leptos::server_fn::codec::Json))]
 pub async fn list_notes(filter: NoteFilter) -> Result<NotePage, ApiError> {
     Ok(store::list(store::Access::Public, filter).await?)
 }
 
-#[server(ListNotebookEntries, endpoint = "list_notebook_entries", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(ListNotebookEntries, endpoint = "list_notebook_entries", input = leptos::server_fn::codec::Json))]
 pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEntries, ApiError> {
     Ok(store::list_notebook_entries(id, page).await?)
 }
 
-#[server(RecentPublicNotes, endpoint = "recent_public_notes", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(RecentPublicNotes, endpoint = "recent_public_notes", input = leptos::server_fn::codec::Json))]
 pub async fn recent_public_notes() -> Result<Vec<RecentNote>, ApiError> {
     Ok(store::recent_public().await?)
 }
 
-#[server(GetNote, endpoint = "get_note", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetNote, endpoint = "get_note", input = leptos::server_fn::codec::Json))]
 pub async fn get_note(slug: String) -> Result<PublicNote, ApiError> {
     // 公开详情只返回阅读所需字段（P4.1）；编辑 Markdown 与内部版本号不出接口。
     // 后台编辑与 MCP 继续走 get_owned_note / store::get 的完整 Note 契约。
     Ok(store::get_public(&slug).await?)
 }
 
-#[server(NoteStatsSummary, endpoint = "note_stats", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(NoteStatsSummary, endpoint = "note_stats", input = leptos::server_fn::codec::Json))]
 pub async fn note_stats() -> Result<NoteStats, ApiError> {
     crate::cache::note_stats().await
 }
 
 /// 阅读页的笔记本上下文；`book` 来自 `?book=`，无效时忽略。
-#[server(GetNoteContext, endpoint = "get_note_context", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetNoteContext, endpoint = "get_note_context", input = leptos::server_fn::codec::Json))]
 pub async fn get_note_context(
     slug: String,
     book: Option<i32>,
@@ -45,7 +45,7 @@ pub async fn get_note_context(
     Ok(store::context(&slug, book).await?)
 }
 
-#[server(ListNotebooks, endpoint = "list_notebooks", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(ListNotebooks, endpoint = "list_notebooks", input = leptos::server_fn::codec::Json))]
 pub async fn list_notebooks() -> Result<Vec<Notebook>, ApiError> {
     crate::cache::public_notebooks().await
 }

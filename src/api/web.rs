@@ -37,7 +37,8 @@ macro_rules! post_endpoints {
 }
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    use crate::api::{changelog, friends, posts, settings, writing_guide};
+    use crate::api::{changelog, friends, notes, posts, settings, writing_guide};
+    use crate::models::note::NoteFilter;
     use crate::pages::components_showcase;
 
     post_endpoints! {
@@ -45,12 +46,25 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "get_site_card" => GetSiteCard {} => settings::get_site_card,
         "list_friend_links" => ListFriendLinks {} => friends::list_friend_links,
         "list_archive_posts" => ListArchivePosts { page: i32 } => posts::list_archive_posts,
+        "list_published_posts" => ListPublishedPosts { page: i32, per_page: i32 } => posts::list_published_posts,
+        "get_posts_by_tag" => GetPostsByTag { tag_name: String } => posts::get_posts_by_tag,
+        "get_post_by_slug" => GetPostBySlug { slug: String } => posts::get_post_by_slug,
+        "get_public_post_by_slug" => GetPublicPostBySlug { slug: String } => posts::get_public_post_by_slug,
+        "latest_post_outline" => LatestPostOutline {} => posts::latest_post_outline,
+        "recommend_for_path" => RecommendForPath { path: String } => posts::recommend_for_path,
         "posts_per_year" => PostsPerYear {} => posts::posts_per_year,
         "list_tags" => ListTags {} => posts::list_tags,
         "get_changelog" => GetChangelog {} => changelog::get_changelog,
         "latest_release" => LatestRelease {} => changelog::latest_release,
         "get_writing_guide" => GetWritingGuide {} => writing_guide::get_writing_guide,
         "get_showcase_data" => GetShowcaseData {} => components_showcase::get_showcase_data,
+        "list_notes" => ListNotes { filter: NoteFilter } => notes::list_notes,
+        "list_notebook_entries" => ListNotebookEntries { id: i32, page: i32 } => notes::list_notebook_entries,
+        "recent_public_notes" => RecentPublicNotes {} => notes::recent_public_notes,
+        "get_note" => GetNote { slug: String } => notes::get_note,
+        "note_stats" => NoteStatsSummary {} => notes::note_stats,
+        "get_note_context" => GetNoteContext { slug: String, book: Option<i32> } => notes::get_note_context,
+        "list_notebooks" => ListNotebooks {} => notes::list_notebooks,
     }
     .merge(auth_routes())
 }
