@@ -575,6 +575,8 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   assert((await page.evaluate(() => navigator.clipboard.readText())).includes(plaintext));
   await screenshot(page, 'light-mcp-config');
   pass('MCP token creation shows plaintext, client configs and copies a real agent prompt');
+  await btn(page, '完成').click();
+  await page.locator('.mcp-token-dialog').waitFor({ state: 'detached' });
 
   stage = 'assets-smoke';
   await spa(page, '/admin/assets');

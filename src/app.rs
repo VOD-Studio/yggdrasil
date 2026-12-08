@@ -18,7 +18,6 @@ use crate::components::ui::{provide_toaster, ToastRegion};
 use crate::context::{ShowcaseFilters, UserContext};
 use crate::navigation::{NavigationBridge, RouteMarker, RouteProgress};
 use crate::pages::admin::assets::AssetsRoute;
-use crate::pages::admin::mcp::McpRoute;
 use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
 use crate::pages::admin::notes::notebooks::NotebooksRoute;
 use crate::pages::admin::notes::AdminNotesRoute;
@@ -216,7 +215,6 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("notebooks") view={Lazy::<NotebooksRoute>::new()}/>
                         <Route path=path!("assets") view={Lazy::<AssetsRoute>::new()}/>
                         <Route path=path!("system") view={Lazy::<SystemRoute>::new()}/>
-                        <Route path=path!("mcp") view={Lazy::<McpRoute>::new()}/>
                         <Route path=path!("settings") view={Lazy::<SettingsRoute>::new()}/>
                     </ParentRoute>
                 </Routes>

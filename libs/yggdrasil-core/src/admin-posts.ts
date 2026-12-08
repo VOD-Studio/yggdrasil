@@ -1,4 +1,5 @@
 import { bindSelect } from './admin-controls';
+import { openFloatingMenu } from './admin-floating-menu';
 import { mountModal } from './modal';
 import { showNoteToast } from './notes-editor-settings';
 import { notesRpc } from './notes-editor-state';
@@ -281,10 +282,6 @@ function openMenu(trigger: HTMLButtonElement, last = false) {
     return;
   }
   menuClose?.();
-  const wrapper = trigger.closest('.menu-wrap')!;
-  const tooltip = wrapper.querySelector<HTMLElement>('.tooltip')!;
-  const scrim = document.createElement('div');
-  scrim.className = 'floating-scrim';
   const panel = template(
     `[data-post-menu-template="${trigger.dataset.postMenu}"]`,
   ).content.firstElementChild!.cloneNode(true) as HTMLElement;
@@ -294,63 +291,14 @@ function openMenu(trigger: HTMLButtonElement, last = false) {
     copy.setAttribute('aria-disabled', 'true');
     copy.title = '草稿还没有公开地址';
   }
-  const items = [
-    ...panel.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([aria-disabled="true"])'),
-  ];
-  const rect = trigger.getBoundingClientRect();
-  const height = Math.min(288, panel.querySelectorAll('[role="menuitem"]').length * 36 + 8);
-  const viewport = document.documentElement;
-  const above = innerHeight - rect.bottom < height + 14 && rect.top > innerHeight - rect.bottom;
-  panel.dataset.placement = above ? 'top' : 'bottom';
-  if (above) panel.style.bottom = `${viewport.clientHeight - rect.top + 6}px`;
-  else panel.style.top = `${rect.bottom + 6}px`;
-  panel.style.right = `${viewport.clientWidth - rect.right}px`;
-  panel.setAttribute('aria-label', trigger.getAttribute('aria-label') || '更多操作');
-  trigger.setAttribute('aria-expanded', 'true');
-  tooltip.dataset.placement = above ? 'bottom' : 'top';
-  wrapper.append(scrim, panel);
-
-  function focus(index: number) {
-    for (const [i, item] of items.entries()) item.tabIndex = i === index ? 0 : -1;
-    items[index]?.focus({ preventScroll: true });
-  }
-  function close(restore = false) {
-    menuClose = undefined;
-    trigger.setAttribute('aria-expanded', 'false');
-    tooltip.dataset.placement = 'top';
-    panel.remove();
-    scrim.remove();
-    if (restore) trigger.focus({ preventScroll: true });
-  }
-
-  menuClose = close;
-  focus(last ? items.length - 1 : 0);
-  scrim.addEventListener('click', () => close());
-  scrim.addEventListener('wheel', () => close());
-  panel.addEventListener('keydown', (event) => {
-    const current = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close(true);
-    } else if (event.key === 'Tab') close(true);
-    else {
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? items.length - 1
-            : event.key === 'ArrowDown'
-              ? (current + 1) % items.length
-              : event.key === 'ArrowUp'
-                ? (current + items.length - 1) % items.length
-                : -1;
-      if (next < 0) return;
-      event.preventDefault();
-      focus(next);
-    }
-  });
-  for (const [index, item] of items.entries())
-    item.addEventListener('mouseenter', () => focus(index));
+  menuClose = openFloatingMenu(
+    trigger,
+    panel,
+    () => {
+      menuClose = undefined;
+    },
+    last,
+  );
 }
 
 async function rebuild(all: boolean) {

@@ -350,26 +350,31 @@ admin_endpoint! {
     /// 列出当前管理员名下的全部令牌（按 `created_at DESC` 排序，不含密钥材料）。仅 admin。
     pub async fn list_mcp_tokens() -> Result<Vec<McpTokenSummary>, ApiError> {
         let admin = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        let rows = client
-            .query(
-                "SELECT id::text, user_id, name, scope, created_at, expires_at, \
-                        last_used_at, revoked_at, notes_read, notes_write, notebook_ids \
-                 FROM mcp_tokens \
-                 WHERE user_id = $1 \
-                 ORDER BY created_at DESC",
-                &[&admin.id],
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        Ok(rows
-            .iter()
-            .map(row_to_mcp_token_meta)
-            .map(McpTokenSummary::from)
-            .collect())
+        load_token_summaries(admin.id).await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_token_summaries(user_id: i32) -> Result<Vec<McpTokenSummary>, ApiError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+
+    let rows = client
+        .query(
+            "SELECT id::text, user_id, name, scope, created_at, expires_at, \
+                    last_used_at, revoked_at, notes_read, notes_write, notebook_ids \
+             FROM mcp_tokens \
+             WHERE user_id = $1 \
+             ORDER BY created_at DESC",
+            &[&user_id],
+        )
+        .await
+        .map_err(AppError::query)?;
+
+    Ok(rows
+        .iter()
+        .map(row_to_mcp_token_meta)
+        .map(McpTokenSummary::from)
+        .collect())
 }
 
 admin_endpoint! {
@@ -377,24 +382,29 @@ admin_endpoint! {
     /// 重新查看令牌明文；找不到、非本人或不可解密均返回 `None`（不区分原因防探测）。仅 admin。
     pub async fn reveal_mcp_token(id: String) -> Result<Option<String>, ApiError> {
         let admin = crate::api::auth::admin_user_request(headers).await?;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        let Ok(id) = uuid::Uuid::parse_str(&id) else {
-            return Ok(None);
-        };
-
-        let row = client
-            .query_opt(
-                "SELECT token_enc FROM mcp_tokens WHERE id = $1::uuid AND user_id = $2",
-                &[&id, &admin.id],
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        Ok(row
-            .map(|r| r.get::<_, String>("token_enc"))
-            .and_then(|enc| decrypt_token(&enc)))
+        load_token_secret(admin.id, &id).await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_token_secret(user_id: i32, id: &str) -> Result<Option<String>, ApiError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+
+    let Ok(id) = uuid::Uuid::parse_str(id) else {
+        return Ok(None);
+    };
+
+    let row = client
+        .query_opt(
+            "SELECT token_enc FROM mcp_tokens WHERE id = $1::uuid AND user_id = $2",
+            &[&id, &user_id],
+        )
+        .await
+        .map_err(AppError::query)?;
+
+    Ok(row
+        .map(|r| r.get::<_, String>("token_enc"))
+        .and_then(|enc| decrypt_token(&enc)))
 }
 
 admin_endpoint! {
@@ -499,53 +509,58 @@ admin_endpoint! {
     /// 根据明文令牌生成各客户端配置片段（含 syntect 高亮 HTML）。仅 admin。
     pub async fn get_mcp_client_configs(token: String) -> Result<McpClientConfigs, ApiError> {
         let _admin = crate::api::auth::admin_user_request(headers).await?;
-        let base_url = crate::api::settings::runtime_security_settings()
-            .await
-            .app_base_url;
-        let base_url = if base_url.trim().is_empty() {
-            crate::mcp::config::base_url_from_env()
-        } else {
-            base_url
-        };
-        let c = crate::mcp::config::generate_client_configs(&base_url, &token);
-        let entries: [(&str, String, &str); 8] = [
-            (
-                "Oh-My-Pi（项目根 .mcp.json / ~/.omp/agent/mcp.json 或 ~/.mcp.json）",
-                c.omp_json,
-                "json",
-            ),
-            (
-                "Codex（追加到 ~/.codex/config.toml 或项目根 .codex/config.toml）",
-                c.codex_toml,
-                "toml",
-            ),
-            (
-                "OpenCode（~/.config/opencode/opencode.json 或项目根 opencode.json）",
-                c.opencode_json,
-                "json",
-            ),
-            (
-                "Claude Code（.mcp.json / ~/.claude.json）",
-                c.claude_code_json,
-                "json",
-            ),
-            ("Cursor（~/.cursor/mcp.json）", c.cursor_json, "json"),
-            ("Cline（cline_mcp_settings.json）", c.cline_json, "json"),
-            ("通用（单 server entry）", c.generic_json, "json"),
-            ("Claude Code CLI", c.claude_cli, "bash"),
-        ];
-        let snippets = entries
-            .into_iter()
-            .map(|(title, content, lang)| McpConfigSnippet {
-                title: title.to_string(),
-                content_html: highlight_code(&content, Some(lang)),
-                content,
-            })
-            .collect();
-        Ok(McpClientConfigs {
-            agent_prompt: c.agent_prompt,
-            snippets,
+        Ok(render_client_configs(&token).await)
+    }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn render_client_configs(token: &str) -> McpClientConfigs {
+    let base_url = crate::api::settings::runtime_security_settings()
+        .await
+        .app_base_url;
+    let base_url = if base_url.trim().is_empty() {
+        crate::mcp::config::base_url_from_env()
+    } else {
+        base_url
+    };
+    let c = crate::mcp::config::generate_client_configs(&base_url, token);
+    let entries: [(&str, String, &str); 8] = [
+        (
+            "Oh-My-Pi（项目根 .mcp.json / ~/.omp/agent/mcp.json 或 ~/.mcp.json）",
+            c.omp_json,
+            "json",
+        ),
+        (
+            "Codex（追加到 ~/.codex/config.toml 或项目根 .codex/config.toml）",
+            c.codex_toml,
+            "toml",
+        ),
+        (
+            "OpenCode（~/.config/opencode/opencode.json 或项目根 opencode.json）",
+            c.opencode_json,
+            "json",
+        ),
+        (
+            "Claude Code（.mcp.json / ~/.claude.json）",
+            c.claude_code_json,
+            "json",
+        ),
+        ("Cursor（~/.cursor/mcp.json）", c.cursor_json, "json"),
+        ("Cline（cline_mcp_settings.json）", c.cline_json, "json"),
+        ("通用（单 server entry）", c.generic_json, "json"),
+        ("Claude Code CLI", c.claude_cli, "bash"),
+    ];
+    let snippets = entries
+        .into_iter()
+        .map(|(title, content, lang)| McpConfigSnippet {
+            title: title.to_string(),
+            content_html: highlight_code(&content, Some(lang)),
+            content,
         })
+        .collect();
+    McpClientConfigs {
+        agent_prompt: c.agent_prompt,
+        snippets,
     }
 }
 

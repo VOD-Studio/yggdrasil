@@ -1,0 +1,54 @@
+{% import "icons.html" as icons %}
+{% import "admin_controls.html" as controls %}
+{% import "load_error.html" as error %}
+<div data-mcp-list style="display:contents">
+    <section class="admin-panel mcp-oneline" aria-labelledby="mcp-oneline-h">
+        <div class="mcp-oneline-head"><h2 id="mcp-oneline-h">一句话接入</h2><span>复制时自动附上服务地址和所选令牌</span></div>
+        <p class="mcp-oneline-text">请为当前客户端接入 Yggdrasil MCP，保留已有配置，并验证连接与工具列表。</p>
+        <div class="mcp-oneline-actions">
+            {% let options = self.options() %}
+            {% if let Some((_, current)) = options.first() %}
+                <span class="mcp-muted">使用令牌</span>
+                {{ controls::select("mcp-prompt-token", "使用令牌", current, options.as_slice()) }}
+            {% else %}<span class="mcp-muted">还没有可用的令牌，先新建一个。</span>{% endif %}
+            <button class="btn btn-sm btn-primary mcp-copy-prompt" type="button" data-mcp-action="copy-prompt" {% if options.is_empty() %}disabled{% endif %}>
+                <span style="display:contents" data-mcp-copy-icon>{{ icons::icon(crate::components::ui::IconName::Copy, 14) }}</span>
+                <span style="display:contents" data-mcp-copy-check hidden>{{ icons::icon(crate::components::ui::IconName::Check, 14) }}</span>
+                <span data-mcp-copy-label>复制给 Agent</span>
+            </button>
+        </div>
+    </section>
+    <section class="mcp-tokens" aria-labelledby="mcp-tokens-h">
+        <h2 id="mcp-tokens-h" class="mcp-section-title">已签发的令牌</h2>
+        {% if failed %}
+            {{ error::load_error("令牌列表加载失败", "") }}
+        {% else if rows.is_empty() %}
+            <div class="admin-panel"><section class="empty-state">
+                <span class="empty-state-icon">{{ icons::icon(crate::components::ui::IconName::KeyRound, 20) }}</span>
+                <h2 class="empty-state-title">还没有令牌</h2>
+                <p class="empty-state-description">新建一个令牌，把它写进 AI 客户端的配置即可连接。</p>
+            </section></div>
+        {% else %}
+        <div class="admin-panel admin-table-wrap"><table class="admin-table mcp-table">
+            <thead><tr><th>名称</th><th>文章权限</th><th class="mcp-col-notes">笔记授权</th><th>有效期至</th><th class="mcp-col-used">最近使用</th><th class="admin-table-actions"><span class="sr-only">操作</span></th></tr></thead>
+            <tbody>
+                {% for row in rows %}
+                <tr data-mcp-id="{{ row.token.id }}" data-name="{{ row.token.name }}" data-scope="{{ row.token.scope.as_str() }}" data-note-read="{{ row.token.notes.read }}" data-note-write="{{ row.token.notes.write }}" data-notebook-ids="{{ row.notebook_ids }}" {% if !row.active %}data-inactive="true"{% endif %}>
+                    <td><div class="mcp-token-name">{{ row.token.name }}</div><div class="mcp-token-sub"{% if row.active %} data-mcp-date="{{ row.token.created_at.to_rfc3339() }}" data-mcp-created{% endif %}>
+                        {% if row.active %}创建于 {{ row.date(row.token.created_at) }}{% else %}<span class="status-dot" data-tone="muted">{{ row.state }}</span>{% endif %}
+                    </div></td>
+                    <td><span class="mcp-scope-pill" data-scope="{{ row.token.scope.as_str() }}">{{ row.token.scope.as_str() }}</span></td>
+                    <td class="mcp-col-notes">{{ row.notes }}</td>
+                    <td class="admin-table-muted" data-mcp-expiry{% if let Some(at) = row.token.expires_at %} data-mcp-date="{{ at.to_rfc3339() }}"{% endif %}>{% if let Some(at) = row.token.expires_at %}{{ row.date(*at) }}{% else %}永不过期{% endif %}</td>
+                    <td class="admin-table-muted mcp-col-used"{% if let Some(at) = row.token.last_used_at %} data-mcp-date="{{ at.to_rfc3339() }}"{% endif %}>{% if let Some(at) = row.token.last_used_at %}{{ row.date(*at) }}{% else %}从未使用{% endif %}</td>
+                    <td class="admin-table-actions"><span class="menu-wrap"><span class="tooltip-wrap">
+                        <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="令牌操作" aria-haspopup="menu" aria-expanded="false" data-mcp-menu>{{ icons::icon(crate::components::ui::IconName::Ellipsis, 16) }}</button>
+                        <span class="tooltip" role="tooltip" data-placement="top" data-align="center">令牌操作</span>
+                    </span></span></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table></div>
+        {% endif %}
+    </section>
+</div>

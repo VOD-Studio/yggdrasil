@@ -921,6 +921,18 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         log.requests.every((path) => !path.startsWith('/api/')),
     );
 
+    log.requests.length = 0;
+    const access = await page.goto(`${base}/admin/mcp`);
+    await waitPageReady(page);
+    check(
+      '4 MCP 接入直出令牌列表状态，浏览器按需读取配置',
+      ((await access?.text()) ?? '').includes('已签发的令牌') &&
+        log.wasm.length === 0 &&
+        log.requests.every(
+          (path) => !path.startsWith('/api/') && !path.startsWith('/admin/fragments/'),
+        ),
+    );
+
     await page.goto(`${base}/admin/write`);
     await hydrated(page);
     await page.locator('#tiptap-editor .ProseMirror').waitFor();
