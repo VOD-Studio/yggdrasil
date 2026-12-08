@@ -324,7 +324,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     async ({ page }) => {
       const log = watchPage(page);
       const comments = await holdRoute(page, '**/api/article/comments/*');
-      const skeleton = page.locator('.comment-section .skeleton').first();
+      const skeleton = page.locator('.comment-section .comment-skeleton-lines .skeleton').first();
       try {
         await page.goto(`${base}/post/split-toc`, { waitUntil: 'domcontentloaded' });
         const pill = page.locator('#post-toc-pill');
