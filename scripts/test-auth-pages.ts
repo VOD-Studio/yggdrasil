@@ -116,7 +116,21 @@ try {
     await password.fill('regression-2026');
     await login.click();
     await page.waitForURL(`${base}/admin`);
-    assert((await page.context().cookies(base)).some((cookie) => cookie.name === 'session'));
+    const session = (await page.context().cookies(base)).find(
+      (cookie) => cookie.name === 'session',
+    );
+    assert(session?.httpOnly && session.sameSite === 'Lax' && session.path === '/');
+    const current = await page.request.post(`${base}/api/get_current_user`, {
+      headers: { Origin: base },
+      data: {},
+    });
+    assert.equal(current.status(), 200);
+    assert.equal((await current.json()).user.username, 'auth_regression');
+    const crossOriginLogout = await page.request.post(`${base}/api/logout`, {
+      headers: { Origin: 'https://other.example.invalid' },
+      data: {},
+    });
+    assert.equal(crossOriginLogout.status(), 403);
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await page.waitForURL(`${base}/login`);
     assert(!(await page.context().cookies(base)).some((cookie) => cookie.name === 'session'));
@@ -125,6 +139,16 @@ try {
     await page.goBack();
     await page.waitForURL(`${base}/login`);
     await authReady(page, '登录');
+    const retryRegistration = await page.request.post(`${base}/api/register`, {
+      headers: { Origin: base },
+      data: { username: 'other', email: 'other@example.invalid', password: 'regression-2026' },
+    });
+    assert.equal(retryRegistration.status(), 200);
+    assert.deepEqual(await retryRegistration.json(), {
+      success: false,
+      message: 'Registration is closed',
+      token: null,
+    });
     assert.deepEqual(errors, []);
   });
   console.log(`认证页面交互与截图通过：${artifacts}`);

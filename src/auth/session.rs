@@ -57,15 +57,20 @@ pub fn parse_session_token(cookie_header: &str) -> Option<&str> {
 }
 
 #[cfg(feature = "server")]
+pub(crate) fn session_from_headers(headers: &http::HeaderMap) -> Option<&str> {
+    headers
+        .get(http::header::COOKIE)
+        .and_then(|header| header.to_str().ok())
+        .and_then(parse_session_token)
+}
+
+#[cfg(feature = "server")]
 /// 从请求上下文的请求头中读取 Cookie 并返回会话 token。
 pub fn get_session_from_ctx() -> Option<String> {
-    crate::request_ctx::request_headers().and_then(|headers| {
-        headers
-            .get("cookie")
-            .and_then(|h| h.to_str().ok())
-            .and_then(parse_session_token)
-            .map(|s| s.to_string())
-    })
+    crate::request_ctx::request_headers()
+        .as_ref()
+        .and_then(session_from_headers)
+        .map(str::to_owned)
 }
 
 #[cfg(all(test, feature = "server"))]

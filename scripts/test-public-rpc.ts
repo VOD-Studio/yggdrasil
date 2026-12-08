@@ -34,6 +34,9 @@ for (const endpoint of endpoints) {
     { name: 'form-no-referer', status: 302, body, accept: 'text/html' },
     { name: 'wrong-method', status: 405, method: 'GET' },
   ];
+  if (endpoint === 'get_site_settings') {
+    cases.push({ name: 'body-limit', status: 500, body: ' '.repeat(2 * 1024 * 1024 + 1) });
+  }
   for (const entry of cases) {
     const requestHeaders = new Headers({
       Origin: base,

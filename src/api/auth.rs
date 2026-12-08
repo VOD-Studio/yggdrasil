@@ -1,4 +1,4 @@
-//! 认证相关的 Leptos server function 与辅助函数。
+//! 认证服务及旧页面调用适配。
 //!
 //! 提供注册、登录、登出、获取当前用户等接口，通过 HttpOnly Cookie 维护会话，
 //! 首个注册用户自动成为 admin。也可通过 `ADMIN_*` 环境变量在启动时同步初始管理员
@@ -8,7 +8,8 @@
 
 use crate::api::error::ApiError;
 #[cfg(feature = "server")]
-use http::header::{HeaderValue, SET_COOKIE};
+use http::{header::SET_COOKIE, HeaderMap, HeaderValue};
+#[cfg(not(feature = "server"))]
 use leptos::prelude::*;
 
 #[cfg(feature = "server")]
@@ -111,14 +112,25 @@ impl AuthResponse {
 /// 校验用户名、邮箱、密码；仅在 `users` 表为空（站点未初始化）时允许注册，
 /// 首个用户成为 admin。之后一律返回 "Registration is closed"，
 /// 不随管理员角色变化（如被降级为 blocked）重新开放。
-#[server(Register, endpoint = "register", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(Register, endpoint = "register", input = leptos::server_fn::codec::Json))]
 pub async fn register(
     username: String,
     email: String,
     password: String,
 ) -> Result<AuthResponse, ApiError> {
-    if let Some(headers) = crate::request_ctx::request_headers() {
-        let ip = crate::api::rate_limit::get_client_ip(&headers).await;
+    let headers = crate::request_ctx::request_headers();
+    register_request(headers.as_ref(), username, email, password).await
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn register_request(
+    headers: Option<&HeaderMap>,
+    username: String,
+    email: String,
+    password: String,
+) -> Result<AuthResponse, ApiError> {
+    if let Some(headers) = headers {
+        let ip = crate::api::rate_limit::get_client_ip(headers).await;
         if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
             return Ok(AuthResponse::err(msg));
         }
@@ -172,10 +184,26 @@ pub async fn register(
 ///
 /// 验证用户名/邮箱与密码，生成会话并写入 HttpOnly Cookie；
 /// 同一用户活跃会话数超过 `MAX_SESSIONS_PER_USER` 时删除最早会话。
-#[server(Login, endpoint = "login", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(Login, endpoint = "login", input = leptos::server_fn::codec::Json))]
 pub async fn login(username: String, password: String) -> Result<AuthResponse, ApiError> {
-    if let Some(headers) = crate::request_ctx::request_headers() {
-        let ip = crate::api::rate_limit::get_client_ip(&headers).await;
+    let headers = crate::request_ctx::request_headers();
+    let mut set_cookie = None;
+    let result = login_request(headers.as_ref(), username, password, &mut set_cookie).await;
+    if let Some(value) = set_cookie {
+        crate::request_ctx::append_response_header(SET_COOKIE, value);
+    }
+    result
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn login_request(
+    headers: Option<&HeaderMap>,
+    username: String,
+    password: String,
+    set_cookie: &mut Option<HeaderValue>,
+) -> Result<AuthResponse, ApiError> {
+    if let Some(headers) = headers {
+        let ip = crate::api::rate_limit::get_client_ip(headers).await;
         if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
             return Ok(AuthResponse::err(msg));
         }
@@ -268,17 +296,29 @@ pub async fn login(username: String, password: String) -> Result<AuthResponse, A
             .await
             .cookie_secure,
     );
-    if let Ok(value) = HeaderValue::try_from(cookie.as_str()) {
-        crate::request_ctx::append_response_header(SET_COOKIE, value);
-    }
+    *set_cookie = HeaderValue::try_from(cookie).ok();
 
     Ok(AuthResponse::ok("登录成功"))
 }
 
 /// 用户登出：清空客户端 session Cookie 并删除数据库中对应会话记录。
-#[server(Logout, endpoint = "logout", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(Logout, endpoint = "logout", input = leptos::server_fn::codec::Json))]
 pub async fn logout() -> Result<AuthResponse, ApiError> {
-    let token = get_session_from_ctx();
+    let headers = crate::request_ctx::request_headers();
+    let mut set_cookie = None;
+    let result = logout_request(headers.as_ref(), &mut set_cookie).await;
+    if let Some(value) = set_cookie {
+        crate::request_ctx::append_response_header(SET_COOKIE, value);
+    }
+    result
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn logout_request(
+    headers: Option<&HeaderMap>,
+    set_cookie: &mut Option<HeaderValue>,
+) -> Result<AuthResponse, ApiError> {
+    let token = headers.and_then(session::session_from_headers);
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
@@ -289,12 +329,10 @@ pub async fn logout() -> Result<AuthResponse, ApiError> {
             .await
             .cookie_secure,
     );
-    if let Ok(value) = HeaderValue::try_from(cookie.as_str()) {
-        crate::request_ctx::append_response_header(SET_COOKIE, value);
-    }
+    *set_cookie = HeaderValue::try_from(cookie).ok();
 
     if let Some(t) = token {
-        let token_hash = session::hash_token(&t);
+        let token_hash = session::hash_token(t);
         crate::cache::invalidate_session_user(&token_hash).await;
         client
             .execute("DELETE FROM sessions WHERE token_hash = $1", &[&token_hash])
@@ -411,14 +449,22 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
 }
 
 /// 获取当前登录用户的公开信息。
-#[server(GetCurrentUser, endpoint = "get_current_user", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetCurrentUser, endpoint = "get_current_user", input = leptos::server_fn::codec::Json))]
 pub async fn get_current_user() -> Result<CurrentUserResponse, ApiError> {
-    let token = match get_session_from_ctx() {
+    let headers = crate::request_ctx::request_headers();
+    current_user_request(headers.as_ref()).await
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn current_user_request(
+    headers: Option<&HeaderMap>,
+) -> Result<CurrentUserResponse, ApiError> {
+    let token = match headers.and_then(session::session_from_headers) {
         Some(t) => t,
         None => return Ok(CurrentUserResponse { user: None }),
     };
 
-    let user = get_user_by_token(&token).await?.map(PublicUser::from);
+    let user = get_user_by_token(token).await?.map(PublicUser::from);
 
     Ok(CurrentUserResponse { user })
 }
