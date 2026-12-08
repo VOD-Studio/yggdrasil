@@ -1,144 +1,27 @@
-//! 链接悬停预取：把站内地址映射到路由，提前下载目标页面的 WASM 分包。
-//!
-//! JS 协调器（`libs/yggdrasil-core/src/route-transitions.ts`）在鼠标停留、键盘聚焦或触屏
-//! 按下站内链接时，把“路径 + 查询”（无前缀、无哈希）交给 [`prefetch`]。
+//! 图鉴链接悬停时提前读取视图分包。
 
 #[cfg(feature = "server")]
-use crate::routes::{AdminPage, RouteTarget};
-
-/// 直开该页面时水合要加载的路由视图分包名：`Lazy::<XxxRoute>` 的视图函数在分包清单里
-/// 叫 `__xxx_route_view_<哈希>`，这里给出其中的 `xxx`（后台页面先是外壳，再是子页面）。
-/// SSR 据此只为当前路由预载分包，见 `app::HydrationScriptsWithPreload`；漏改只会少预载。
-#[cfg(feature = "server")]
-pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
+pub fn route_view_names(target: &crate::routes::RouteTarget) -> &'static [&'static str] {
+    use crate::routes::RouteTarget;
     match target {
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
-        RouteTarget::Home { .. }
-        | RouteTarget::Notes
-        | RouteTarget::Note { .. }
-        | RouteTarget::Notebook { .. }
-        | RouteTarget::Post { .. }
-        | RouteTarget::Archives
-        | RouteTarget::Tag { .. }
-        | RouteTarget::Friends
-        | RouteTarget::Search
-        | RouteTarget::WritingGuide
-        | RouteTarget::About
-        | RouteTarget::Changelog
-        | RouteTarget::Login
-        | RouteTarget::Register => &[],
-        RouteTarget::Admin(page) => match page {
-            AdminPage::Dashboard | AdminPage::Write | AdminPage::WriteEdit | AdminPage::Preview => {
-                &[]
-            }
-            AdminPage::Posts => &["admin_shell", "posts"],
-            AdminPage::PostsTrash => &["admin_shell", "posts_trash"],
-            AdminPage::Notes => &[],
-            AdminPage::NewNote | AdminPage::EditNote => &[],
-            AdminPage::Notebooks => &[],
-            AdminPage::Assets => &[],
-            AdminPage::Friends => &[],
-            AdminPage::Comments => &["admin_shell", "admin_comments"],
-            AdminPage::System => &[],
-            AdminPage::Runner => &[],
-            AdminPage::Mcp => &["admin_shell", "mcp"],
-            AdminPage::Logs => &["admin_shell", "logs"],
-            AdminPage::Settings => &["admin_shell", "settings"],
-            AdminPage::Profile => &[],
-        },
+        _ => &[],
     }
 }
 
-/// 预取目标路由：总是预取视图分包；`with_data` 时再预取页面数据。
-/// `is_admin` 为假时跳过 `/admin*`：访客悬停后台链接不下载后台分包。
-pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
+pub fn prefetch(_route: &str, _with_data: bool, _is_admin: bool) {
     #[cfg(target_arch = "wasm32")]
-    if let Some(target) = crate::routes::match_route(route) {
-        wasm::preload(&target, is_admin);
-        if with_data {
-            wasm::prefetch_data(target);
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    let _ = (route, with_data, is_admin);
-}
+    {
+        use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
+        use crate::routes::{match_route, RouteTarget};
+        use leptos::task::spawn_local;
+        use leptos_router::LazyRoute;
 
-#[cfg(target_arch = "wasm32")]
-mod wasm {
-    use crate::pages::admin::settings::SettingsRoute;
-    use crate::pages::admin::AdminShellRoute;
-    use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
-    use crate::routes::{AdminPage, RouteTarget};
-    use leptos::task::spawn_local;
-    use leptos_router::LazyRoute;
-
-    /// 预取视图分包。`preload()` 失败不缓存，下次悬停或点击仍会重试。
-    pub(super) fn preload(target: &RouteTarget, is_admin: bool) {
-        match target {
-            RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
-            RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
-            RouteTarget::Home { .. }
-            | RouteTarget::Notes
-            | RouteTarget::Note { .. }
-            | RouteTarget::Notebook { .. }
-            | RouteTarget::Post { .. }
-            | RouteTarget::Archives
-            | RouteTarget::Tag { .. }
-            | RouteTarget::Friends
-            | RouteTarget::Search
-            | RouteTarget::WritingGuide
-            | RouteTarget::About
-            | RouteTarget::Changelog
-            | RouteTarget::Login
-            | RouteTarget::Register => {}
-            RouteTarget::Admin(page) if is_admin => {
-                spawn_local(AdminShellRoute::preload());
-                match page {
-                    AdminPage::Dashboard
-                    | AdminPage::Write
-                    | AdminPage::WriteEdit
-                    | AdminPage::Preview => {}
-                    AdminPage::Posts | AdminPage::PostsTrash => {}
-                    AdminPage::Notes => {}
-                    AdminPage::NewNote | AdminPage::EditNote => {}
-                    AdminPage::Notebooks => {}
-                    AdminPage::Assets => {}
-                    AdminPage::Friends => {}
-                    AdminPage::Comments => {}
-                    AdminPage::System => {}
-                    AdminPage::Runner => {}
-                    AdminPage::Mcp => {}
-                    AdminPage::Logs => {}
-                    AdminPage::Settings => spawn_local(SettingsRoute::preload()),
-                    AdminPage::Profile => {}
-                }
-            }
-            RouteTarget::Admin(_) => {}
-        }
-    }
-
-    /// 预取页面数据。不预取：`Search`（无路由数据）、`Showcase*`（客户端已有缓存）、
-    /// `Login`/`Register`、全部 `Admin(..)`（后台数据依赖会话且常被写操作改动）。
-    pub(super) fn prefetch_data(target: RouteTarget) {
-        match target {
-            RouteTarget::Notes
-            | RouteTarget::Search
-            | RouteTarget::Note { .. }
-            | RouteTarget::Notebook { .. }
-            | RouteTarget::Post { .. }
-            | RouteTarget::Home { .. }
-            | RouteTarget::Archives
-            | RouteTarget::Tag { .. }
-            | RouteTarget::Friends
-            | RouteTarget::WritingGuide
-            | RouteTarget::About
-            | RouteTarget::Changelog
-            | RouteTarget::Showcase
-            | RouteTarget::ShowcaseDetail
-            | RouteTarget::Login
-            | RouteTarget::Register
-            | RouteTarget::Admin(_) => {}
+        match match_route(_route) {
+            Some(RouteTarget::Showcase) => spawn_local(ShowcaseRoute::preload()),
+            Some(RouteTarget::ShowcaseDetail) => spawn_local(ShowcaseDetailRoute::preload()),
+            _ => {}
         }
     }
 }

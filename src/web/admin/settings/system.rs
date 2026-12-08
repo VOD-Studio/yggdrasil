@@ -1,17 +1,7 @@
-//! 启动配置分区（只读）：进程启动前就要用到、不能运行时修改的配置。
-//!
-//! 数据库连接、日志级别、Docker 等值保留在环境变量里，这里只展示；密钥类只显示
-//! 是否已设置。
-
-use super::kit::{CardState, SettingsCard};
-use super::SettingsSection;
-use crate::api::settings::get_system_info;
-use crate::hooks::query::use_client_query;
 use crate::models::settings::SystemInfo;
-use leptos::prelude::*;
 
 /// 一行只读配置：名称、环境变量、当前值与说明。
-fn rows(i: &SystemInfo) -> Vec<(&'static str, &'static str, String, &'static str)> {
+pub(super) fn rows(i: &SystemInfo) -> Vec<(&'static str, &'static str, String, &'static str)> {
     let on_off = |b: bool| if b { "开启" } else { "关闭" }.to_string();
     vec![
         (
@@ -106,54 +96,4 @@ fn rows(i: &SystemInfo) -> Vec<(&'static str, &'static str, String, &'static str
             "滚动发布时保留旧 hash 资源",
         ),
     ]
-}
-
-/// 启动配置分区组件。
-#[component]
-pub fn SystemSection() -> impl IntoView {
-    let info = RwSignal::new(None::<SystemInfo>);
-    let failed = RwSignal::new(false);
-    use_client_query(get_system_info, move |result| match result {
-        Ok(i) => info.set(Some(i)),
-        Err(_) => failed.set(true),
-    });
-    let state = CardState {
-        section: SettingsSection::System,
-        ready: Signal::derive(move || info.with(Option::is_some)),
-        load_failed: failed.into(),
-        save_failed: false.into(),
-    };
-    view! {
-        <SettingsCard
-            state=state
-            description="进程启动时读取的环境变量，这里只展示；修改后需重启服务。"
-        >
-            {move || {
-                info.get()
-                    .map(|i| {
-                        view! {
-                            <dl class="settings-readonly">
-                                {rows(&i)
-                                    .into_iter()
-                                    .map(|(label, env, value, hint)| {
-                                        view! {
-                                            <div class="settings-readonly-row">
-                                                <dt>
-                                                    <span>{label}</span>
-                                                    <code>{env}</code>
-                                                </dt>
-                                                <dd>
-                                                    <span class="settings-mono">{value}</span>
-                                                    <small>{hint}</small>
-                                                </dd>
-                                            </div>
-                                        }
-                                    })
-                                    .collect_view()}
-                            </dl>
-                        }
-                    })
-            }}
-        </SettingsCard>
-    }
 }

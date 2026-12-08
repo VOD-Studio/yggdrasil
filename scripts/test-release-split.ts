@@ -993,6 +993,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     for (const [route, marker] of [
       ['/admin/notebooks', 'data-book-grid-root'],
       ['/admin/assets', 'data-asset-list data-page'],
+      ['/admin/settings', 'data-settings-section="ratelimit"'],
     ] as const) {
       log.requests.length = 0;
       const response = await page.goto(`${base}${route}`);

@@ -17,8 +17,6 @@ use crate::components::share_meta::provide_share_context;
 use crate::components::ui::{provide_toaster, ToastRegion};
 use crate::context::{ShowcaseFilters, UserContext};
 use crate::navigation::{NavigationBridge, RouteMarker, RouteProgress};
-use crate::pages::admin::settings::SettingsRoute;
-use crate::pages::admin::AdminShellRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::not_found::NotFound;
 use crate::theme::provide_theme;
@@ -197,9 +195,6 @@ pub fn App() -> impl IntoView {
                             view={Lazy::<ShowcaseDetailRoute>::new()}
                             ssr=SsrMode::Async
                         />
-                    </ParentRoute>
-                    <ParentRoute path=path!("admin") view={Lazy::<AdminShellRoute>::new()}>
-                        <Route path=path!("settings") view={Lazy::<SettingsRoute>::new()}/>
                     </ParentRoute>
                 </Routes>
             </RouteMarker>

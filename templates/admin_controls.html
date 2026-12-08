@@ -2,7 +2,7 @@
 
 {% macro select(id, label, current, options) %}
 <div class="form-select" data-native-select>
-    <button id="{{ id }}" type="button" class="select-trigger field field-sm field-inline" aria-haspopup="listbox" aria-expanded="false" aria-label="{{ label }}">
+    <button id="{{ id }}" type="button" class="select-trigger field field-sm field-inline" aria-haspopup="listbox" aria-expanded="false"{% if !label.is_empty() %} aria-label="{{ label }}"{% endif %}>
         <span class="select-value">{{ current }}</span>{{ icons::with_class(crate::components::ui::IconName::ChevronDown, 15, "select-chevron") }}
     </button>
     <div class="floating-scrim" hidden></div>

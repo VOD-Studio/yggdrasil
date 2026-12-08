@@ -134,6 +134,8 @@ export function bindNumber(input: HTMLInputElement, change: (value: number) => v
   const min = Number(input.dataset.numberMin);
   const max = Number(input.dataset.numberMax);
   const step = Number(input.dataset.numberStep);
+  const normalHint = help.dataset.numberHint ?? '';
+  const invalidHint = `超出范围：请输入 ${min} 到 ${max} 之间的整数。`;
   let value = Number(input.value);
 
   function parse() {
@@ -145,14 +147,13 @@ export function bindNumber(input: HTMLInputElement, change: (value: number) => v
   }
   function render() {
     const invalid = parse() === null;
-    help.hidden = !invalid;
-    if (invalid) {
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-describedby', help.id);
-    } else {
-      input.removeAttribute('aria-invalid');
-      input.removeAttribute('aria-describedby');
-    }
+    help.hidden = !invalid && !normalHint;
+    help.textContent = invalid ? invalidHint : normalHint;
+    help.dataset.tone = invalid ? 'danger' : '';
+    if (invalid) input.setAttribute('aria-invalid', 'true');
+    else input.removeAttribute('aria-invalid');
+    if (help.hidden) input.removeAttribute('aria-describedby');
+    else input.setAttribute('aria-describedby', help.id);
     minus.disabled = value <= min;
     plus.disabled = value >= max;
   }

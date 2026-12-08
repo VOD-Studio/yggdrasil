@@ -613,31 +613,6 @@ pub fn AdminLayout() -> impl IntoView {
     }
 }
 
-/// 后台页面标题行：左侧 h1 与副标题，右侧可选操作区。样式见 admin.css `.admin-page-head`。
-///
-/// - `title`：页面标题（手机宽度隐藏，顶栏已显示）
-/// - `class`：附加类，如日志页的 `logs-head`
-/// - `actions`：右侧内容（传闭包），统一包进 `.admin-page-actions`
-/// - `children`：副标题内容；为空时 `p` 由 CSS `min-height: 1lh` 保留一行高度
-#[component]
-pub(crate) fn AdminPageHead(
-    #[prop(into)] title: Signal<String>,
-    #[prop(optional)] class: Option<&'static str>,
-    #[prop(optional, into)] actions: Option<ViewFn>,
-    #[prop(optional)] children: Option<Children>,
-) -> impl IntoView {
-    let extra = class.unwrap_or_default();
-    view! {
-        <div class=format!("admin-page-head {extra}")>
-            <div>
-                <h1>{move || title.get()}</h1>
-                <p>{children.map(|children| children())}</p>
-            </div>
-            {actions.map(|actions| view! { <div class="admin-page-actions">{actions.run()}</div> })}
-        </div>
-    }
-}
-
 /// 后台外壳：侧栏、顶栏与主画布。认证和路由留在 [`AdminLayout`]。
 ///
 /// Props：
@@ -1248,31 +1223,5 @@ mod tests {
         );
         assert_eq!(nav_count(AdminSection::Notes, Some(counts)), None);
         assert_eq!(nav_count(AdminSection::Posts, None), None);
-    }
-
-    #[test]
-    fn page_head_renders_title_subtitle_and_actions() {
-        let html = Owner::new().with(|| {
-            view! {
-                <AdminPageHead
-                    title="日志"
-                    class="logs-head"
-                    actions=|| view! { <button>"刷新"</button> }
-                >
-                    "运行日志"
-                </AdminPageHead>
-            }
-            .to_html()
-        });
-        assert!(
-            html.contains("class=\"admin-page-head logs-head\""),
-            "{html}"
-        );
-        assert!(html.contains("日志"), "{html}");
-        assert!(html.contains("运行日志"), "{html}");
-        assert!(html.contains("class=\"admin-page-actions\""), "{html}");
-        let bare = Owner::new().with(|| view! { <AdminPageHead title="x"/> }.to_html());
-        assert!(bare.contains("class=\"admin-page-head\""), "{bare}");
-        assert!(!bare.contains("admin-page-actions"), "{bare}");
     }
 }

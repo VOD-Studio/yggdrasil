@@ -90,6 +90,7 @@ pub const ADMIN_NOTE_EDITOR_JS: &str = "/yggdrasil-core/yggdrasil-admin-note-edi
 pub const ADMIN_NOTEBOOKS_JS: &str = "/yggdrasil-core/yggdrasil-admin-notebooks.js";
 pub const ADMIN_ASSETS_JS: &str = "/yggdrasil-core/yggdrasil-admin-assets.js";
 pub const ADMIN_SYSTEM_JS: &str = "/yggdrasil-core/yggdrasil-admin-system.js";
+pub const ADMIN_SETTINGS_JS: &str = "/yggdrasil-core/yggdrasil-admin-settings.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -142,6 +143,7 @@ pub const ALL: &[&str] = &[
     ADMIN_NOTEBOOKS_JS,
     ADMIN_ASSETS_JS,
     ADMIN_SYSTEM_JS,
+    ADMIN_SETTINGS_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

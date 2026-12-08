@@ -13,6 +13,7 @@ mod posts;
 mod preview;
 mod profile;
 mod runner;
+mod settings;
 mod system;
 mod write;
 
@@ -73,6 +74,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/fragments/posts", get(posts::fragment))
         .route("/admin/fragments/posts/trash", get(posts::fragment))
         .route("/admin/runner", get(runner::page))
+        .route("/admin/settings", get(settings::page))
         .route("/admin/system", get(system::page))
         .route("/admin/fragments/system/{tab}", get(system::status))
         .route(
