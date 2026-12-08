@@ -672,7 +672,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     const notebookBody = await notebook.text();
     check(
       '3 单页笔记本直达含目录与阅读链接，无分页脚本或水合数据',
-      notebook.ok() &&
+      notebook.ok &&
         notebookBody.includes('href="/notes/split-moment-1?book=1"') &&
         !notebookBody.includes('yggdrasil-notebook.js') &&
         !notebookBody.includes('__RESOLVED_RESOURCES'),
