@@ -14,7 +14,6 @@ pub mod notes;
 pub mod settings;
 mod shared;
 pub mod system;
-pub mod write;
 
 pub struct AdminShellRoute;
 

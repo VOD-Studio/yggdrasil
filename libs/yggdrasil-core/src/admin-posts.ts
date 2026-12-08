@@ -48,6 +48,18 @@ let batchBusy = false;
 let rebuilding = false;
 let debounce = 0;
 
+if (!trash) {
+  try {
+    const message = sessionStorage.getItem('ygg.admin-post-toast');
+    if (message) {
+      sessionStorage.removeItem('ygg.admin-post-toast');
+      showNoteToast(message);
+    }
+  } catch {
+    // 浏览器禁用会话存储时仍可正常查看列表。
+  }
+}
+
 function saveState() {
   try {
     history.replaceState({ ...history.state, [storageKey]: { ...filters } }, '');

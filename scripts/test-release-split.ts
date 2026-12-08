@@ -944,8 +944,16 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         log.requests.every((path) => !path.startsWith('/api/')),
     );
 
-    await page.goto(`${base}/admin/write`);
-    await hydrated(page);
+    log.requests.length = 0;
+    const writer = await page.goto(`${base}/admin/write`);
+    await waitPageReady(page);
+    check(
+      '4 写作首屏直接输出编辑表单，无需 WASM 或浏览器 API',
+      ((await writer?.text()) ?? '').includes('data-write-initial') &&
+        writer?.headers()['cache-control'] === 'private, no-store' &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
     await page.locator('#tiptap-editor .ProseMirror').waitFor();
     await page.locator('#tiptap-editor .tiptap-toggle-btn').click();
     check(

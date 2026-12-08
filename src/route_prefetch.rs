@@ -29,10 +29,9 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         | RouteTarget::Login
         | RouteTarget::Register => &[],
         RouteTarget::Admin(page) => match page {
-            AdminPage::Dashboard => &[],
-            AdminPage::Write => &["admin_shell", "write"],
-            AdminPage::WriteEdit => &["admin_shell", "write_edit"],
-            AdminPage::Preview => &["admin_shell", "preview"],
+            AdminPage::Dashboard | AdminPage::Write | AdminPage::WriteEdit | AdminPage::Preview => {
+                &[]
+            }
             AdminPage::Posts => &["admin_shell", "posts"],
             AdminPage::PostsTrash => &["admin_shell", "posts_trash"],
             AdminPage::Notes => &["admin_shell", "admin_notes"],
@@ -74,7 +73,6 @@ mod wasm {
     use crate::pages::admin::notes::AdminNotesRoute;
     use crate::pages::admin::settings::SettingsRoute;
     use crate::pages::admin::system::SystemRoute;
-    use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
     use crate::routes::{AdminPage, RouteTarget};
@@ -103,10 +101,10 @@ mod wasm {
             RouteTarget::Admin(page) if is_admin => {
                 spawn_local(AdminShellRoute::preload());
                 match page {
-                    AdminPage::Dashboard => {}
-                    AdminPage::Write => spawn_local(WriteRoute::preload()),
-                    AdminPage::WriteEdit => spawn_local(WriteEditRoute::preload()),
-                    AdminPage::Preview => {}
+                    AdminPage::Dashboard
+                    | AdminPage::Write
+                    | AdminPage::WriteEdit
+                    | AdminPage::Preview => {}
                     AdminPage::Posts | AdminPage::PostsTrash => {}
                     AdminPage::Notes => spawn_local(AdminNotesRoute::preload()),
                     AdminPage::NewNote => spawn_local(NewNoteRoute::preload()),

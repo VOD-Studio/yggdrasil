@@ -84,6 +84,7 @@ pub const ADMIN_COMMENTS_JS: &str = "/yggdrasil-core/yggdrasil-admin-comments.js
 pub const ADMIN_MCP_JS: &str = "/yggdrasil-core/yggdrasil-admin-mcp.js";
 /// 文章预览宽度切换与发布。
 pub const ADMIN_PREVIEW_JS: &str = "/yggdrasil-core/yggdrasil-admin-preview.js";
+pub const ADMIN_WRITE_JS: &str = "/yggdrasil-core/yggdrasil-admin-write.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -130,6 +131,7 @@ pub const ALL: &[&str] = &[
     ADMIN_COMMENTS_JS,
     ADMIN_MCP_JS,
     ADMIN_PREVIEW_JS,
+    ADMIN_WRITE_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

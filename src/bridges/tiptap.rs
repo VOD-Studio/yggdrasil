@@ -363,7 +363,7 @@ pub mod wasm {
 
     /// 通用图片上传：multipart POST 指定端点，解析 {success, url, error}。
     ///
-    /// 由封面图上传（spawn 直接 await）与 Tiptap 编辑器上传（make_upload_closure 包 Promise）共用；
+    /// 供素材库和仍在使用的编辑器上传入口共用。
     /// fetch + 契约解析样板收敛在 [`crate::utils::web_upload::post_multipart_file`]
     /// （与备份导入共享），此处只取 `url` 字段。
     ///
@@ -399,22 +399,8 @@ pub mod wasm {
         upload_file_to("/api/comments/upload", file).await
     }
 
-    /// 创建 Tiptap 图片上传 closure：内部复用 [`upload_image_file`]，包装成 JS Promise。
-    ///
-    /// 返回的 closure 签名 `(File) -> Promise` 对应 JS `onImageUpload`。
-    pub fn make_upload_closure() -> Closure<dyn Fn(web_sys::File) -> js_sys::Promise> {
-        Closure::new(move |file: web_sys::File| -> js_sys::Promise {
-            wasm_bindgen_futures::future_to_promise(async move {
-                upload_image_file(file)
-                    .await
-                    .map(|url| js_sys::JsString::from(url).into())
-                    .map_err(|msg| js_sys::Error::new(&msg).into())
-            })
-        })
-    }
-
     /// 创建评论区 Tiptap 图片上传 closure：走匿名可用的评论端点
-    /// （[`upload_comment_image_file`]），其余语义与 [`make_upload_closure`] 一致。
+    /// （[`upload_comment_image_file`]）。
     pub fn make_comment_upload_closure() -> Closure<dyn Fn(web_sys::File) -> js_sys::Promise> {
         Closure::new(move |file: web_sys::File| -> js_sys::Promise {
             wasm_bindgen_futures::future_to_promise(async move {
@@ -520,29 +506,6 @@ pub mod wasm {
         })
     }
 
-    /// 创建「往返守卫」closure：把原文与富文本往返后的 Markdown 交给服务端比较渲染结果。
-    ///
-    /// 签名 `(String, String) -> Promise<bool>` 对应 JS `checkRoundtrip`；
-    /// 失败时 reject，JS 端按有损处理。
-    pub fn make_roundtrip_check_closure() -> Closure<dyn Fn(String, String) -> js_sys::Promise> {
-        Closure::new(
-            move |original: String, roundtrip: String| -> js_sys::Promise {
-                wasm_bindgen_futures::future_to_promise(async move {
-                    crate::api::posts::check_markdown_roundtrip(original, roundtrip)
-                        .await
-                        .map(JsValue::from_bool)
-                        .map_err(|e| {
-                            js_sys::Error::new(&crate::utils::error::failure_message(
-                                "往返检查失败",
-                                &e,
-                            ))
-                            .into()
-                        })
-                })
-            },
-        )
-    }
-
     /// 创建 Mermaid 预览 closure：把代码块源码交给服务端渲染。
     ///
     /// 签名 `String -> Promise<string>` 对应 JS `onRenderMermaid`；失败时 reject 为带中文消息的 Error。
@@ -576,8 +539,7 @@ pub mod wasm {
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
     consume_upload_event, make_comment_upload_closure, make_render_mermaid_closure,
-    make_roundtrip_check_closure, make_run_code_closure, make_upload_closure, upload_image_file,
-    EditorHandle, UploadEventJs,
+    make_run_code_closure, upload_image_file, EditorHandle, UploadEventJs,
 };
 
 #[cfg(target_arch = "wasm32")]

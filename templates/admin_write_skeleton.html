@@ -1,0 +1,35 @@
+{% macro skeleton_box(height, width, radius, extra) %}
+<div class="skeleton" style="--skeleton-height:{{ height }};--skeleton-width:{{ width }};--skeleton-radius:{{ radius }};{{ extra }}"></div>
+{% endmacro %}
+{% macro skeleton() %}
+<div class="write-page" aria-hidden="true">
+    <div class="write-head">
+        <div class="write-head-left">{{ skeleton_box("34px", "34px", "0.5rem", "") }}{{ skeleton_box("0.875rem", "10rem", "0.25rem", "") }}</div>
+        <div class="write-head-actions">
+            {{ skeleton_box("0.875rem", "6rem", "0.25rem", "--skeleton-margin-right:0.5rem") }}
+            {{ skeleton_box("34px", "4rem", "0.5rem", "") }}{{ skeleton_box("34px", "4rem", "0.5rem", "") }}
+        </div>
+    </div>
+    <div class="write-body">
+        <div class="write-main">
+            <div class="write-doc">
+                {{ skeleton_box("2.5rem", "calc(4 / 5 * 100%)", "0.375rem", "") }}
+                {{ skeleton_box("0.875rem", "16rem", "0.25rem", "--skeleton-margin-top:1rem") }}
+                <div class="write-rule"></div>
+                <div class="space-y-3">
+                    {{ skeleton_box("1rem", "100%", "0.25rem", "") }}{{ skeleton_box("1rem", "calc(11 / 12 * 100%)", "0.25rem", "") }}
+                    {{ skeleton_box("1rem", "calc(4 / 5 * 100%)", "0.25rem", "") }}{{ skeleton_box("1rem", "100%", "0.25rem", "--skeleton-margin-top:1.5rem") }}
+                    {{ skeleton_box("1rem", "calc(3 / 4 * 100%)", "0.25rem", "") }}
+                </div>
+            </div>
+        </div>
+        <div class="write-drawer-slot write-skeleton-drawer">
+            <div class="write-drawer">
+                {{ skeleton_box("1rem", "5rem", "0.25rem", "") }}
+                {% for _ in 0..3 %}<div>{{ skeleton_box("0.75rem", "4rem", "0.25rem", "--skeleton-margin-bottom:0.5rem") }}{{ skeleton_box("2.25rem", "100%", "0.5rem", "") }}</div>{% endfor %}
+                {{ skeleton_box("auto", "100%", "10px", "--skeleton-aspect-ratio:21/9") }}
+            </div>
+        </div>
+    </div>
+</div>
+{% endmacro %}

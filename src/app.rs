@@ -23,7 +23,6 @@ use crate::pages::admin::notes::notebooks::NotebooksRoute;
 use crate::pages::admin::notes::AdminNotesRoute;
 use crate::pages::admin::settings::SettingsRoute;
 use crate::pages::admin::system::SystemRoute;
-use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
 use crate::pages::admin::AdminShellRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::not_found::NotFound;
@@ -205,8 +204,6 @@ pub fn App() -> impl IntoView {
                         />
                     </ParentRoute>
                     <ParentRoute path=path!("admin") view={Lazy::<AdminShellRoute>::new()}>
-                        <Route path=path!("write") view={Lazy::<WriteRoute>::new()}/>
-                        <Route path=path!("write/:id") view={Lazy::<WriteEditRoute>::new()}/>
                         <Route path=path!("notes") view={Lazy::<AdminNotesRoute>::new()}/>
                         <Route path=path!("notes/new") view={Lazy::<NewNoteRoute>::new()}/>
                         <Route path=path!("notes/edit/:id") view={Lazy::<EditNoteRoute>::new()}/>

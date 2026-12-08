@@ -1,0 +1,13 @@
+{% extends "admin_shell.html" %}
+{% import "note_asset_picker.html" as picker %}
+{% import "note_editor_settings.html" as toasts %}
+
+{% block admin_head %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+
+{% block admin_main %}
+<div data-write-frame style="display:contents">{{ frame|safe }}</div>
+{{ picker::picker() }}
+{{ toasts::toasts() }}
+{% endblock %}

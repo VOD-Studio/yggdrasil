@@ -98,6 +98,22 @@ const requests: { stage: string; method: string; path: string }[] = [];
 const pageErrors: { stage: string; message: string }[] = [];
 const layout: Layout[] = [];
 let stage = 'startup';
+let nativeWrite = false;
+
+function fixtureSql(statement: string) {
+  assert.equal(process.env.REGRESSION_DB_NAME, 'ygg_browser_test');
+  assert(process.env.REGRESSION_RUNTIME && process.env.PGHOST && process.env.PGPORT);
+  const result = Bun.spawnSync([
+    'psql',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-d',
+    'ygg_browser_test',
+    '-c',
+    statement,
+  ]);
+  assert.equal(result.exitCode, 0, result.stderr.toString());
+}
 let currentPage: Playwright.Page | undefined;
 
 const btn = (scope: Playwright.Page | Playwright.Locator, name: string) =>
@@ -397,6 +413,42 @@ async function verifyAuth(browser: Playwright.Browser) {
   }
 }
 
+async function verifyNativeAuth(browser: Playwright.Browser) {
+  stage = 'auth-ssr';
+  const options = { viewport: { width: 1440, height: 1000 }, scheme: 'light' } as const;
+  await withAdminPage(browser, options, async ({ page }) => {
+    await page.context().clearCookies();
+    await page.goto(`${BASE}${EDIT_PATH}`);
+    await page.waitForURL(`${BASE}/login`);
+    assert.equal(await page.locator('#write-title').count(), 0);
+  });
+  if (process.env.REGRESSION_DB_NAME === 'ygg_browser_test') {
+    await withAdminPage(browser, options, async ({ page }) => {
+      fixtureSql('ALTER TABLE sessions RENAME TO unavailable_sessions');
+      try {
+        const response = await page.goto(`${BASE}${EDIT_PATH}`);
+        assert.equal(response?.headers()['cache-control'], 'private, no-store');
+        await page.getByRole('group', { name: '登录状态验证失败' }).waitFor();
+        assert.equal(await page.locator('#write-title').count(), 0);
+      } finally {
+        fixtureSql('ALTER TABLE unavailable_sessions RENAME TO sessions');
+      }
+      await btn(page, '重新加载').click();
+      await editorReady(page);
+    });
+  }
+  pass('native admin gate protects document and supports retry after a session database failure');
+}
+
+async function postFixture(page: Playwright.Page) {
+  const response = await page.request.post(`${BASE}/api/get_post_by_id`, {
+    headers: { Origin: BASE_ORIGIN },
+    data: { post_id: POST_ID },
+  });
+  assert(response.ok());
+  return ((await response.json()) as { post: PostFixture | null }).post;
+}
+
 async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   const titleInput = page.locator('#write-title');
   const summaryInput = page.locator('#write-summary');
@@ -404,10 +456,22 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
     page.waitForFunction(() => !(window as ScriptWindow).TiptapEditor?._instances.size);
 
   stage = 'editor-backfill';
-  const read = page.waitForResponse((response) => isApi(response, 'getpostbyid'));
-  await page.goto(`${BASE}${EDIT_PATH}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
-  const fixture = ((await (await read).json()) as { post: PostFixture | null }).post;
+  const read = nativeWrite
+    ? undefined
+    : page.waitForResponse((response) => isApi(response, 'getpostbyid'));
+  const pageResponse = await page.goto(`${BASE}${EDIT_PATH}`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 90000,
+  });
+  const fixture = read
+    ? ((await (await read).json()) as { post: PostFixture | null }).post
+    : await postFixture(page);
   assert(fixture, 'test article must exist');
+  if (nativeWrite) {
+    assert.equal(pageResponse?.headers()['cache-control'], 'private, no-store');
+    assert((await pageResponse?.text())?.includes('data-write-initial'));
+    assert(!requests.some((r) => r.stage === stage && r.path.endsWith('/get_post_by_id')));
+  }
   await editorReady(page);
   assert.equal(await titleInput.inputValue(), fixture.title);
   assert.equal(await page.locator('#write-slug').inputValue(), fixture.slug);
@@ -464,7 +528,7 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   );
   assert.deepEqual(await editorCounts(page), { creates: 1, destroys: 0, active: 1 });
   assert.equal(
-    await page.locator('.write-cover-loading').count(),
+    await page.locator('.write-cover-loading:visible').count(),
     0,
     'body changes must not restart the loaded cover preview',
   );
@@ -526,9 +590,14 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
     await editorCounts(page),
     sameDocument ? { creates: 1, destroys: 1, active: 0 } : { creates: 0, destroys: 0, active: 0 },
   );
-  const reread = page.waitForResponse((response) => isApi(response, 'getpostbyid'));
+  const reread = nativeWrite
+    ? undefined
+    : page.waitForResponse((response) => isApi(response, 'getpostbyid'));
   await spa(page, EDIT_PATH);
-  const persisted = ((await (await reread).json()) as { post: PostFixture }).post;
+  const persisted = reread
+    ? ((await (await reread).json()) as { post: PostFixture }).post
+    : await postFixture(page);
+  assert(persisted);
   await editorReady(page);
   assert.equal(persisted.title, TITLE);
   assert(persisted.content_md.includes(BODY));
@@ -549,15 +618,23 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   pass('real retry persists one snapshot; leaving and reopening retain one active editor');
 
   stage = 'load-failure-retry';
-  spy.failOnce('getpostbyid', 503, 'Acceptance load failure');
-  await spa(page, EDIT_PATH);
-  await heading(page, '文章加载失败').waitFor();
-  assert.equal(await page.locator('#tiptap-editor .ProseMirror').count(), 0);
-  await screenshot(page, 'light-load-failure');
-  await btn(page, '重新加载').click();
-  await editorReady(page);
-  assert.equal(await titleInput.inputValue(), TITLE);
-  pass('failed load presents retry and then initializes the real article');
+  const fixtureDatabase = process.env.REGRESSION_DB_NAME === 'ygg_browser_test';
+  if (!nativeWrite || fixtureDatabase) {
+    if (nativeWrite) fixtureSql('ALTER TABLE post_tags RENAME TO unavailable_post_tags');
+    else spy.failOnce('getpostbyid', 503, 'Acceptance load failure');
+    try {
+      await spa(page, EDIT_PATH);
+      await heading(page, '文章加载失败').waitFor();
+      assert.equal(await page.locator('#tiptap-editor .ProseMirror').count(), 0);
+      await screenshot(page, 'light-load-failure');
+    } finally {
+      if (nativeWrite) fixtureSql('ALTER TABLE unavailable_post_tags RENAME TO post_tags');
+    }
+    await btn(page, '重新加载').click();
+    await editorReady(page);
+    assert.equal(await titleInput.inputValue(), TITLE);
+    pass('failed load presents retry and then initializes the real article');
+  }
 
   stage = 'mcp-copy';
   await spa(page, '/admin/mcp');
@@ -701,7 +778,7 @@ async function verifyLayoutVariants(browser: Playwright.Browser) {
       );
       assert(metrics.documentWidth <= metrics.width, 'no horizontal page scroll');
       await screenshot(page, `${variant.name}-editor`);
-      const drawer = page.locator('[data-vt-scroll="admin-write-settings"]');
+      const drawer = page.locator('[data-vt-scroll="admin-write-settings"]:visible');
       if (variant.name === 'mobile') {
         assert(metrics.editorWidth >= 180, 'narrow screens must start with a usable editor');
         assert.equal(await drawer.count(), 0, 'narrow screens start with the drawer closed');
@@ -735,7 +812,12 @@ async function main() {
   const browser = await launchBrowser({ sandbox: false });
   let failure: string | undefined;
   try {
-    await verifyAuth(browser);
+    const response = await fetch(`${BASE}${EDIT_PATH}`, {
+      headers: { Cookie: `session=${SESSION}` },
+    });
+    nativeWrite = (await response.text()).includes('data-write-initial');
+    if (nativeWrite) await verifyNativeAuth(browser);
+    else await verifyAuth(browser);
     await withAdminPage(
       browser,
       { viewport: { width: 1440, height: 1000 }, scheme: 'light' },

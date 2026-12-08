@@ -36,6 +36,8 @@ pub(crate) use list::{
     list_deleted_posts_request, list_posts_request, load_admin_posts, load_deleted_posts,
 };
 #[cfg(feature = "server")]
+pub(crate) use queries::{load_post_for_edit, EditablePost};
+#[cfg(feature = "server")]
 pub(crate) use read::{get_post_by_id_request, get_post_preview_request};
 #[cfg(feature = "server")]
 pub(crate) use rebuild::{rebuild_content_html_request, rebuild_post_content_html_request};

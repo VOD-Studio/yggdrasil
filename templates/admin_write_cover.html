@@ -1,0 +1,28 @@
+{% import "icons.html" as icons %}
+
+{% macro cover(initial) %}
+<div class="write-cover cover-preview" data-write-cover data-state="{% if initial.draft.cover_image.is_empty() %}empty{% else %}filled{% endif %}">
+    <label class="write-cover-empty" data-cover-empty{% if !initial.draft.cover_image.is_empty() %} hidden{% endif %}>
+        {{ icons::icon(crate::components::ui::IconName::Upload, 18) }}<span data-cover-drop-label>拖拽、粘贴或点击上传</span>
+        <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" class="sr-only">
+    </label>
+    <span class="write-cover-note" role="status" data-cover-progress hidden>正在上传…</span>
+    <span class="write-cover-note write-cover-drop" data-cover-drop-over hidden>松开以更换封面</span>
+    <span class="write-cover-loading" aria-hidden="true" data-cover-loading hidden></span>
+    {% if !initial.draft.cover_image.is_empty() %}
+    <img class="lightbox-single" src="{{ initial.cover_src() }}" data-src="{{ initial.draft.cover_image }}" alt="封面预览">
+    {% endif %}
+</div>
+<div class="write-cover-url" data-cover-url-panel hidden>
+    <input class="field field-sm field-input" type="url" aria-label="封面图片链接" placeholder="粘贴图片链接" data-cover-url>
+    <button class="btn btn-primary btn-sm" type="button" data-cover-action="confirm">确认</button>
+    <button class="btn btn-ghost btn-sm" type="button" data-cover-action="cancel">取消</button>
+</div>
+<div class="write-cover-actions" data-cover-actions>
+    <label class="btn btn-secondary btn-sm" data-cover-replace{% if initial.draft.cover_image.is_empty() %} hidden{% endif %}>更换<input type="file" accept="image/jpeg,image/png,image/gif,image/webp" class="sr-only"></label>
+    <button class="btn btn-secondary btn-sm" type="button" data-cover-action="picker">素材库</button>
+    <button class="btn btn-secondary btn-sm" type="button" data-cover-action="remove"{% if initial.draft.cover_image.is_empty() %} hidden{% endif %}>移除</button>
+    <button class="btn btn-secondary btn-sm" type="button" data-cover-action="link"{% if !initial.draft.cover_image.is_empty() %} hidden{% endif %}>输入链接</button>
+</div>
+<p class="field-hint" data-tone="danger" role="alert" data-cover-error hidden></p>
+{% endmacro %}

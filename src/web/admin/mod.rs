@@ -9,6 +9,7 @@ mod posts;
 mod preview;
 mod profile;
 mod runner;
+mod write;
 
 use askama::Template;
 use axum::extract::OriginalUri;
@@ -46,6 +47,9 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/posts/trash", get(posts::page))
         .route("/admin/preview/{slug}", get(preview::page))
         .route("/admin/fragments/preview/{slug}", get(preview::fragment))
+        .route("/admin/write", get(write::new_page))
+        .route("/admin/write/{id}", get(write::edit_page))
+        .route("/admin/fragments/write/{id}", get(write::fragment))
         .route("/admin/fragments/posts", get(posts::fragment))
         .route("/admin/fragments/posts/trash", get(posts::fragment))
         .route("/admin/runner", get(runner::page))

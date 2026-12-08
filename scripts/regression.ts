@@ -163,6 +163,7 @@ INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-0000000
       ADMIN_ARTIFACT_DIR: artifacts,
       REGRESSION_ARTIFACT_DIR: artifacts,
       REGRESSION_RUNTIME: guard.runtime,
+      REGRESSION_DB_NAME: 'ygg_browser_test',
     },
   });
 
