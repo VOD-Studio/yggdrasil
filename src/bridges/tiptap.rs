@@ -389,11 +389,6 @@ pub mod wasm {
         upload_file_to("/api/upload", file).await
     }
 
-    /// 笔记图片上传（POST /api/notes/upload，需 admin 会话）。
-    pub async fn upload_note_image_file(file: web_sys::File) -> Result<String, String> {
-        upload_file_to("/api/notes/upload", file).await
-    }
-
     /// 评论图片上传（POST /api/comments/upload，允许匿名，IP 双层限流）。
     pub async fn upload_comment_image_file(file: web_sys::File) -> Result<String, String> {
         upload_file_to("/api/comments/upload", file).await
@@ -411,120 +406,6 @@ pub mod wasm {
             })
         })
     }
-
-    // —— make_run_code_closure：编辑器内运行代码 ——
-
-    /// 把 ExecTask 格式化为结果字符串（供编辑器结果区展示）。
-    fn format_run_result(task: &crate::api::code_runner::ExecTask) -> String {
-        use crate::api::code_runner::ExecStatus;
-        let status_label = match task.status {
-            ExecStatus::Success => "Success",
-            ExecStatus::Error => "Error",
-            ExecStatus::Timeout => "Timeout",
-            ExecStatus::OomKilled => "OOM",
-            ExecStatus::Failed => "Failed",
-            _ => "Unknown",
-        };
-        match &task.result {
-            Some(res) => {
-                let mut out = format!("状态: {} · 耗时: {}ms", status_label, res.duration_ms);
-                if !res.stdout.is_empty() {
-                    out.push_str("\nStdout:\n");
-                    out.push_str(&res.stdout);
-                }
-                if !res.stderr.is_empty() {
-                    out.push_str("\nStderr:\n");
-                    out.push_str(&res.stderr);
-                }
-                out
-            }
-            None => format!("状态: {} · {}", status_label, task.stage),
-        }
-    }
-
-    /// 创建「编辑器内运行代码」closure：内部调 start_exec + 轮询 get_exec_result，
-    /// 把格式化结果字符串回传 JS。
-    ///
-    /// 返回的 closure 签名 `(RunCodeOptsJs) -> Promise` 对应 JS `onRunCode`。
-    /// JS 侧 NodeView await Promise，拿到字符串直接填进结果区 DOM。
-    ///
-    /// 注意：info string 的解析（提取语言名 + overrides JSON）在前端 extractLang 完成，
-    /// Rust 收到的 language 已是纯语言名（如 "python"），不依赖 server-only 的 languages 模块。
-    pub fn make_run_code_closure() -> Closure<dyn Fn(RunCodeOptsJs) -> js_sys::Promise> {
-        Closure::new(move |opts: RunCodeOptsJs| -> js_sys::Promise {
-            wasm_bindgen_futures::future_to_promise(async move {
-                use crate::api::code_runner::{execute, ExecRequest, ExecStatus};
-                use crate::infra::runner_config::ResourceLimits;
-
-                let language = opts.language();
-                let source = opts.source();
-                let overrides_json = opts.overrides_json();
-
-                // 反序列化 overrides JSON（前端已提取大括号部分；空串视为 None；
-                // 畸形 JSON 静默降级为无 overrides）。
-                let overrides = if overrides_json.trim().is_empty() {
-                    None
-                } else {
-                    serde_json::from_slice::<ResourceLimits>(overrides_json.as_bytes()).ok()
-                };
-
-                let req = ExecRequest {
-                    language,
-                    source,
-                    overrides,
-                };
-
-                match execute::start_exec(req).await {
-                    Ok(task_id) => {
-                        let poll_interval = 500;
-                        // 500ms * 60 = 30s 上限（编辑器内运行是写作辅助，比 reader 的 120s 短）
-                        for _ in 0..60 {
-                            crate::utils::time::sleep_ms(poll_interval).await;
-                            match execute::get_exec_result(task_id.clone()).await {
-                                Ok(task) => {
-                                    let terminal = task.status != ExecStatus::Queued
-                                        && task.status != ExecStatus::Running;
-                                    if terminal {
-                                        let s = format_run_result(&task);
-                                        return Ok(js_sys::JsString::from(s).into());
-                                    }
-                                }
-                                Err(_) => {
-                                    return Err(js_sys::Error::new("结果获取异常").into());
-                                }
-                            }
-                        }
-                        Err(js_sys::Error::new("轮询超时，请重试").into())
-                    }
-                    Err(e) => Err(js_sys::Error::new(&crate::utils::error::failure_message(
-                        "运行失败",
-                        &e,
-                    ))
-                    .into()),
-                }
-            })
-        })
-    }
-
-    /// 创建 Mermaid 预览 closure：把代码块源码交给服务端渲染。
-    ///
-    /// 签名 `String -> Promise<string>` 对应 JS `onRenderMermaid`；失败时 reject 为带中文消息的 Error。
-    pub fn make_render_mermaid_closure() -> Closure<dyn Fn(String) -> js_sys::Promise> {
-        Closure::new(move |source: String| -> js_sys::Promise {
-            wasm_bindgen_futures::future_to_promise(async move {
-                crate::api::posts::render_mermaid_preview(source)
-                    .await
-                    .map(|html| js_sys::JsString::from(html).into())
-                    .map_err(|e| {
-                        js_sys::Error::new(&crate::utils::error::failure_message(
-                            "图表渲染失败",
-                            &e,
-                        ))
-                        .into()
-                    })
-            })
-        })
-    }
 }
 
 /// 将 WASM 子模块中的桥接类型与函数重导出到 crate 根，供写作页等调用方直接引用。
@@ -533,13 +414,13 @@ pub mod wasm {
 /// 故意手工列名单，而非像 `codemirror`/`xterm` 那样 `pub use wasm::*;`：只导出调用方
 /// 需要按名字写出来的项（如 `on_upload_event` 闭包签名里的 `UploadEventJs`）。
 /// `EditorInstance`/`UploadCountsJs`/`RunCodeOptsJs`/
-/// `upload_comment_image_file`/`upload_note_image_file` 不在此导出——它们要么只经方法链
+/// `upload_comment_image_file` 不在此导出。桥接类型经方法链
 /// （`handle.instance().xxx()`）使用，要么经完整路径
 /// `tiptap::wasm::xxx` 引用。新增 `pub fn`/`pub type` 供外部按名调用时记得同步加进这里。
 #[cfg(target_arch = "wasm32")]
 pub use wasm::{
-    consume_upload_event, make_comment_upload_closure, make_render_mermaid_closure,
-    make_run_code_closure, upload_image_file, EditorHandle, UploadEventJs,
+    consume_upload_event, make_comment_upload_closure, upload_image_file, EditorHandle,
+    UploadEventJs,
 };
 
 #[cfg(target_arch = "wasm32")]

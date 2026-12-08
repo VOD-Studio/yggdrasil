@@ -126,6 +126,7 @@ pub(crate) const MAX_NOTEBOOKS_PER_NOTE: usize = 30;
 pub(crate) const MAX_NOTE_BATCH_SIZE: usize = 100;
 
 /// 将界面明确勾选或取消的归属合并到当前已保存的归属。
+#[cfg(feature = "server")]
 pub(crate) fn merge_notebook_ids(current: &mut Vec<i32>, before: &[i32], after: &[i32]) {
     current.retain(|id| !before.contains(id) || after.contains(id));
     current.extend(after.iter().filter(|id| !before.contains(id)).copied());

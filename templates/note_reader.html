@@ -23,7 +23,7 @@
     </div>
     {% if reading.owner.is_some() %}
     {{ inline::editor("document") }}
-    {{ settings::settings() }}
+    {{ settings::settings(true) }}
     {{ settings::toasts() }}
     {{ assets_picker::picker() }}
     {% endif %}

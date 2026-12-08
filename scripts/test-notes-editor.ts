@@ -601,6 +601,9 @@ async function main() {
   try {
     await page.goto(`${base}/admin/notes/new`);
     await bodyEditor.waitFor();
+    const nativeEditor = (await page.locator('[data-note-editor-initial]').count()) > 0;
+    const goEditor = (route: string) =>
+      nativeEditor ? page.goto(`${base}${route}`) : spaPush(page, route);
     await titleInput.fill('第一版');
     await bodyEditor.fill('正文保持私密');
     await saved(page);
@@ -627,10 +630,10 @@ async function main() {
     failEditorLoad.resolve();
     const retryEditor = btn(page, '重新加载');
     await retryEditor.waitFor();
-    await loading.waitFor({ state: 'detached' });
+    await loading.waitFor({ state: 'hidden' });
     await retryEditor.click();
     await bodyEditor.waitFor();
-    await loading.waitFor({ state: 'detached' });
+    await loading.waitFor({ state: 'hidden' });
     assert.equal(await bodyEditor.innerText(), '正文保持私密');
     pass('笔记正文加载时显示骨架，加载失败后可重试并恢复正文');
 
@@ -682,7 +685,7 @@ async function main() {
     await dialog.locator('.md-content').getByText('正文保持私密', { exact: true }).waitFor();
     await shot(page, 'notes-desktop-history');
     await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
+    await dialog.waitFor({ state: 'hidden' });
     assert(await preview.evaluate((el) => el === document.activeElement));
     assert.equal(await titleInput.inputValue(), '只修改工作稿');
     assert.equal(await bodyEditor.textContent(), '工作稿的新正文');
@@ -730,7 +733,7 @@ async function main() {
     assert.equal(await titleInput.inputValue(), '本地冲突内容');
     pass('reload offers and restores the unsaved session draft');
 
-    await spaPush(page, `/admin/notes/edit/${id}`);
+    await goEditor(`/admin/notes/edit/${id}`);
     await bodyEditor.waitFor();
     for (const preset of ['desktop-dark', 'mobile-light'] as const) {
       await setView(page, preset);
@@ -740,7 +743,7 @@ async function main() {
     const leavingSave = page.waitForRequest((r) => isApi(r, 'savenote'));
     await titleInput.fill('离开旧笔记时的请求');
     await leavingSave;
-    await spaPush(page, '/admin/notes/new');
+    await goEditor('/admin/notes/new');
     await page.waitForURL('**/admin/notes/new');
     await bodyEditor.waitFor();
     await page.waitForTimeout(1000);

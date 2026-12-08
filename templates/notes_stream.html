@@ -71,7 +71,7 @@
     {% if owner.is_some() %}
     {{ inline::editor("compose") }}
     {{ inline::editor("moment") }}
-    {{ settings::settings() }}
+    {{ settings::settings(true) }}
     {{ settings::toasts() }}
     {{ assets_picker::picker() }}
     {% endif %}

@@ -976,6 +976,20 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         log.requests.every((path) => !path.startsWith('/api/')),
     );
 
+    for (const route of ['/admin/notes/new', '/admin/notes/edit/1']) {
+      log.requests.length = 0;
+      const noteEditor = await page.goto(`${base}${route}`);
+      await waitPageReady(page);
+      await page.locator('#note-tiptap .ProseMirror').waitFor();
+      check(
+        `4 ${route} 直接输出笔记编辑器数据，无需 WASM 或浏览器 API`,
+        ((await noteEditor?.text()) ?? '').includes('data-note-editor-initial') &&
+          noteEditor?.headers()['cache-control'] === 'private, no-store' &&
+          log.wasm.length === 0 &&
+          log.requests.every((path) => !path.startsWith('/api/')),
+      );
+    }
+
     log.codemirror.length = 0;
     await page.goto(`${base}/admin/system`);
     await hydrated(page);

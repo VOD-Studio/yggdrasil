@@ -1,14 +1,13 @@
-import { loadBrowserLibrary } from './browser-library';
 import { pickAssets } from './notes-asset-picker';
+import { noteComposer } from './notes-composer';
 import { mountNoteSettings, showNoteToast } from './notes-editor-settings';
 import {
   type NoteDraft,
   type NoteKind,
   NotesEditorState,
-  notesRpc,
   type SavedNote,
 } from './notes-editor-state';
-import { editorFailure, runEditorCode, uploadNoteEditorImage } from './notes-editor-transport';
+import type { runEditorCode } from './notes-editor-transport';
 
 type Variant = 'document' | 'moment' | 'compose';
 
@@ -60,7 +59,6 @@ export function mountInlineNoteEditor(
     `[data-note-editor-template="${variant}"]`,
   )!;
   target.replaceChildren(template.content.cloneNode(true));
-  const host = target.querySelector<HTMLElement>('#note-tiptap')!;
   const title = target.querySelector<HTMLTextAreaElement>('#note-edit-title')!;
   const tags = target.querySelector<HTMLInputElement>('[data-note-tags]')!;
   const frame = target.querySelector<HTMLElement>('.note-edit')!;
@@ -74,23 +72,14 @@ export function mountInlineNoteEditor(
   const barSettings = target.querySelector<HTMLButtonElement>('#note-edit-settings')!;
   const publishButton = target.querySelector<HTMLButtonElement>('[data-edit-action="publish"]')!;
   const closeButton = target.querySelector<HTMLButtonElement>('[data-edit-action="close"]')!;
-  const editorWrap = host.closest<HTMLElement>('.write-editor-wrap')!;
-  const skeleton = editorWrap.querySelector<HTMLElement>('.note-editor-skeleton')!;
+  const editorWrap = target.querySelector<HTMLElement>('.write-editor-wrap')!;
   const track = target.querySelector<HTMLElement>('.note-edit-kind .segmented');
   const thumb = track?.querySelector<HTMLElement>('.segmented-thumb');
   const buttons = [...target.querySelectorAll<HTMLButtonElement>('[data-note-kind]')];
-  const errorList = target.querySelector<HTMLElement>('[data-note-upload-errors]')!;
   const lifetime = new AbortController();
   const { signal } = lifetime;
-  const failures = new Map<string, HTMLElement>();
-  let editor: Editor | undefined;
   let propertyStatus = '';
   let mountedEpoch = 0;
-  let assetsOpen = false;
-  let pickingUpload = false;
-  let inflight = 0;
-  let uploadErrors = 0;
-  let mountProgress = false;
   let settings: ReturnType<typeof mountNoteSettings> | undefined;
   let opener: HTMLElement | undefined;
 
@@ -102,6 +91,9 @@ export function mountInlineNoteEditor(
     render,
     showNoteToast,
   );
+  const composer = noteComposer(editorWrap, state, signal, async () => pickAssets, {
+    uploadMessage: ({ fileName, errorMsg }) => `${fileName}：${errorMsg || '上传失败'}`,
+  });
   title.value = state.draft.title;
   tags.value = state.draft.tags.join(', ');
   const field = (name: string) => target.querySelector<HTMLElement>(`[data-${name}]`);
@@ -212,103 +204,10 @@ export function mountInlineNoteEditor(
     if (mountedEpoch !== state.editorEpoch) {
       mountedEpoch = state.editorEpoch;
       tags.value = state.draft.tags.join(', ');
-      void editor?.setMarkdown(state.draft.content_md);
+      void composer.setMarkdown(state.draft.content_md);
     }
     renderStatus();
     settings?.update();
-  }
-
-  function refreshUploads() {
-    state.setUploading(inflight > 0 || uploadErrors > 0 || pickingUpload);
-  }
-
-  function uploadEvent(event: UploadEvent) {
-    const { uploadId, fileName, errorMsg, counts } = event;
-    failures.get(uploadId)?.remove();
-    failures.delete(uploadId);
-    if (event.kind === 'error') {
-      const warning = document.createElement('p');
-      warning.className = 'write-notice';
-      warning.setAttribute('role', 'alert');
-      const description = document.createElement('span');
-      description.textContent = `${fileName}：${errorMsg || '上传失败'}`;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'btn btn-sm btn-ghost';
-      remove.textContent = '移除失败图片';
-      remove.addEventListener('click', () => editor?.removeUploadByUploadId(uploadId), { signal });
-      warning.append(description, remove);
-      errorList.append(warning);
-      failures.set(uploadId, warning);
-    }
-    uploadErrors = counts.error;
-    refreshUploads();
-  }
-
-  async function pick() {
-    if (assetsOpen) return;
-    assetsOpen = true;
-    try {
-      const items = await pickAssets(host.parentElement!, signal, (isUploading) => {
-        pickingUpload = isUploading;
-        refreshUploads();
-      });
-      if (items.length && !signal.aborted) editor?.insertImagesFromLibrary(JSON.stringify(items));
-    } finally {
-      assetsOpen = false;
-    }
-  }
-
-  async function mountEditor() {
-    if (mountProgress || editor) return;
-    mountProgress = true;
-    field('note-editor-load-error')!.hidden = true;
-    const timer = window.setTimeout(() => {
-      skeleton.hidden = false;
-    }, 200);
-    try {
-      await loadBrowserLibrary('tiptap');
-      if (signal.aborted) return;
-      editor = window.TiptapEditor.create(host, {
-        placeholder: '从一个想法开始。输入 / 插入代码、图片、公式或引用…',
-        onUpdate: (content_md) => state.update({ content_md }),
-        onReady: () => {
-          clearTimeout(timer);
-          skeleton.hidden = true;
-        },
-        onUploadEvent: uploadEvent,
-        async onImageUpload(file) {
-          inflight++;
-          refreshUploads();
-          try {
-            return await uploadNoteEditorImage('/api/notes/upload', file, signal);
-          } finally {
-            inflight--;
-            refreshUploads();
-          }
-        },
-        onPickFromLibrary: () => {
-          void pick();
-        },
-        onRunCode: (options) => runEditorCode(options, signal),
-        async onRenderMermaid(source) {
-          try {
-            return await notesRpc<string>('render_mermaid_preview', { source }, signal);
-          } catch (error) {
-            throw new Error(editorFailure('图表渲染失败', error));
-          }
-        },
-      });
-      await editor.setMarkdown(state.draft.content_md);
-    } catch {
-      if (!signal.aborted) {
-        field(window.TiptapEditor ? 'note-editor-error' : 'note-editor-load-error')!.hidden = false;
-      }
-    } finally {
-      clearTimeout(timer);
-      skeleton.hidden = true;
-      mountProgress = false;
-    }
   }
 
   function closeSettings(restoreFocus = true) {
@@ -349,7 +248,7 @@ export function mountInlineNoteEditor(
     (event) => {
       if (event.key === 'Enter' && !event.isComposing) {
         event.preventDefault();
-        editor?.focus();
+        composer.focus();
       }
     },
     { signal },
@@ -425,7 +324,7 @@ export function mountInlineNoteEditor(
       if (kind && !state.busy && !state.recovery) state.update({ kind: kind as NoteKind });
       else if (action === 'restore-local') state.chooseRecovery(true);
       else if (action === 'ignore-local') state.chooseRecovery(false);
-      else if (action === 'retry-library') void mountEditor();
+      else if (action === 'retry-library') void composer.mount();
       else if (action === 'save') await state.persist();
       else if (action === 'settings') openSettings(button);
       else if (action === 'close' || action === 'publish') {
@@ -435,7 +334,7 @@ export function mountInlineNoteEditor(
     { signal },
   );
   state.start();
-  void mountEditor();
+  void composer.mount();
   return {
     dispose() {
       lifetime.abort();
@@ -443,7 +342,6 @@ export function mountInlineNoteEditor(
       closeSettings(false);
       settings?.dispose();
       resize.disconnect();
-      editor?.destroy();
       target.replaceChildren();
     },
   };

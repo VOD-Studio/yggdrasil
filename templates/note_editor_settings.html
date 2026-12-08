@@ -7,7 +7,7 @@
 </span>
 {% endmacro %}
 
-{% macro settings() %}
+{% macro settings(small_history_close) %}
 <template data-note-settings-template>
     <aside class="write-drawer note-drawer" aria-label="笔记设置">
         <div class="write-drawer-head">
@@ -57,7 +57,15 @@
         </div>
         <dialog class="dialog-panel animate-modal-panel-enter note-history-dialog" closedby="any" aria-labelledby="note-history-preview-h" data-note-history-preview>
             <header class="note-history-dialog-head">
-                <h2 id="note-history-preview-h"></h2>{{ icon_button(crate::components::ui::IconName::X, "关闭预览", "hide-preview", "top", "center") }}
+                <h2 id="note-history-preview-h"></h2>
+                {% if small_history_close %}
+                    {{ icon_button(crate::components::ui::IconName::X, "关闭预览", "hide-preview", "top", "center") }}
+                {% else %}
+                    <span class="tooltip-wrap">
+                        <button class="btn btn-ghost btn-icon" type="button" aria-label="关闭预览" data-note-setting="hide-preview">{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button>
+                        <span class="tooltip" role="tooltip" data-placement="top" data-align="center">关闭预览</span>
+                    </span>
+                {% endif %}
             </header>
             <div class="note-history-dialog-body" data-local-anchor-scroll="true">
                 <p class="note-history-message" data-note-history-preview-message></p>

@@ -163,19 +163,32 @@ pub(crate) async fn owner_note_rows(
     Ok((notes, total))
 }
 
-/// 后台的笔记本筛选包含归档笔记本，顺序与管理列表相同。
-pub(crate) async fn owner_notebook_names(owner: i32) -> Result<Vec<(i32, String)>, AppError> {
+#[derive(serde::Serialize)]
+pub(crate) struct OwnerNotebookOption {
+    pub(crate) id: i32,
+    pub(crate) title: String,
+    archived_at: Option<DateTime<Utc>>,
+}
+
+/// 后台的笔记本选项包含归档笔记本，顺序与管理列表相同。
+pub(crate) async fn owner_notebook_options(
+    owner: i32,
+) -> Result<Vec<OwnerNotebookOption>, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let rows = client
         .query(
-            "SELECT id, title FROM notebooks WHERE owner_id=$1 ORDER BY updated_at DESC, id DESC",
+            "SELECT id, title, archived_at FROM notebooks WHERE owner_id=$1 ORDER BY updated_at DESC, id DESC",
             &[&owner],
         )
         .await
         .map_err(AppError::query)?;
     Ok(rows
         .into_iter()
-        .map(|row| (row.get("id"), row.get("title")))
+        .map(|row| OwnerNotebookOption {
+            id: row.get("id"),
+            title: row.get("title"),
+            archived_at: row.get("archived_at"),
+        })
         .collect())
 }
 
@@ -453,7 +466,26 @@ pub async fn get(
     version: Option<i32>,
 ) -> Result<Note, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    query_note(&client, access, id, slug, version).await
+    query_note(&client, access, id, slug, version, COLUMNS).await
+}
+
+/// 首屏编辑器只读取工作稿 Markdown，渲染结果在请求预览时单独读取。
+pub(crate) async fn get_editable_note(owner: i32, id: i32) -> Result<Note, AppError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let columns = COLUMNS.replacen(
+        "r.content_html, r.toc_html",
+        "''::text AS content_html, ''::text AS toc_html",
+        1,
+    );
+    query_note(
+        &client,
+        Access::Owner(owner),
+        Some(id),
+        None,
+        None,
+        &columns,
+    )
+    .await
 }
 
 async fn query_note(
@@ -462,6 +494,7 @@ async fn query_note(
     id: Option<i32>,
     slug: Option<String>,
     version: Option<i32>,
+    columns: &str,
 ) -> Result<Note, AppError> {
     let owner = access.owner();
     let books = access.books();
@@ -470,7 +503,7 @@ async fn query_note(
     } else {
         None
     };
-    let sql = format!("SELECT {COLUMNS}, {BOOK_IDS} FROM notes n
+    let sql = format!("SELECT {columns}, {BOOK_IDS} FROM notes n
         JOIN note_revisions r ON r.note_id=n.id AND r.version=COALESCE($5, n.{})
         WHERE ($1::int IS NULL OR n.owner_id=$1)
         AND ($2::int[] IS NULL OR EXISTS (SELECT 1 FROM notebook_notes bn WHERE bn.note_id=n.id AND bn.notebook_id=ANY($2)))
@@ -662,7 +695,15 @@ pub(super) async fn save_with_notebooks(
     }
     super::attachments::sync_refs(&tx, owner_id, id, version, &fields.content_html).await?;
     tx.commit().await.map_err(AppError::tx)?;
-    query_note(&client, Access::Owner(owner_id), Some(id), None, None).await
+    query_note(
+        &client,
+        Access::Owner(owner_id),
+        Some(id),
+        None,
+        None,
+        COLUMNS,
+    )
+    .await
 }
 
 pub async fn act(
@@ -677,7 +718,15 @@ pub async fn act(
     act_in_transaction(&tx, owner_id, id, expected, action, allowed_books).await?;
     tx.commit().await.map_err(AppError::tx)?;
     crate::tasks::cache_sync::sync_after_write(&client).await;
-    query_note(&client, Access::Owner(owner_id), Some(id), None, None).await
+    query_note(
+        &client,
+        Access::Owner(owner_id),
+        Some(id),
+        None,
+        None,
+        COLUMNS,
+    )
+    .await
 }
 
 pub async fn batch_act(

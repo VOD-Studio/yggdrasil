@@ -192,6 +192,7 @@ export class NotesEditorState {
   private readonly lifetime = new AbortController();
   private timer = 0;
   private running?: Promise<boolean>;
+  private leaveAllowedUntil = 0;
 
   constructor(
     owner: number,
@@ -272,11 +273,24 @@ export class NotesEditorState {
 
   private readonly beforeUnload = (event: BeforeUnloadEvent) => {
     this.flush();
-    if (this.dirty || this.busy || this.uploading) {
+    if (
+      performance.now() >= this.leaveAllowedUntil &&
+      (this.dirty || this.busy || this.uploading)
+    ) {
       event.preventDefault();
       event.returnValue = '';
     }
   };
+
+  confirmLeaving() {
+    this.flush();
+    if (!this.dirty && !this.busy && !this.uploading) return true;
+    const accepted = confirm(
+      '还有未保存内容，或保存 / 上传尚未完成。确定离开？本地恢复副本不等于保存成功。',
+    );
+    if (accepted) this.leaveAllowedUntil = performance.now() + 1000;
+    return accepted;
+  }
 
   private refresh() {
     if (this.lifetime.signal.aborted) return;

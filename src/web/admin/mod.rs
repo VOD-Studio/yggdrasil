@@ -5,6 +5,7 @@ mod dashboard;
 mod friends;
 mod logs;
 mod mcp;
+mod note_edit;
 mod notes;
 mod posts;
 mod preview;
@@ -41,6 +42,13 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/mcp", get(mcp::page))
         .route("/admin/notes", get(notes::page))
         .route("/admin/fragments/notes", get(notes::fragment))
+        .route("/admin/notes/new", get(note_edit::new_page))
+        .route("/admin/notes/edit/{id}", get(note_edit::edit_page))
+        .route("/admin/fragments/notes/edit/{id}", get(note_edit::fragment))
+        .route(
+            "/admin/fragments/notes/edit/{id}/preview",
+            get(note_edit::preview),
+        )
         .route("/admin/fragments/mcp", get(mcp::fragment))
         .route(
             "/admin/fragments/mcp-token/{id}",

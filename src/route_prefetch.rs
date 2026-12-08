@@ -35,8 +35,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
             AdminPage::Posts => &["admin_shell", "posts"],
             AdminPage::PostsTrash => &["admin_shell", "posts_trash"],
             AdminPage::Notes => &[],
-            AdminPage::NewNote => &["admin_shell", "new_note"],
-            AdminPage::EditNote => &["admin_shell", "edit_note"],
+            AdminPage::NewNote | AdminPage::EditNote => &[],
             AdminPage::Notebooks => &["admin_shell", "notebooks"],
             AdminPage::Assets => &["admin_shell", "assets"],
             AdminPage::Friends => &[],
@@ -68,7 +67,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 #[cfg(target_arch = "wasm32")]
 mod wasm {
     use crate::pages::admin::assets::AssetsRoute;
-    use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
     use crate::pages::admin::notes::notebooks::NotebooksRoute;
     use crate::pages::admin::settings::SettingsRoute;
     use crate::pages::admin::system::SystemRoute;
@@ -106,8 +104,7 @@ mod wasm {
                     | AdminPage::Preview => {}
                     AdminPage::Posts | AdminPage::PostsTrash => {}
                     AdminPage::Notes => {}
-                    AdminPage::NewNote => spawn_local(NewNoteRoute::preload()),
-                    AdminPage::EditNote => spawn_local(EditNoteRoute::preload()),
+                    AdminPage::NewNote | AdminPage::EditNote => {}
                     AdminPage::Notebooks => spawn_local(NotebooksRoute::preload()),
                     AdminPage::Assets => spawn_local(AssetsRoute::preload()),
                     AdminPage::Friends => {}

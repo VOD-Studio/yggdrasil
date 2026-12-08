@@ -68,6 +68,11 @@ export function mountNoteSettings(
   state: NotesEditorState,
   close: () => void,
   trashed: () => void,
+  initial?: {
+    books: Notebook[] | null;
+    history: Revision[] | null;
+    version: number | undefined;
+  },
 ) {
   const template = document.querySelector<HTMLTemplateElement>('[data-note-settings-template]')!;
   target.replaceChildren(template.content.cloneNode(true));
@@ -91,6 +96,7 @@ export function mountNoteSettings(
   const historyRows = new Map<number, HTMLLIElement>();
   let books: Notebook[] = [];
   let historyKey = '';
+  let renderedState = '';
   let previewKey: [id: number, version: number] | undefined;
   let previewRequest: AbortController | undefined;
   let closeTrash: (() => void) | undefined;
@@ -158,12 +164,34 @@ export function mountNoteSettings(
     }
   }
 
+  function showHistory(items: Revision[]) {
+    hint.hidden = true;
+    const keep = new Set(items.map(({ version }) => version));
+    for (const [version, row] of historyRows) {
+      if (keep.has(version)) continue;
+      row.remove();
+      historyRows.delete(version);
+    }
+    for (const [index, item] of items.entries()) {
+      const row = historyRows.get(item.version) ?? addHistoryRow(item);
+      if (history.children[index] !== row)
+        history.insertBefore(row, history.children[index] ?? null);
+    }
+    renderRevisionActions(locked());
+  }
+
+  const locked = () => state.busy || Boolean(state.recovery || state.saved?.deleted_at);
+
   async function refreshHistory(note: SavedNote | null) {
     const key = note ? `${note.id}/${note.version}` : 'new';
     if (key === historyKey) return;
     historyKey = key;
     if (!note) {
       hint.textContent = '保存后开始记录版本。';
+      return;
+    }
+    if (initial?.history && initial.version === note.version && !historyRows.size) {
+      showHistory(initial.history);
       return;
     }
     if (!historyRows.size) {
@@ -173,19 +201,7 @@ export function mountNoteSettings(
     try {
       const items = await notesRpc<Revision[]>('note_history', { id: note.id }, signal);
       if (signal.aborted || historyKey !== key) return;
-      hint.hidden = true;
-      const keep = new Set(items.map(({ version }) => version));
-      for (const [version, row] of historyRows) {
-        if (keep.has(version)) continue;
-        row.remove();
-        historyRows.delete(version);
-      }
-      for (const [index, item] of items.entries()) {
-        const row = historyRows.get(item.version) ?? addHistoryRow(item);
-        if (history.children[index] !== row)
-          history.insertBefore(row, history.children[index] ?? null);
-      }
-      renderRevisionActions(state.busy || Boolean(state.recovery));
+      showHistory(items);
     } catch (error) {
       if (signal.aborted || historyKey !== key) return;
       hint.hidden = false;
@@ -239,8 +255,15 @@ export function mountNoteSettings(
     const work = note?.version;
     const published = note?.published_version;
     const knowledge = note?.knowledge_version;
-    const locked = state.busy || Boolean(state.recovery);
+    const frozen = locked();
+    const key = [
+      note?.id, work, published, knowledge, frozen, state.dirty,
+      note?.deleted_at, state.draft.notebook_ids.join(','),
+    ].join('|');
+    if (key === renderedState) return;
+    renderedState = key;
     field('work').textContent = work ? `v${work}` : '';
+    field('work').hidden = !work;
     field('public').textContent = published ? `v${published}` : '';
     field('public').hidden = !published;
     field('public-tone').dataset.tone = published ? 'clay' : 'muted';
@@ -257,17 +280,17 @@ export function mountNoteSettings(
     field('knowledge-copy').textContent = `已收录的是 ${knowledgeAhead} 个版本之前的内容。`;
     const publish = action('publish');
     publish.textContent = published ? '更新公开版' : '发布到前台';
-    publish.disabled = locked || Boolean(published && work === published && !state.dirty);
+    publish.disabled = frozen || Boolean(published && work === published && !state.dirty);
     action('unpublish').hidden = !published;
-    action('unpublish').disabled = locked;
+    action('unpublish').disabled = frozen;
     action('include_knowledge').disabled =
-      locked || Boolean(knowledge && work === knowledge && !state.dirty);
+      frozen || Boolean(knowledge && work === knowledge && !state.dirty);
     action('exclude_knowledge').hidden = !knowledge;
-    action('exclude_knowledge').disabled = locked;
+    action('exclude_knowledge').disabled = frozen;
     field('trash').hidden = !note || Boolean(note.deleted_at);
-    field('trash').querySelector('button')!.disabled = locked;
-    renderBooks(locked);
-    renderRevisionActions(locked);
+    field('trash').querySelector('button')!.disabled = frozen;
+    renderBooks(frozen);
+    renderRevisionActions(frozen);
     void refreshHistory(note);
   }
 
@@ -316,19 +339,23 @@ export function mountNoteSettings(
     { signal },
   );
 
-  void notesRpc<Notebook[]>('owned_notebooks', {}, signal)
-    .then((list) => {
-      if (signal.aborted) return;
-      books = list;
-      field('books-loading').hidden = true;
-      field('books-empty').hidden = list.length > 0;
-      renderBooks(state.busy || Boolean(state.recovery));
-    })
-    .catch(() => {
-      if (signal.aborted) return;
-      field('books-loading').hidden = true;
-      field('books-failed').hidden = false;
-    });
+  function showBooks(list: Notebook[]) {
+    if (signal.aborted) return;
+    books = list;
+    field('books-loading').hidden = true;
+    field('books-empty').hidden = list.length > 0;
+    renderBooks(locked());
+  }
+  if (initial?.books) showBooks(initial.books);
+  else {
+    void notesRpc<Notebook[]>('owned_notebooks', {}, signal)
+      .then(showBooks)
+      .catch(() => {
+        if (signal.aborted) return;
+        field('books-loading').hidden = true;
+        field('books-failed').hidden = false;
+      });
+  }
   update();
   return {
     update,

@@ -35,7 +35,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
                 ..NoteFilter::default()
             }
         ),
-        store::owner_notebook_names(user.id),
+        store::owner_notebook_options(user.id),
         admin_stats::load_admin_nav_counts(),
     );
     let books = std::iter::once((String::new(), "笔记本".to_owned()))
@@ -43,7 +43,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
             books
                 .unwrap_or_default()
                 .into_iter()
-                .map(|(id, title)| (id.to_string(), title)),
+                .map(|book| (book.id.to_string(), book.title)),
         )
         .collect();
     render(&NotesDocument {
