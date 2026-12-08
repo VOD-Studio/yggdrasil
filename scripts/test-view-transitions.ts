@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { launchBrowser, openPage, runCli, spaPush, watchPage } from './lib/pw.ts';
+import { launchBrowser, openPage, runCli, spaPush, waitPageReady, watchPage } from './lib/pw.ts';
 
 const BASE = (process.env.VT_BASE || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const SEARCH_QUERY = process.env.VT_SEARCH_QUERY || 'Rust';
@@ -270,7 +270,9 @@ async function ready(page: Page, route: string) {
 }
 
 async function push(page: Page, route: string) {
-  await spaPush(page, route);
+  await waitPageReady(page);
+  if (await page.locator('html[data-page-ready="true"]').count()) await page.goto(BASE + route);
+  else await spaPush(page, route);
   await ready(page, route);
 }
 
@@ -285,7 +287,10 @@ async function fresh(state: BrowserState, options: InstrumentOptions = {}) {
   await instrument(state.page, options);
   await state.page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await state.page.waitForFunction(
-    () => window.__routeTransitions?.entryId() && document.querySelector('a[data-vt-post-link]'),
+    () =>
+      (document.documentElement.dataset.pageReady === 'true' ||
+        window.__routeTransitions?.entryId()) &&
+      document.querySelector('a[data-vt-post-link]'),
     null,
     { timeout: 90000 },
   );
@@ -476,11 +481,11 @@ async function titleRoundTrip(
   return { id, href, scroll: before.y };
 }
 
-async function indexTitleRoundTrip(page: Page) {
+async function documentTitleRoundTrip(page: Page, selector: string, returnViaHome = false) {
   if (!(await page.locator('html[data-page-ready="true"]').count()))
-    return titleRoundTrip(page, '.archive-entry');
+    return titleRoundTrip(page, selector, returnViaHome);
 
-  const links = page.locator('.archive-entry');
+  const links = page.locator(selector);
   const link = links.nth(Math.min((await links.count()) - 1, 12));
   const href = await link.getAttribute('href');
   assert(href);
@@ -499,7 +504,7 @@ async function indexTitleRoundTrip(page: Page) {
       { once: true },
     );
   });
-  const titleBox = await link.locator('.archive-entry-title').boundingBox();
+  const titleBox = await link.locator('[data-vt-role="title"]').boundingBox();
   assert(titleBox);
   await page.mouse.click(
     titleBox.x + Math.min(50, titleBox.width / 2),
@@ -512,7 +517,11 @@ async function indexTitleRoundTrip(page: Page) {
     to: href,
     both: true,
   });
-  await page.goBack();
+  const entries = await page.evaluate(() => history.length);
+  if (returnViaHome) {
+    await waitPageReady(page);
+    await homeCrumb(page).click();
+  } else await page.goBack();
   await ready(page, from);
   assert.deepEqual(await page.evaluate(() => __vtDocumentTitles.at(-1)), {
     from: href,
@@ -526,6 +535,10 @@ async function indexTitleRoundTrip(page: Page) {
   assert(after.saved !== null);
   const saved = Number(after.saved);
   if (from === '/archives' && (await links.count()) > 12) assert(saved > 0);
+  if (returnViaHome) {
+    assert.notEqual(await docId(page), before, '面包屑打开新的首页文档');
+    assert.equal(await page.evaluate(() => history.length), entries + 1);
+  }
   assert(Math.abs(after.scroll - saved) < 5, `恢复滚动位置 ${saved}，实测 ${after.scroll}`);
   return { href, scroll: saved };
 }
@@ -535,7 +548,10 @@ async function runIndex(state: BrowserState) {
   await push(page, TAG_PATH);
   await page.locator('.archive-entry').first().waitFor();
   assert.equal(await page.locator('.archive-tags .chip[aria-current="page"]').count(), 1);
-  console.log('PASS tag-detail-back', JSON.stringify(await indexTitleRoundTrip(page)));
+  console.log(
+    'PASS tag-detail-back',
+    JSON.stringify(await documentTitleRoundTrip(page, '.archive-entry')),
+  );
 
   await page.locator('.archive-back').click();
   await ready(page, '/archives');
@@ -545,19 +561,26 @@ async function runIndex(state: BrowserState) {
     await toggle.click();
     assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   }
-  console.log('PASS archive-detail-back', JSON.stringify(await indexTitleRoundTrip(page)));
+  console.log(
+    'PASS archive-detail-back',
+    JSON.stringify(await documentTitleRoundTrip(page, '.archive-entry')),
+  );
   if (canExpand) assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   console.log('PASS archive-open-restored');
 }
 
 async function runPublic(state: BrowserState) {
   const { page } = state;
-  console.log('PASS home-detail-back', JSON.stringify(await titleRoundTrip(page)));
+  console.log(
+    'PASS home-detail-back',
+    JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]')),
+  );
   console.log(
     'PASS home-detail-breadcrumb',
-    JSON.stringify(await titleRoundTrip(page, undefined, true)),
+    JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]', true)),
   );
 
+  await push(page, '/notes');
   await push(page, '/search');
   const searchInput = page.locator('#article-search');
   await searchInput.fill(SEARCH_QUERY);
@@ -599,7 +622,7 @@ async function runPublic(state: BrowserState) {
 
   await page.evaluate(() => {
     __routeTransitions.push('/notes');
-    __routeTransitions.push('/');
+    __routeTransitions.push(window.location.pathname);
     __routeTransitions.push('/search');
   });
   await ready(page, '/search');
@@ -667,10 +690,13 @@ const fallback = ({ name, ...options }: LaunchOptions & InstrumentOptions & { na
 const mobile = () =>
   withScenario(
     async ({ page, errors }) => {
-      console.log('PASS mobile-title-roundtrip', JSON.stringify(await titleRoundTrip(page)));
+      console.log(
+        'PASS mobile-title-roundtrip',
+        JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]')),
+      );
       console.log(
         'PASS mobile-breadcrumb-roundtrip',
-        JSON.stringify(await titleRoundTrip(page, undefined, true)),
+        JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]', true)),
       );
       assert.deepEqual(errors, []);
     },
@@ -698,6 +724,7 @@ const shareMeta = () =>
       assert.equal(home[sel].length, 1, `home must have exactly one ${sel}`);
     assert(home['property="og:image"'][0], 'site og:image must be non-empty');
     const documentId = await docId(page);
+    const native = (await page.locator('html[data-page-ready="true"]').count()) > 0;
     const link = firstPost(page);
     const href = await link.getAttribute('href');
     assert(href, 'post link must have a destination');
@@ -707,7 +734,7 @@ const shareMeta = () =>
     const postSpa = await headMeta(page);
     await homeCrumb(page).click();
     await ready(page, '/');
-    assert.equal(await docId(page), documentId, 'share metadata roundtrip must retain document');
+    assert.equal((await docId(page)) !== documentId, native, '返回方式与首页渲染方式一致');
     assert.deepEqual(
       await headMeta(page),
       home,
@@ -729,11 +756,24 @@ const shareMeta = () =>
     );
   });
 
+async function searchResult(page: Page) {
+  await push(page, '/search');
+  const input = page.locator('#article-search');
+  await input.fill(SEARCH_QUERY);
+  await input.press('Enter');
+  const link = page.locator('a.search-result').first();
+  await link.waitFor();
+  await settle(page);
+  return link;
+}
+
 const slowResponse = () =>
   withScenario(
     async ({ page, errors }) => {
-      await firstPost(page).click();
-      const early = await awaitTransitionUpdate(page);
+      const link = await searchResult(page);
+      const calls = await callCount(page);
+      await link.click();
+      const early = await awaitTransitionUpdate(page, calls);
       assert(!early.detail, 'slow response must show the loading view at deadline');
       assert(early.trace, 'slow response must start a transition');
       assert(
@@ -742,7 +782,7 @@ const slowResponse = () =>
       );
       await page.waitForSelector('[data-vt-detail]');
       await settle(page);
-      assert.equal(await callCount(page), 1, 'late content must not replay');
+      assert.equal(await callCount(page), calls + 1, 'late content must not replay');
       assert.deepEqual(errors, []);
       console.log('PASS 300ms-response-budget-no-replay');
     },
@@ -757,7 +797,7 @@ const prefetch = () =>
       if (r.url().includes('/api/get_public_post_by_slug')) apiRequests.push(r.url());
     });
     await delayRoute(page, '**/api/get_public_post_by_slug*', 800);
-    const link = firstPost(page);
+    const link = await searchResult(page);
     await link.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
     const chunk = page.waitForResponse((r) => /split___post_route_view_.*\.wasm/.test(r.url()));
     const data = page.waitForResponse((r) => r.url().includes('/api/get_public_post_by_slug'));
@@ -776,6 +816,7 @@ const prefetch = () =>
 
 // 目标页分包超出 300ms 预算：协调器跳过空过渡，旧正文淡出，新页进场且不重播。
 async function runChunkLateFadeOut({ page, errors }: BrowserState) {
+  const link = await searchResult(page);
   await delayWasm(page, 1200);
   await page.evaluate(() => {
     const frames: TransitionFrame[] = [];
@@ -808,7 +849,7 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
     requestAnimationFrame(sample);
   });
   const calls = await callCount(page);
-  await firstPost(page).click();
+  await link.click();
   await page.waitForSelector('[data-vt-detail]', { timeout: 30000 });
   await settle(page);
   const result = await page.evaluate(
@@ -873,6 +914,7 @@ async function chunkLate() {
   await withScenario(runChunkLateFadeOut);
   // 旧页面已滚到页底时，路由骨架仍须在视口内（sticky 槽位贴在页头下方）。
   await withScenario(async ({ page, errors }) => {
+    await searchResult(page);
     await delayWasm(page, 1200);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await assertLateChunkSkeleton(page, {
@@ -910,10 +952,12 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await page.locator(`.site-nav a[href="${href}"]`).click();
         await ready(page, href);
       };
-      await page.waitForSelector('html[data-hydrated]');
-      await push(page, '/search');
+      const link = await searchResult(page);
+      const href = await link.getAttribute('href');
+      assert(href);
       const original = await page.evaluate(() => ({
         document: __vtDocument,
+        route: location.pathname + location.search,
         heading: document.querySelector('main h1')?.textContent,
       }));
       await page.route(chunk, async (route) => {
@@ -926,15 +970,18 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       await waitPending(page, true);
       assert.equal(
         await page.locator('[data-vt-route]').getAttribute('data-vt-route'),
-        '/search',
+        original.route,
         'blocked destination must not replace the search DOM',
       );
 
-      const recoveredRoute = kind === 'back' ? '/search' : '/';
+      const recoveredRoute = kind === 'back' ? original.route : href;
       if (kind === 'back') {
         await page.goBack();
         await ready(page, recoveredRoute);
-      } else await clickNav(recoveredRoute);
+      } else {
+        await page.evaluate((target) => __routeTransitions.push(target), recoveredRoute);
+        await ready(page, recoveredRoute);
+      }
       await waitPending(page, false);
       assert.equal(
         await page.locator('main > .route-pending').count(),
@@ -961,7 +1008,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
       if (kind === 'back')
         assert.equal(await page.locator('main h1').textContent(), original.heading);
-      else assert(await page.locator('.home-hero').count(), '首页正文必须已恢复');
+      else assert(await page.locator('[data-vt-detail]').count(), '文章正文必须已恢复');
       assert.equal(
         await page.locator('main').evaluate((m) => Number(getComputedStyle(m).opacity)),
         1,

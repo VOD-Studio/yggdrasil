@@ -5,6 +5,8 @@ mod archives;
 mod auth;
 mod changelog;
 mod friends;
+mod home;
+pub(crate) mod not_found;
 mod public;
 mod writing_guide;
 
@@ -16,7 +18,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/about /about/writing /archives /changelog /friends /login /register /tags /tags/*";
+    "/ /about /about/writing /archives /changelog /friends /login /page/* /register /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
@@ -29,6 +31,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/changelog", get(changelog::page))
         .merge(archives::routes())
         .merge(friends::routes())
+        .merge(home::routes())
 }
 
 struct Document<'a> {

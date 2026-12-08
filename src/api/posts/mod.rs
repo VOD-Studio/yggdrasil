@@ -35,15 +35,16 @@ pub use batch::batch_posts;
 /// 后台编辑器的 Mermaid 预览与富文本往返渲染一致性检查。
 pub use editor::{check_markdown_roundtrip, render_mermaid_preview};
 #[cfg(feature = "server")]
-pub use list::get_posts_by_tag;
+pub(crate) use list::list_public_tags;
+pub(crate) use list::ranked_tags;
+#[cfg(feature = "server")]
+pub use list::{get_posts_by_tag, list_published_posts};
 /// 文章列表与标签云查询。
-pub use list::{list_deleted_posts, list_posts, list_published_posts, list_tags};
-pub(crate) use list::{list_public_tags, ranked_tags};
-/// 文章详情与首页目录预览。
-pub use read::{
-    get_post_by_id, get_post_by_slug, get_post_preview, get_public_post_by_slug,
-    latest_post_outline,
-};
+pub use list::{list_deleted_posts, list_posts, list_tags};
+#[cfg(feature = "server")]
+pub use read::latest_post_outline;
+/// 文章详情。
+pub use read::{get_post_by_id, get_post_by_slug, get_post_preview, get_public_post_by_slug};
 /// 重新渲染文章的 Markdown HTML 与目录（批量 / 单篇）。
 pub use rebuild::{rebuild_content_html, rebuild_post_content_html};
 /// 全文搜索已发布文章。

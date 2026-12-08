@@ -383,11 +383,6 @@ a.home-row:is(:hover, :focus-visible) .home-row-arrow { opacity: 1; transform: n
 .home-paged-page { margin: 0; color: var(--color-fg-3); font-size: 0.875rem; }
 .home-paged .home-index { margin-top: 1.5rem; }
 
-/* ---- 骨架 ---- */
-.home-skeleton-title { height: 2.5rem; border-radius: 8px; }
-.home-skeleton-composer { margin-top: 2.25rem; height: 3.5rem; border-radius: var(--radius-composer); }
-.home-row-skeleton { align-items: start; }
-
 /* ---- 窄屏 ---- */
 @media (max-width: 767px) {
   .home-hero { padding-block: 0.5rem 2.5rem; }
@@ -409,5 +404,3 @@ a.home-row:is(:hover, :focus-visible) .home-row-arrow { opacity: 1; transform: n
   .home-row-meta, .home-row-summary { display: none; }
   .home-corners { grid-template-columns: minmax(0, 1fr); margin-top: 4rem; }
 }
-
-.home-skeleton-lines { display: flex; flex-direction: column; gap: 0.75rem; }

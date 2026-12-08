@@ -61,7 +61,7 @@ try {
   await withPage(browser, {}, async ({ page }) => {
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(`${page.url()} ${error.name}: ${error.message}`));
-    await page.goto(base);
+    await page.goto(`${base}/notes`);
     await page.locator('html[data-hydrated], html[data-page-ready]').waitFor({ state: 'attached' });
     await spaPush(page, '/login');
     await authReady(page, '登录');

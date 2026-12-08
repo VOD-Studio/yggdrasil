@@ -23,7 +23,7 @@ use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::skeletons::public::{
-    HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton, SearchSkeleton,
+    NotesRouteSkeleton, PostDetailSkeleton, SearchSkeleton,
 };
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
@@ -41,15 +41,13 @@ use crate::utils::error::is_not_found;
 enum SkeletonKind {
     /// 笔记索引、笔记本与单篇笔记（`/notes` 及其子路径）。
     Notes,
-    /// 首页分页（`/page/<n>`），页码至少为 1。
-    HomePage(i32),
     /// 搜索。
     Search,
     /// 文章详情。
     PostDetail,
     /// 组件图鉴及其详情。
     Showcase,
-    /// 其余路径：首页骨架。
+    /// 其余路径没有骨架。
     Fallback,
 }
 
@@ -61,12 +59,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
     };
     if path == "/notes" || path.starts_with("/notes/") {
         return SkeletonKind::Notes;
-    }
-    if let Some(page) = path
-        .strip_prefix("/page/")
-        .and_then(|page| page.parse::<i32>().ok())
-    {
-        return SkeletonKind::HomePage(page.max(1));
     }
     if is_post_path(path) {
         return SkeletonKind::PostDetail;
@@ -84,14 +76,13 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
 fn skeleton_view(path: &str) -> AnyView {
     match skeleton_kind(path) {
         SkeletonKind::Notes => view! { <NotesRouteSkeleton path=path.to_string()/> }.into_any(),
-        SkeletonKind::HomePage(page) => view! { <HomeSkeleton current_page=page/> }.into_any(),
         SkeletonKind::Search => view! { <SearchSkeleton/> }.into_any(),
         SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
             view! { <div class="showcase-loading" role="status">"正在翻开组件图鉴…"</div> }
                 .into_any()
         }
-        SkeletonKind::Fallback => view! { <HomeSkeleton/> }.into_any(),
+        SkeletonKind::Fallback => ().into_any(),
     }
 }
 
@@ -301,9 +292,6 @@ mod tests {
         assert_eq!(skeleton_kind("/notes"), SkeletonKind::Notes);
         assert_eq!(skeleton_kind("/notes/book/3"), SkeletonKind::Notes);
         assert_eq!(skeleton_kind("/notes/some-note"), SkeletonKind::Notes);
-        assert_eq!(skeleton_kind("/page/3"), SkeletonKind::HomePage(3));
-        assert_eq!(skeleton_kind("/page/0"), SkeletonKind::HomePage(1));
-        assert_eq!(skeleton_kind("/page/-4"), SkeletonKind::HomePage(1));
         assert_eq!(skeleton_kind("/search"), SkeletonKind::Search);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
@@ -314,7 +302,7 @@ mod tests {
     }
 
     #[test]
-    fn skeleton_kind_falls_back_to_home() {
+    fn skeleton_kind_falls_back_for_other_routes() {
         assert_eq!(skeleton_kind("/"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/about"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/page/abc"), SkeletonKind::Fallback);

@@ -161,7 +161,7 @@ pub struct PostSuggestionResponse {
 pub const SUGGESTION_LIMIT: i64 = 8;
 
 /// 首页「最新一篇」的目录预览：一级小节总数与前几个小节标题。
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
+#[cfg(feature = "server")]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PostOutline {
     /// 对应文章的 slug；前台据此确认与列表首篇一致。

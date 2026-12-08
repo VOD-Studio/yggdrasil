@@ -1,0 +1,26 @@
+{% extends "public.html" %}
+{% import "icons.html" as icons %}
+{% block main %}
+<div class="not-found page-enter">
+    <img class="mascot not-found-mascot" src="{{ panic }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+    <p class="not-found-code tabular-nums">404</p>
+    <h1 class="not-found-title">这个页面不存在</h1>
+    <p class="not-found-description">地址可能写错了，或者页面已经移走。</p>
+    <p class="not-found-path"><code title="{{ doc.route }}">{{ doc.route }}</code></p>
+    <div class="not-found-actions">
+        <button type="button" class="btn btn-primary btn-lg" data-return-home>返回首页</button>
+        <a class="btn btn-secondary btn-lg" href="/search">{{ icons::icon(search, 16) }}搜索</a>
+    </div>
+    {% if let Some(words) = terms %}
+    <section class="not-found-maybe" aria-labelledby="not-found-maybe-title">
+        <h2 id="not-found-maybe-title" class="section-label">也许你在找</h2>
+        <ul>
+            {% for post in posts %}
+            <li><a class="not-found-row" href="{{ post.href }}"><span>{{ post.title }}</span>{% if let Some(date) = post.date %}<time class="tabular-nums">{{ date }}</time>{% endif %}</a></li>
+            {% endfor %}
+        </ul>
+        <p class="not-found-note">按地址里的词「{{ words }}」匹配到的文章。</p>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

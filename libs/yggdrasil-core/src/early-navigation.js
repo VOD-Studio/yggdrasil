@@ -19,7 +19,8 @@
     return ['/', '/notes', '/archives', '/friends', '/about', '/search'].indexOf(path);
   };
   const isFrontend = (path) => !/^\/(?:admin(?:\/|$)|login$|register$)/.test(path);
-  const isArchive = (path) => path === '/archives' || /^\/tags\/[^/]+$/.test(path);
+  const isPostIndex = (path) =>
+    path === '/' || path === '/archives' || /^\/(?:tags\/[^/]+|page\/[+-]?\d+)$/.test(path);
   const isPost = (path) => /^\/post\/[^/]+$/.test(path);
   let clearTransition;
   const applyTransition = (transition, activation, incoming) => {
@@ -43,10 +44,10 @@
     let title;
     let oldName;
     if (
-      (isPost(localPath) && isArchive(otherPath)) ||
-      (isArchive(localPath) && isPost(otherPath))
+      (isPost(localPath) && isPostIndex(otherPath)) ||
+      (isPostIndex(localPath) && isPost(otherPath))
     ) {
-      // 归档行与文章标题共用名称，浏览器可在两个文档的快照之间延续同一个标题。
+      // 列表行与文章标题共用名称，浏览器在两个文档的快照之间延续同一个标题。
       if (isPost(localPath)) {
         title = document.querySelector('[data-vt-detail] [data-vt-role="title"]');
       } else {

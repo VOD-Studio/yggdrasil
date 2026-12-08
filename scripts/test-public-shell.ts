@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, spaPush, waitHydrated, waitSettled, withPage } from './lib/pw.ts';
+import { launchBrowser, waitHydrated, waitPageReady, waitSettled, withPage } from './lib/pw.ts';
 import { runPsqlSync } from './lib/test-env.ts';
 
 const base = process.env.ADMIN_BASE;
@@ -193,8 +193,8 @@ try {
       });
     });
     await page.goto(base);
-    await waitHydrated(page);
-    await spaPush(page, '/about');
+    await waitPageReady(page);
+    await page.locator('.site-nav a[href="/about"]').click();
     await page.waitForURL(`${base}/about`);
     await ready(page);
     if (native) {

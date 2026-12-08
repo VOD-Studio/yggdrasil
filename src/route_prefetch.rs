@@ -12,7 +12,6 @@ use crate::routes::{AdminPage, RouteTarget};
 #[cfg(feature = "server")]
 pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
     match target {
-        RouteTarget::Home { .. } => &["home"],
         RouteTarget::Notes => &["notes"],
         RouteTarget::Notebook { .. } => &["notebook"],
         RouteTarget::Note { .. } => &["note"],
@@ -20,7 +19,8 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Search => &["search"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
-        RouteTarget::Archives
+        RouteTarget::Home { .. }
+        | RouteTarget::Archives
         | RouteTarget::Tag { .. }
         | RouteTarget::Friends
         | RouteTarget::WritingGuide
@@ -87,7 +87,6 @@ mod wasm {
     use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
-    use crate::pages::home::HomeRoute;
     use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
     use crate::pages::post_detail::PostRoute;
     use crate::pages::search::SearchRoute;
@@ -98,7 +97,6 @@ mod wasm {
     /// 预取视图分包。`preload()` 失败不缓存，下次悬停或点击仍会重试。
     pub(super) fn preload(target: &RouteTarget, is_admin: bool) {
         match target {
-            RouteTarget::Home { .. } => spawn_local(HomeRoute::preload()),
             RouteTarget::Notes => spawn_local(NotesRoute::preload()),
             RouteTarget::Notebook { .. } => spawn_local(NotebookRoute::preload()),
             RouteTarget::Note { .. } => spawn_local(NoteRoute::preload()),
@@ -106,7 +104,8 @@ mod wasm {
             RouteTarget::Search => spawn_local(SearchRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
-            RouteTarget::Archives
+            RouteTarget::Home { .. }
+            | RouteTarget::Archives
             | RouteTarget::Tag { .. }
             | RouteTarget::Friends
             | RouteTarget::WritingGuide
@@ -146,12 +145,12 @@ mod wasm {
     /// `Login`/`Register`、全部 `Admin(..)`（后台数据依赖会话且常被写操作改动）。
     pub(super) fn prefetch_data(target: RouteTarget) {
         match target {
-            RouteTarget::Home { page } => HomeRoute::prefetch_data(page.as_deref()),
             RouteTarget::Notes => NotesRoute::prefetch_data(),
             RouteTarget::Notebook { id } => NotebookRoute::prefetch_data(&id),
             RouteTarget::Note { slug, book } => NoteRoute::prefetch_data(slug, book.as_deref()),
             RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
             RouteTarget::Search
+            | RouteTarget::Home { .. }
             | RouteTarget::Archives
             | RouteTarget::Tag { .. }
             | RouteTarget::Friends

@@ -36,7 +36,6 @@ use crate::pages::admin::system::SystemRoute;
 use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
 use crate::pages::admin::AdminShellRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
-use crate::pages::home::HomeRoute;
 use crate::pages::not_found::NotFound;
 use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
 use crate::pages::post_detail::PostRoute;
@@ -224,18 +223,6 @@ pub fn App() -> impl IntoView {
                     }
                 }>
                     <ParentRoute path=path!("") view=|| view! { <FrontendLayout/> }>
-                        <Route
-                            path=path!("")
-                            view={Lazy::<HomeRoute>::new()}
-                            ssr=SsrMode::InOrder
-                        />
-                        // 非法页码要回 404：前台页面都在 FrontendLayout 的 Suspense 里，InOrder 下
-                        // 状态码能否赶上首块取决于线程调度，只有 Async 等全部渲染完才写状态。
-                        <Route
-                            path=path!("page/:page")
-                            view={Lazy::<HomeRoute>::new()}
-                            ssr=SsrMode::Async
-                        />
                         // 随记正文在异步取数后声明增强脚本与灯箱样式，必须等 head 收集完再发送。
                         <Route
                             path=path!("notes")

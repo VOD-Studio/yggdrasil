@@ -3,6 +3,7 @@
  * Rust 侧（Leptos）通过 `connect` 的 notify 回调读取地址栏并渲染。
  */
 import { prefersReducedMotion } from '@yggdrasil/shared';
+import { queueHomeReturn } from './home-history';
 import {
   captureScroll,
   restoreScroll,
@@ -698,6 +699,13 @@ export class RouteTransitions {
     this.intent = undefined;
     if (!this.canLeave(target)) return;
     if (this.loadsDocument(target)) {
+      if (intent?.returning && target === '/') {
+        try {
+          queueHomeReturn(this.displayed.split(/[?#]/, 1)[0]);
+        } catch {
+          // 禁止会话存储时保留原生跳转。
+        }
+      }
       const url = this.prefix + target;
       if (kind === 'replace') window.location.replace(url);
       else window.location.assign(url);

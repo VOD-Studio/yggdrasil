@@ -1,0 +1,90 @@
+{% extends "public.html" %}
+{% import "icons.html" as icons %}
+{% import "home_listing.html" as home %}
+{% import "load_error.html" as feedback %}
+
+{% block public_head %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+
+{% block main %}
+<div class="home{% if desk.is_none() %} home-paged{% endif %}" data-home-page="{{ current }}"{% if listing.is_none() %} data-home-retry-url="{{ retry_url }}"{% if let Some(slug) = retry_outline %} data-home-outline="{{ slug }}"{% endif %}{% endif %}>
+    {% if let Some(desk) = desk %}
+    <section class="home-hero home-enter" aria-labelledby="home-title">
+        <p class="home-status"><span class="home-pulse" aria-hidden="true"></span>{% if let Some(data) = listing %}{{ home::status(data) }}{% endif %}{% if !desk.tags.is_empty() %}<span class="home-status-sep" aria-hidden="true" data-home-tag-separator>·</span><span><span class="tabular-nums">{{ desk.tags.len() }}</span> 个标签</span>{% endif %}</p>
+        <img class="mascot home-hero-mascot" src="{{ desk.wave }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+        <h1 id="home-title" class="home-title">{{ desk.tagline.title }}{% if !desk.tagline.subtitle.is_empty() %}<br><span class="home-title-muted">{{ desk.tagline.subtitle }}</span>{% endif %}</h1>
+        <p class="home-intro">{{ desk.tagline.intro }}</p>
+        <form class="home-search" role="search" action="/search" method="get">
+            <div class="composer">
+                <label class="sr-only" for="home-search-input">搜索文章</label>
+                {{ icons::icon(ui.search, 18) }}
+                <input id="home-search-input" class="composer-input" type="search" name="q" enterkeyhint="search" autocomplete="off" placeholder="搜索文章、标签，或一个念头…" value="">
+                <kbd class="kbd home-search-kbd" aria-hidden="true">⌘K</kbd>
+                <button class="composer-send" type="submit" aria-label="搜索">{{ icons::icon(ui.arrow, 16) }}</button>
+            </div>
+        </form>
+        {% if !desk.tags.is_empty() %}
+        <div class="home-top-tags">
+            <span class="home-top-tags-label">常读</span>
+            {% for tag in desk.top_tags() %}
+            <a class="chip" href="{{ desk.tag_href(tag.name) }}">{{ tag.name }}<span class="chip-count">{{ tag.post_count }}</span></a>
+            {% endfor %}
+        </div>
+        {% endif %}
+    </section>
+    {% else %}
+    <header class="home-paged-header home-enter">
+        <a class="home-back" href="/">{{ icons::icon(ui.back, 15) }}回到首页</a>
+        <h1 class="home-paged-title">全部文章</h1>
+        <p class="home-paged-page">第 {{ current }} 页</p>
+    </header>
+    {% endif %}
+    {% if let Some(data) = listing %}
+        {{ home::listing(data, current, ui) }}
+    {% else %}
+        <section id="home-posts" class="home-index" tabindex="-1"{% if current == 1 %} aria-labelledby="home-index-title"{% else %} aria-label="文章列表"{% endif %}>
+            <span hidden data-vt-list="true"></span>
+            {% if current == 1 %}{{ home::heading(None::<i64>, ui) }}{% endif %}
+            {{ feedback::load_error("文章暂时没能加载", "home-error") }}
+        </section>
+    {% endif %}
+    {% if let Some(desk) = desk %}
+    <section class="home-corners home-enter" aria-label="更多入口">
+        <div class="home-corner">
+            <div class="home-corner-head"><h2>最近笔记</h2><a class="home-corner-more" href="/notes">全部</a></div>
+            {% if desk.notes.is_empty() %}
+            <p class="home-corner-empty">还没有公开的笔记。</p>
+            {% else %}
+            <ul class="home-corner-notes">
+                {% for note in desk.notes %}
+                <li><a href="{{ desk.note_href(note.slug) }}"><span class="home-corner-note-title">{{ note.title }}</span><time class="tabular-nums">{{ crate::utils::time::md(note.date, '.') }}</time></a></li>
+                {% endfor %}
+            </ul>
+            {% endif %}
+        </div>
+        <div class="home-corner">
+            <div class="home-corner-head"><h2>常去标签</h2><a class="home-corner-more" href="/archives">全部</a></div>
+            {% if desk.tags.is_empty() %}
+            <p class="home-corner-empty">还没有标签。</p>
+            {% else %}
+            <div class="home-corner-tags">
+                {% for tag in desk.cloud() %}
+                <a href="{{ desk.tag_href(tag.name) }}">{{ tag.name }}<span class="tabular-nums">{{ tag.post_count }}</span></a>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+        <div class="home-corner">
+            <div class="home-corner-head"><h2>去别处走走</h2></div>
+            <ul class="home-corner-links">
+                <li><a class="home-corner-link" href="/friends">友链{{ icons::icon(ui.external, 14) }}</a></li>
+                <li><a class="home-corner-link" href="/about">关于{{ icons::icon(ui.external, 14) }}</a></li>
+                <li><a class="home-corner-link" href="/changelog">更新日志{{ icons::icon(ui.external, 14) }}</a></li>
+                <li><a class="home-corner-link" href="/about/writing">写作指南{{ icons::icon(ui.external, 14) }}</a></li>
+            </ul>
+        </div>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

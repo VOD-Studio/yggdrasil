@@ -3,7 +3,7 @@
 /// 页面路由与已解码的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteTarget {
-    /// `/`（`None`）或 `/page/:page`（原始段，由 `HomeRoute` 自己解析）。
+    /// `/`（`None`）或 `/page/:page`（已解码的页码段）。
     Home {
         page: Option<String>,
     },

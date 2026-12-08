@@ -1,0 +1,13 @@
+{% import "icons.html" as icons %}
+{% macro load_error(title, class) -%}
+<div class="load-error {{ class }}" role="group" aria-label="{{ title }}">
+    <div class="load-error-copy">
+        <h3>{{ title }}</h3>
+        <p role="status" aria-live="polite" aria-atomic="true"><span>网络或服务出了点问题，稍后再试一次。</span><span class="sr-only" hidden>正在重新加载，请稍候。</span></p>
+    </div>
+    <button type="button" class="btn btn-secondary" data-retry>
+        <span class="btn-label">{{ icons::icon(crate::components::ui::IconName::RotateCw, 16) }}重新加载</span>
+        <template><span class="btn-spinner">{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 16) }}</span></template>
+    </button>
+</div>
+{%- endmacro %}

@@ -71,56 +71,71 @@ async function apiPost(base: string, endpoint: string, payload: object, auth = t
 }
 
 async function verifyHome(page: Page, base: string) {
+  const log = watchPage(page, { base });
   const response = await page.goto(`${base}/`);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   const source = await response.text();
-  const scripts = source.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)?.join('\n') ?? '';
   const slugs = ['recent-test-01', 'recent-test-02', 'recent-test-03', 'recent-test-04'];
-  assert.deepEqual([...new Set(scripts.match(/recent-test-\d\d/g))], slugs);
+  const scripts = source.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)?.join('\n') ?? '';
+  assert(!scripts.includes('recent-test-'));
+  assert(!scripts.includes(githubFixture));
   assert(!source.includes('HOME_NOTE_BODY_FIXTURE'));
-  assert.equal(scripts.split(githubFixture).length - 1, 1);
+  assert(!source.includes('__RESOLVED_RESOURCES'));
 
-  await hydrated(page);
+  await waitPageReady(page);
+  assert.deepEqual(log.wasm, []);
+  assert(!log.requests.some((url) => url.startsWith('/api/')));
   const recentLinks = page.locator('.home-corner-notes a');
+  const links = slugs.map((slug) => `/notes/${slug}`);
+  const ssrLinks = await page.evaluate((html) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return Array.from(doc.querySelectorAll('.home-corner-notes a'), (a) => a.getAttribute('href'));
+  }, source);
+  assert.deepEqual(ssrLinks, links);
   assert.deepEqual(
-    await recentLinks.evaluateAll((ls) => ls.map((l) => l.getAttribute('href'))),
-    slugs.map((s) => `/notes/${s}`),
+    await recentLinks.evaluateAll((nodes) => nodes.map((a) => a.getAttribute('href'))),
+    links,
   );
-  const settingsRequests: string[] = [];
-  page.on('request', (r) => {
-    if (new URL(r.url()).pathname === '/api/get_site_settings') settingsRequests.push(r.url());
-  });
-  for (const t of [
-    { from: '/notes', selector: 'header a[href="/"]', settingsRequests: 0 },
-    { from: '/login', selector: 'a.auth-home', settingsRequests: 1 },
+
+  for (const { from, selector } of [
+    { from: '/notes', selector: 'header a[href="/"]' },
+    { from: '/login', selector: 'a.auth-home' },
   ]) {
-    await page.goto(base + t.from);
-    await page.locator('html[data-hydrated], html[data-page-ready]').waitFor({ state: 'attached' });
-    const documentNavigation = (await page.locator('html[data-page-ready]').count()) > 0;
-    settingsRequests.length = 0;
-    if (documentNavigation) {
-      const landing = page.waitForResponse(
-        (r) => r.url() === `${base}/` && r.request().isNavigationRequest(),
-      );
-      await page.locator(t.selector).first().click();
-      assert((await landing).ok(), '原生导航应直接收到首页 HTML');
-    } else {
-      const recentResponse = page.waitForResponse(
-        (r) => new URL(r.url()).pathname === '/api/recent_public_notes',
-      );
-      await page.locator(t.selector).first().click();
-      const notes = await (await recentResponse).json();
-      assert.deepEqual(
-        notes.map((n: { slug: string }) => n.slug),
-        slugs,
-      );
-      assert.deepEqual(Object.keys(notes[0]).sort(), ['date', 'slug', 'title']);
-    }
-    await page.waitForURL(`${base}/`);
+    await page.goto(base + from);
+    await waitPageReady(page);
+    const previousRequests = log.requests.length;
+    const landing = page.waitForResponse(
+      (response) => response.url() === `${base}/` && response.request().isNavigationRequest(),
+    );
+    await page.locator(selector).first().click();
+    assert((await landing).ok(), '应直接收到首页 HTML');
+    await waitPageReady(page);
     await recentLinks.first().waitFor();
     await page.locator('footer a[aria-label="GitHub"]').waitFor();
-    assert.equal(settingsRequests.length, documentNavigation ? 0 : t.settingsRequests);
+    assert(!log.requests.slice(previousRequests).some((url) => url.startsWith('/api/')));
   }
+
+  const search = page.locator('.home-search input');
+  await search.fill('  归档文章  ');
+  await search.press('Enter');
+  await page.waitForURL(`${base}/search?q=${encodeURIComponent('归档文章')}`);
+  assert.equal(await page.locator('#article-search').inputValue(), '归档文章');
+  await page.locator('a.search-result').first().waitFor();
+
+  const requests = log.requests.length;
+  const wasm = log.wasm.length;
+  const missing = '/missing/perf-001?source=a%20b';
+  assert.equal((await page.goto(base + missing))?.status(), 404);
+  await waitPageReady(page);
+  assert.equal(await page.locator('.not-found-path code').textContent(), missing);
+  assert.equal(await page.locator('.not-found-row').count(), 3);
+  assert.equal(await page.locator('.not-found-row').first().getAttribute('href'), '/post/perf-001');
+  assert.equal(log.wasm.length, wasm);
+  assert(!log.requests.slice(requests).some((url) => url.startsWith('/api/')));
+  await page.getByRole('button', { name: '返回首页' }).click();
+  await page.waitForURL(`${base}/`);
+  await waitPageReady(page);
 }
 
 async function verifyChangelogDocument(page: Page, base: string) {
@@ -243,7 +258,7 @@ async function verifyNoteHydration(page: Page, base: string, mobile: boolean) {
     await page.locator('#note-directory-sheet a[href="#note-fixture-section"]').waitFor();
   }
   await page.goto(`${base}/`);
-  await hydrated(page);
+  await waitPageReady(page);
   await page.locator(`.home-corner-notes a[href="${route}"]`).click();
   await page.waitForURL(base + route);
   await body.getByText(marker).waitFor();
@@ -936,6 +951,7 @@ COMMIT;`);
       env: {
         ...process.env,
         VT_BASE: bases[0],
+        VT_SEARCH_QUERY: '归档文章',
         CHANGELOG_BASE: bases[0],
         REGRESSION_CHANGELOG_NATIVE: '1',
         HOME_READING_SCREENSHOTS: artifacts,

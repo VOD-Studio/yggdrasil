@@ -12,8 +12,8 @@ use super::helpers::{get_current_admin_user, row_to_post_full};
 #[cfg(feature = "server")]
 use super::queries::{self, POST_TAGS_AGG, POST_TAGS_FROM};
 #[cfg(feature = "server")]
-use super::types::OUTLINE_PREVIEW_LIMIT;
-use super::types::{PostOutline, PublicPostResponse, SinglePostResponse};
+use super::types::{PostOutline, OUTLINE_PREVIEW_LIMIT};
+use super::types::{PublicPostResponse, SinglePostResponse};
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -118,7 +118,7 @@ pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiErr
 ///
 /// 排序与 `list_published_posts` 一致，前台再用 slug 核对首篇，防止两次读取之间
 /// 有新文章发布造成错配。
-#[cfg_attr(not(feature = "server"), server(LatestPostOutline, endpoint = "latest_post_outline", input = leptos::server_fn::codec::Json))]
+#[cfg(feature = "server")]
 pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
     let (cache_gen, cached) = crate::cache::get_latest_outline().await;
     if let Some(cached) = cached {

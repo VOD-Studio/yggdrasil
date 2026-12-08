@@ -7,6 +7,7 @@ import type * as Playwright from 'playwright';
 import {
   launchBrowser,
   type PageWatch,
+  spaPush,
   waitHydrated,
   waitPageReady,
   watchPage,
@@ -20,15 +21,18 @@ const SERVER_BIN = path.join(RELEASE_OUT, 'server');
 const SIZE_LIMIT = 594603;
 const WASM_FILE_LIMIT = 40;
 const DOCUMENT_ROUTES = new Set([
+  '/',
   '/about',
   '/about/writing',
   '/archives',
   '/changelog',
   '/friends',
+  '/page/2',
   '/tags/split',
 ]);
 const SIZE_ROUTES = [
   '/',
+  '/page/2',
   '/post/split-a',
   '/archives',
   '/tags/split',
@@ -393,23 +397,12 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     },
   );
 
-  // 1 & 2. 直开首页与 SPA 导航
+  // 1 & 2. 原生首页与仍共用主包的阅读页面
   await withPage(browser, { blockFonts: false }, async ({ page }) => {
     const log = watchPage(page);
     await page.goto(`${base}/`);
-    await hydrated(page);
-    check(
-      '1 首页直开：加载主包与首页分包',
-      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('home_route')),
-      names(log.wasm),
-    );
-    check(
-      '1 首页不加载文章/后台/登录/图鉴分包',
-      !log.wasm.some((p) =>
-        ['post_route', 'admin', 'login', 'showcase'].some((s) => p.includes(s)),
-      ),
-      names(log.wasm),
-    );
+    await waitPageReady(page);
+    check('1 首页直开无需 WASM', log.wasm.length === 0, names(log.wasm));
     check('1 首页无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
     check(
       '1 首页无 ≥400 响应',
@@ -421,30 +414,39 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     );
     check('1 首页不加载正文高亮与公式样式', (await markdownStyles.count()) === 0);
 
-    await page.evaluate(() => {
-      (window as Window & { __marker?: number }).__marker = 1;
-    });
-    log.wasm.length = 0;
     await page.locator('a[href="/post/split-a"]').first().click();
     await page.waitForURL(`${base}/post/split-a`);
-    await page.waitForSelector('.post-content', { timeout: 15000 });
-    await page.waitForLoadState('networkidle');
+    await hydrated(page);
     check(
-      '2 SPA 导航保留页面状态',
-      (await page.evaluate(() => (window as Window & { __marker?: number }).__marker)) === 1,
-    );
-    check(
-      '2 导航按需加载文章分包且不再请求主包',
-      log.wasm.some((p) => p.includes('post_route')) && !log.wasm.includes(mainWasm),
+      '2 首页进入文章后才加载主包及文章分包',
+      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('post_route')),
       names(log.wasm),
     );
-    check('2 SPA 导航无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
     check(
       '2 导航到带代码和公式的文章加载两份样式',
       (await markdownStyles.evaluateAll(
         (ls) => ls.filter((l) => (l as HTMLLinkElement).sheet).length,
       )) === 2,
     );
+
+    await page.evaluate(() => {
+      (window as Window & { __marker?: number }).__marker = 1;
+    });
+    log.wasm.length = 0;
+    await spaPush(page, '/notes');
+    await page.waitForURL(`${base}/notes`);
+    await page.waitForSelector('.notes-title', { timeout: 15000 });
+    await page.waitForLoadState('networkidle');
+    check(
+      '2 SPA 导航保留页面状态',
+      (await page.evaluate(() => (window as Window & { __marker?: number }).__marker)) === 1,
+    );
+    check(
+      '2 导航按需加载随记分包且不再请求主包',
+      log.wasm.some((p) => p.includes('notes_route')) && !log.wasm.includes(mainWasm),
+      names(log.wasm),
+    );
+    check('2 SPA 导航无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
   });
 
   // 3. SSR 头部、404、缓存命中、评论编辑器按需加载、公开随记与后台样式按需补载
@@ -482,8 +484,9 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     );
 
     const homeBody = await (await fetch(`${base}/`)).text();
+    const notesPreloadHead = (await (await fetch(`${base}/notes`)).text()).split('</head>', 1)[0];
     for (const [route, routeHead, view] of [
-      ['/', homeBody.slice(0, homeBody.indexOf('</head>')), 'split___home_route_view_'],
+      ['/notes', notesPreloadHead, 'split___notes_route_view_'],
       ['/post/split-a', head, 'split___post_route_view_'],
     ]) {
       const wasmPreloads = routeHead.match(/<link[^>]*type="application\/wasm"[^>]*>/g) ?? [];

@@ -153,11 +153,11 @@ pub struct NotebookPageEntries {
 }
 
 /// 首页最近笔记的标题、链接和显示日期。
+#[cfg(feature = "server")]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RecentNote {
     pub slug: String,
     pub title: String,
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub date: DateTime<Utc>,
 }
 

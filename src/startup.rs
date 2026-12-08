@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use axum::extract::{Request, State};
+use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
 use axum::serve::ListenerExt;
 use leptos::config::{Env, LeptosOptions};
@@ -445,9 +445,9 @@ fn validate_site_assets(options: &LeptosOptions) -> bool {
 }
 
 /// 未匹配任何路由的请求：先查站点目录里的静态文件（带 `.br` 预压缩协商），
-/// 其余交给 Leptos 渲染（未知页面由 `NotFound` 设置 404）。`/pkg/` 下缺失的文件
+/// 其余返回原生 404 文档。`/pkg/` 下缺失的文件
 /// 直接返回空 404，不渲染页面。
-async fn site_fallback(State(options): State<LeptosOptions>, req: Request) -> Response {
+async fn site_fallback(req: Request) -> Response {
     use axum::http::{Method, StatusCode};
     use tower::ServiceExt;
 
@@ -482,7 +482,15 @@ async fn site_fallback(State(options): State<LeptosOptions>, req: Request) -> Re
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    leptos_axum::render_app_async(move || crate::app::shell(options.clone()))(req).await
+    let route = req
+        .uri()
+        .path_and_query()
+        .map_or(path, |route| route.as_str());
+    let share = req
+        .extensions()
+        .get::<crate::models::share::ShareContext>()
+        .cloned();
+    crate::web::not_found::page(route, share).await
 }
 
 fn build_router(options: ServerOptions) -> axum::Router {
@@ -494,8 +502,8 @@ fn build_router(options: ServerOptions) -> axum::Router {
 
     spawn_background_tasks_once();
 
-    // 前台与后台页面由 Leptos 渲染；server fn 随 `leptos_routes` 自动注册到 /api/<名称>。
-    // 未匹配的路径（静态资源、未知页面）交给 `site_fallback`。
+    // 尚未迁移的页面与 server fn 由 leptos_routes 注册。
+    // 其余请求依次匹配 Axum 页面、独立接口、静态资源和 404 文档。
     let routes = leptos_axum::generate_route_list(crate::app::App);
     let leptos_app = axum::Router::new()
         .leptos_routes(&leptos_opts, routes, {

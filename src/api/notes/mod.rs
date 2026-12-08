@@ -19,7 +19,7 @@ pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEnt
     Ok(store::list_notebook_entries(id, page).await?)
 }
 
-#[cfg_attr(not(feature = "server"), server(RecentPublicNotes, endpoint = "recent_public_notes", input = leptos::server_fn::codec::Json))]
+#[cfg(feature = "server")]
 pub async fn recent_public_notes() -> Result<Vec<RecentNote>, ApiError> {
     Ok(store::recent_public().await?)
 }
