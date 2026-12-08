@@ -1,6 +1,8 @@
 import { THEME_CHANGE_EVENT } from '@yggdrasil/shared';
 import type { ThemeMode } from './theme-choices';
 
+declare const __SEARCH_PALETTE_HTML__: string;
+
 type Post = { slug: string; title: string; summary: string | null; published_at: string | null };
 type Tag = { name: string; post_count: number };
 type Item = {
@@ -126,7 +128,9 @@ export function createPalette(
   chooseTheme: (mode: ThemeMode) => void,
   onOpen: (open: boolean) => void,
 ): SearchPalette {
-  const fragment = template.content.cloneNode(true) as DocumentFragment;
+  const markup = document.createElement('template');
+  markup.innerHTML = __SEARCH_PALETTE_HTML__;
+  const fragment = markup.content;
   const scrim = fragment.querySelector<HTMLElement>('.palette-scrim')!;
   const panel = fragment.querySelector<HTMLElement>('.palette')!;
   const input = panel.querySelector<HTMLInputElement>('.palette-input')!;

@@ -16,14 +16,11 @@ pub(super) struct PublicShell {
     pub(super) palette_script: String,
     pub(super) theme_style: &'static str,
     pub(super) share: ShareContext,
-    pub(super) palette_icons: [(IconName, &'static str); 5],
     pub(super) theme_modes: [(IconName, &'static str, &'static str); 3],
     pub(super) search_icon: IconName,
     pub(super) menu_icon: IconName,
     pub(super) github_icon: IconName,
     pub(super) up_icon: IconName,
-    pub(super) close_icon: IconName,
-    pub(super) right_icon: IconName,
 }
 
 impl PublicShell {
@@ -48,13 +45,6 @@ impl PublicShell {
             palette_script: static_assets::url(static_assets::PALETTE_JS),
             theme_style: crate::theme::THEME_SEGMENT_STYLE,
             share,
-            palette_icons: [
-                (IconName::FileText, "post"),
-                (IconName::Tag, "tag"),
-                (IconName::CornerDownLeft, "page"),
-                (IconName::RotateCcwClock, "recent"),
-                (IconName::Moon, "theme"),
-            ],
             theme_modes: [
                 (IconName::Sun, "light", "浅色"),
                 (IconName::Moon, "dark", "深色"),
@@ -64,8 +54,6 @@ impl PublicShell {
             menu_icon: IconName::Menu,
             github_icon: IconName::Github,
             up_icon: IconName::ArrowUp,
-            close_icon: IconName::X,
-            right_icon: IconName::ArrowRight,
         }
     }
 }

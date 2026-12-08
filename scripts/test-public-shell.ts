@@ -60,7 +60,8 @@ try {
           const errors: string[] = [];
           page.on('request', (request) => requests.push(new URL(request.url()).pathname));
           page.on('pageerror', (error) => errors.push(error.message));
-          assert.equal((await page.goto(`${base}/about`))?.status(), 200);
+          const response = await page.goto(`${base}/about`);
+          assert.equal(response?.status(), 200);
           await ready(page);
           assert.equal(await page.title(), '关于 · Yggdrasil');
           assert.equal(await page.locator('.site-nav [aria-current="page"]').textContent(), '关于');
@@ -85,6 +86,7 @@ try {
             `${base}/about`,
           );
           if (native) {
+            assert(!(await response!.text()).includes('palette-input-row'));
             assert(!requests.some((path) => path.startsWith('/pkg/')));
             assert(!requests.some((path) => path.endsWith('yggdrasil-palette.js')));
             assert(!requests.some((path) => path.startsWith('/api/')));

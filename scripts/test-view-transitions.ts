@@ -790,7 +790,7 @@ async function chunkLate() {
     await delayWasm(page, 1200);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await assertLateChunkSkeleton(page, {
-      route: '/changelog',
+      route: '/about/writing',
       slotSelector: 'main > .route-pending',
       skeletonSelector: 'main .skeleton',
       slotMissingMsg: 'route skeleton slot must be displayed',
@@ -798,7 +798,7 @@ async function chunkLate() {
       checkNearTop: true,
       waitDone: async () => {
         await page.waitForFunction(
-          () => document.querySelector('main h1')?.textContent === '更新日志',
+          () => document.querySelector('main h1')?.textContent === '写作指南',
           null,
           {
             timeout: 30000,
@@ -817,7 +817,7 @@ async function chunkLate() {
 // 用请求屏障保证导航发生在目标视图分包尚未加载时，不能靠固定延迟碰运气。
 async function chunkInterrupted(kind: 'back' | 'push') {
   const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
-  const chunk = /\/pkg\/split___changelog_route_view_.*\.wasm(?:\?|$)/;
+  const chunk = /\/pkg\/split___writing_guide_route_view_.*\.wasm(?:\?|$)/;
   await withScenario(
     async ({ page, errors, consoleErrors }) => {
       const clickNav = async (href: string) => {
@@ -834,7 +834,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await route.continue();
       });
       const requested = page.waitForRequest(chunk);
-      await spaPush(page, '/changelog');
+      await spaPush(page, '/about/writing');
       await requested;
       await waitPending(page, true);
       assert.equal(

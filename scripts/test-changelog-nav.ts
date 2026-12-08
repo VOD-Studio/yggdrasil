@@ -1,11 +1,22 @@
 #!/usr/bin/env bun
 // Run against make dev; no content or account changes are made.
 import assert from 'node:assert/strict';
+import type { Page } from 'playwright';
 import { launchBrowser, runCli, withPage } from './lib/pw.ts';
 
 const base = process.env.CHANGELOG_BASE || 'http://localhost:8080';
 const output = process.env.CHANGELOG_SCREENSHOTS || '/tmp';
 const expectNative = process.env.REGRESSION_CHANGELOG_NATIVE === '1';
+
+async function waitForStableProgress(page: Page) {
+  await page.waitForFunction(() => {
+    const panel = document.querySelector('.changelog-nav-panel')!;
+    const bar = panel.querySelector('.changelog-nav-progress span')!;
+    const progress = Number(getComputedStyle(panel).getPropertyValue('--nav-progress'));
+    const scale = new DOMMatrixReadOnly(getComputedStyle(bar).transform).a;
+    return Math.abs(progress - scale) < 0.000001;
+  });
+}
 declare global {
   interface Window {
     __changelogDocument: number;
@@ -76,6 +87,7 @@ runCli(async () => {
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             'no page horizontal overflow',
           );
+          await waitForStableProgress(page);
           await page.screenshot({
             path: `${output}/changelog-${s.name}.png`,
             animations: 'disabled',
@@ -183,6 +195,7 @@ runCli(async () => {
           );
           assert(landing.visible, 'active version remains visible in the directory');
           assert.equal(landing.transition, s.reduced ? '0s' : '0.32s, 0.32s');
+          await waitForStableProgress(page);
           await page.screenshot({
             path: `${output}/changelog-${s.name}-old-version.png`,
             animations: 'disabled',

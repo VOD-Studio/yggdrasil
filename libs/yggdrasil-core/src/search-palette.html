@@ -1,0 +1,38 @@
+<div class="palette-scrim"></div>
+<div class="palette" role="dialog" aria-modal="true" aria-label="搜索" data-ygg-modal-panel="true" data-ygg-modal-open="true">
+    <div class="palette-input-row">
+        <!-- icon: search 18 palette-input-icon -->
+        <input id="palette-input" class="palette-input" type="text" role="combobox" aria-label="搜索文章、标签或页面" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" enterkeyhint="go" maxlength="100" placeholder="搜索文章、标签，或跳转到页面…">
+        <span class="palette-progress" role="status" aria-label="正在搜索" hidden><span></span><span></span><span></span></span>
+        <button class="btn btn-xs btn-icon btn-ghost" type="button" aria-label="清除输入" data-clear hidden><!-- icon: x 14 --></button>
+        <button class="palette-esc" type="button"><span class="palette-esc-key">Esc</span><span class="palette-esc-cancel">取消</span></button>
+    </div>
+    <div class="palette-scopes" role="tablist" aria-label="搜索范围">
+        <button class="palette-scope" type="button" role="tab" aria-selected="true">全部<span class="palette-scope-count" hidden></span></button>
+        <button class="palette-scope" type="button" role="tab" aria-selected="false">文章<span class="palette-scope-count" hidden></span></button>
+        <button class="palette-scope" type="button" role="tab" aria-selected="false">标签<span class="palette-scope-count" hidden></span></button>
+        <button class="palette-scope" type="button" role="tab" aria-selected="false">页面<span class="palette-scope-count" hidden></span></button>
+    </div>
+    <div id="palette-list" class="palette-list" role="listbox" aria-label="搜索结果"></div>
+    <div class="palette-footer">
+        <div class="palette-hints">
+            <span><kbd>↑</kbd><kbd>↓</kbd>选择</span>
+            <span><kbd>↵</kbd>打开</span>
+            <span><kbd>Esc</kbd>关闭</span>
+        </div>
+        <button class="palette-full-text" type="button" hidden><span></span><!-- icon: arrow-right 13 --></button>
+    </div>
+</div>
+<template data-empty>
+    <div class="palette-empty">
+        <img class="mascot palette-empty-mascot" src="/images/mascot/panic.webp" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+        <p class="palette-empty-title"></p>
+        <p class="palette-empty-hint">标题、摘要与标签里都没有命中，试试更短的关键词，或去全文搜索。</p>
+        <button class="btn btn-sm btn-secondary palette-search-retry" type="button">在全文中搜索<!-- icon: arrow-right 14 --></button>
+    </div>
+</template>
+<template data-icon="post"><!-- icon: file-text 15 --></template>
+<template data-icon="tag"><!-- icon: tag 15 --></template>
+<template data-icon="page"><!-- icon: corner-down-left 15 --></template>
+<template data-icon="recent"><!-- icon: rotate-ccw-clock 15 --></template>
+<template data-icon="theme"><!-- icon: moon 15 --></template>

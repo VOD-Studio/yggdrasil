@@ -12,6 +12,7 @@
     "bundle": "vite build && vite build --config vite.enhance.config.ts && vite build --config vite.auth.config.ts && vite build --config vite.public.config.ts && vite build --config vite.palette.config.ts && vite build --config vite.changelog.config.ts"
   },
   "dependencies": {
-    "@yggdrasil/shared": "workspace:*"
+    "@yggdrasil/shared": "workspace:*",
+    "lucide-static": "1.86.0"
   }
 }
