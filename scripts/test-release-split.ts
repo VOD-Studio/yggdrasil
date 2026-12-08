@@ -803,7 +803,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await context.addCookies([
       { name: 'session', value: sessionToken, url: base, httpOnly: true, sameSite: 'Lax' },
     ]);
-    const log = watchPage(page);
+    const log = watchPage(page, { base });
     const dashboard = await page.goto(`${base}/admin`);
     await waitPageReady(page);
     const dashboardBody = (await dashboard?.text()) ?? '';
