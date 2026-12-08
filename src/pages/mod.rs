@@ -25,7 +25,6 @@ macro_rules! csr_lazy_route {
 
 pub(crate) use csr_lazy_route;
 
-pub mod about;
 pub mod admin;
 pub mod archives;
 pub mod changelog;

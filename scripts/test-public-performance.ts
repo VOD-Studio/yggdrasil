@@ -151,13 +151,13 @@ async function verifyChangelogHydration(page: Page, base: string) {
   await hydrated(page);
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 
-  await page.goto(`${base}/about`);
+  await page.goto(`${base}/friends`);
   await hydrated(page);
   await page.locator('footer a[href="/changelog"]').click();
   await page.locator('.changelog-items').first().waitFor({ state: 'attached' });
   assert.equal(
     await page.evaluate(() => performance.getEntriesByType('navigation')[0].name),
-    `${base}/about`,
+    `${base}/friends`,
   );
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 }

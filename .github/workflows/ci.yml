@@ -344,6 +344,7 @@ jobs:
           make test-browser BROWSER_SUITE=public-rpc
           make test-browser BROWSER_SUITE=smoke
           REGRESSION_AUTH_NATIVE=1 make test-browser BROWSER_SUITE=auth
+          REGRESSION_PUBLIC_NATIVE=1 make test-browser BROWSER_SUITE=public-shell
           make test-browser BROWSER_SUITE=admin
           make test-browser BROWSER_SUITE=notes
           make test-browser BROWSER_SUITE=backup

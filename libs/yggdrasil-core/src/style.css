@@ -38,6 +38,16 @@ html[data-vt-section] [data-vt-shell='frontend-header'] a {
   transition: none;
 }
 
+/* 跨文档时用快照延续当前栏目胶囊，页头和页脚仍留在实时页面中。 */
+html[data-vt-document-section] .site-nav .nav-indicator {
+  view-transition-name: vt-section-pill;
+}
+
+html[data-vt-document-section]::view-transition-group(vt-section-pill) {
+  animation-duration: var(--spring-snappy-duration);
+  animation-timing-function: var(--ease-spring-snappy);
+}
+
 /* 只裁掉页头区域。旧正文可能比新 main 宽（文章 1240px → 归档 880px）或长，左右与底部不裁。 */
 html[data-vt-section]::view-transition-group(vt-section-content) {
   animation: none;

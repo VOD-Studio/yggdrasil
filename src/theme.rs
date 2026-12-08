@@ -261,7 +261,7 @@ pub(crate) const THEME_PRELOAD_SCRIPT: &str = r#"
 // 优先级高于 ui.css 里「未测量时当前项浮起」的兜底规则：先取消 SSR 默认选中项
 // （System）的浮起，再按 data-theme-mode 浮起对应位置的按钮。
 // 按钮顺序与 ThemeToggle 的 items 顺序耦合：1 浅色、2 深色、3 跟随系统。
-const THEME_SEGMENT_STYLE: &str = r#"
+pub(crate) const THEME_SEGMENT_STYLE: &str = r#"
 .theme-seg .segmented:not([data-ready]) > .segmented-item[data-active] {
     background-color: transparent; box-shadow: none; color: var(--color-fg-2); font-weight: 400;
 }

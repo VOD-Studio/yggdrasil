@@ -12,6 +12,7 @@ use leptos_router::hooks::use_params_map;
 use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::notes::recent_public_notes;
+use crate::api::posts::list_public_tags;
 use crate::api::posts::{
     latest_post_outline, list_published_posts, PostListResponse, PostOutline, TagListResponse,
 };
@@ -27,7 +28,6 @@ use crate::hooks::ssr_resource::{prefetch_route_data, route_data, PageJson, Rout
 use crate::models::note::RecentNote;
 use crate::models::post::{PostListItem, Tag};
 use crate::models::settings::{HomeTagline, SiteSettings};
-use crate::pages::archives::list_public_tags;
 use crate::pages::not_found::NotFound;
 use crate::routes::Route;
 

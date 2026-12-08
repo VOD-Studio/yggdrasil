@@ -16,6 +16,8 @@ export interface IifeLib {
   defaultExport?: boolean;
   /** 构建前是否清空输出目录，默认 true。 */
   emptyOutDir?: boolean;
+  /** 支持首次交互才 import 的浏览器模块。 */
+  format?: 'iife' | 'es';
   /** 构建时使用的常量。 */
   define?: UserConfig['define'];
 }
@@ -31,7 +33,7 @@ export function iifeLib(o: IifeLib): UserConfig {
         entry: resolve(o.dir, o.entry ?? 'src/index.ts'),
         name: o.name,
         fileName: () => `${o.file}.js`,
-        formats: ['iife'],
+        formats: [o.format ?? 'iife'],
       },
       rolldownOptions: {
         output: {

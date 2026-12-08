@@ -140,7 +140,7 @@ test-databases: ## 在临时 PostgreSQL 中验证文章、笔记和备份，结�
 	@bun scripts/regression.ts database
 
 BROWSER_SUITE ?= smoke
-test-browser: ## 隔离浏览器回归（先 regression-build；BROWSER_SUITE=smoke/auth/admin/notes/backup/runner/slash/lightbox/showcase）
+test-browser: ## 隔离回归（先 regression-build；BROWSER_SUITE=smoke/auth/public-shell/public-rpc/admin/notes/backup/runner/slash/lightbox/showcase）
 	@bun scripts/regression.ts $(BROWSER_SUITE)
 
 # ── 测试与代码质量 ─────────────────────────────────────────────

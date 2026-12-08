@@ -128,6 +128,13 @@ export async function waitHydrated(
   if (opts.networkIdle) await page.waitForLoadState('networkidle');
 }
 
+/** 等待页面的交互就绪，兼容迁移期间的两种文档入口。 */
+export async function waitPageReady(page: Playwright.Page, timeout = 30_000): Promise<void> {
+  await page
+    .locator('html[data-page-ready="true"], html[data-hydrated="true"]')
+    .waitFor({ state: 'attached', timeout });
+}
+
 export async function waitSettled(page: Playwright.Page): Promise<void> {
   await page.waitForFunction(
     () => !document.documentElement.classList.contains('is-route-transitioning'),

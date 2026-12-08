@@ -20,13 +20,12 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Tag { .. } => &["tag"],
         RouteTarget::Post { .. } => &["post"],
         RouteTarget::Search => &["search"],
-        RouteTarget::About => &["about"],
         RouteTarget::WritingGuide => &["writing_guide"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Friends => &["friends"],
         RouteTarget::Changelog => &["changelog"],
-        RouteTarget::Login | RouteTarget::Register => &[],
+        RouteTarget::About | RouteTarget::Login | RouteTarget::Register => &[],
         RouteTarget::Admin(page) => match page {
             AdminPage::Dashboard => &["admin_shell", "dashboard"],
             AdminPage::Write => &["admin_shell", "write"],
@@ -67,7 +66,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use crate::pages::about::AboutRoute;
     use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::comments::AdminCommentsRoute;
     use crate::pages::admin::dashboard::DashboardRoute;
@@ -111,13 +109,12 @@ mod wasm {
             RouteTarget::Tag { .. } => spawn_local(TagRoute::preload()),
             RouteTarget::Post { .. } => spawn_local(PostRoute::preload()),
             RouteTarget::Search => spawn_local(SearchRoute::preload()),
-            RouteTarget::About => spawn_local(AboutRoute::preload()),
             RouteTarget::WritingGuide => spawn_local(WritingGuideRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Friends => spawn_local(FriendsRoute::preload()),
             RouteTarget::Changelog => spawn_local(ChangelogRoute::preload()),
-            RouteTarget::Login | RouteTarget::Register => {}
+            RouteTarget::About | RouteTarget::Login | RouteTarget::Register => {}
             RouteTarget::Admin(page) if is_admin => {
                 spawn_local(AdminShellRoute::preload());
                 match page {
@@ -157,11 +154,11 @@ mod wasm {
             RouteTarget::Archives => ArchivesRoute::prefetch_data(),
             RouteTarget::Tag { tag } => TagRoute::prefetch_data(tag),
             RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
-            RouteTarget::About => AboutRoute::prefetch_data(),
             RouteTarget::Friends => FriendsRoute::prefetch_data(),
             RouteTarget::Changelog => ChangelogRoute::prefetch_data(),
             RouteTarget::WritingGuide => WritingGuideRoute::prefetch_data(),
             RouteTarget::Search
+            | RouteTarget::About
             | RouteTarget::Showcase
             | RouteTarget::ShowcaseDetail
             | RouteTarget::Login

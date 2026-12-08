@@ -1,6 +1,8 @@
 //! Axum 页面渲染。
 
+mod about;
 mod auth;
+mod public;
 
 use askama::Template;
 use axum::http::StatusCode;
@@ -9,12 +11,12 @@ use axum::Router;
 
 use crate::static_assets;
 
-pub(crate) const DOCUMENT_ROUTES: &str = "/login /register";
+pub(crate) const DOCUMENT_ROUTES: &str = "/about /login /register";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    auth::routes()
+    auth::routes().route("/about", axum::routing::get(about::page))
 }
 
 struct Document<'a> {

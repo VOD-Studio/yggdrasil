@@ -17,7 +17,6 @@ use crate::components::share_meta::provide_share_context;
 use crate::components::ui::{provide_toaster, ToastRegion};
 use crate::context::{ShowcaseFilters, UserContext};
 use crate::navigation::{NavigationBridge, RouteMarker, RouteProgress};
-use crate::pages::about::AboutRoute;
 use crate::pages::admin::assets::AssetsRoute;
 use crate::pages::admin::comments::AdminCommentsRoute;
 use crate::pages::admin::dashboard::DashboardRoute;
@@ -274,11 +273,6 @@ pub fn App() -> impl IntoView {
                             ssr=SsrMode::Async
                         />
                         <Route path=path!("search") view={Lazy::<SearchRoute>::new()}/>
-                        <Route
-                            path=path!("about")
-                            view={Lazy::<AboutRoute>::new()}
-                            ssr=SsrMode::InOrder
-                        />
                         <Route
                             path=path!("about/writing")
                             view={Lazy::<WritingGuideRoute>::new()}

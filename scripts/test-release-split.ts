@@ -4,7 +4,14 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type * as Playwright from 'playwright';
-import { launchBrowser, type PageWatch, waitHydrated, watchPage, withPage } from './lib/pw.ts';
+import {
+  launchBrowser,
+  type PageWatch,
+  waitHydrated,
+  waitPageReady,
+  watchPage,
+  withPage,
+} from './lib/pw.ts';
 import { EnvGuard, freePort, ROOT, startAppServer, startPostgres } from './lib/test-env.ts';
 
 const RELEASE_OUT = path.resolve(ROOT, process.env.RELEASE_OUT || 'target/release-dist');
@@ -680,7 +687,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await withPage(browser, { blockFonts: false }, async ({ page }) => {
       const log = watchPage(page);
       await page.goto(`${base}/about`);
-      await hydrated(page);
+      await waitPageReady(page);
       for (const [width, padding] of [
         [390, '24px'],
         [767, '24px'],
@@ -717,14 +724,14 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
           () => true,
           () => false,
         );
-      check('3 SPA 进入组件图鉴补载后台样式', showcaseStyled);
+      check('3 关于页进入组件图鉴时加载后台样式', showcaseStyled);
       await page.locator('.site-shell > main > .showcase-gallery').waitFor();
       const showcaseMaxWidth = await page
         .locator('.site-shell > main')
         .evaluate((main) => getComputedStyle(main).maxWidth);
       check('3 组件图鉴主区使用宽版布局', showcaseMaxWidth === '1152px', showcaseMaxWidth);
       check(
-        '3 SPA 进入组件图鉴无脚本错误',
+        '3 关于页进入组件图鉴无脚本错误',
         scriptErrors(log).length === 0,
         scriptErrors(log).join(' | '),
       );
@@ -813,7 +820,12 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await withPage(browser, { blockFonts: false }, async ({ page }) => {
       const log = watchPage(page);
       await page.goto(`${base}${route}`);
-      await hydrated(page);
+      if (route === '/about') {
+        await page.locator('html[data-page-ready="true"]').waitFor({ state: 'attached' });
+        check('6 关于页没有 WASM 请求', log.wasm.length === 0, names(log.wasm));
+      } else {
+        await hydrated(page);
+      }
       const files = [...new Set(log.wasm)].sort();
       const preloaded = await page.$$eval('link[rel="preload"][type="application/wasm"]', (ls) =>
         ls.map((l) => new URL((l as HTMLLinkElement).href).pathname),

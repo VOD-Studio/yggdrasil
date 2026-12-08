@@ -34,6 +34,7 @@ pub use batch::batch_posts;
 pub use editor::{check_markdown_roundtrip, render_mermaid_preview};
 /// 文章列表与标签云查询。
 pub use list::{get_posts_by_tag, list_deleted_posts, list_posts, list_published_posts, list_tags};
+pub(crate) use list::{list_public_tags, ranked_tags};
 /// 文章详情与首页目录预览。
 pub use read::{
     get_post_by_id, get_post_by_slug, get_post_preview, get_public_post_by_slug,

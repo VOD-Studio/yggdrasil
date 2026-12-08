@@ -12,7 +12,7 @@ use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::error::ApiError;
 use crate::api::posts::{
-    list_archive_posts, list_tags, ArchiveResponse, TagListResponse, ARCHIVE_PAGE_SIZE,
+    list_archive_posts, list_public_tags, ArchiveResponse, TagListResponse, ARCHIVE_PAGE_SIZE,
 };
 use crate::components::empty_state::EmptyState;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
@@ -59,17 +59,6 @@ pub(crate) fn group_by_year(rows: &[IndexRow]) -> Vec<YearGroup> {
     groups
 }
 
-/// 只保留有已发布文章的标签，按篇数降序、同数按名称排列。
-pub(crate) fn ranked_tags(mut tags: Vec<Tag>) -> Vec<Tag> {
-    tags.retain(|t| t.post_count > 0);
-    tags.sort_by(|a, b| {
-        b.post_count
-            .cmp(&a.post_count)
-            .then_with(|| a.name.cmp(&b.name))
-    });
-    tags
-}
-
 /// 收起时显示的标签：前若干个；当前标签排在后面也要露出来。
 fn visible_tags<'a>(tags: &'a [Tag], current: Option<&str>, expanded: bool) -> Vec<&'a Tag> {
     if expanded {
@@ -97,15 +86,7 @@ async fn fetch_archive() -> PageJson<ArchiveResponse> {
     PageJson::new(list_archive_posts(1).await)
 }
 
-/// 在序列化公开页面数据前筛选标签，草稿的新标签只进入完整标签目录。
-pub(crate) async fn list_public_tags() -> Result<TagListResponse, ApiError> {
-    let response = list_tags().await?;
-    Ok(TagListResponse {
-        tags: ranked_tags(response.tags),
-    })
-}
-
-/// 归档、标签详情与关于页共用的公开标签。
+/// 归档与标签详情共用的公开标签。
 #[leptos::lazy]
 pub(crate) async fn fetch_tags() -> PageJson<TagListResponse> {
     PageJson::new(list_public_tags().await)
@@ -581,18 +562,6 @@ mod tests {
             "1 篇文章，写于 2026。"
         );
         assert_eq!(archive_summary(&[], 0, false), "还没有文章。");
-    }
-
-    #[test]
-    fn ranks_tags_by_count_and_drops_empty_ones() {
-        let ranked = ranked_tags(vec![
-            tag(1, "Go", 4),
-            tag(2, "Rust", 16),
-            tag(3, "草稿", 0),
-            tag(4, "CSS", 4),
-        ]);
-        let names: Vec<_> = ranked.iter().map(|t| t.name.as_str()).collect();
-        assert_eq!(names, ["Rust", "CSS", "Go"]);
     }
 
     #[test]

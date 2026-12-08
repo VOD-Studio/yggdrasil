@@ -17,6 +17,7 @@ use leptos_meta::Title;
 use leptos_router::hooks::use_query_map;
 
 use crate::api::error::ApiError;
+use crate::api::posts::ranked_tags;
 use crate::api::posts::{list_tags, search_posts, PostListResponse};
 use crate::components::mascot::Mascot;
 use crate::components::palette::{contains_ci, highlight, snippet};
@@ -27,7 +28,6 @@ use crate::components::ui::{
     SegmentedItem,
 };
 use crate::models::post::{PostListItem, Tag};
-use crate::pages::archives::ranked_tags;
 use crate::routes::Route;
 use crate::utils::time::sleep_ms;
 

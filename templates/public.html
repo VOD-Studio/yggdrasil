@@ -1,0 +1,96 @@
+{% extends "document.html" %}
+{% import "icons.html" as icons %}
+
+{% macro theme(icon_only) %}
+<div class="theme-seg">
+    <div class="segmented-wrap segmented-sm {% if icon_only %}segmented-icon-only{% else %}segmented-adaptive{% endif %} ">
+        <div class="segmented" role="radiogroup" aria-label="外观">
+            <span class="segmented-thumb" aria-hidden="true" style="opacity: 0;"></span>
+            {% for (icon, mode, label) in shell.theme_modes %}
+            <button type="button" class="segmented-item" role="radio" data-theme-choice="{{ mode }}"{% if loop.last %} aria-checked="true" data-active="true" tabindex="0"{% else %} aria-checked="false" tabindex="-1"{% endif %}{% if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}>
+                {{ icons::icon(icon, 14) }}
+                {%- if !icon_only %}<span class="segmented-label">{{ label }}</span>{% endif %}
+            </button>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endmacro %}
+
+{% block head %}
+<style>{{ shell.theme_style|safe }}</style>
+<meta name="description" content="{{ shell.share.description }}">
+<meta property="og:site_name" content="Yggdrasil">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Yggdrasil">
+<meta property="og:description" content="{{ shell.share.description }}">
+<meta property="og:url" content="{{ shell.share.base_url }}{{ doc.route }}">
+<meta property="og:image" content="{{ shell.share.base_url }}{{ shell.share.site_image }}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Yggdrasil">
+<meta name="twitter:card" content="summary_large_image">
+<script defer src="{{ shell.script }}"></script>
+{% block public_head %}{% endblock %}
+{% endblock %}
+
+{% block content %}
+<div class="site-shell site-shell-viewport">
+    <header data-vt-shell="frontend-header" class="site-header">
+        <div class="site-header-inner site-width-default">
+            <a class="wordmark" href="/"><span class="wordmark-mark" aria-hidden="true"></span>Yggdrasil</a>
+            <nav class="site-nav" aria-label="主导航">
+                {% for item in shell.nav %}
+                <a class="nav-item" href="{{ item.route }}"{% if item.is_active %} aria-current="page"{% endif %}>{% if item.is_active %}<span class="nav-indicator" aria-hidden="true"></span>{% endif %}{{ item.label }}</a>
+                {% endfor %}
+            </nav>
+            <div class="site-actions">
+                <a class="search-trigger" href="/search" data-open-search aria-label="搜索" aria-keyshortcuts="Meta+K Control+K"{% if shell.search_active %} aria-current="page"{% endif %}>
+                    {{ icons::icon(shell.search_icon, 15) }}<span>搜索</span><kbd>⌘K</kbd>
+                </a>
+                {{ theme(true) }}
+                <button class="touch-icon" type="button" data-open-search aria-label="搜索" aria-haspopup="dialog">{{ icons::icon(shell.search_icon, 19) }}</button>
+                <button class="touch-icon" type="button" aria-label="打开导航" aria-haspopup="dialog" aria-controls="mobile-nav-menu" popovertarget="mobile-nav-menu">{{ icons::icon(shell.menu_icon, 19) }}</button>
+            </div>
+        </div>
+    </header>
+    <div id="mobile-nav-menu" class="sheet" popover="auto" role="dialog" aria-modal="true" aria-label="导航">
+        <button class="sheet-handle" type="button" aria-label="向下拖动或点按关闭"></button>
+        <div class="sheet-body">
+            <nav aria-label="栏目">
+                <ul class="mobile-nav-list">
+                    {% for item in shell.nav %}
+                    <li><a class="sheet-nav-item" href="{{ item.route }}"{% if item.is_active %} aria-current="page"{% endif %}>{{ item.label }}</a></li>
+                    {% endfor %}
+                </ul>
+            </nav>
+            <div class="mobile-nav-divider"></div>
+            <div class="sheet-row"><span>外观</span>{{ theme(false) }}</div>
+            <div class="sheet-links">
+                <a href="/feed.xml" rel="external">RSS</a>
+                <a href="/changelog">更新日志</a>
+                <a href="/about/writing">写作指南</a>
+            </div>
+        </div>
+    </div>
+    <main class="site-main {{ shell.main_width }}">{% block main %}{% endblock %}</main>
+    <footer data-vt-shell="frontend-footer" class="site-footer">
+        <div class="site-footer-inner site-width-default">
+            <span class="tabular-nums">© 2026 Yggdrasil</span>
+            <div class="site-footer-links">
+                <a href="/feed.xml" rel="external">RSS</a>
+                <a href="/changelog">更新日志</a>
+                <a href="/about/writing">写作指南</a>
+                <span>由 Rust 与 Leptos 构建</span>
+                {% if !shell.github_url.is_empty() %}
+                <a href="{{ shell.github_url }}" target="_blank" rel="external noopener noreferrer" aria-label="GitHub" title="GitHub">{{ icons::icon(shell.github_icon, 16) }}</a>
+                {% endif %}
+                <button type="button" data-scroll-top>回到顶部{{ icons::icon(shell.up_icon, 13) }}</button>
+            </div>
+        </div>
+    </footer>
+</div>
+{% include "search_palette.html" %}
+{% endblock %}

@@ -28,6 +28,10 @@ pub const CORE_JS: &str = "/yggdrasil-core/yggdrasil-core.js";
 pub const ENHANCE_JS: &str = "/yggdrasil-core/yggdrasil-enhance.js";
 /// 登录与注册页的表单交互。
 pub const AUTH_JS: &str = "/yggdrasil-core/yggdrasil-auth.js";
+/// 原生公共页面的外壳。
+pub const PUBLIC_JS: &str = "/yggdrasil-core/yggdrasil-public.js";
+/// 全站搜索面板，首次打开时加载。
+pub const PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-palette.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -46,6 +50,8 @@ pub const ALL: &[&str] = &[
     CORE_JS,
     ENHANCE_JS,
     AUTH_JS,
+    PUBLIC_JS,
+    PALETTE_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

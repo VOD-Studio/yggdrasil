@@ -87,7 +87,7 @@ const SENSITIVE = new Set(
     ' ',
   ),
 );
-// 站内跳回 /about 时关于页自己的读取（直接访问时由 SSR 带下，不出现在基线里）。
+// 前台布局与图鉴本身可能发起的只读请求。
 const NORMAL_FRONTEND_READS = new Set(
   'getsitesettings getshowcasedata postsperyear listtags latestrelease'.split(' '),
 );
@@ -184,8 +184,9 @@ async function goto(page: Page, route: string) {
   await page.locator(ready).first().waitFor({ timeout: 90000 });
   await page.waitForFunction(
     () =>
-      (window as ScriptWindow).__routeTransitions?.entryId() &&
-      document.documentElement.dataset.hydrated === 'true',
+      document.documentElement.dataset.pageReady === 'true' ||
+      ((window as ScriptWindow).__routeTransitions?.entryId() &&
+        document.documentElement.dataset.hydrated === 'true'),
     null,
     { timeout: 90000 },
   );
@@ -1041,9 +1042,9 @@ async function mermaidLightbox(page: Page) {
       await close();
 
       // 整页加载清掉正文入口，再验证首次 SPA 进入及导航后的重新绑定。
-      await goto(page, '/about');
+      await goto(page, '/search');
       await spaReenter(item.theme, `mermaid-lightbox-${item.name}-spa`);
-      await push(page, '/about');
+      await push(page, '/search');
       await waitDetached(page.locator('.showcase-detail'));
       await spaReenter(item.theme);
 
@@ -1073,7 +1074,7 @@ async function lifecycle(page: Page) {
         1,
         `${slug} should own one instance`,
       );
-      await push(page, '/about');
+      await push(page, '/search');
       await page.waitForFunction((n) => (window as ScriptWindow)[n]?._instances.size === 0, global);
     }
   }
@@ -1081,7 +1082,7 @@ async function lifecycle(page: Page) {
   await push(page, '/about/components/lightbox');
   await page.locator('.showcase-browser-lightbox-grid img').first().click();
   await page.locator('.lightbox-overlay').waitFor();
-  await push(page, '/about');
+  await push(page, '/search');
   await waitHidden(page.locator('.lightbox-overlay'));
   pass('leaving lightbox preview closes only its overlay');
 }
@@ -1157,7 +1158,7 @@ async function failureAndLateLoad(browser: Browser) {
     });
     await goto(page, '/about/components/xterm-terminal');
     await started;
-    await push(page, '/about');
+    await push(page, '/search');
     await page.waitForTimeout(1500);
     assert.equal(
       await page.evaluate(() => (window as ScriptWindow).XtermTerminal?._instances.size || 0),

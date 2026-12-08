@@ -176,6 +176,7 @@ runCli(async () => {
 
           await page.locator('.writing-back').click();
           await page.locator('.about-entry[href="/about/writing"]').waitFor();
+          const nativeAbout = await page.locator('html[data-page-ready="true"]').count();
           await page.locator('.about-entry[href="/about/writing"]').focus();
           await page.keyboard.press('Enter');
           await page.locator('.writing-content').waitFor();
@@ -192,7 +193,11 @@ runCli(async () => {
             await page.evaluate(() => document.documentElement.classList.contains('dark')),
             v.colorScheme === 'dark',
           );
-          assert.equal(documents, 1, 'About/guide navigation should stay within the SPA');
+          if (nativeAbout) {
+            assert(documents >= 3, '关于模板与旧写作指南之间应切换文档');
+          } else {
+            assert.equal(documents, 1, '关于与写作指南从旧站点进入时应保留 SPA');
+          }
           assert(
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             'page must not overflow horizontally',

@@ -34,11 +34,14 @@ runCli(async () => {
         async ({ page }) => {
           const errors: string[] = [];
           page.on('pageerror', (e) => errors.push(e.message));
-          await page.addInitScript(({ dark, origin }) => {
-            if (location.origin !== origin) return;
-            localStorage.setItem('yggdrasil-theme', dark ? 'dark' : 'light');
-            window.__changelogDocument = Math.random();
-          }, { dark: s.dark, origin: new URL(base).origin });
+          await page.addInitScript(
+            ({ dark, origin }) => {
+              if (location.origin !== origin) return;
+              localStorage.setItem('yggdrasil-theme', dark ? 'dark' : 'light');
+              window.__changelogDocument = Math.random();
+            },
+            { dark: s.dark, origin: new URL(base).origin },
+          );
 
           await page.goto(`${base}/changelog`);
           await page.waitForSelector('.changelog-nav[data-ready]');
@@ -199,12 +202,12 @@ runCli(async () => {
           if (mobile) await page.getByRole('button', { name: '打开导航' }).click();
           await page
             .locator(
-              '[data-vt-shell="frontend-header"] a[href="/about"]:visible, #mobile-nav-menu a[href="/about"]:visible',
+              '[data-vt-shell="frontend-header"] a[href="/friends"]:visible, #mobile-nav-menu a[href="/friends"]:visible',
             )
             .first()
             .click();
-          await page.waitForURL(`${base}/about`);
-          await page.locator('main a[href="/changelog"]').click();
+          await page.waitForURL(`${base}/friends`);
+          await page.locator('footer a[href="/changelog"]').click();
           await page.waitForSelector('.changelog-nav[data-ready]');
           assert.equal(
             await page.evaluate(() => window.__changelogDocument),

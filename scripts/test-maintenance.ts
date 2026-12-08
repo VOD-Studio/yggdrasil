@@ -3,7 +3,15 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { BrowserContextOptions } from 'playwright';
-import { launchBrowser, runCli, waitHydrated, waitSettled, watchPage, withPage } from './lib/pw.ts';
+import {
+  launchBrowser,
+  runCli,
+  waitHydrated,
+  waitPageReady,
+  waitSettled,
+  watchPage,
+  withPage,
+} from './lib/pw.ts';
 import { runPsqlSync } from './lib/test-env.ts';
 
 const base = process.env.ADMIN_BASE!;
@@ -102,7 +110,7 @@ async function main() {
             const response = await page.goto(base + route);
             assert.equal(response?.status(), 200, `${route} 应返回 200`);
             assert.equal(new URL(page.url()).pathname, route, `${route} 不应重定向`);
-            await waitHydrated(page, { timeout: 60000 });
+            await waitPageReady(page, 60_000);
             await page
               .locator(`[data-vt-route="${route}"]`)
               .waitFor({ state: 'attached', timeout: 60000 });

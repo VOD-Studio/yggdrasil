@@ -512,7 +512,7 @@ async function runPublic(state: BrowserState) {
   console.log('PASS hash-preserves-history-and-skips-animation', hash);
 
   await page.evaluate(() => {
-    __routeTransitions.push('/about');
+    __routeTransitions.push('/friends');
     __routeTransitions.push('/archives');
     __routeTransitions.push('/search');
   });
@@ -521,7 +521,7 @@ async function runPublic(state: BrowserState) {
   console.log('PASS rapid-programmatic-navigation');
 
   await page.evaluate(() => {
-    __routeTransitions.push('/about');
+    __routeTransitions.push('/friends');
     // 点与当前明暗相反的一段，确保触发圆形扩散。
     const label = document.documentElement.classList.contains('dark') ? '浅色' : '深色';
     document
@@ -530,7 +530,7 @@ async function runPublic(state: BrowserState) {
       )!
       .click();
   });
-  await ready(page, '/about');
+  await ready(page, '/friends');
   console.log('PASS navigation-theme-race');
   assert.equal(
     await page.locator('[style*="view-transition-name: vt-"]').count(),

@@ -212,9 +212,45 @@ pub async fn list_tags() -> Result<TagListResponse, ApiError> {
     Ok(TagListResponse { tags })
 }
 
+/// 公开标签按已发布文章数排序，篇数相同则按名称排列。
+pub(crate) async fn list_public_tags() -> Result<TagListResponse, ApiError> {
+    let response = list_tags().await?;
+    Ok(TagListResponse {
+        tags: ranked_tags(response.tags),
+    })
+}
+
+pub(crate) fn ranked_tags(
+    mut tags: Vec<crate::models::post::Tag>,
+) -> Vec<crate::models::post::Tag> {
+    tags.retain(|tag| tag.post_count > 0);
+    tags.sort_by(|a, b| {
+        b.post_count
+            .cmp(&a.post_count)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    tags
+}
+
 #[cfg(all(test, feature = "server"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranks_tags_by_count_and_drops_empty_ones() {
+        let tags = [("Go", 4), ("Rust", 16), ("草稿", 0), ("CSS", 4)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (name, post_count))| crate::models::post::Tag {
+                id: id as i32,
+                name: name.to_owned(),
+                post_count,
+            })
+            .collect();
+        let ranked = ranked_tags(tags);
+        let names: Vec<_> = ranked.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["Rust", "CSS", "Go"]);
+    }
 
     #[test]
     fn clamp_pagination_keeps_valid_values() {
