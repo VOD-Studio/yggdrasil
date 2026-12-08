@@ -76,6 +76,7 @@ pub struct BackupInfo {
 }
 
 /// 旧 CSV 导出仅供数据抢救；已知的模式优先于文件名。
+#[cfg(any(feature = "server", test))]
 pub(crate) fn is_salvage_only(filename: &str, mode: &str) -> bool {
     mode == "sql-fallback" || (mode == "unknown" && filename.ends_with("_sqlfallback.sql"))
 }

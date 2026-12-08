@@ -1,0 +1,15 @@
+{% import "admin_system_sql_table.html" as table %}
+<section class="admin-panel sys-section sys-result">
+    <div class="sys-section-head">
+        <h2>{% if result.statement_type.is_empty() %}结果{% else %}{{ result.statement_type }}{% endif %}</h2>
+        <span>{% if !result.rows.is_empty() %}{{ result.rows.len() }} 行 · {% endif %}{% if result.affected_rows > 0 %}影响 {{ result.affected_rows }} 行 · {% endif %}{{ result.elapsed_ms }} ms{% if result.truncated %} · 超过 500 行，已截断{% endif %}</span>
+    </div>
+    {% if !result.rows.is_empty() %}
+    {{ table::table(result.columns, result.rows) }}
+    {% else if self.is_select() %}
+    <p class="sys-empty">查询成功，没有返回行。</p>
+    {% endif %}
+</section>
+{% if let Some(explain) = result.explain %}
+<section class="admin-panel sys-section"><div class="sys-section-head"><h2>执行计划</h2></div><pre class="sys-explain">{{ explain }}</pre></section>
+{% endif %}

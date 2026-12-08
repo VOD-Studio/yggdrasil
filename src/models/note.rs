@@ -120,9 +120,11 @@ pub struct NotePage {
     pub total: i64,
 }
 
+#[cfg(feature = "server")]
 pub(crate) const NOTES_PER_PAGE: i32 = 20;
 #[cfg(feature = "server")]
 pub(crate) const MAX_NOTEBOOKS_PER_NOTE: usize = 30;
+#[cfg(feature = "server")]
 pub(crate) const MAX_NOTE_BATCH_SIZE: usize = 100;
 
 /// 将界面明确勾选或取消的归属合并到当前已保存的归属。
@@ -277,6 +279,7 @@ impl NotebookEntry {
     }
 }
 
+#[cfg(feature = "server")]
 pub(crate) const MAX_NOTEBOOK_TITLE_LENGTH: usize = 100;
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

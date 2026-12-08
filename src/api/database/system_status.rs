@@ -57,39 +57,44 @@ admin_endpoint! {
     /// 获取服务器状态（只读，管理员）。
     pub async fn get_server_status() -> Result<ServerStatus, ApiError> {
         let _user = crate::api::auth::admin_user_request(headers).await?;
-        let pool_status = DB_POOL.status();
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let active_sessions: i64 = client
-            .query_one(
-                "SELECT count(*) FROM sessions WHERE expires_at > now()",
-                &[],
-            )
-            .await
-            .map_err(AppError::query)?
-            .get(0);
-
-        let uptime_secs = STARTED_AT.elapsed().as_secs();
-        let host = crate::tasks::sysinfo_sampler::read_snapshot().await;
-        let caches = cache_stats()
-            .into_iter()
-            .map(|s| CacheStat {
-                name: s.name.to_string(),
-                entry_count: s.entry_count,
-                hits: s.hits,
-                misses: s.misses,
-                hit_rate: s.hit_rate,
-            })
-            .collect();
-
-        Ok(ServerStatus {
-            uptime_secs,
-            pool_size: pool_status.size,
-            pool_max_size: pool_status.max_size,
-            pool_available: pool_status.available,
-            pool_waiting: pool_status.waiting,
-            active_sessions,
-            host,
-            caches,
-        })
+        load_server_status().await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_server_status() -> Result<ServerStatus, ApiError> {
+    let pool_status = DB_POOL.status();
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let active_sessions: i64 = client
+        .query_one(
+            "SELECT count(*) FROM sessions WHERE expires_at > now()",
+            &[],
+        )
+        .await
+        .map_err(AppError::query)?
+        .get(0);
+
+    let uptime_secs = STARTED_AT.elapsed().as_secs();
+    let host = crate::tasks::sysinfo_sampler::read_snapshot().await;
+    let caches = cache_stats()
+        .into_iter()
+        .map(|s| CacheStat {
+            name: s.name.to_string(),
+            entry_count: s.entry_count,
+            hits: s.hits,
+            misses: s.misses,
+            hit_rate: s.hit_rate,
+        })
+        .collect();
+
+    Ok(ServerStatus {
+        uptime_secs,
+        pool_size: pool_status.size,
+        pool_max_size: pool_status.max_size,
+        pool_available: pool_status.available,
+        pool_waiting: pool_status.waiting,
+        active_sessions,
+        host,
+        caches,
+    })
 }

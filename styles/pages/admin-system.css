@@ -1,5 +1,5 @@
 /* ======== 后台系统 ========
-   结构见 src/pages/admin/system/：五个 tab，共用指标卡片、占用条与刷新控件。 */
+   模板见 templates/admin_system*.html，五个分区共用指标卡片、占用条与刷新控件。 */
 .admin-system {
   max-width: 72rem;
 }
@@ -8,7 +8,9 @@
   margin-bottom: 1.25rem;
 }
 
-.sys-tab > * + * {
+.sys-tab > * + *,
+[data-sys-status] > * + *,
+[data-sql-result] > * + * {
   margin-top: 1rem;
 }
 

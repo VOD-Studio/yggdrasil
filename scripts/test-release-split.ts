@@ -1007,8 +1007,17 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     }
 
     log.codemirror.length = 0;
-    await page.goto(`${base}/admin/system`);
-    await hydrated(page);
+    log.requests.length = 0;
+    const system = await page.goto(`${base}/admin/system`);
+    await waitPageReady(page);
+    check(
+      '4 系统首屏直出服务器指标，编辑器及其他分区按需加载',
+      ((await system?.text()) ?? '').includes('data-sys-status') &&
+        system?.headers()['cache-control'] === 'private, no-store' &&
+        log.wasm.length === 0 &&
+        log.codemirror.length === 0 &&
+        log.requests.every((path) => !/^\/(api|admin\/fragments)\//.test(path)),
+    );
     await Promise.all([
       page.waitForResponse((r) => /\/codemirror\/chunks\/sql\./.test(r.url()) && r.ok()),
       page.waitForResponse((r) => /\/codemirror\/chunks\/vim\./.test(r.url()) && r.ok()),

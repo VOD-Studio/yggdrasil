@@ -1,0 +1,26 @@
+{% extends "admin_shell.html" %}
+{% import "admin_system_parts.html" as system %}
+{% import "load_error.html" as error %}
+{% import "icons.html" as icons %}
+{% import "admin_system_export.html" as export %}
+{% import "admin_system_backup.html" as backup %}
+{% import "admin_system_sql.html" as sql %}
+
+{% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
+{% block admin_main %}
+<div class="admin-system" data-admin-system>
+    <div class="admin-page-head"><div><h1>系统</h1><p>服务器与数据库状态、备份恢复、SQL 控制台与数据导出。</p></div></div>
+    {{ system::segmented("系统分区", tabs, " sys-tabs", false, "data-sys-tabs") }}
+    <div class="sys-tab" data-sys-tab>
+        {{ system::refresh(true, "每 10 秒", false) }}
+        {{ status|safe }}
+    </div>
+    <template data-sys-server_status>{{ system::refresh(true, "每 10 秒", true) }}{{ system::status_loading(8) }}</template>
+    <template data-sys-db_status>{{ system::refresh(false, "手动刷新", true) }}{{ system::status_loading(4) }}</template>
+    <template data-sys-error-server_status><div data-sys-status>{{ error::load_error("服务器状态加载失败", "") }}</div></template>
+    <template data-sys-error-db_status><div data-sys-status>{{ error::load_error("数据库状态加载失败", "") }}</div></template>
+    <template data-sys-backup>{{ backup::tab() }}</template>
+    <template data-sys-sql_console>{{ sql::tab() }}</template>
+    <template data-sys-export>{{ export::tab() }}</template>
+</div>
+{% endblock %}

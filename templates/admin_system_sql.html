@@ -1,0 +1,16 @@
+{% macro tab() %}
+<section class="admin-panel sys-sql" aria-label="SQL 编辑器">
+    <div role="alert" class="library-load-failure" hidden><span>加载失败，请检查网络后重试。</span><button type="button">重新加载</button></div>
+    <div class="sys-sql-editor"></div>
+    <div class="sys-sql-bar">
+        {% for (name, label, danger) in [("with_explain", "附带执行计划", false), ("allow_multi", "允许多语句", false), ("confirm_dangerous", "我了解后果（DROP / TRUNCATE / ALTER）", true)] %}
+        <label class="sys-sql-option"{% if danger %} data-danger="true"{% endif %}>
+            <span class="ygg-cb{% if danger %} ygg-cb-danger{% endif %}"><input type="checkbox" name="{{ name }}"><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>{{ label }}
+        </label>
+        {% endfor %}
+        <button class="btn btn-sm btn-primary sys-sql-run" type="button" disabled><span>执行</span><kbd class="kbd">⌘↵</kbd></button>
+    </div>
+</section>
+<p class="sys-error" role="alert" hidden></p>
+<div data-sql-result hidden></div>
+{% endmacro %}

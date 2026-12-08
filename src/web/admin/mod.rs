@@ -13,6 +13,7 @@ mod posts;
 mod preview;
 mod profile;
 mod runner;
+mod system;
 mod write;
 
 use askama::Template;
@@ -72,6 +73,12 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/fragments/posts", get(posts::fragment))
         .route("/admin/fragments/posts/trash", get(posts::fragment))
         .route("/admin/runner", get(runner::page))
+        .route("/admin/system", get(system::page))
+        .route("/admin/fragments/system/{tab}", get(system::status))
+        .route(
+            "/admin/fragments/system/query",
+            axum::routing::post(system::sql::execute),
+        )
         .route("/admin/profile", get(profile::page))
 }
 

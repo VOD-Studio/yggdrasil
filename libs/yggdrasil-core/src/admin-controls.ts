@@ -184,3 +184,10 @@ export function bindNumber(input: HTMLInputElement, change: (value: number) => v
   plus.addEventListener('click', () => nudge(1));
   return { get: () => value, set };
 }
+
+export function encodePathComponent(value: string) {
+  return encodeURIComponent(value).replace(
+    /[!'()*]/g,
+    (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}

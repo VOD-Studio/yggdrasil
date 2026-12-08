@@ -6,6 +6,8 @@ interface Editor {
   getValue(): string;
   setValue(source: string): void;
   setVim(enabled: boolean): Promise<void>;
+  setTheme(theme: ThemeName): void;
+  setSchema(schema: { tables: { name: string; columns: string[] }[] }): void;
   destroy(): void;
 }
 
@@ -29,9 +31,9 @@ declare global {
           language: string;
           theme: ThemeName;
           vim: boolean;
-          onChange(value: string): void;
+          onChange?(value: string): void;
           onRunShortcut(): void;
-          onVimModeChange(mode: string): void;
+          onVimModeChange?(mode: string): void;
         },
       ): Editor;
     };
