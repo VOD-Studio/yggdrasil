@@ -34,7 +34,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
             }
             AdminPage::Posts => &["admin_shell", "posts"],
             AdminPage::PostsTrash => &["admin_shell", "posts_trash"],
-            AdminPage::Notes => &["admin_shell", "admin_notes"],
+            AdminPage::Notes => &[],
             AdminPage::NewNote => &["admin_shell", "new_note"],
             AdminPage::EditNote => &["admin_shell", "edit_note"],
             AdminPage::Notebooks => &["admin_shell", "notebooks"],
@@ -70,7 +70,6 @@ mod wasm {
     use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
     use crate::pages::admin::notes::notebooks::NotebooksRoute;
-    use crate::pages::admin::notes::AdminNotesRoute;
     use crate::pages::admin::settings::SettingsRoute;
     use crate::pages::admin::system::SystemRoute;
     use crate::pages::admin::AdminShellRoute;
@@ -106,7 +105,7 @@ mod wasm {
                     | AdminPage::WriteEdit
                     | AdminPage::Preview => {}
                     AdminPage::Posts | AdminPage::PostsTrash => {}
-                    AdminPage::Notes => spawn_local(AdminNotesRoute::preload()),
+                    AdminPage::Notes => {}
                     AdminPage::NewNote => spawn_local(NewNoteRoute::preload()),
                     AdminPage::EditNote => spawn_local(EditNoteRoute::preload()),
                     AdminPage::Notebooks => spawn_local(NotebooksRoute::preload()),

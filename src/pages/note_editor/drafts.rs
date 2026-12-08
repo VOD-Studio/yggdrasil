@@ -122,29 +122,3 @@ pub(crate) fn use_draft_protection<
         (RwSignal::new(None), RwSignal::new(false))
     }
 }
-
-/// A completed request must never clear text entered after its snapshot was submitted.
-pub(crate) fn clear_submitted(current: &mut String, submitted: &str) -> bool {
-    if current != submitted {
-        return false;
-    }
-    current.clear();
-    true
-}
-
-#[cfg(test)]
-mod tests {
-    use super::clear_submitted;
-
-    #[test]
-    fn quick_save_clears_only_the_submitted_snapshot() {
-        let mut current = "first".to_string();
-        assert!(clear_submitted(&mut current, "first"));
-        assert!(current.is_empty());
-        current = "first plus a new thought".to_string();
-        assert!(!clear_submitted(&mut current, "first"));
-        assert_eq!(current, "first plus a new thought");
-        current.clear();
-        assert!(!clear_submitted(&mut current, "first"));
-    }
-}

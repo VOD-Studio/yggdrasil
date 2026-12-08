@@ -1,4 +1,6 @@
 //! 后台和 MCP 共用的笔记规则；所有读取在 SQL 层选择已授权的版本。
+use chrono::{DateTime, Utc};
+
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
 use crate::models::note::*;
@@ -97,7 +99,7 @@ const BOOK_IDS: &str =
 pub async fn list(access: Access, filter: NoteFilter) -> Result<NotePage, AppError> {
     // 列表仅短随记携带 HTML；长文按需读取。主题笔记的目录只用于计算小节数。
     let columns = COLUMNS.replace("r.content_md, r.content_html, r.toc_html", "''::text AS content_md, CASE WHEN r.kind='moment' AND length(r.content_md)<=2000 THEN r.content_html ELSE '' END AS content_html, CASE WHEN r.kind='topic' THEN r.toc_html ELSE '' END AS toc_html");
-    let rows = list_rows(&access, filter, &columns, None).await?;
+    let rows = list_rows(&access, &filter, &columns, BOOK_IDS, None).await?;
     let total = rows.first().map_or(0, |row| row.get("note_count"));
     let notes = rows
         .iter()
@@ -110,6 +112,73 @@ pub async fn list(access: Access, filter: NoteFilter) -> Result<NotePage, AppErr
     Ok(NotePage { notes, total })
 }
 
+pub(crate) struct OwnerNoteRow {
+    pub(crate) id: i32,
+    pub(crate) version: i32,
+    pub(crate) kind: NoteKind,
+    pub(crate) title: String,
+    pub(crate) tags: Vec<String>,
+    pub(crate) books: Vec<String>,
+    pub(crate) published_version: Option<i32>,
+    pub(crate) knowledge_version: Option<i32>,
+    pub(crate) updated_at: DateTime<Utc>,
+    pub(crate) deleted_at: Option<DateTime<Utc>>,
+}
+
+/// 管理列表只读取可见的摘要字段和操作所需的工作稿版本。
+pub(crate) async fn owner_note_rows(
+    owner: i32,
+    filter: &NoteFilter,
+) -> Result<(Vec<OwnerNoteRow>, i64), AppError> {
+    let rows = list_rows(
+        &Access::Owner(owner),
+        filter,
+        "n.id, r.version AS revision, r.kind, r.title, r.summary, r.tags,
+         n.published_version, n.knowledge_version, r.created_at AS revision_at, n.deleted_at",
+        "ARRAY(SELECT b.title FROM notebooks b JOIN notebook_notes bn ON bn.notebook_id=b.id
+         WHERE bn.note_id=n.id AND b.owner_id=$1 ORDER BY b.id) AS book_titles",
+        None,
+    )
+    .await?;
+    let total = rows.first().map_or(0, |row| row.get("note_count"));
+    let notes = rows
+        .iter()
+        .filter_map(|row| {
+            let id = row.get::<_, Option<i32>>("id")?;
+            let kind = note_kind(row);
+            Some(OwnerNoteRow {
+                id,
+                version: row.get("revision"),
+                kind,
+                title: display_title(kind, row.get("title"), row.get("summary")),
+                tags: row.get("tags"),
+                books: row.get("book_titles"),
+                published_version: row.get("published_version"),
+                knowledge_version: row.get("knowledge_version"),
+                updated_at: row.get("revision_at"),
+                deleted_at: row.get("deleted_at"),
+            })
+        })
+        .collect();
+    Ok((notes, total))
+}
+
+/// 后台的笔记本筛选包含归档笔记本，顺序与管理列表相同。
+pub(crate) async fn owner_notebook_names(owner: i32) -> Result<Vec<(i32, String)>, AppError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let rows = client
+        .query(
+            "SELECT id, title FROM notebooks WHERE owner_id=$1 ORDER BY updated_at DESC, id DESC",
+            &[&owner],
+        )
+        .await
+        .map_err(AppError::query)?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.get("id"), row.get("title")))
+        .collect())
+}
+
 pub async fn notebook_candidates(
     owner_id: i32,
     book: i32,
@@ -119,12 +188,13 @@ pub async fn notebook_candidates(
 ) -> Result<NotebookCandidates, AppError> {
     let rows = list_rows(
         &Access::Owner(owner_id),
-        NoteFilter {
+        &NoteFilter {
             query,
             page,
             ..Default::default()
         },
         "n.id, r.kind, r.title, r.summary, n.published_version IS NOT NULL AS published",
+        BOOK_IDS,
         only_missing.then_some(book),
     )
     .await?;
@@ -150,8 +220,9 @@ pub async fn notebook_candidates(
 
 async fn list_rows(
     access: &Access,
-    filter: NoteFilter,
+    filter: &NoteFilter,
     columns: &str,
+    book_values: &str,
     exclude_book: Option<i32>,
 ) -> Result<Vec<tokio_postgres::Row>, AppError> {
     if filter.query.chars().count() > 200 {
@@ -206,7 +277,7 @@ async fn list_rows(
     ), result_page AS (
         SELECT * FROM matching ORDER BY position, similarity DESC, created_at DESC, id DESC LIMIT {NOTES_PER_PAGE} OFFSET $10
     )
-    SELECT {columns}, {BOOK_IDS}, totals.note_count
+    SELECT {columns}, {book_values}, totals.note_count
     FROM (SELECT COUNT(*) AS note_count FROM matching) totals
     LEFT JOIN result_page p ON true
     LEFT JOIN notes n ON n.id=p.id

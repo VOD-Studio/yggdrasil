@@ -965,6 +965,17 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       log.tiptap.join(', '),
     );
 
+    log.requests.length = 0;
+    const notes = await page.goto(`${base}/admin/notes`);
+    await waitPageReady(page);
+    check(
+      '4 笔记列表直接输出工作稿摘要、筛选和快速记录，无需 WASM 或浏览器 API',
+      ((await notes?.text()) ?? '').includes('data-note-list-rows') &&
+        notes?.headers()['cache-control'] === 'private, no-store' &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
+
     log.codemirror.length = 0;
     await page.goto(`${base}/admin/system`);
     await hydrated(page);

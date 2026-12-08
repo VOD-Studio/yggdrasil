@@ -322,7 +322,12 @@ async function batchNotes(page: Playwright.Page, spy: FaultInjector) {
   const act = async (label: string, confirm?: string) => {
     const writesBefore = spy.count('batchactonnotes');
     const response = page.waitForResponse((r) => apiName(r.url()) === 'batchactonnotes');
-    const refreshed = page.waitForResponse((r) => apiName(r.url()) === 'listownednotes' && r.ok());
+    const refreshed = page.waitForResponse(
+      (r) =>
+        r.ok() &&
+        (apiName(r.url()) === 'listownednotes' ||
+          new URL(r.url()).pathname === '/admin/fragments/notes'),
+    );
     await btn(toolbar, label).click();
     if (confirm) {
       const dialog = page.getByRole('alertdialog');
@@ -356,12 +361,15 @@ async function batchNotes(page: Playwright.Page, spy: FaultInjector) {
       );
     }
     await page.goto(`${base}/admin/notes`);
-    const filtered = page.waitForResponse(
-      (r) =>
-        apiName(r.url()) === 'listownednotes' &&
-        r.ok() &&
-        r.request().postDataJSON().filter.query === prefix,
-    );
+    const filtered = page.waitForResponse((response) => {
+      if (!response.ok()) return false;
+      const url = new URL(response.url());
+      if (url.pathname === '/admin/fragments/notes') return url.searchParams.get('q') === prefix;
+      return (
+        apiName(response.url()) === 'listownednotes' &&
+        response.request().postDataJSON().filter.query === prefix
+      );
+    });
     await search.fill(prefix);
     await filtered;
     await selection(0).waitFor();
