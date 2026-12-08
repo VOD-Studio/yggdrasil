@@ -153,6 +153,8 @@ INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-0000000
       VT_BASE: base,
       SHOWCASE_BASE: base,
       SHOWCASE_ARTIFACT_DIR: artifacts,
+      REGRESSION_PUBLIC_NATIVE: process.env.REGRESSION_PUBLIC_NATIVE ?? (release ? '0' : '1'),
+      REGRESSION_CHANGELOG_NATIVE: process.env.REGRESSION_CHANGELOG_NATIVE ?? (release ? '0' : '1'),
       CHANGELOG_BASE: base,
       CHANGELOG_SCREENSHOTS: artifacts,
       WRITING_QA_DIR: artifacts,
