@@ -10,7 +10,6 @@ use crate::components::admin_layout::AdminLayout;
 
 pub mod assets;
 pub mod comments;
-pub mod logs;
 pub mod mcp;
 pub mod note_editor;
 pub mod notes;

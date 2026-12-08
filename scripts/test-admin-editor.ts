@@ -272,6 +272,16 @@ function instrumentAdmin() {
       return super.close();
     }
   };
+  w.addEventListener('DOMContentLoaded', () => {
+    w.addEventListener('pagehide', () => {
+      if (location.pathname === '/admin/logs') {
+        sessionStorage.setItem(
+          'admin-regression-logs-closed',
+          String(stats.streams.length > 0 && stats.streams.every((stream) => stream.closed)),
+        );
+      }
+    });
+  });
 }
 
 async function withAdminPage<T>(
@@ -597,11 +607,13 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
     'filter remount must close earlier EventSource instances',
   );
   await screenshot(page, 'light-logs-filter');
+  const nativeLogs = (await page.locator('html[data-page-ready="true"]').count()) > 0;
   await spa(page, '/admin/posts');
   assert(
-    await page.evaluate(() =>
-      (window as ScriptWindow).__adminRegression.streams.every((stream) => stream.closed),
-    ),
+    await page.evaluate((native) => {
+      if (native) return sessionStorage.getItem('admin-regression-logs-closed') === 'true';
+      return (window as ScriptWindow).__adminRegression.streams.every((stream) => stream.closed);
+    }, nativeLogs),
     'leaving logs must close the remaining EventSource',
   );
   pass('log level/search filtering reconnects once and closes prior streams on remount/unmount');

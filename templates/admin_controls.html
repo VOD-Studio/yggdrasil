@@ -1,0 +1,36 @@
+{% import "icons.html" as icons %}
+
+{% macro select(id, label, current, options) %}
+<div class="form-select" data-native-select>
+    <button id="{{ id }}" type="button" class="select-trigger field field-sm field-inline" aria-haspopup="listbox" aria-expanded="false" aria-label="{{ label }}">
+        <span class="select-value">{{ current }}</span>{{ icons::with_class(crate::components::ui::IconName::ChevronDown, 15, "select-chevron") }}
+    </button>
+    <div class="floating-scrim" hidden></div>
+    <div class="listbox listbox-centered listbox-split" data-placement="bottom" hidden>
+        <div class="listbox-filter" {% if options.len() <= 8 %}hidden{% endif %}>
+            <input id="{{ id }}-filter" class="field field-sm field-block" type="text" placeholder="筛选" autocomplete="off" aria-label="筛选选项">
+        </div>
+        <ul class="listbox-scroll" role="listbox" aria-labelledby="{{ id }}">
+            <li class="listbox-empty" role="presentation" hidden>没有匹配的选项</li>
+            {% for (value, text) in options %}
+            <li id="{{ id }}-opt-{{ loop.index0 }}" class="listbox-option" role="option" aria-selected="{{ loop.first }}" data-active="{{ loop.first }}" data-value="{{ value }}">
+                <span class="listbox-option-text"><span class="listbox-option-label">{{ text }}</span></span>
+                {{ icons::with_class(crate::components::ui::IconName::Check, 14, "listbox-check") }}
+            </li>
+            {% endfor %}
+        </ul>
+    </div>
+</div>
+{% endmacro %}
+
+{% macro number(id, value, min, max, step, unit) %}
+<div data-number-field>
+    <div class="field number-field">
+        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="减少" data-number-step="-1"{% if value <= min %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Minus, 14) }}</button>
+        <input id="{{ id }}" type="text" inputmode="numeric" value="{{ value }}" data-number-min="{{ min }}" data-number-max="{{ max }}" data-number-step="{{ step }}">
+        <span class="number-unit">{{ unit }}</span>
+        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="增加" data-number-step="1"{% if value >= max %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Plus, 14) }}</button>
+    </div>
+    <p id="{{ id }}-hint" class="field-hint" data-tone="danger" hidden>超出范围：请输入 {{ min }} 到 {{ max }} 之间的整数。</p>
+</div>
+{% endmacro %}

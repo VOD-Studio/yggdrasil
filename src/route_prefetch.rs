@@ -70,7 +70,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 mod wasm {
     use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::comments::AdminCommentsRoute;
-    use crate::pages::admin::logs::LogsRoute;
     use crate::pages::admin::mcp::McpRoute;
     use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
     use crate::pages::admin::notes::notebooks::NotebooksRoute;
@@ -125,7 +124,7 @@ mod wasm {
                     AdminPage::System => spawn_local(SystemRoute::preload()),
                     AdminPage::Runner => {}
                     AdminPage::Mcp => spawn_local(McpRoute::preload()),
-                    AdminPage::Logs => spawn_local(LogsRoute::preload()),
+                    AdminPage::Logs => {}
                     AdminPage::Settings => spawn_local(SettingsRoute::preload()),
                     AdminPage::Profile => {}
                 }

@@ -74,6 +74,8 @@ pub const FRIEND_WRITE_FEEDBACK_JS: &str = "/yggdrasil-core/yggdrasil-friend-wri
 pub const ADMIN_RUNNER_JS: &str = "/yggdrasil-core/yggdrasil-admin-runner.js";
 /// 个人资料的保存、上传和密码表单。
 pub const ADMIN_PROFILE_JS: &str = "/yggdrasil-core/yggdrasil-admin-profile.js";
+/// 日志筛选、历史分页与实时流。
+pub const ADMIN_LOGS_JS: &str = "/yggdrasil-core/yggdrasil-admin-logs.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -115,6 +117,7 @@ pub const ALL: &[&str] = &[
     FRIEND_WRITE_FEEDBACK_JS,
     ADMIN_RUNNER_JS,
     ADMIN_PROFILE_JS,
+    ADMIN_LOGS_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

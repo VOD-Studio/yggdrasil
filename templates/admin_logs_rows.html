@@ -1,0 +1,18 @@
+<div data-logs-rows data-dropped="{{ dropped }}" data-failed="{{ failed }}" {% if let Some(cursor) = cursor %}data-cursor="{{ cursor }}"{% endif %} style="display:contents">
+{% if entries.is_empty() %}
+    {% if failed %}
+    <p class="logs-empty" data-error="true">历史日志加载失败，请调整筛选后重试。</p>
+    {% else %}
+    <p class="logs-empty">当前筛选条件下没有日志。</p>
+    {% endif %}
+{% else %}
+    {% for entry in entries %}
+    <div class="logs-row" data-level="{{ entry.level }}" data-id="{{ entry.id }}">
+        <time datetime="{{ entry.ts.to_rfc3339() }}" title="{{ entry.ts.to_rfc3339() }}">{{ self.clock(entry) }}</time>
+        <span class="logs-level">{{ entry.level }}</span>
+        <button type="button" class="logs-target" title="只看这个 target">{{ entry.target }}</button>
+        <span class="logs-message">{{ entry.message }}</span>
+    </div>
+    {% endfor %}
+{% endif %}
+</div>

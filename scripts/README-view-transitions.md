@@ -46,7 +46,7 @@ bun scripts/test-view-transitions.ts
 - 可传单个场景参数：`public`、`reduced`、`unsupported`、`mobile`、`share`、`slow`、`chunk`、`admin`、`prefetch`；不传参数时运行 `all`，未知场景会报错退出。`VT_DEBUG=1` 输出原生过渡的快照名称与时间。
 - `share` 场景比较首页直达、首页→文章→首页的 SPA 往返、文章直达时的 description 与 Open Graph 描述、类型、地址和图片；检查每类标签恰好一个、往返不刷新文档，且没有 `pageerror`。
 - `chunk` 场景把 `/pkg/**` 的 `.wasm` 请求延迟 1200ms，模拟目标页分包超出 300ms 预算：协调器应跳过空过渡（`readyError === 'AbortError'`），旧正文子元素淡出（`html.is-route-pending`，期间 `pointer-events: none`），同一位置淡入目标页的路由骨架（`main > .route-pending`），分包到达后无空白帧地接上页面骨架或正文，随后新页进场且不重播动画；槽位在新页提交后移除。`chunk-late-skeleton-in-view` 先把旧页面滚到底部再触发，断言骨架槽位贴在视口顶部附近且骨架可见。「无空白帧」断言依赖 `DelayedSkeleton` 在 `is-route-pending` 仍存在时立即显示：若在页面挂载后出现空白帧且该段 `pending` 为假，说明协调器先于组件 Effect 撤了类，应改协调器而不是加定时器。中断场景使用请求屏障阻塞更新日志视图分包，确认首页仍在显示后，分别后退或点击归档；恢复目标路由后再释放迟到分包，核对它没有覆盖当前正文、骨架槽位已移除，随后继续真实点击导航。通过条件包含 URL、DOM 路由标记、正文标题、pending 清除、正文可见、文档未刷新，以及整个场景无 `pageerror` 和控制台 error；不再豁免 WASM panic。分包冷加载时接口慢同样会挂起路由（路由器等到数据到达才换页），因此 `slow` 场景在冷分包下走的也是这条路径；标题共享过渡的断言只在目标页按时渲染时要求 `readyError` 为空。
-- 可选的 `VT_ADMIN_USERNAME`、`VT_ADMIN_PASSWORD` 启用登录、后台子页面分包迟到骨架（`admin-chunk-late-skeleton`：延迟日志页分包，断言 `main > .admin-route-pending` 在顶栏下方可见且提交后移除）、后台分页／筛选／内层滚动恢复、预览返回与退出检查。凭据只从环境读取，不提交注册表单。退出接口固定为 `/api/logout`，结束时直接检查并撤销测试 Cookie 对应的会话；即使登录后的页面导航失败，也会请求退出并验证成功，清理失败会明确报错。
+- 可选的 `VT_ADMIN_USERNAME`、`VT_ADMIN_PASSWORD` 启用登录、后台子页面分包迟到骨架（`admin-chunk-late-skeleton`：延迟 MCP 页分包，断言 `main > .admin-route-pending` 在顶栏下方可见且提交后移除）、后台分页／筛选／内层滚动恢复、预览返回与退出检查。凭据只从环境读取，不提交注册表单。退出接口固定为 `/api/logout`，结束时直接检查并撤销测试 Cookie 对应的会话；即使登录后的页面导航失败，也会请求退出并验证成功，清理失败会明确报错。
 
 后台分页与预览使用浏览器请求拦截生成临时响应，预览正文替换为简短占位，以单独验证动画和网络等待。测试不创建、修改或删除文章，不把临时数据写入数据库。搜索、标签和归档的主流程使用真实站点响应。标签与归档列表已不显示封面，因此不再运行旧的列表封面成功／失败／超时场景。
 

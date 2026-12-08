@@ -124,54 +124,65 @@ admin_endpoint! {
         limit: i32,
     ) -> Result<LogsPage, ApiError> {
         let _user = crate::api::auth::admin_user_request(headers).await?;
-        let filter = LogFilter::new(levels, target, query)?;
-        let limit = limit.clamp(1, MAX_PAGE_LIMIT) as i64;
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        let (mut conditions, mut params) = filter.conditions();
-        if let Some(before) = &before_id {
-            params.push(before);
-            conditions.push(format!("id < ${}", params.len()));
-        }
-        params.push(&limit);
-        let limit_idx = params.len();
-
-        let rows = client
-            .query(
-                &format!(
-                    "SELECT id, ts, level, target, message FROM logs {} \
-                     ORDER BY id DESC LIMIT ${limit_idx}",
-                    where_clause(&conditions)
-                ),
-                &params,
-            )
-            .await
-            .map_err(AppError::query)?;
-
-        let entries: Vec<LogEntry> = rows
-            .iter()
-            .map(|r| LogEntry {
-                id: r.get(0),
-                ts: r.get(1),
-                level: r.get(2),
-                target: r.get(3),
-                message: r.get(4),
-            })
-            .collect();
-
-        // 满页才给游标：最后一行的 id 即下一页的 before_id。
-        let next_cursor = if entries.len() as i64 == limit {
-            entries.last().map(|e| e.id)
-        } else {
-            None
-        };
-
-        Ok(LogsPage {
-            entries,
-            next_cursor,
-            dropped: capture::dropped_count(),
-        })
+        load_history(levels, target, query, before_id, limit).await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_history(
+    levels: Vec<String>,
+    target: Option<String>,
+    query: Option<String>,
+    before_id: Option<i64>,
+    limit: i32,
+) -> Result<LogsPage, ApiError> {
+    let filter = LogFilter::new(levels, target, query)?;
+    let limit = limit.clamp(1, MAX_PAGE_LIMIT) as i64;
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+
+    let (mut conditions, mut params) = filter.conditions();
+    if let Some(before) = &before_id {
+        params.push(before);
+        conditions.push(format!("id < ${}", params.len()));
+    }
+    params.push(&limit);
+    let limit_idx = params.len();
+
+    let rows = client
+        .query(
+            &format!(
+                "SELECT id, ts, level, target, message FROM logs {} \
+                 ORDER BY id DESC LIMIT ${limit_idx}",
+                where_clause(&conditions)
+            ),
+            &params,
+        )
+        .await
+        .map_err(AppError::query)?;
+
+    let entries: Vec<LogEntry> = rows
+        .iter()
+        .map(|r| LogEntry {
+            id: r.get(0),
+            ts: r.get(1),
+            level: r.get(2),
+            target: r.get(3),
+            message: r.get(4),
+        })
+        .collect();
+
+    // 满页才给游标：最后一行的 id 即下一页的 before_id。
+    let next_cursor = if entries.len() as i64 == limit {
+        entries.last().map(|e| e.id)
+    } else {
+        None
+    };
+
+    Ok(LogsPage {
+        entries,
+        next_cursor,
+        dropped: capture::dropped_count(),
+    })
 }
 
 admin_endpoint! {
@@ -223,19 +234,24 @@ admin_endpoint! {
     /// 日志 target 去重列表（moka 缓存 60s TTL）。
     pub async fn get_log_targets() -> Result<Vec<String>, ApiError> {
         let _user = crate::api::auth::admin_user_request(headers).await?;
-        let (cache_gen, cached) = crate::cache::get_log_targets().await;
-        if let Some(cached) = cached {
-            return Ok(cached);
-        }
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let rows = client
-            .query("SELECT DISTINCT target FROM logs ORDER BY target", &[])
-            .await
-            .map_err(AppError::query)?;
-        let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
-        crate::cache::set_log_targets(cache_gen, targets.clone()).await;
-        Ok(targets)
+        load_targets().await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_targets() -> Result<Vec<String>, ApiError> {
+    let (cache_gen, cached) = crate::cache::get_log_targets().await;
+    if let Some(cached) = cached {
+        return Ok(cached);
+    }
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let rows = client
+        .query("SELECT DISTINCT target FROM logs ORDER BY target", &[])
+        .await
+        .map_err(AppError::query)?;
+    let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
+    crate::cache::set_log_targets(cache_gen, targets.clone()).await;
+    Ok(targets)
 }
 
 admin_endpoint! {

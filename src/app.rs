@@ -19,7 +19,6 @@ use crate::context::{ShowcaseFilters, UserContext};
 use crate::navigation::{NavigationBridge, RouteMarker, RouteProgress};
 use crate::pages::admin::assets::AssetsRoute;
 use crate::pages::admin::comments::AdminCommentsRoute;
-use crate::pages::admin::logs::LogsRoute;
 use crate::pages::admin::mcp::McpRoute;
 use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
 use crate::pages::admin::notes::notebooks::NotebooksRoute;
@@ -228,7 +227,6 @@ pub fn App() -> impl IntoView {
                         />
                         <Route path=path!("system") view={Lazy::<SystemRoute>::new()}/>
                         <Route path=path!("mcp") view={Lazy::<McpRoute>::new()}/>
-                        <Route path=path!("logs") view={Lazy::<LogsRoute>::new()}/>
                         <Route path=path!("settings") view={Lazy::<SettingsRoute>::new()}/>
                     </ParentRoute>
                 </Routes>

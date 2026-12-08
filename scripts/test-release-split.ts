@@ -868,6 +868,20 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         ),
     );
 
+    log.requests.length = 0;
+    const logs = await page.goto(`${base}/admin/logs`);
+    await waitPageReady(page);
+    await page.getByText('已连接', { exact: true }).waitFor();
+    check(
+      '4 运行日志首屏直接输出历史区，仅连接实时流',
+      ((await logs?.text()) ?? '').includes('data-logs-rows') &&
+        log.wasm.length === 0 &&
+        log.requests.some((path) => path.startsWith('/api/logs/stream?')) &&
+        log.requests.every(
+          (path) => !path.startsWith('/api/') || path.startsWith('/api/logs/stream?'),
+        ),
+    );
+
     await page.goto(`${base}/admin/posts`);
     await hydrated(page);
     check(

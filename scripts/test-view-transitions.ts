@@ -1073,21 +1073,21 @@ async function admin() {
     await settle(page);
     await push(page, '/admin/posts');
     await page.locator('a[data-vt-post-link]').first().waitFor();
-    const logsChunk = /\/pkg\/split___logs_route_view_.*\.wasm(?:\?|$)/;
-    await delayRoute(page, logsChunk, 1200);
+    const mcpChunk = /\/pkg\/split___mcp_route_view_.*\.wasm(?:\?|$)/;
+    await delayRoute(page, mcpChunk, 1200);
     try {
       await assertLateChunkSkeleton(page, {
-        route: '/admin/logs',
+        route: '/admin/mcp',
         slotSelector: 'main > .admin-route-pending',
         skeletonSelector: 'main .admin-route-pending .skeleton',
         slotMissingMsg: 'admin route skeleton slot must be displayed',
         skeletonMsg: 'admin route skeleton must be visible in the viewport',
-        waitDone: () => ready(page, '/admin/logs'),
+        waitDone: () => ready(page, '/admin/mcp'),
         assertSlotRemoved: true,
         passName: 'admin-chunk-late-skeleton',
       });
     } finally {
-      await page.unroute(logsChunk);
+      await page.unroute(mcpChunk);
     }
 
     await push(page, '/admin/posts');
