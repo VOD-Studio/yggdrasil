@@ -14,7 +14,7 @@ interface Initial extends Omit<SettingsSeed, 'version'> {
 
 declare global {
   interface Window {
-    __closeLightboxFor?: (owner: string) => void;
+    __closeLightboxFor: (owner: string) => void;
   }
 }
 
