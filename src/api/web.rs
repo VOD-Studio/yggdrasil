@@ -37,8 +37,9 @@ macro_rules! post_endpoints {
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     use crate::api::code_runner::{execute as runner, ExecRequest};
+    use crate::api::notes::request as owner_notes;
     use crate::api::{changelog, comments, friends, notes, posts, settings, writing_guide};
-    use crate::models::note::NoteFilter;
+    use crate::models::note::{NoteAction, NoteBatchTarget, NoteDraft, NoteFilter, NotebookInput};
     use crate::pages::components_showcase;
 
     post_endpoints! {
@@ -67,6 +68,19 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "note_stats" => NoteStatsSummary {} => notes::note_stats,
         "get_note_context" => GetNoteContext { slug: String, book: Option<i32> } => notes::get_note_context,
         "list_notebooks" => ListNotebooks {} => notes::list_notebooks,
+        "list_owned_notes" => ListOwnedNotes { filter: NoteFilter } => owner_notes::list_owned_notes [headers],
+        "get_owned_note" => GetOwnedNote { id: i32, version: Option<i32> } => owner_notes::get_owned_note [headers],
+        "save_note" => SaveNote { draft: NoteDraft, before_notebooks: Option<Vec<i32>> } => owner_notes::save_note [headers],
+        "act_on_note" => ActOnNote { id: i32, expected_version: i32, action: NoteAction } => owner_notes::act_on_note [headers],
+        "batch_act_on_notes" => BatchActOnNotes { targets: Vec<NoteBatchTarget>, action: NoteAction } => owner_notes::batch_act_on_notes [headers],
+        "note_history" => NoteHistory { id: i32 } => owner_notes::note_history [headers],
+        "owned_notebooks" => OwnedNotebooks {} => owner_notes::owned_notebooks [headers],
+        "save_notebook" => SaveNotebook { input: NotebookInput } => owner_notes::save_notebook [headers],
+        "notebook_candidates" => NotebookCandidatesList { id: i32, query: String, page: i32, only_missing: bool } => owner_notes::notebook_candidates [headers],
+        "add_notebook_notes" => AddNotebookNotes { id: i32, note_ids: Vec<i32> } => owner_notes::add_notebook_notes [headers],
+        "reorder_notebook" => ReorderNotebook { id: i32, note_ids: Vec<i32> } => owner_notes::reorder_notebook [headers],
+        "archive_notebook" => ArchiveNotebook { id: i32, archived: bool } => owner_notes::archive_notebook [headers],
+        "notebook_order" => NotebookOrder { id: i32 } => owner_notes::notebook_order [headers],
         "get_comments" => GetComments { post_id: i32 } => comments::get_comments,
         "check_pending_status" => CheckPendingStatus { ids: Vec<i64> } => comments::check_pending_status_request [headers],
         "start_exec" => StartExec { req: ExecRequest } => runner::start_exec_request [headers],

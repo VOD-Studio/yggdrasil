@@ -15,8 +15,6 @@ use leptos::prelude::*;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
-use crate::auth::session::get_session_from_ctx;
-#[cfg(feature = "server")]
 use crate::auth::{password, session};
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
@@ -474,9 +472,19 @@ pub(crate) async fn current_user_request(
 ///
 /// 供其它服务端接口内部调用。
 pub async fn get_current_admin_user() -> Result<SessionUser, ApiError> {
-    let token = get_session_from_ctx().ok_or_else(|| ApiError::Unauthorized("未登录".into()))?;
+    let headers = crate::request_ctx::request_headers();
+    admin_user_request(headers.as_ref()).await
+}
 
-    let session_user = get_user_by_token(&token)
+#[cfg(feature = "server")]
+pub(crate) async fn admin_user_request(
+    headers: Option<&HeaderMap>,
+) -> Result<SessionUser, ApiError> {
+    let token = headers
+        .and_then(session::session_from_headers)
+        .ok_or_else(|| ApiError::Unauthorized("未登录".into()))?;
+
+    let session_user = get_user_by_token(token)
         .await?
         .ok_or_else(|| ApiError::Unauthorized("会话已过期".into()))?;
 
