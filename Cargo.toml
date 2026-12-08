@@ -21,6 +21,7 @@ leptos_router = { version = "=0.8.17" }
 leptos_meta = { version = "=0.8.7" }
 leptos_axum = { version = "=0.8.10", optional = true }
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std"], optional = true }
+base64 = { version = "0.22", optional = true }
 percent-encoding = "2"
 serde = { version = "1.0", features = ["derive"] }
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "fs", "io-util", "time", "sync", "signal"], optional = true }
@@ -165,6 +166,7 @@ server = [
     "leptos_router/ssr",
     "dep:leptos_axum",
     "dep:askama",
+    "dep:base64",
     "dep:tokio",
     "dep:tokio-postgres",
     "dep:deadpool-postgres",

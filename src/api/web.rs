@@ -4,15 +4,13 @@ use std::future::Future;
 
 use axum::body::to_bytes;
 use axum::extract::Request;
-use axum::http::header::{ACCEPT, REFERER, SET_COOKIE};
-use axum::http::{HeaderMap, HeaderValue};
-use axum::response::Response;
+use axum::http::header::{ACCEPT, CONTENT_TYPE, LOCATION, REFERER, SET_COOKIE};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use axum::{routing::post, RequestExt, Router};
-use leptos::server_fn::{
-    codec::{IntoRes, Json},
-    error::{FromServerFnError, ServerFnError, ServerFnUrlError},
-    response::Res,
-};
+use base64::{engine::general_purpose::URL_SAFE, Engine};
+use leptos::prelude::ServerFnError;
+use reqwest::Url;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::api::auth::{self, AuthResponse};
@@ -174,7 +172,7 @@ fn session_reply(
     (result, headers)
 }
 
-/// 旧页面调用原 URL。使用相同的编解码与表单回跳，处理器直接运行在 Axum 中。
+/// 浏览器保持原 JSON 协议和表单回跳，处理器直接运行在 Axum 中。
 async fn legacy_json<Args, Output, Fut>(
     path: &'static str,
     request: Request,
@@ -185,56 +183,72 @@ where
     Output: Serialize + Send,
     Fut: Future<Output = (Result<Output, ApiError>, HeaderMap)>,
 {
-    let headers = request.headers();
-    let mut form_target = headers
+    // 先应用和旧端点相同的 Axum 包体上限，再移交原请求头。
+    let (parts, body) = request.with_limited_body().into_parts();
+    let form_target = parts
+        .headers
         .get(ACCEPT)
         .and_then(|value| value.to_str().ok())
         .filter(|accept| accept.contains("text/html"))
         .map(|_| {
-            headers
+            parts
+                .headers
                 .get(REFERER)
                 .and_then(|value| value.to_str().ok())
                 .unwrap_or("/")
                 .to_owned()
         });
-    // 先应用和旧端点相同的 Axum 包体上限，再移交原请求头。
-    let (parts, body) = request.with_limited_body().into_parts();
     let args = to_bytes(body, usize::MAX)
         .await
         .map_err(|error| error.to_string())
         .and_then(|body| serde_json::from_slice(&body).map_err(|error| error.to_string()));
-    let (output, response_headers) = match args {
+    let (output, mut headers) = match args {
         Ok(args) => handler(args, parts.headers).await,
         Err(message) => (
             Err(ApiError::Framework(ServerFnError::Deserialization(message))),
             HeaderMap::new(),
         ),
     };
-    let result = match output {
-        Ok(output) => IntoRes::<Json, Response, ApiError>::into_res(output).await,
-        Err(error) => Err(error),
-    };
-    let mut response = match result {
-        Ok(response) => {
-            if let Some(target) = form_target.as_mut() {
-                ServerFnUrlError::<ApiError>::strip_error_info(target);
-            }
-            response
-        }
+    let output = output.and_then(|output| {
+        serde_json::to_vec(&output)
+            .map_err(|error| ApiError::Framework(ServerFnError::Serialization(error.to_string())))
+    });
+    let (mut status, body, redirect) = match output {
+        Ok(body) => (StatusCode::OK, body, form_target.map(clear_form_error)),
         Err(error) => {
-            let mut response = Response::error_response(path, error.ser());
-            response.content_type("application/json");
-            if let Some(target) = form_target.as_mut() {
-                if let Ok(encoded) = ServerFnUrlError::new(path, error).to_url(target) {
-                    *target = encoded.into();
-                }
-            }
-            response
+            let body = serde_json::to_vec(&error).expect("API 错误只含可序列化的文本和类别");
+            let redirect = form_target.map(|target| add_form_error(target, path, &body));
+            headers.insert("serverfnerror", HeaderValue::from_static(path));
+            (StatusCode::INTERNAL_SERVER_ERROR, body, redirect)
         }
     };
-    if let Some(target) = form_target {
-        response.redirect(&target);
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    if let Some(target) = redirect.and_then(|target| HeaderValue::from_str(&target).ok()) {
+        headers.insert(LOCATION, target);
+        status = StatusCode::FOUND;
     }
-    response.headers_mut().extend(response_headers);
-    response
+    (status, headers, body).into_response()
+}
+
+fn clear_form_error(target: String) -> String {
+    let Ok(mut url) = Url::parse(&target) else {
+        return target;
+    };
+    let pairs: Vec<_> = url
+        .query_pairs()
+        .filter(|(name, _)| name != "__path" && name != "__err")
+        .map(|(name, value)| (name.into_owned(), value.into_owned()))
+        .collect();
+    url.query_pairs_mut().clear().extend_pairs(pairs);
+    url.into()
+}
+
+fn add_form_error(target: String, path: &str, body: &[u8]) -> String {
+    let Ok(mut url) = Url::parse(&target) else {
+        return target;
+    };
+    url.query_pairs_mut()
+        .append_pair("__path", path)
+        .append_pair("__err", &URL_SAFE.encode(body));
+    url.into()
 }
