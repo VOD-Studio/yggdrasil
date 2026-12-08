@@ -10,7 +10,7 @@ use leptos::prelude::*;
 use std::sync::Arc;
 
 #[cfg(feature = "server")]
-use super::helpers::{get_current_admin_user, row_to_post_full};
+use super::helpers::row_to_post_full;
 #[cfg(feature = "server")]
 use super::queries::{self, POST_TAGS_AGG, POST_TAGS_FROM};
 #[cfg(feature = "server")]
@@ -23,13 +23,15 @@ use crate::db::pool::get_conn;
 #[cfg(feature = "server")]
 use crate::models::{post::Post, public_post::PublicPost};
 
-/// 根据文章 id 获取详情（admin 权限，不缓存）。
-#[server(GetPostById, endpoint = "get_post_by_id", input = leptos::server_fn::codec::Json)]
-pub async fn get_post_by_id(post_id: i32) -> Result<SinglePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let post = queries::fetch_post_by_id(&client, post_id, None).await?;
-    Ok(SinglePostResponse { post })
+admin_endpoint! {
+    GetPostById, "get_post_by_id", get_post_by_id_request(headers);
+    /// 根据文章 id 获取详情（admin 权限，不缓存）。
+    pub async fn get_post_by_id(post_id: i32) -> Result<SinglePostResponse, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let post = queries::fetch_post_by_id(&client, post_id, None).await?;
+        Ok(SinglePostResponse { post })
+    }
 }
 
 /// 旧客户端的公开文章详情接口，返回包含 Markdown 的完整响应。
@@ -115,13 +117,15 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
     }
 }
 
-/// 管理员按 slug 预览文章（含草稿），不缓存、不带上下篇导航。
-#[server(GetPostPreview, endpoint = "get_post_preview", input = leptos::server_fn::codec::Json)]
-pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let post = queries::fetch_post_by_slug(&client, &slug, false).await?;
-    Ok(SinglePostResponse { post })
+admin_endpoint! {
+    GetPostPreview, "get_post_preview", get_post_preview_request(headers);
+    /// 管理员按 slug 预览文章（含草稿），不缓存、不带上下篇导航。
+    pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let post = queries::fetch_post_by_slug(&client, &slug, false).await?;
+        Ok(SinglePostResponse { post })
+    }
 }
 
 /// 获取最新一篇已发布文章的目录预览；没有文章或文章没有小节时返回 `None`。

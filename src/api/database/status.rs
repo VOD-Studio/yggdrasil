@@ -9,11 +9,8 @@ use crate::api::error::ApiError;
 #[cfg(target_arch = "wasm32")]
 use crate::models::rfc3339;
 use chrono::{DateTime, Utc};
-use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -82,147 +79,149 @@ pub struct ConnInfo {
     pub query_duration_secs: Option<f64>,
 }
 
-/// 获取数据库运行状态（只读，管理员）。
-#[server(GetDbStatus, endpoint = "get_db_status", input = leptos::server_fn::codec::Json)]
-pub async fn get_db_status() -> Result<DbStatus, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
+admin_endpoint! {
+    GetDbStatus, "get_db_status", get_db_status_request(headers);
+    /// 获取数据库运行状态（只读，管理员）。
+    pub async fn get_db_status() -> Result<DbStatus, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
 
-    // 数据库总大小
-    let db_size: i64 = client
-        .query_one("SELECT pg_database_size(current_database())", &[])
-        .await
-        .map_err(AppError::query)?
-        .get(0);
+        // 数据库总大小
+        let db_size: i64 = client
+            .query_one("SELECT pg_database_size(current_database())", &[])
+            .await
+            .map_err(AppError::query)?
+            .get(0);
 
-    // count(*) 原生返回 bigint(int8)，与 setting::int 一并转 int4 以匹配 i32。
-    let conn_row = client
-        .query_one(
-            "SELECT count(*)::int, \
-             (SELECT setting::int FROM pg_settings WHERE name = 'max_connections') \
-             FROM pg_stat_activity WHERE datname = current_database()",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let total_conn: i32 = conn_row.get(0);
-    let max_conn: i32 = conn_row.get(1);
+        // count(*) 原生返回 bigint(int8)，与 setting::int 一并转 int4 以匹配 i32。
+        let conn_row = client
+            .query_one(
+                "SELECT count(*)::int, \
+                 (SELECT setting::int FROM pg_settings WHERE name = 'max_connections') \
+                 FROM pg_stat_activity WHERE datname = current_database()",
+                &[],
+            )
+            .await
+            .map_err(AppError::query)?;
+        let total_conn: i32 = conn_row.get(0);
+        let max_conn: i32 = conn_row.get(1);
 
-    let migration = client
-        .query_opt(
-            "SELECT version, applied_at FROM schema_migrations \
-             ORDER BY applied_at DESC LIMIT 1",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let (migration_version, migration_applied_at) = match migration {
-        Some(row) => (Some(row.get(0)), Some(row.get(1))),
-        None => (None, None),
-    };
-
-    // 小表走真实 COUNT(*)，超过 100MB 降级为 reltuples 估算避免全表扫描。
-    const COUNT_SIZE_THRESHOLD: i64 = 100 * 1024 * 1024;
-    let table_rows = client
-        .query(
-            "SELECT c.relname, c.reltuples::bigint, pg_relation_size(c.oid), \
-             pg_total_relation_size(c.oid) - pg_relation_size(c.oid), \
-             pg_total_relation_size(c.oid), s.last_vacuum, s.last_analyze, \
-             s.n_dead_tup, s.n_live_tup \
-             FROM pg_class c \
-             JOIN pg_namespace n ON n.oid = c.relnamespace \
-             LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid \
-             WHERE c.relkind = 'r' AND n.nspname = 'public' \
-             ORDER BY pg_total_relation_size(c.oid) DESC",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let mut tables = Vec::with_capacity(table_rows.len());
-    for r in table_rows {
-        let name: String = r.get(0);
-        let reltuples: i64 = r.get(1);
-        let total_size: i64 = r.get(4);
-        // 表名可能含大写/特殊字符，需 PG 标识符双引号转义。
-        let (row_count, estimated) = if total_size < COUNT_SIZE_THRESHOLD {
-            let ident = format!("\"{}\"", name.replace('"', "\"\""));
-            let cnt: i64 = client
-                .query_one(&format!("SELECT count(*)::bigint FROM {}", ident), &[])
-                .await
-                .map_err(AppError::query)?
-                .get(0);
-            (cnt, false)
-        } else {
-            (reltuples, true)
+        let migration = client
+            .query_opt(
+                "SELECT version, applied_at FROM schema_migrations \
+                 ORDER BY applied_at DESC LIMIT 1",
+                &[],
+            )
+            .await
+            .map_err(AppError::query)?;
+        let (migration_version, migration_applied_at) = match migration {
+            Some(row) => (Some(row.get(0)), Some(row.get(1))),
+            None => (None, None),
         };
-        tables.push(TableInfo {
-            name,
-            row_count,
-            row_count_estimated: estimated,
-            table_size_bytes: r.get(2),
-            index_size_bytes: r.get(3),
-            total_size_bytes: total_size,
-            last_vacuum: r.get(5),
-            last_analyze: r.get(6),
-            dead_tuples: r.get(7),
-            live_tuples: r.get(8),
-        });
+
+        // 小表走真实 COUNT(*)，超过 100MB 降级为 reltuples 估算避免全表扫描。
+        const COUNT_SIZE_THRESHOLD: i64 = 100 * 1024 * 1024;
+        let table_rows = client
+            .query(
+                "SELECT c.relname, c.reltuples::bigint, pg_relation_size(c.oid), \
+                 pg_total_relation_size(c.oid) - pg_relation_size(c.oid), \
+                 pg_total_relation_size(c.oid), s.last_vacuum, s.last_analyze, \
+                 s.n_dead_tup, s.n_live_tup \
+                 FROM pg_class c \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 LEFT JOIN pg_stat_user_tables s ON s.relid = c.oid \
+                 WHERE c.relkind = 'r' AND n.nspname = 'public' \
+                 ORDER BY pg_total_relation_size(c.oid) DESC",
+                &[],
+            )
+            .await
+            .map_err(AppError::query)?;
+        let mut tables = Vec::with_capacity(table_rows.len());
+        for r in table_rows {
+            let name: String = r.get(0);
+            let reltuples: i64 = r.get(1);
+            let total_size: i64 = r.get(4);
+            // 表名可能含大写/特殊字符，需 PG 标识符双引号转义。
+            let (row_count, estimated) = if total_size < COUNT_SIZE_THRESHOLD {
+                let ident = format!("\"{}\"", name.replace('"', "\"\""));
+                let cnt: i64 = client
+                    .query_one(&format!("SELECT count(*)::bigint FROM {}", ident), &[])
+                    .await
+                    .map_err(AppError::query)?
+                    .get(0);
+                (cnt, false)
+            } else {
+                (reltuples, true)
+            };
+            tables.push(TableInfo {
+                name,
+                row_count,
+                row_count_estimated: estimated,
+                table_size_bytes: r.get(2),
+                index_size_bytes: r.get(3),
+                total_size_bytes: total_size,
+                last_vacuum: r.get(5),
+                last_analyze: r.get(6),
+                dead_tuples: r.get(7),
+                live_tuples: r.get(8),
+            });
+        }
+
+        let index_rows = client
+            .query(
+                "SELECT c.relname AS index_name, cl.relname AS table_name, \
+                 pg_relation_size(c.oid) \
+                 FROM pg_class c \
+                 JOIN pg_index i ON i.indexrelid = c.oid \
+                 JOIN pg_class cl ON cl.oid = i.indrelid \
+                 JOIN pg_namespace n ON n.oid = cl.relnamespace \
+                 WHERE n.nspname = 'public' \
+                 ORDER BY pg_relation_size(c.oid) DESC LIMIT 10",
+                &[],
+            )
+            .await
+            .map_err(AppError::query)?;
+        let top_indexes = index_rows
+            .into_iter()
+            .map(|r| IndexInfo {
+                name: r.get(0),
+                table_name: r.get(1),
+                size_bytes: r.get(2),
+            })
+            .collect();
+
+        // 过滤自身 pid；extract(epoch) 返回 numeric，显式转 double precision 匹配 f64。
+        let conn_rows = client
+            .query(
+                "SELECT pid, usename, state, query, \
+                 extract(epoch FROM now() - query_start)::double precision \
+                 FROM pg_stat_activity \
+                 WHERE datname = current_database() AND pid <> pg_backend_pid() \
+                 ORDER BY query_start DESC NULLS LAST LIMIT 50",
+                &[],
+            )
+            .await
+            .map_err(AppError::query)?;
+        let active_connections = conn_rows
+            .into_iter()
+            .map(|r| ConnInfo {
+                pid: r.get(0),
+                user: r.get::<_, Option<String>>(1).unwrap_or_default(),
+                state: r.get(2),
+                query: r.get(3),
+                query_duration_secs: r.get(4),
+            })
+            .collect();
+
+        Ok(DbStatus {
+            db_size_bytes: db_size,
+            total_connections: total_conn,
+            max_connections: max_conn,
+            migration_version,
+            migration_applied_at,
+            tables,
+            top_indexes,
+            active_connections,
+        })
     }
-
-    let index_rows = client
-        .query(
-            "SELECT c.relname AS index_name, cl.relname AS table_name, \
-             pg_relation_size(c.oid) \
-             FROM pg_class c \
-             JOIN pg_index i ON i.indexrelid = c.oid \
-             JOIN pg_class cl ON cl.oid = i.indrelid \
-             JOIN pg_namespace n ON n.oid = cl.relnamespace \
-             WHERE n.nspname = 'public' \
-             ORDER BY pg_relation_size(c.oid) DESC LIMIT 10",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let top_indexes = index_rows
-        .into_iter()
-        .map(|r| IndexInfo {
-            name: r.get(0),
-            table_name: r.get(1),
-            size_bytes: r.get(2),
-        })
-        .collect();
-
-    // 过滤自身 pid；extract(epoch) 返回 numeric，显式转 double precision 匹配 f64。
-    let conn_rows = client
-        .query(
-            "SELECT pid, usename, state, query, \
-             extract(epoch FROM now() - query_start)::double precision \
-             FROM pg_stat_activity \
-             WHERE datname = current_database() AND pid <> pg_backend_pid() \
-             ORDER BY query_start DESC NULLS LAST LIMIT 50",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?;
-    let active_connections = conn_rows
-        .into_iter()
-        .map(|r| ConnInfo {
-            pid: r.get(0),
-            user: r.get::<_, Option<String>>(1).unwrap_or_default(),
-            state: r.get(2),
-            query: r.get(3),
-            query_duration_secs: r.get(4),
-        })
-        .collect();
-
-    Ok(DbStatus {
-        db_size_bytes: db_size,
-        total_connections: total_conn,
-        max_connections: max_conn,
-        migration_version,
-        migration_applied_at,
-        tables,
-        top_indexes,
-        active_connections,
-    })
 }

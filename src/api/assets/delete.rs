@@ -6,15 +6,16 @@
 //! Leptos server function，注册在 `/api` 路径下，仅 admin 可用。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 use super::types::{AssetOpResponse, BatchDeleteAssetsResponse, PurgeOrphansResponse};
 
-/// 更新素材 alt（管理性备注，不回写已有文章 HTML）。
-#[server(UpdateAssetAlt, endpoint = "update_asset_alt", input = leptos::server_fn::codec::Json)]
-pub async fn update_asset_alt(id: String, alt: String) -> Result<AssetOpResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    update_asset_alt_impl(id, alt).await
+admin_endpoint! {
+    UpdateAssetAlt, "update_asset_alt", update_asset_alt_request(headers);
+    /// 更新素材 alt（管理性备注，不回写已有文章 HTML）。
+    pub async fn update_asset_alt(id: String, alt: String) -> Result<AssetOpResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        update_asset_alt_impl(id, alt).await
+    }
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
@@ -49,14 +50,16 @@ pub(crate) async fn update_asset_alt_impl(
     Ok(AssetOpResponse::ok("alt 已更新".to_string()))
 }
 
-/// 删除单张素材。
-///
-/// 引用中 → `Ok(success:false)` + 引用文章列表（业务拒绝不走 Err）；
-/// 孤儿 → 物理删除文件、DB 行（refs 级联）与派生缓存。
-#[server(DeleteAsset, endpoint = "delete_asset", input = leptos::server_fn::codec::Json)]
-pub async fn delete_asset(id: String) -> Result<AssetOpResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    delete_asset_impl(id).await
+admin_endpoint! {
+    DeleteAsset, "delete_asset", delete_asset_request(headers);
+    /// 删除单张素材。
+    ///
+    /// 引用中 → `Ok(success:false)` + 引用文章列表（业务拒绝不走 Err）；
+    /// 孤儿 → 物理删除文件、DB 行（refs 级联）与派生缓存。
+    pub async fn delete_asset(id: String) -> Result<AssetOpResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        delete_asset_impl(id).await
+    }
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
@@ -182,15 +185,17 @@ pub(crate) async fn delete_asset_impl(id: String) -> Result<AssetOpResponse, Api
     Ok(AssetOpResponse::ok("已删除".to_string()))
 }
 
-/// 批量删除素材。
-///
-/// 逐项做引用检查：被引用的跳过（保护语义与单删一致），无引用的硬删除
-/// （文件 + DB 行 + 派生缓存）。非法 id 计入失败，不存在的 id 静默忽略。
-/// 返回删除/跳过/失败统计，供批量操作条展示。
-#[server(BatchDeleteAssets, endpoint = "batch_delete_assets", input = leptos::server_fn::codec::Json)]
-pub async fn batch_delete_assets(ids: Vec<String>) -> Result<BatchDeleteAssetsResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    batch_delete_assets_impl(ids).await
+admin_endpoint! {
+    BatchDeleteAssets, "batch_delete_assets", batch_delete_assets_request(headers);
+    /// 批量删除素材。
+    ///
+    /// 逐项做引用检查：被引用的跳过（保护语义与单删一致），无引用的硬删除
+    /// （文件 + DB 行 + 派生缓存）。非法 id 计入失败，不存在的 id 静默忽略。
+    /// 返回删除/跳过/失败统计，供批量操作条展示。
+    pub async fn batch_delete_assets(ids: Vec<String>) -> Result<BatchDeleteAssetsResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        batch_delete_assets_impl(ids).await
+    }
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。
@@ -303,14 +308,16 @@ async fn remove_asset_files(deleted: Vec<(String, i64)>) -> i64 {
     failures
 }
 
-/// 一键清理孤儿素材：无引用且 created_at 早于 7 天保护窗。
-///
-/// 先提交 DB 删除，再逐项删文件（容忍单项失败）。
-/// 返回清理数量、释放字节数与文件删除失败数。
-#[server(PurgeOrphanAssets, endpoint = "purge_orphan_assets", input = leptos::server_fn::codec::Json)]
-pub async fn purge_orphan_assets() -> Result<PurgeOrphansResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    purge_orphan_assets_impl(super::list::PURGE_GRACE_DAYS).await
+admin_endpoint! {
+    PurgeOrphanAssets, "purge_orphan_assets", purge_orphan_assets_request(headers);
+    /// 一键清理孤儿素材：无引用且 created_at 早于 7 天保护窗。
+    ///
+    /// 先提交 DB 删除，再逐项删文件（容忍单项失败）。
+    /// 返回清理数量、释放字节数与文件删除失败数。
+    pub async fn purge_orphan_assets() -> Result<PurgeOrphansResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        purge_orphan_assets_impl(super::list::PURGE_GRACE_DAYS).await
+    }
 }
 
 /// 删除超过 `retention_days` 的孤儿素材；管理端与定时任务共用。

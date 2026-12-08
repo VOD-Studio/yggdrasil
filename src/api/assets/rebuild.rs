@@ -9,7 +9,6 @@
 //! 幂等性由「手动触发」语义承载，非常态路径。Leptos server function，仅 admin 可用。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 use super::types::RebuildAssetsResponse;
 
@@ -90,11 +89,13 @@ fn walk_images(
     Ok(())
 }
 
-/// 全量重建素材索引。
-#[server(RebuildAssetsIndex, endpoint = "rebuild_assets_index", input = leptos::server_fn::codec::Json)]
-pub async fn rebuild_assets_index() -> Result<RebuildAssetsResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    rebuild_assets_index_impl().await
+admin_endpoint! {
+    RebuildAssetsIndex, "rebuild_assets_index", rebuild_assets_index_request(headers);
+    /// 全量重建素材索引。
+    pub async fn rebuild_assets_index() -> Result<RebuildAssetsResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        rebuild_assets_index_impl().await
+    }
 }
 
 /// 共享素材操作；调用方须先完成管理员鉴权。

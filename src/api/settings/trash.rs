@@ -3,10 +3,7 @@
 
 use crate::api::error::ApiError;
 use crate::models::settings::TrashSettings;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -63,29 +60,33 @@ pub(crate) async fn save_trash_settings(
     })
 }
 
-/// 读取回收站配置。
-#[server(GetTrashSettings, endpoint = "get_trash_settings", input = leptos::server_fn::codec::Json)]
-pub async fn get_trash_settings() -> Result<TrashSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    Ok(load_trash_settings(&client).await?)
+admin_endpoint! {
+    GetTrashSettings, "get_trash_settings", get_trash_settings_request(headers);
+    /// 读取回收站配置。
+    pub async fn get_trash_settings() -> Result<TrashSettings, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        Ok(load_trash_settings(&client).await?)
+    }
 }
 
-/// 更新回收站配置（retention_days 会被 clamp 到合法范围后写入）。
-#[server(UpdateTrashSettings, endpoint = "update_trash_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_trash_settings(
-    auto_purge_enabled: bool,
-    retention_days: i32,
-) -> Result<TrashSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let settings = save_trash_settings(&client, auto_purge_enabled, retention_days).await?;
-    tracing::info!(
-        "Trash settings updated: auto_purge={}, retention_days={}",
-        settings.auto_purge_enabled,
-        settings.retention_days
-    );
-    Ok(settings)
+admin_endpoint! {
+    UpdateTrashSettings, "update_trash_settings", update_trash_settings_request(headers);
+    /// 更新回收站配置（retention_days 会被 clamp 到合法范围后写入）。
+    pub async fn update_trash_settings(
+        auto_purge_enabled: bool,
+        retention_days: i32,
+    ) -> Result<TrashSettings, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let settings = save_trash_settings(&client, auto_purge_enabled, retention_days).await?;
+        tracing::info!(
+            "Trash settings updated: auto_purge={}, retention_days={}",
+            settings.auto_purge_enabled,
+            settings.retention_days
+        );
+        Ok(settings)
+    }
 }
 
 #[cfg(all(test, feature = "server"))]

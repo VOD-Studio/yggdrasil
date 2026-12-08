@@ -4,44 +4,43 @@
 //! Leptos server function，注册在 `/api` 路径下。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use super::helpers::get_current_admin_user;
 use super::types::{BatchPostAction, BatchPostResult};
 
 /// 单次批量操作的篇数上限。
 #[cfg(feature = "server")]
 const MAX_BATCH: usize = 200;
 
-/// 对多篇文章执行同一操作。需要 admin 权限。
-#[server(BatchPosts, endpoint = "batch_posts", input = leptos::server_fn::codec::Json)]
-pub async fn batch_posts(
-    post_ids: Vec<i32>,
-    action: BatchPostAction,
-) -> Result<BatchPostResult, ApiError> {
-    use super::service::{act, PostAction};
+admin_endpoint! {
+    BatchPosts, "batch_posts", batch_posts_request(headers);
+    /// 对多篇文章执行同一操作。需要 admin 权限。
+    pub async fn batch_posts(
+        post_ids: Vec<i32>,
+        action: BatchPostAction,
+    ) -> Result<BatchPostResult, ApiError> {
+        use super::service::{act, PostAction};
 
-    let _user = get_current_admin_user().await?;
-    if post_ids.len() > MAX_BATCH {
-        return Err(ApiError::BadRequest(format!("一次最多操作 {MAX_BATCH} 篇")));
-    }
-    let mut ids = post_ids;
-    ids.sort_unstable();
-    ids.dedup();
-    let mut result = BatchPostResult { done: 0, failed: 0 };
-    for id in ids {
-        let action = match action {
-            BatchPostAction::Publish => PostAction::Publish,
-            BatchPostAction::Unpublish => PostAction::Unpublish,
-            BatchPostAction::Trash => PostAction::Trash,
-        };
-        match act(id, None, action).await {
-            Ok(_) => result.done += 1,
-            Err(_) => result.failed += 1,
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        if post_ids.len() > MAX_BATCH {
+            return Err(ApiError::BadRequest(format!("一次最多操作 {MAX_BATCH} 篇")));
         }
+        let mut ids = post_ids;
+        ids.sort_unstable();
+        ids.dedup();
+        let mut result = BatchPostResult { done: 0, failed: 0 };
+        for id in ids {
+            let action = match action {
+                BatchPostAction::Publish => PostAction::Publish,
+                BatchPostAction::Unpublish => PostAction::Unpublish,
+                BatchPostAction::Trash => PostAction::Trash,
+            };
+            match act(id, None, action).await {
+                Ok(_) => result.done += 1,
+                Err(_) => result.failed += 1,
+            }
+        }
+        Ok(result)
     }
-    Ok(result)
 }
 
 #[cfg(all(test, feature = "server"))]

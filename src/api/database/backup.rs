@@ -39,11 +39,8 @@ mod restore;
 mod transfer;
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::database::tasks::{self, TaskKind};
 #[cfg(feature = "server")]
@@ -128,73 +125,81 @@ pub(crate) struct BackupRunOutcome {
     pub warning: Option<String>,
 }
 
-/// 发起备份，立即返回 task_id，后台任务执行。已有备份在跑时拒绝。
-#[server(CreateBackup, endpoint = "create_backup", input = leptos::server_fn::codec::Json)]
-pub async fn create_backup() -> Result<String, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let guard = creation::BackupGuard::try_acquire()
-        .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
-    let task_id = uuid::Uuid::new_v4().to_string();
-    tasks::insert(task_id.clone(), TaskKind::Backup);
-    let tid = task_id.clone();
-    tokio::spawn(async move {
-        let _ = creation::run_backup(&tid, BackupOrigin::Manual, guard).await;
-    });
-    Ok(task_id)
+admin_endpoint! {
+    CreateBackup, "create_backup", create_backup_request(headers);
+    /// 发起备份，立即返回 task_id，后台任务执行。已有备份在跑时拒绝。
+    pub async fn create_backup() -> Result<String, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let guard = creation::BackupGuard::try_acquire()
+            .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
+        let task_id = uuid::Uuid::new_v4().to_string();
+        tasks::insert(task_id.clone(), TaskKind::Backup);
+        let tid = task_id.clone();
+        tokio::spawn(async move {
+            let _ = creation::run_backup(&tid, BackupOrigin::Manual, guard).await;
+        });
+        Ok(task_id)
+    }
 }
 
-/// 发起恢复：校验签名 + 路径穿越防护 + 二次确认，立即返回 task_id。
-#[server(RestoreBackup, endpoint = "restore_backup", input = leptos::server_fn::codec::Json)]
-pub async fn restore_backup(filename: String, confirm: bool) -> Result<String, ApiError> {
-    let _user = get_current_admin_user().await?;
-    if !confirm {
-        return Err(AppError::BadRequest("需确认恢复（会覆盖现有数据）".to_string()).into());
-    }
-    if !is_valid_backup_filename(&filename) {
-        return Err(AppError::BadRequest("无效的文件名".to_string()).into());
-    }
-    let mut source = File::open(backup_path(&filename)).map_err(|error| {
-        if error.kind() == std::io::ErrorKind::NotFound {
-            AppError::NotFound("备份文件不存在")
-        } else {
-            AppError::Internal("无法打开备份文件")
+admin_endpoint! {
+    RestoreBackup, "restore_backup", restore_backup_request(headers);
+    /// 发起恢复：校验签名 + 路径穿越防护 + 二次确认，立即返回 task_id。
+    pub async fn restore_backup(filename: String, confirm: bool) -> Result<String, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        if !confirm {
+            return Err(AppError::BadRequest("需确认恢复（会覆盖现有数据）".to_string()).into());
         }
-    })?;
-    let (valid_signature, mode) =
-        read_backup_header(&mut source).map_err(|_| AppError::Internal("读取备份文件头失败"))?;
-    if !valid_signature {
-        return Err(AppError::BadRequest("非本系统生成的备份文件，拒绝恢复".to_string()).into());
-    }
-    if is_salvage_only(&filename, &mode) {
-        return Err(AppError::BadRequest(
-            "这是仅供数据抢救的旧导出，不能直接恢复数据库".to_string(),
-        )
-        .into());
-    }
-    source
-        .rewind()
-        .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
+        if !is_valid_backup_filename(&filename) {
+            return Err(AppError::BadRequest("无效的文件名".to_string()).into());
+        }
+        let mut source = File::open(backup_path(&filename)).map_err(|error| {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                AppError::NotFound("备份文件不存在")
+            } else {
+                AppError::Internal("无法打开备份文件")
+            }
+        })?;
+        let (valid_signature, mode) =
+            read_backup_header(&mut source).map_err(|_| AppError::Internal("读取备份文件头失败"))?;
+        if !valid_signature {
+            return Err(AppError::BadRequest("非本系统生成的备份文件，拒绝恢复".to_string()).into());
+        }
+        if is_salvage_only(&filename, &mode) {
+            return Err(AppError::BadRequest(
+                "这是仅供数据抢救的旧导出，不能直接恢复数据库".to_string(),
+            )
+            .into());
+        }
+        source
+            .rewind()
+            .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
 
-    let task_id = uuid::Uuid::new_v4().to_string();
-    tasks::insert(task_id.clone(), TaskKind::Restore);
-    let tid = task_id.clone();
-    // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
-    tokio::spawn(async move {
-        restore::run_restore(&tid, source).await;
-    });
-    Ok(task_id)
+        let task_id = uuid::Uuid::new_v4().to_string();
+        tasks::insert(task_id.clone(), TaskKind::Restore);
+        let tid = task_id.clone();
+        // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
+        tokio::spawn(async move {
+            restore::run_restore(&tid, source).await;
+        });
+        Ok(task_id)
+    }
 }
 
-/// 列出 SQL 备份，并附带配对 uploads 归档的元信息。
-#[server(ListBackups, endpoint = "list_backups", input = leptos::server_fn::codec::Json)]
-pub async fn list_backups() -> Result<Vec<BackupInfo>, ApiError> {
-    let _user = get_current_admin_user().await?;
-    Ok(files::list_backup_files())
+admin_endpoint! {
+    ListBackups, "list_backups", list_backups_request(headers);
+    /// 列出 SQL 备份，并附带配对 uploads 归档的元信息。
+    pub async fn list_backups() -> Result<Vec<BackupInfo>, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        Ok(files::list_backup_files())
+    }
 }
 
-/// 管理员删除备份文件，并清理配对的 uploads 归档。
-#[server(DeleteBackup, endpoint = "delete_backup", input = leptos::server_fn::codec::Json)]
-pub async fn delete_backup(filename: String) -> Result<(), ApiError> {
-    let _user = get_current_admin_user().await?;
-    files::delete_backup_files(&filename).map_err(Into::into)
+admin_endpoint! {
+    DeleteBackup, "delete_backup", delete_backup_request(headers);
+    /// 管理员删除备份文件，并清理配对的 uploads 归档。
+    pub async fn delete_backup(filename: String) -> Result<(), ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        files::delete_backup_files(&filename).map_err(Into::into)
+    }
 }

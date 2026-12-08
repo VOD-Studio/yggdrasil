@@ -13,6 +13,29 @@ mod system;
 mod trash;
 
 #[cfg(feature = "server")]
+pub(crate) use backup::{get_backup_settings_request, update_backup_settings_request};
+#[cfg(feature = "server")]
+pub(crate) use groups::{
+    get_asset_purge_settings_request, get_image_cache_settings_request,
+    get_image_limit_settings_request, get_rate_limit_settings_request,
+    get_ssr_cache_settings_request, get_upload_settings_request, get_webp_settings_request,
+    update_asset_purge_settings_request, update_image_cache_settings_request,
+    update_image_limit_settings_request, update_rate_limit_settings_request,
+    update_ssr_cache_settings_request, update_upload_settings_request,
+    update_webp_settings_request,
+};
+#[cfg(feature = "server")]
+pub(crate) use runner::{get_runner_settings_request, update_runner_settings_request};
+#[cfg(feature = "server")]
+pub(crate) use security::{get_security_settings_request, update_security_settings_request};
+#[cfg(feature = "server")]
+pub(crate) use site::update_site_settings_request;
+#[cfg(feature = "server")]
+pub(crate) use system::get_system_info_request;
+#[cfg(feature = "server")]
+pub(crate) use trash::{get_trash_settings_request, update_trash_settings_request};
+
+#[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use std::collections::HashMap;

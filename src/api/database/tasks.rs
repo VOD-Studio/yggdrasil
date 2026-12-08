@@ -10,11 +10,8 @@ use crate::api::error::ApiError;
 #[cfg(target_arch = "wasm32")]
 use crate::models::rfc3339;
 use chrono::{DateTime, Utc};
-use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -141,13 +138,15 @@ fn gc_old() {
     });
 }
 
-/// 查询任务进度（轮询用）。
-#[server(GetTaskProgress, endpoint = "get_task_progress", input = leptos::server_fn::codec::Json)]
-pub async fn get_task_progress(task_id: String) -> Result<TaskProgress, ApiError> {
-    let _user = get_current_admin_user().await?;
-    gc_old();
-    TASKS
-        .get(&task_id)
-        .map(|p| p.clone())
-        .ok_or_else(|| AppError::NotFound("任务不存在").into())
+admin_endpoint! {
+    GetTaskProgress, "get_task_progress", get_task_progress_request(headers);
+    /// 查询任务进度（轮询用）。
+    pub async fn get_task_progress(task_id: String) -> Result<TaskProgress, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        gc_old();
+        TASKS
+            .get(&task_id)
+            .map(|p| p.clone())
+            .ok_or_else(|| AppError::NotFound("任务不存在").into())
+    }
 }

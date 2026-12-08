@@ -3,10 +3,9 @@
 
 use crate::api::error::ApiError;
 use crate::models::settings::SiteSettings;
+#[cfg(not(feature = "server"))]
 use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -79,26 +78,28 @@ pub async fn get_site_card() -> Result<SiteCard, ApiError> {
     Ok(SiteCard::from_settings(&settings, &security.app_base_url))
 }
 
-/// 更新站点公开配置（仅 admin，写入前规范化并原子落库，写后失效站点与 SSR 缓存）。
-#[server(UpdateSiteSettings, endpoint = "update_site_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_site_settings(settings: SiteSettings) -> Result<SiteSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let settings = settings.normalized();
+admin_endpoint! {
+    UpdateSiteSettings, "update_site_settings", update_site_settings_request(headers);
+    /// 更新站点公开配置（仅 admin，写入前规范化并原子落库，写后失效站点与 SSR 缓存）。
+    pub async fn update_site_settings(settings: SiteSettings) -> Result<SiteSettings, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let settings = settings.normalized();
 
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    super::upsert_settings(
-        &**client,
-        &[
-            ("site_github_url", settings.github_url.clone()),
-            ("site_home_title", settings.home_title.clone()),
-            ("site_home_subtitle", settings.home_subtitle.clone()),
-            ("site_home_intro", settings.home_intro.clone()),
-            ("site_description", settings.site_description.clone()),
-        ],
-    )
-    .await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        super::upsert_settings(
+            &**client,
+            &[
+                ("site_github_url", settings.github_url.clone()),
+                ("site_home_title", settings.home_title.clone()),
+                ("site_home_subtitle", settings.home_subtitle.clone()),
+                ("site_home_intro", settings.home_intro.clone()),
+                ("site_description", settings.site_description.clone()),
+            ],
+        )
+        .await?;
 
-    crate::tasks::cache_sync::sync_after_write(&client).await;
-    tracing::info!("Site settings updated: github_url={}", settings.github_url);
-    Ok(settings)
+        crate::tasks::cache_sync::sync_after_write(&client).await;
+        tracing::info!("Site settings updated: github_url={}", settings.github_url);
+        Ok(settings)
+    }
 }

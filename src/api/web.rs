@@ -35,6 +35,8 @@ macro_rules! post_endpoints {
     }};
 }
 
+mod admin;
+
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     use crate::api::code_runner::{execute as runner, ExecRequest};
     use crate::api::notes::request as owner_notes;
@@ -93,6 +95,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         })
     }))
     .merge(auth_routes())
+    .merge(admin::routes())
 }
 
 #[derive(serde::Deserialize)]

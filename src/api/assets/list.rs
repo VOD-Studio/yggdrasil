@@ -5,7 +5,6 @@
 //! Leptos server function，注册在 `/api` 路径下，仅 admin 可用。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 use super::types::{AssetListResponse, AssetPickerResponse};
 #[cfg(feature = "server")]
@@ -21,41 +20,45 @@ use crate::models::asset::{AssetFilter, AssetSort};
 #[cfg(feature = "server")]
 pub(crate) const PURGE_GRACE_DAYS: i32 = 7;
 
-/// 获取素材分页列表。
-#[server(ListAssets, endpoint = "list_assets", input = leptos::server_fn::codec::Json)]
-pub async fn list_assets(
-    filter: AssetFilter,
-    query: String,
-    sort: AssetSort,
-    page: i32,
-) -> Result<AssetListResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    list_assets_impl(filter, query, sort, page).await
+admin_endpoint! {
+    ListAssets, "list_assets", list_assets_request(headers);
+    /// 获取素材分页列表。
+    pub async fn list_assets(
+        filter: AssetFilter,
+        query: String,
+        sort: AssetSort,
+        page: i32,
+    ) -> Result<AssetListResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        list_assets_impl(filter, query, sort, page).await
+    }
 }
 
-/// 获取素材选择器使用的列表与分页总数。
-#[server(ListPickerAssets, endpoint = "list_picker_assets", input = leptos::server_fn::codec::Json)]
-pub async fn list_picker_assets(query: String, page: i32) -> Result<AssetPickerResponse, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let (rows, total) = query_asset_page(
-        &client,
-        AssetFilter::All,
-        &query,
-        AssetSort::CreatedDesc,
-        page,
-        "a.path, a.filename, a.alt",
-    )
-    .await?;
-    let assets = rows
-        .iter()
-        .map(|row| AssetPickerItem {
-            path: row.get("path"),
-            filename: row.get("filename"),
-            alt: row.get("alt"),
-        })
-        .collect();
-    Ok(AssetPickerResponse { assets, total })
+admin_endpoint! {
+    ListPickerAssets, "list_picker_assets", list_picker_assets_request(headers);
+    /// 获取素材选择器使用的列表与分页总数。
+    pub async fn list_picker_assets(query: String, page: i32) -> Result<AssetPickerResponse, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let (rows, total) = query_asset_page(
+            &client,
+            AssetFilter::All,
+            &query,
+            AssetSort::CreatedDesc,
+            page,
+            "a.path, a.filename, a.alt",
+        )
+        .await?;
+        let assets = rows
+            .iter()
+            .map(|row| AssetPickerItem {
+                path: row.get("path"),
+                filename: row.get("filename"),
+                alt: row.get("alt"),
+            })
+            .collect();
+        Ok(AssetPickerResponse { assets, total })
+    }
 }
 
 #[cfg(feature = "server")]

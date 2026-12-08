@@ -9,10 +9,7 @@ use crate::models::settings::{
     AssetPurgeSettings, ImageCacheSettings, ImageLimitSettings, RateLimitSettings,
     SsrCacheSettings, UploadSettings, WebpSettings,
 };
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -52,8 +49,8 @@ macro_rules! define_settings_group {
         log: $log_label:literal,
         seed: $seed_fn:ident,
         load: $load_fn:ident,
-        get: ($get_struct:ident, $get_fn:ident, $get_ep:tt),
-        update: ($update_struct:ident, $update_fn:ident, $update_ep:tt),
+        get: ($get_struct:ident, $get_fn:ident, $get_ep:tt, $get_request:ident),
+        update: ($update_struct:ident, $update_fn:ident, $update_ep:tt, $update_request:ident),
         $( cache_set: ($cache_gen:path, $cache_set:path), )?
         $( after_write: $after_write:path, )?
         fields: [
@@ -99,32 +96,36 @@ macro_rules! define_settings_group {
             })
         }
 
-        #[server($get_struct, endpoint = $get_ep, input = leptos::server_fn::codec::Json)]
-        pub async fn $get_fn() -> Result<$ty, ApiError> {
-            let _user = get_current_admin_user().await?;
-            let client = get_conn().await.map_err(AppError::db_conn)?;
-            $( let cache_gen = $cache_gen(); )?
-            let settings = $load_fn(&client).await?;
-            $( $cache_set(cache_gen, settings.clone()).await; )?
-            Ok(settings)
+        admin_endpoint! {
+            $get_struct, $get_ep, $get_request(headers);
+            pub async fn $get_fn() -> Result<$ty, ApiError> {
+                let _user = crate::api::auth::admin_user_request(headers).await?;
+                let client = get_conn().await.map_err(AppError::db_conn)?;
+                $( let cache_gen = $cache_gen(); )?
+                let settings = $load_fn(&client).await?;
+                $( $cache_set(cache_gen, settings.clone()).await; )?
+                Ok(settings)
+            }
         }
 
-        #[server($update_struct, endpoint = $update_ep, input = leptos::server_fn::codec::Json)]
-        pub async fn $update_fn($( $field: $fty ),+) -> Result<$ty, ApiError> {
-            let _user = get_current_admin_user().await?;
-            $(
-                $( let $field = $clamp($field); )?
-            )+
-            let client = get_conn().await.map_err(AppError::db_conn)?;
-            super::upsert_settings(
-                &**client,
-                &[$( ($db_key, $field.to_string()) ),+],
-            )
-            .await?;
-            $( $after_write(&client).await; )?
-            let settings = $ty { $( $field ),+ };
-            tracing::info!("{}: {:?}", $log_label, settings);
-            Ok(settings)
+        admin_endpoint! {
+            $update_struct, $update_ep, $update_request(headers);
+            pub async fn $update_fn($( $field: $fty ),+) -> Result<$ty, ApiError> {
+                let _user = crate::api::auth::admin_user_request(headers).await?;
+                $(
+                    $( let $field = $clamp($field); )?
+                )+
+                let client = get_conn().await.map_err(AppError::db_conn)?;
+                super::upsert_settings(
+                    &**client,
+                    &[$( ($db_key, $field.to_string()) ),+],
+                )
+                .await?;
+                $( $after_write(&client).await; )?
+                let settings = $ty { $( $field ),+ };
+                tracing::info!("{}: {:?}", $log_label, settings);
+                Ok(settings)
+            }
         }
     };
 }
@@ -134,8 +135,8 @@ define_settings_group! {
     log: "Asset purge settings updated",
     seed: seed_asset_purge_settings_from_env,
     load: load_asset_purge_settings,
-    get: (GetAssetPurgeSettings, get_asset_purge_settings, "get_asset_purge_settings"),
-    update: (UpdateAssetPurgeSettings, update_asset_purge_settings, "update_asset_purge_settings"),
+    get: (GetAssetPurgeSettings, get_asset_purge_settings, "get_asset_purge_settings", get_asset_purge_settings_request),
+    update: (UpdateAssetPurgeSettings, update_asset_purge_settings, "update_asset_purge_settings", update_asset_purge_settings_request),
     fields: [
         (auto_purge_enabled: bool, db: "asset_orphan_purge_enabled", env: "ASSET_ORPHAN_PURGE_ENABLED", default: m::DEFAULT_ASSET_ORPHAN_PURGE_ENABLED, expected: "true/false"),
         (retention_days: i32, db: "asset_orphan_retention_days", env: "ASSET_ORPHAN_RETENTION_DAYS", default: m::DEFAULT_ASSET_ORPHAN_RETENTION_DAYS, expected: "正整数", clamp: AssetPurgeSettings::clamp_retention),
@@ -147,8 +148,8 @@ define_settings_group! {
     log: "Upload settings updated",
     seed: seed_upload_settings_from_env,
     load: load_upload_settings,
-    get: (GetUploadSettings, get_upload_settings, "get_upload_settings"),
-    update: (UpdateUploadSettings, update_upload_settings, "update_upload_settings"),
+    get: (GetUploadSettings, get_upload_settings, "get_upload_settings", get_upload_settings_request),
+    update: (UpdateUploadSettings, update_upload_settings, "update_upload_settings", update_upload_settings_request),
     fields: [
         (concurrency: i32, db: "upload_concurrency", env: "UPLOAD_CONCURRENCY", default: m::DEFAULT_UPLOAD_CONCURRENCY, expected: "整数", clamp: UploadSettings::clamp_concurrency),
     ]
@@ -159,8 +160,8 @@ define_settings_group! {
     log: "WebP settings updated (需重启生效)",
     seed: seed_webp_settings_from_env,
     load: load_webp_settings,
-    get: (GetWebpSettings, get_webp_settings, "get_webp_settings"),
-    update: (UpdateWebpSettings, update_webp_settings, "update_webp_settings"),
+    get: (GetWebpSettings, get_webp_settings, "get_webp_settings", get_webp_settings_request),
+    update: (UpdateWebpSettings, update_webp_settings, "update_webp_settings", update_webp_settings_request),
     fields: [
         (quality: f32, db: "webp_quality", env: "WEBP_QUALITY", default: m::DEFAULT_WEBP_QUALITY, expected: "浮点数", clamp: WebpSettings::clamp_quality),
         (method: u32, db: "webp_method", env: "WEBP_METHOD", default: m::DEFAULT_WEBP_METHOD, expected: "非负整数", clamp: WebpSettings::clamp_method),
@@ -172,8 +173,8 @@ define_settings_group! {
     log: "Image limit settings updated (需重启生效)",
     seed: seed_image_limit_settings_from_env,
     load: load_image_limit_settings,
-    get: (GetImageLimitSettings, get_image_limit_settings, "get_image_limit_settings"),
-    update: (UpdateImageLimitSettings, update_image_limit_settings, "update_image_limit_settings"),
+    get: (GetImageLimitSettings, get_image_limit_settings, "get_image_limit_settings", get_image_limit_settings_request),
+    update: (UpdateImageLimitSettings, update_image_limit_settings, "update_image_limit_settings", update_image_limit_settings_request),
     fields: [
         (max_dimension: u32, db: "image_max_dimension", env: "MAX_IMAGE_DIMENSION", default: m::DEFAULT_IMAGE_MAX_DIMENSION, expected: "正整数", clamp: ImageLimitSettings::clamp_max_dimension),
         (max_pixels: u64, db: "image_max_pixels", env: "MAX_IMAGE_PIXELS", default: m::DEFAULT_IMAGE_MAX_PIXELS, expected: "正整数", clamp: ImageLimitSettings::clamp_max_pixels),
@@ -186,8 +187,8 @@ define_settings_group! {
     log: "SSR cache settings updated (需重启生效)",
     seed: seed_ssr_cache_settings_from_env,
     load: load_ssr_cache_settings,
-    get: (GetSsrCacheSettings, get_ssr_cache_settings, "get_ssr_cache_settings"),
-    update: (UpdateSsrCacheSettings, update_ssr_cache_settings, "update_ssr_cache_settings"),
+    get: (GetSsrCacheSettings, get_ssr_cache_settings, "get_ssr_cache_settings", get_ssr_cache_settings_request),
+    update: (UpdateSsrCacheSettings, update_ssr_cache_settings, "update_ssr_cache_settings", update_ssr_cache_settings_request),
     fields: [
         (max_page_bytes: u64, db: "ssr_cache_max_page_bytes", env: "SSR_CACHE_MAX_PAGE_BYTES", default: m::DEFAULT_SSR_CACHE_MAX_PAGE_BYTES, expected: "正整数", clamp: SsrCacheSettings::clamp_max_page_bytes),
         (edge_ttl_secs: u64, db: "ssr_cache_edge_ttl_secs", env: "SSR_CACHE_EDGE_TTL_SECS", default: 0, expected: "非负整数", clamp: SsrCacheSettings::clamp_edge_ttl_secs),
@@ -199,8 +200,8 @@ define_settings_group! {
     log: "Image cache settings updated",
     seed: seed_image_cache_settings_from_env,
     load: load_image_cache_settings,
-    get: (GetImageCacheSettings, get_image_cache_settings, "get_image_cache_settings"),
-    update: (UpdateImageCacheSettings, update_image_cache_settings, "update_image_cache_settings"),
+    get: (GetImageCacheSettings, get_image_cache_settings, "get_image_cache_settings", get_image_cache_settings_request),
+    update: (UpdateImageCacheSettings, update_image_cache_settings, "update_image_cache_settings", update_image_cache_settings_request),
     cache_set: (
         crate::cache::image_cache_settings_generation,
         crate::cache::set_image_cache_settings
@@ -229,8 +230,8 @@ define_settings_group! {
     log: "Rate limit settings updated (需重启生效)",
     seed: seed_rate_limit_from_env,
     load: load_rate_limit_settings,
-    get: (GetRateLimitSettings, get_rate_limit_settings, "get_rate_limit_settings"),
-    update: (UpdateRateLimitSettings, update_rate_limit_settings, "update_rate_limit_settings"),
+    get: (GetRateLimitSettings, get_rate_limit_settings, "get_rate_limit_settings", get_rate_limit_settings_request),
+    update: (UpdateRateLimitSettings, update_rate_limit_settings, "update_rate_limit_settings", update_rate_limit_settings_request),
     fields: [
         (strict_per_sec: u32, db: "ratelimit_strict_per_sec", env: "RATE_LIMIT_STRICT_PER_SEC", default: m::DEFAULT_RATE_LIMIT_STRICT_PER_SEC, expected: "正整数", clamp: RateLimitSettings::clamp_per_sec),
         (strict_burst: u32, db: "ratelimit_strict_burst", env: "RATE_LIMIT_STRICT_BURST", default: m::DEFAULT_RATE_LIMIT_STRICT_BURST, expected: "正整数", clamp: RateLimitSettings::clamp_burst),

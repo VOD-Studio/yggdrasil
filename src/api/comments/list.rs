@@ -2,10 +2,7 @@
 
 use crate::api::comments::types::*;
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::comments::helpers::row_to_admin_comment;
 #[cfg(feature = "server")]
@@ -13,14 +10,16 @@ use crate::api::error::AppError;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
-/// 获取全部评论分页列表（支持按状态筛选；未指定状态时返回所有未删除评论）。
-#[server(GetAllComments, endpoint = "get_all_comments", input = leptos::server_fn::codec::Json)]
-pub async fn get_all_comments(
-    page: i32,
-    status: Option<String>,
-) -> Result<AllCommentsResponse, ApiError> {
-    let _admin = get_current_admin_user().await?;
-    Ok(list_admin_comments_impl(page, status).await?)
+admin_endpoint! {
+    GetAllComments, "get_all_comments", get_all_comments_request(headers);
+    /// 获取全部评论分页列表（支持按状态筛选；未指定状态时返回所有未删除评论）。
+    pub async fn get_all_comments(
+        page: i32,
+        status: Option<String>,
+    ) -> Result<AllCommentsResponse, ApiError> {
+        let _admin = crate::api::auth::admin_user_request(headers).await?;
+        Ok(list_admin_comments_impl(page, status).await?)
+    }
 }
 
 /// 后台评论分页列表与各状态条数（不鉴权，供 web 与 MCP 工具共用）。

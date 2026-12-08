@@ -4,6 +4,27 @@
 //! - Leptos server function（`#[server(endpoint = "name", ..)]`，URL 为 `/api/<name>`），如 `auth`、`posts`；
 //! - Axum 手动路由处理器，如 `upload`、`image`。
 
+// 旧页面仍通过同名客户端调用。请求处理函数接收明确的头部，不依赖 Leptos 的请求作用域。
+macro_rules! admin_endpoint {
+    (
+        $kind:ident, $endpoint:literal, $request:ident($headers:ident);
+        $(#[$attr:meta])* $vis:vis async fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $output:ty
+        $body:block
+    ) => {
+        $(#[$attr])*
+        #[cfg_attr(not(feature = "server"), leptos::prelude::server($kind, endpoint = $endpoint, input = leptos::server_fn::codec::Json))]
+        $vis async fn $name($($arg: $ty),*) -> $output {
+            let headers = crate::request_ctx::request_headers();
+            $request(headers.as_ref(), $($arg),*).await
+        }
+
+        #[cfg(feature = "server")]
+        $(#[$attr])*
+        pub(crate) async fn $request($headers: Option<&http::HeaderMap>, $($arg: $ty),*) -> $output
+            $body
+    };
+}
+
 /// 后台统计（侧栏数量）的 Leptos server function。
 pub mod admin_stats;
 /// 素材管理（assets/asset_refs）的 Leptos server function。

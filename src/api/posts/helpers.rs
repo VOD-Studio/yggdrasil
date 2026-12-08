@@ -10,10 +10,6 @@ use crate::models::post::{Post, PostListItem, PostStatus};
 #[cfg(feature = "server")]
 use crate::utils::text::{auto_summary, count_words, reading_time};
 
-/// 复用认证模块的当前 admin 用户获取逻辑。
-#[cfg(feature = "server")]
-pub(super) use crate::api::auth::get_current_admin_user;
-
 /// 将数据库行转换为轻量列表项 DTO。
 ///
 /// 不包含 `content_md`/`content_html`；字数与阅读时长直接读取已持久化的列。

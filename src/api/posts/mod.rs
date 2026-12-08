@@ -28,6 +28,26 @@ mod validation;
 mod write;
 
 #[cfg(feature = "server")]
+pub(crate) use batch::batch_posts_request;
+#[cfg(feature = "server")]
+pub(crate) use editor::{check_markdown_roundtrip_request, render_mermaid_preview_request};
+#[cfg(feature = "server")]
+pub(crate) use list::{list_deleted_posts_request, list_posts_request};
+#[cfg(feature = "server")]
+pub(crate) use read::{get_post_by_id_request, get_post_preview_request};
+#[cfg(feature = "server")]
+pub(crate) use rebuild::{rebuild_content_html_request, rebuild_post_content_html_request};
+#[cfg(feature = "server")]
+pub(crate) use stats::get_post_stats_request;
+#[cfg(feature = "server")]
+pub(crate) use trash::{
+    batch_purge_posts_request, batch_restore_posts_request, empty_trash_request,
+    purge_post_request, restore_post_request,
+};
+#[cfg(feature = "server")]
+pub(crate) use write::{create_post_request, delete_post_request, update_post_request};
+
+#[cfg(feature = "server")]
 pub use archive::{
     list_archive_posts, posts_per_year, ArchiveResponse, YearCount, ARCHIVE_PAGE_SIZE,
 };

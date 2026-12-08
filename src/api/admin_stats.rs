@@ -3,7 +3,6 @@
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "server")]
@@ -24,19 +23,26 @@ pub struct AdminNavCounts {
     pub pending_comments: i64,
 }
 
-/// 获取侧栏数量。需要 admin 权限。
-#[server(GetAdminNavCounts, endpoint = "get_admin_nav_counts", input = leptos::server_fn::codec::Json)]
-pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
+admin_endpoint! {
+    GetAdminNavCounts, "get_admin_nav_counts", get_admin_nav_counts_request(headers);
+    /// 获取侧栏数量。需要 admin 权限。
+    pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
+        crate::api::auth::admin_user_request(headers).await?;
+        load_admin_nav_counts().await
+    }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
     let stats = crate::api::posts::load_post_stats().await?;
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let row = client
         .query_one(
             "SELECT
-                (SELECT COUNT(*) FROM assets) AS assets,
-                (SELECT COUNT(*) FROM comments
-                  WHERE deleted_at IS NULL AND status IN ('pending', 'approved')) AS comments",
+                    (SELECT COUNT(*) FROM assets) AS assets,
+                    (SELECT COUNT(*) FROM comments
+                      WHERE deleted_at IS NULL AND status IN ('pending', 'approved')) AS comments",
             &[],
         )
         .await

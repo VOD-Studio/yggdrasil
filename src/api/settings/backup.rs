@@ -3,10 +3,7 @@
 
 use crate::api::error::ApiError;
 use crate::models::settings::BackupSettingsView;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
@@ -150,41 +147,45 @@ async fn load_backup_settings_view(
     })
 }
 
-/// 读取自动备份配置（面板用）。
-#[server(GetBackupSettings, endpoint = "get_backup_settings", input = leptos::server_fn::codec::Json)]
-pub async fn get_backup_settings() -> Result<BackupSettingsView, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    Ok(load_backup_settings_view(&client).await?)
+admin_endpoint! {
+    GetBackupSettings, "get_backup_settings", get_backup_settings_request(headers);
+    /// 读取自动备份配置（面板用）。
+    pub async fn get_backup_settings() -> Result<BackupSettingsView, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        Ok(load_backup_settings_view(&client).await?)
+    }
 }
 
-/// 更新自动备份配置，写入后立即唤醒调度任务重排。
-#[server(UpdateBackupSettings, endpoint = "update_backup_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_backup_settings(
-    auto_enabled: bool,
-    time_utc: String,
-    retention_count: i32,
-    include_uploads: bool,
-) -> Result<BackupSettingsView, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let time_utc = BackupSettings::normalize_time_utc(&time_utc);
-    let retention_count = BackupSettings::clamp_retention(retention_count);
+admin_endpoint! {
+    UpdateBackupSettings, "update_backup_settings", update_backup_settings_request(headers);
+    /// 更新自动备份配置，写入后立即唤醒调度任务重排。
+    pub async fn update_backup_settings(
+        auto_enabled: bool,
+        time_utc: String,
+        retention_count: i32,
+        include_uploads: bool,
+    ) -> Result<BackupSettingsView, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
+        let time_utc = BackupSettings::normalize_time_utc(&time_utc);
+        let retention_count = BackupSettings::clamp_retention(retention_count);
 
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    super::upsert_settings(
-        &**client,
-        &[
-            ("backup_auto_enabled", auto_enabled.to_string()),
-            ("backup_time_utc", time_utc.clone()),
-            ("backup_retention_count", retention_count.to_string()),
-            ("backup_include_uploads", include_uploads.to_string()),
-        ],
-    )
-    .await?;
-    tracing::info!(
-        "Backup settings updated: auto_enabled={auto_enabled}, time_utc={time_utc}, \
-         retention={retention_count}, include_uploads={include_uploads}"
-    );
-    crate::tasks::backup::notify_settings_changed();
-    Ok(load_backup_settings_view(&client).await?)
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        super::upsert_settings(
+            &**client,
+            &[
+                ("backup_auto_enabled", auto_enabled.to_string()),
+                ("backup_time_utc", time_utc.clone()),
+                ("backup_retention_count", retention_count.to_string()),
+                ("backup_include_uploads", include_uploads.to_string()),
+            ],
+        )
+        .await?;
+        tracing::info!(
+            "Backup settings updated: auto_enabled={auto_enabled}, time_utc={time_utc}, \
+             retention={retention_count}, include_uploads={include_uploads}"
+        );
+        crate::tasks::backup::notify_settings_changed();
+        Ok(load_backup_settings_view(&client).await?)
+    }
 }

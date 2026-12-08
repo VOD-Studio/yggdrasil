@@ -5,10 +5,7 @@
 //! 仅在 `feature = "server"` 启用的服务端构建中查询数据库。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use super::helpers::get_current_admin_user;
 use super::types::PostStatsResponse;
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
@@ -17,16 +14,18 @@ use crate::db::pool::get_conn;
 #[cfg(feature = "server")]
 use crate::models::post::{MonthCount, PostStats};
 
-/// 获取文章统计信息。
-///
-/// 需要 admin 权限；优先命中缓存，未命中时通过单次条件聚合查询同时统计
-/// 未删除文章总数、草稿数、已发布数与回收站（软删除）数量。
-#[server(GetPostStats, endpoint = "get_post_stats", input = leptos::server_fn::codec::Json)]
-pub async fn get_post_stats() -> Result<PostStatsResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+admin_endpoint! {
+    GetPostStats, "get_post_stats", get_post_stats_request(headers);
+    /// 获取文章统计信息。
+    ///
+    /// 需要 admin 权限；优先命中缓存，未命中时通过单次条件聚合查询同时统计
+    /// 未删除文章总数、草稿数、已发布数与回收站（软删除）数量。
+    pub async fn get_post_stats() -> Result<PostStatsResponse, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
 
-    let stats = load_post_stats().await?;
-    Ok(PostStatsResponse { stats })
+        let stats = load_post_stats().await?;
+        Ok(PostStatsResponse { stats })
+    }
 }
 
 /// 读取文章统计：优先命中缓存，未命中时查询并写回。侧栏数量与仪表盘共用。

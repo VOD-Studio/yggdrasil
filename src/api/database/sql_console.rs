@@ -12,11 +12,8 @@
 //! 默认禁止多语句（`allow_multi` 放开）。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
 #[cfg(feature = "server")]
 use crate::api::database::read_only::{executed_statements, is_read_only_statement};
 #[cfg(feature = "server")]
@@ -266,59 +263,61 @@ fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
     }
 }
 
-/// 执行 SQL（全读写，管理员）。护栏见模块文档。
-#[server(ExecuteSql, endpoint = "execute_sql", input = leptos::server_fn::codec::Json)]
-pub async fn execute_sql(sql: String, opts: ExecuteSqlOpts) -> Result<SqlResult, ApiError> {
-    let _user = get_current_admin_user().await?;
+admin_endpoint! {
+    ExecuteSql, "execute_sql", execute_sql_request(headers);
+    /// 执行 SQL（全读写，管理员）。护栏见模块文档。
+    pub async fn execute_sql(sql: String, opts: ExecuteSqlOpts) -> Result<SqlResult, ApiError> {
+        let _user = crate::api::auth::admin_user_request(headers).await?;
 
-    // 护栏 1（绝禁）：token 序列预检（防多空格绕过）
-    if let Some(name) = is_absolutely_forbidden(&sql) {
-        return Err(AppError::BadRequest(format!("禁止的操作：{}", name)).into());
-    }
-
-    let asts = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
-        .map_err(|e| AppError::BadRequest(format!("SQL 解析失败：{e}")))?;
-    if asts.is_empty() {
-        return Err(AppError::BadRequest("空的 SQL 语句".into()).into());
-    }
-
-    if asts.len() > 1 && !opts.allow_multi {
-        return Err(
-            AppError::BadRequest("检测到多条语句，请勾选「允许多语句」后再执行".into()).into(),
-        );
-    }
-
-    // 护栏 1+2：AST 检查
-    match check_guards(&asts, opts.confirm_dangerous) {
-        GuardResult::Forbidden(msg) => return Err(AppError::BadRequest(msg).into()),
-        GuardResult::NeedsConfirm => {
-            return Err(AppError::BadRequest(
-                "高危操作（DROP/TRUNCATE/ALTER），需勾选「我了解后果」".into(),
-            )
-            .into());
+        // 护栏 1（绝禁）：token 序列预检（防多空格绕过）
+        if let Some(name) = is_absolutely_forbidden(&sql) {
+            return Err(AppError::BadRequest(format!("禁止的操作：{}", name)).into());
         }
-        GuardResult::Allowed => {}
-    }
 
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let start = std::time::Instant::now;
-
-    // 逐条执行 AST 重序列化结果，确保执行语句与护栏检查完全一致。
-    let mut last_result = SqlResult::default();
-    for stmt in &asts {
-        let stmt_sql = stmt.to_string();
-        last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
-        if last_result.error.is_some() {
-            break;
+        let asts = Parser::parse_sql(&PostgreSqlDialect {}, &sql)
+            .map_err(|e| AppError::BadRequest(format!("SQL 解析失败：{e}")))?;
+        if asts.is_empty() {
+            return Err(AppError::BadRequest("空的 SQL 语句".into()).into());
         }
+
+        if asts.len() > 1 && !opts.allow_multi {
+            return Err(
+                AppError::BadRequest("检测到多条语句，请勾选「允许多语句」后再执行".into()).into(),
+            );
+        }
+
+        // 护栏 1+2：AST 检查
+        match check_guards(&asts, opts.confirm_dangerous) {
+            GuardResult::Forbidden(msg) => return Err(AppError::BadRequest(msg).into()),
+            GuardResult::NeedsConfirm => {
+                return Err(AppError::BadRequest(
+                    "高危操作（DROP/TRUNCATE/ALTER），需勾选「我了解后果」".into(),
+                )
+                .into());
+            }
+            GuardResult::Allowed => {}
+        }
+
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let start = std::time::Instant::now;
+
+        // 逐条执行 AST 重序列化结果，确保执行语句与护栏检查完全一致。
+        let mut last_result = SqlResult::default();
+        for stmt in &asts {
+            let stmt_sql = stmt.to_string();
+            last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
+            if last_result.error.is_some() {
+                break;
+            }
+        }
+        // 含写语句时全量兜底失效缓存，避免控制台直改业务表后读到陈旧数据。
+        if writes_affect_cache(&asts) {
+            crate::cache::invalidate_all_post_caches();
+            crate::cache::invalidate_all_comments();
+            crate::ssr_cache::invalidate_ssr_all_public();
+        }
+        Ok(last_result)
     }
-    // 含写语句时全量兜底失效缓存，避免控制台直改业务表后读到陈旧数据。
-    if writes_affect_cache(&asts) {
-        crate::cache::invalidate_all_post_caches();
-        crate::cache::invalidate_all_comments();
-        crate::ssr_cache::invalidate_ssr_all_public();
-    }
-    Ok(last_result)
 }
 
 /// 执行单条语句，返回结果。
