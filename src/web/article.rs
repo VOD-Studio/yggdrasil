@@ -248,6 +248,32 @@ pub(super) struct Runnable<'a> {
     gutter: String,
 }
 
+impl<'a> Runnable<'a> {
+    pub(super) fn new(
+        index: usize,
+        language: &'a str,
+        source: &str,
+        overrides: Option<&crate::infra::runner_config::ResourceLimits>,
+        highlighted: &'a str,
+    ) -> Self {
+        let lines = source.split('\n').count();
+        Self {
+            index,
+            language,
+            source_json: serde_json::to_string(source).expect("字符串可以序列化"),
+            overrides_json: serde_json::to_string(&overrides).unwrap_or_else(|_| "null".into()),
+            highlighted: if highlighted.is_empty() {
+                crate::utils::html::escape_html(source).into()
+            } else {
+                highlighted.into()
+            },
+            lines,
+            digits: lines.to_string().len(),
+            gutter: (1..=lines).map(|line| format!("{line}\n")).collect(),
+        }
+    }
+}
+
 pub(super) fn body_sections(fragments: &[ContentFragment]) -> Vec<BodySection<'_>> {
     fragments
         .iter()
@@ -259,24 +285,13 @@ pub(super) fn body_sections(fragments: &[ContentFragment]) -> Vec<BodySection<'_
                 source,
                 overrides,
                 highlighted,
-            } => {
-                let lines = source.split('\n').count();
-                BodySection::Runnable(Runnable {
-                    index,
-                    language: lang,
-                    source_json: serde_json::to_string(source).expect("字符串可以序列化"),
-                    overrides_json: serde_json::to_string(overrides)
-                        .unwrap_or_else(|_| "null".into()),
-                    highlighted: if highlighted.is_empty() {
-                        crate::utils::html::escape_html(source).into()
-                    } else {
-                        highlighted.as_str().into()
-                    },
-                    lines,
-                    digits: lines.to_string().len(),
-                    gutter: (1..=lines).map(|line| format!("{line}\n")).collect(),
-                })
-            }
+            } => BodySection::Runnable(Runnable::new(
+                index,
+                lang,
+                source,
+                overrides.as_ref(),
+                highlighted,
+            )),
         })
         .collect()
 }

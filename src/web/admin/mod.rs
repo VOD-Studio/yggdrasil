@@ -2,6 +2,8 @@
 
 mod dashboard;
 mod friends;
+mod profile;
+mod runner;
 
 use askama::Template;
 use axum::extract::OriginalUri;
@@ -24,6 +26,8 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/fragments/dashboard", get(dashboard::fragment))
         .route("/admin/friends", get(friends::page))
         .route("/admin/fragments/friends", get(friends::fragment))
+        .route("/admin/runner", get(runner::page))
+        .route("/admin/profile", get(profile::page))
 }
 
 struct NavItem {

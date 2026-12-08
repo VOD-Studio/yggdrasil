@@ -6,6 +6,7 @@ export function mountModal(
   parent: HTMLElement,
   lifetime: AbortSignal,
   onClose: () => void,
+  before: Node | null = null,
 ) {
   const panel = overlay.firstElementChild as HTMLElement;
   const previous = document.activeElement;
@@ -65,7 +66,7 @@ export function mountModal(
     },
     { capture: true, signal: events.signal },
   );
-  parent.append(overlay);
+  parent.insertBefore(overlay, before);
   panel.focus({ preventScroll: true });
   return close;
 }

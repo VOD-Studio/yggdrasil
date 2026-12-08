@@ -17,8 +17,6 @@ pub mod notes;
 pub mod posts;
 pub mod posts_trash;
 pub mod preview;
-pub mod profile;
-pub mod runner;
 pub mod settings;
 mod shared;
 pub mod system;

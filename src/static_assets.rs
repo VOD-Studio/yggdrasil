@@ -70,6 +70,10 @@ pub const ADMIN_FRIENDS_JS: &str = "/yggdrasil-core/yggdrasil-admin-friends.js";
 pub const ASSET_PICKER_JS: &str = "/yggdrasil-core/yggdrasil-asset-picker.js";
 /// 换页时仍未收到友链提交结果，才读取反馈。
 pub const FRIEND_WRITE_FEEDBACK_JS: &str = "/yggdrasil-core/yggdrasil-friend-write-feedback.js";
+/// 后台试运行的语言切换和资源覆盖。
+pub const ADMIN_RUNNER_JS: &str = "/yggdrasil-core/yggdrasil-admin-runner.js";
+/// 个人资料的保存、上传和密码表单。
+pub const ADMIN_PROFILE_JS: &str = "/yggdrasil-core/yggdrasil-admin-profile.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -109,6 +113,8 @@ pub const ALL: &[&str] = &[
     ADMIN_FRIENDS_JS,
     ASSET_PICKER_JS,
     FRIEND_WRITE_FEEDBACK_JS,
+    ADMIN_RUNNER_JS,
+    ADMIN_PROFILE_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

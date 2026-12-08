@@ -31,6 +31,7 @@ export function pickAssets(
   onUploading: (loading: boolean) => void,
   title = '选择公开素材',
   multi = true,
+  before: Node | null = null,
 ): Promise<AssetSelection[]> {
   if (signal.aborted) return Promise.resolve([]);
   const template = document.querySelector<HTMLTemplateElement>('[data-note-asset-picker]')!;
@@ -244,7 +245,7 @@ export function pickAssets(
       complete(result);
     };
     signal.addEventListener('abort', finish, { once: true });
-    const close = mountModal(dialog, parent, signal, finish);
+    const close = mountModal(dialog, parent, signal, finish, before);
     pickOne = (item) => {
       result = [item];
       close();

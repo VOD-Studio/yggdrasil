@@ -1,7 +1,14 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
 import * as path from 'node:path';
-import { createReporter, launchBrowser, openPage, runCli, spaPush } from './lib/pw.ts';
+import {
+  createReporter,
+  launchBrowser,
+  openPage,
+  runCli,
+  spaPush,
+  waitPageReady,
+} from './lib/pw.ts';
 
 type StreamListener =
   | EventListenerOrEventListenerObject
@@ -77,6 +84,27 @@ async function main() {
           return super.close();
         }
       };
+      document.addEventListener(
+        'DOMContentLoaded',
+        () => {
+          if (!document.querySelector('.admin-runner [data-runner-language]')) return;
+          window.addEventListener('pagehide', () => {
+            const view = window as ScriptWindow;
+            sessionStorage.setItem(
+              'runner-cleanup-on-navigation',
+              JSON.stringify({
+                streams: view.__runnerStreams.length,
+                closed: view.__runnerStreams.every(
+                  (item) => item.closed && item.listeners.size === 0,
+                ),
+                editors: view.CodeMirrorEditor?._instances.size ?? 0,
+                terminals: view.XtermTerminal?._instances.size ?? 0,
+              }),
+            );
+          });
+        },
+        { once: true },
+      );
     },
   });
   page.on('pageerror', (e) => report.errors.push(e.message));
@@ -102,6 +130,7 @@ async function main() {
   try {
     await page.goto(`${base}/admin/runner`);
     await page.locator('.cm-editor').waitFor();
+    const native = Boolean(await page.locator('.admin-runner [data-runner-language]').count());
     await code(
       'print("regression stdout")\nimport sys\nprint("regression stderr", file=sys.stderr)',
     );
@@ -158,20 +187,33 @@ async function main() {
     await page.waitForFunction(() =>
       (window as ScriptWindow).__runnerStreams.some((s) => !s.closed),
     );
-    await spaPush(page, '/admin/notes');
+    if (native) await page.locator('.admin-side-slot a[href="/admin/notes"]').click();
+    else await spaPush(page, '/admin/notes');
     await page.getByLabel('快速记录').waitFor();
-    await closed();
-    assert.deepEqual(
-      await page.evaluate(() => [
-        (window as ScriptWindow).CodeMirrorEditor._instances.size,
-        (window as ScriptWindow).XtermTerminal._instances.size,
-      ]),
-      [0, 0],
-    );
+    if (native) {
+      const result = await page.evaluate(() =>
+        JSON.parse(sessionStorage.getItem('runner-cleanup-on-navigation') || 'null'),
+      );
+      assert(result?.streams > 0);
+      assert.equal(result.closed, true);
+      assert.deepEqual([result.editors, result.terminals], [0, 0]);
+    } else {
+      await closed();
+      assert.deepEqual(
+        await page.evaluate(() => [
+          (window as ScriptWindow).CodeMirrorEditor._instances.size,
+          (window as ScriptWindow).XtermTerminal._instances.size,
+        ]),
+        [0, 0],
+      );
+    }
     await page.waitForTimeout(3500);
     pass('leaving mid-run closes SSE and destroys editor/terminal without late updates');
 
-    await spaPush(page, '/admin/runner');
+    if (native) {
+      await page.locator('.admin-side-slot a[href="/admin/runner"]').click();
+      await waitPageReady(page);
+    } else await spaPush(page, '/admin/runner');
     await page.locator('.cm-editor').waitFor();
     await code('print("after re-entry")');
     await runUntil('成功');

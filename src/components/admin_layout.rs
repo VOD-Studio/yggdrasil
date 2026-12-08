@@ -515,7 +515,6 @@ pub fn AdminLayout() -> impl IntoView {
             crate::navigation::push("/login");
         });
     });
-    provide_context(AdminActions { logout: on_logout });
     use_search_palette_provider();
 
     let user_name = Memo::new(move |_| {
@@ -612,13 +611,6 @@ pub fn AdminLayout() -> impl IntoView {
             <AdminPalette on_logout=on_logout/>
         </Show>
     }
-}
-
-/// 后台页面共用的操作（如个人资料页的「退出登录」），由 AdminLayout 提供。
-#[derive(Clone, Copy)]
-pub struct AdminActions {
-    /// 退出当前设备并回到登录页。
-    pub logout: Callback<()>,
 }
 
 /// 后台页面标题行：左侧 h1 与副标题，右侧可选操作区。样式见 admin.css `.admin-page-head`。

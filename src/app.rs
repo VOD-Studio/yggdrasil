@@ -27,8 +27,6 @@ use crate::pages::admin::notes::AdminNotesRoute;
 use crate::pages::admin::posts::PostsRoute;
 use crate::pages::admin::posts_trash::PostsTrashRoute;
 use crate::pages::admin::preview::PreviewRoute;
-use crate::pages::admin::profile::ProfileRoute;
-use crate::pages::admin::runner::RunnerRoute;
 use crate::pages::admin::settings::SettingsRoute;
 use crate::pages::admin::system::SystemRoute;
 use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
@@ -229,11 +227,9 @@ pub fn App() -> impl IntoView {
                             view={Lazy::<AdminCommentsRoute>::new()}
                         />
                         <Route path=path!("system") view={Lazy::<SystemRoute>::new()}/>
-                        <Route path=path!("runner") view={Lazy::<RunnerRoute>::new()}/>
                         <Route path=path!("mcp") view={Lazy::<McpRoute>::new()}/>
                         <Route path=path!("logs") view={Lazy::<LogsRoute>::new()}/>
                         <Route path=path!("settings") view={Lazy::<SettingsRoute>::new()}/>
-                        <Route path=path!("profile") view={Lazy::<ProfileRoute>::new()}/>
                     </ParentRoute>
                 </Routes>
             </RouteMarker>

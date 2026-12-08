@@ -43,11 +43,11 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
             AdminPage::Friends => &[],
             AdminPage::Comments => &["admin_shell", "admin_comments"],
             AdminPage::System => &["admin_shell", "system"],
-            AdminPage::Runner => &["admin_shell", "runner"],
+            AdminPage::Runner => &[],
             AdminPage::Mcp => &["admin_shell", "mcp"],
             AdminPage::Logs => &["admin_shell", "logs"],
             AdminPage::Settings => &["admin_shell", "settings"],
-            AdminPage::Profile => &["admin_shell", "profile"],
+            AdminPage::Profile => &[],
         },
     }
 }
@@ -78,8 +78,6 @@ mod wasm {
     use crate::pages::admin::posts::PostsRoute;
     use crate::pages::admin::posts_trash::PostsTrashRoute;
     use crate::pages::admin::preview::PreviewRoute;
-    use crate::pages::admin::profile::ProfileRoute;
-    use crate::pages::admin::runner::RunnerRoute;
     use crate::pages::admin::settings::SettingsRoute;
     use crate::pages::admin::system::SystemRoute;
     use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
@@ -125,11 +123,11 @@ mod wasm {
                     AdminPage::Friends => {}
                     AdminPage::Comments => spawn_local(AdminCommentsRoute::preload()),
                     AdminPage::System => spawn_local(SystemRoute::preload()),
-                    AdminPage::Runner => spawn_local(RunnerRoute::preload()),
+                    AdminPage::Runner => {}
                     AdminPage::Mcp => spawn_local(McpRoute::preload()),
                     AdminPage::Logs => spawn_local(LogsRoute::preload()),
                     AdminPage::Settings => spawn_local(SettingsRoute::preload()),
-                    AdminPage::Profile => spawn_local(ProfileRoute::preload()),
+                    AdminPage::Profile => {}
                 }
             }
             RouteTarget::Admin(_) => {}

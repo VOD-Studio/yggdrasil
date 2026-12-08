@@ -1,0 +1,93 @@
+{% extends "admin_shell.html" %}
+{% import "icons.html" as icons %}
+{% import "note_asset_picker.html" as picker %}
+{% import "note_editor_settings.html" as toasts %}
+
+{% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
+
+{% block admin_main %}
+<div class="admin-profile">
+    <div class="admin-page-head"><div><h1>个人资料</h1><p>当前登录账号的展示资料与登录密码。</p></div></div>
+    {% if admin_env_active %}
+    <p class="admin-profile-note" role="note">{{ icons::icon(crate::components::ui::IconName::TriangleAlert, 16) }}已启用 ADMIN_* 环境变量：每次服务重启后，邮箱与密码会以环境变量为准。</p>
+    {% endif %}
+    <form class="admin-panel admin-profile-section" aria-labelledby="profile-info-h" data-profile-info>
+        <div class="admin-profile-section-head">
+            <h2 id="profile-info-h">个人信息</h2><p>显示名称会出现在后台侧栏和文章署名；邮箱用于登录。</p>
+        </div>
+        <div class="admin-profile-rows">
+            <div class="admin-profile-row">
+                <span class="admin-profile-label">头像</span>
+                <div class="admin-profile-avatar-row">
+                    <span class="admin-profile-avatar" aria-hidden="true" data-profile-avatar{% if let Some(url) = user.avatar_url %} data-avatar="{{ url }}"{% endif %}>
+                        {% if let Some(url) = user.avatar_url %}<img src="{{ url }}" alt="">{% else %}{{ initial }}{% endif %}
+                    </span>
+                    <button class="btn btn-sm btn-secondary" type="button" data-profile-action="select">从素材库选择</button>
+                    <label class="btn btn-sm btn-secondary admin-profile-upload">
+                        <span data-profile-upload-label>上传</span>
+                        <input type="file" class="sr-only" accept="image/jpeg,image/png,image/gif,image/webp">
+                    </label>
+                    <button class="btn btn-sm btn-ghost" type="button" data-profile-action="remove" {% if user.avatar_url.is_none() %}hidden{% endif %}>移除</button>
+                </div>
+            </div>
+            <div class="admin-profile-row">
+                <span class="admin-profile-label">用户名</span>
+                <div><div class="admin-profile-readonly">{{ user.username }}</div><p class="admin-profile-hint">用户名是唯一的登录凭据，不能修改。</p></div>
+            </div>
+            <div class="admin-profile-row">
+                <label class="admin-profile-label" for="profile-display">显示名称</label>
+                <input id="profile-display" class="field field-block field-input" type="text" placeholder="留空则显示用户名" maxlength="50" value="{{ user.display_name.as_deref().unwrap_or_default() }}">
+            </div>
+            <div class="admin-profile-row">
+                <label class="admin-profile-label" for="profile-email">邮箱</label>
+                <input id="profile-email" class="field admin-profile-mono field-input" type="email" placeholder="name@example.com" value="{{ user.email }}">
+            </div>
+        </div>
+        <div class="admin-profile-foot"><button class="btn btn-primary" type="submit" disabled>保存</button></div>
+    </form>
+    <form class="admin-panel admin-profile-section" aria-labelledby="profile-pw-h" data-profile-password>
+        <div class="admin-profile-section-head">
+            <h2 id="profile-pw-h">修改密码</h2><p>修改成功后，其他设备上的登录会自动退出，当前设备保持登录。</p>
+        </div>
+        <div class="admin-profile-rows">
+            <div class="admin-profile-row">
+                <label class="admin-profile-label" for="profile-pw0">当前密码</label>
+                <input id="profile-pw0" class="field field-block field-input" type="password" autocomplete="current-password">
+            </div>
+            <div class="admin-profile-row">
+                <label class="admin-profile-label" for="profile-pw1">新密码</label>
+                <div>
+                    <input id="profile-pw1" class="field field-block field-input" type="password" autocomplete="new-password" aria-describedby="profile-pw1-hint">
+                    <div class="admin-profile-meter" data-level="0" aria-hidden="true"><span></span><span></span><span></span><span></span></div>
+                    <p id="profile-pw1-hint" class="admin-profile-hint">至少 8 位。</p>
+                </div>
+            </div>
+            <div class="admin-profile-row">
+                <label class="admin-profile-label" for="profile-pw2">确认新密码</label>
+                <div>
+                    <input id="profile-pw2" class="field field-block field-input" type="password" autocomplete="new-password">
+                    <p class="admin-profile-hint" data-error="true" role="alert" data-profile-mismatch hidden>两次输入的新密码不一致。</p>
+                </div>
+            </div>
+            <div class="admin-profile-row">
+                <span class="admin-profile-label">MCP 令牌</span>
+                <div>
+                    <label class="admin-profile-check"><span class="ygg-cb"><input type="checkbox" data-revoke-mcp><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>同时吊销我的全部 MCP 令牌</label>
+                    <p class="admin-profile-hint">令牌默认不随改密失效。怀疑密码泄露时勾选，AI 客户端需重新配置令牌。</p>
+                </div>
+            </div>
+        </div>
+        <div class="admin-profile-foot"><button class="btn btn-secondary" type="submit" disabled>修改密码</button></div>
+    </form>
+    <section class="admin-profile-logout" aria-labelledby="profile-out-h">
+        <div><h2 id="profile-out-h">退出登录</h2><p>只退出当前设备。</p></div>
+        <button type="button" class="btn btn-outline" data-danger="true" data-admin-action="logout">{{ icons::icon(crate::components::ui::IconName::LogOut, 15) }}退出登录</button>
+    </section>
+    {{ picker::picker() }}
+    {{ toasts::toasts() }}
+    <template data-profile-side-avatar>
+        <img class="admin-user-avatar avatar-image" loading="lazy" decoding="async" data-admin-avatar>
+        <span class="admin-user-avatar avatar-placeholder" role="img" hidden>{{ icons::with_class(crate::components::ui::IconName::Image, 16, "avatar-placeholder-icon") }}</span>
+    </template>
+</div>
+{% endblock %}

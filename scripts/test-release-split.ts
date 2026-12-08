@@ -826,6 +826,48 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         log.wasm.length === 0,
     );
     await page.keyboard.press('Escape');
+    log.requests.length = 0;
+    const profile = await page.goto(`${base}/admin/profile`);
+    await waitPageReady(page);
+    check(
+      '4 个人资料首屏带已登录资料且无需 WASM 或浏览器 API',
+      ((await profile?.text()) ?? '').includes('当前登录账号的展示资料与登录密码。') &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
+    const strength = [
+      ['', '0', '至少 8 位。'],
+      ['abcde', '1', '还差 3 位。'],
+      ['一二三四五六七八', '2', '可以再长一些，或加入符号。'],
+      ['abcdefghijkl', '3', '可以再长一些，或加入符号。'],
+      ['abcdefghijk!', '4', '强度不错。'],
+    ];
+    let matches = true;
+    for (const [password, level, hint] of strength) {
+      await page.locator('#profile-pw1').fill(password);
+      matches &&= (await page.locator('.admin-profile-meter').getAttribute('data-level')) === level;
+      matches &&= (await page.locator('#profile-pw1-hint').textContent()) === hint;
+    }
+    check('4 资料页按字符显示原密码强度提示', matches);
+
+    log.requests.length = 0;
+    const runner = await page.goto(`${base}/admin/runner`);
+    await waitPageReady(page);
+    await page.locator('.runner-admin-main .cm-editor').waitFor();
+    check(
+      '4 后台运行器首屏带熟悉的试跑环境和限制且无需 WASM 或浏览器 API',
+      ((await runner?.text()) ?? '').includes('资源上限') &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
+    check(
+      '4 后台运行器保留语言选项卡和源码',
+      (await page.getByRole('tab', { name: 'Python', selected: true }).count()) === 1 &&
+        ((await page.locator('.runner-admin-main .cm-content').textContent()) ?? '').includes(
+          'Hello from author sandbox',
+        ),
+    );
+
     await page.goto(`${base}/admin/posts`);
     await hydrated(page);
     check(
@@ -854,6 +896,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       log.tiptap.join(', '),
     );
 
+    log.codemirror.length = 0;
     await page.goto(`${base}/admin/system`);
     await hydrated(page);
     await Promise.all([
