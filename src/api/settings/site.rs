@@ -22,7 +22,7 @@ const SITE_KEYS: [&str; 5] = [
 ];
 
 /// 读取站点公开配置（公开接口，先查 moka 缓存，未命中查库回填）。
-#[server(GetSiteSettings, endpoint = "get_site_settings", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetSiteSettings, endpoint = "get_site_settings", input = leptos::server_fn::codec::Json))]
 pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
     let (cache_gen, cached) = crate::cache::get_site_settings().await;
     if let Some(cached) = cached {
@@ -62,7 +62,7 @@ impl SiteCard {
 }
 
 /// 读取友链交换信息：站名、站点地址与简介（公开接口）。
-#[server(GetSiteCard, endpoint = "get_site_card", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetSiteCard, endpoint = "get_site_card", input = leptos::server_fn::codec::Json))]
 pub async fn get_site_card() -> Result<SiteCard, ApiError> {
     let settings = get_site_settings().await?;
     let url = crate::api::settings::runtime_security_settings()

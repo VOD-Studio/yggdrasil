@@ -97,7 +97,7 @@ fn showcase() -> &'static ShowcaseData {
         .expect("组件图鉴数据须先由 ShowcaseDataGate 加载")
 }
 
-#[server(endpoint = "get_showcase_data", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(endpoint = "get_showcase_data", input = leptos::server_fn::codec::Json))]
 pub(crate) async fn get_showcase_data() -> Result<ShowcaseData, ApiError> {
     Ok(SHOWCASE.clone())
 }

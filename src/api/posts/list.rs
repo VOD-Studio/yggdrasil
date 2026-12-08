@@ -198,7 +198,7 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
 }
 
 /// 获取全部标签列表及其关联的已发布文章数量，按标签名升序排列（优先命中缓存）。
-#[server(ListTags, endpoint = "list_tags", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(ListTags, endpoint = "list_tags", input = leptos::server_fn::codec::Json))]
 pub async fn list_tags() -> Result<TagListResponse, ApiError> {
     let (cache_gen, cached) = crate::cache::get_tag_list().await;
     if let Some(cached) = cached {

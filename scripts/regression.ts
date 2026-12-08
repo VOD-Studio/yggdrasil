@@ -16,6 +16,7 @@ const suites: Record<string, string> = {
   notes: 'test-notes-editor.ts',
   backup: 'test-backup-ui.ts',
   runner: 'test-runner-ui.ts',
+  'public-rpc': 'test-public-rpc.ts',
 };
 if (mode !== 'database' && !suites[mode]) throw new Error(`Unknown suite: ${mode}`);
 

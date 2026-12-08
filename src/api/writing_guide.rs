@@ -2,6 +2,7 @@
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
+#[cfg(not(feature = "server"))]
 use leptos::prelude::*;
 
 // 源码只嵌入服务端二进制，经 server function 下发，避免每位访客的 WASM 都带上全文。
@@ -31,7 +32,7 @@ fn render_guide() -> crate::api::markdown::RenderedContent {
     crate::api::markdown::render_markdown_enhanced(body)
 }
 
-#[server(endpoint = "get_writing_guide", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(endpoint = "get_writing_guide", input = leptos::server_fn::codec::Json))]
 pub async fn get_writing_guide() -> Result<WritingGuideData, ApiError> {
     static RENDERED: std::sync::LazyLock<crate::api::markdown::RenderedContent> =
         std::sync::LazyLock::new(render_guide);

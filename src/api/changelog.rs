@@ -20,6 +20,7 @@
 #![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
+#[cfg(not(feature = "server"))]
 use leptos::prelude::*;
 
 /// 变更分类。对应 Keep a Changelog 的标准分类 + 本项目扩展的 Internal。
@@ -262,7 +263,7 @@ fn render_section(md: &str) -> String {
 }
 
 /// 获取结构化的更新日志数据（首次解析后 `LazyLock` 缓存）。
-#[server(GetChangelog, endpoint = "get_changelog", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(GetChangelog, endpoint = "get_changelog", input = leptos::server_fn::codec::Json))]
 pub async fn get_changelog() -> Result<ChangelogData, ApiError> {
     let data = tokio::task::spawn_blocking(|| CHANGELOG_PARSED.clone())
         .await
@@ -271,7 +272,7 @@ pub async fn get_changelog() -> Result<ChangelogData, ApiError> {
 }
 
 /// 最新已发布版本的版本号与日期，供关于页显示。
-#[server(LatestRelease, endpoint = "latest_release", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(LatestRelease, endpoint = "latest_release", input = leptos::server_fn::codec::Json))]
 pub async fn latest_release() -> Result<Option<(String, Option<String>)>, ApiError> {
     let data = get_changelog().await?;
     Ok(data
