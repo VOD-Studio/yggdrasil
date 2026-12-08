@@ -1,0 +1,53 @@
+{% import "icons.html" as icons %}
+<header class="friends-header page-enter">
+    <div>
+        <h1 class="friends-title page-title">友链</h1>
+        <p class="friends-intro">一些认真记录、持续创造的朋友。</p>
+    </div>
+    {% if let Some(list) = links %}{% if !list.is_empty() %}
+    <p class="friends-count tabular-nums">{{ list.len() }} 位朋友 · 按添加顺序</p>
+    {% endif %}{% endif %}
+</header>
+{% if let Some(list) = links %}
+    {% if list.is_empty() %}
+    <div class="friends-empty page-enter">
+        <span class="friends-empty-icon" aria-hidden="true">{{ icons::icon(empty, 20) }}</span>
+        <p class="friends-empty-title">还没有友链</p>
+        <p class="friends-empty-description">想交换链接的话，可以先看看下面这里的信息。</p>
+    </div>
+    {% else %}
+    <ul class="friends-grid page-enter" style="--enter-index: 1">
+        {% for link in list %}
+        <li>
+            <a class="friend-card" href="{{ link.url }}" target="_blank" rel="noopener noreferrer" aria-label="访问 {{ link.name }}（在新标签页打开）">
+                <span class="friend-avatar" aria-hidden="true">
+                    <span>{{ self.initial(link.name) }}</span>
+                    {% if let Some(url) = link.avatar_url %}{% if !url.trim().is_empty() %}
+                    <img id="friend-avatar-{{ link.id }}" class="friend-avatar-image" src="{{ url }}" alt="" width="44" height="44" loading="lazy" decoding="async">
+                    {% endif %}{% endif %}
+                </span>
+                <span class="friend-copy">
+                    <span class="friend-name-row">
+                        <span class="friend-name">{{ link.name }}</span>
+                        <span class="friend-go" aria-hidden="true">{{ icons::icon(go, 15) }}</span>
+                    </span>
+                    <span class="friend-host">{{ self.display_host(link.url) }}</span>
+                    {% if !link.description.trim().is_empty() %}<span class="friend-description">{{ link.description }}</span>{% endif %}
+                </span>
+            </a>
+        </li>
+        {% endfor %}
+    </ul>
+    {% endif %}
+{% else %}
+<div class="load-error friends-error" role="group" aria-label="友链暂时没能加载">
+    <div class="load-error-copy">
+        <h3>友链暂时没能加载</h3>
+        <p role="status" aria-live="polite" aria-atomic="true"><span>网络或服务出了点问题，稍后再试一次。</span><span class="sr-only" hidden>正在重新加载，请稍候。</span></p>
+    </div>
+    <button type="button" class="btn btn-secondary" data-friends-retry="{{ retry_path }}">
+        <span class="btn-label">{{ icons::icon(retry, 16) }}重新加载</span>
+        <template class="friends-retry-spinner"><span class="btn-spinner">{{ icons::icon(loader, 16) }}</span></template>
+    </button>
+</div>
+{% endif %}

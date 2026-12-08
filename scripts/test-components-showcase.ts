@@ -925,7 +925,7 @@ async function interactions(page: Page, onlyModalResets = false) {
   await page.getByText('1 / 3').waitFor();
   for (const name of ['放大', '向右旋转', '向左旋转']) await btn(page, name).click();
   // 灯箱工具栏压在页头导航上：关闭后指针若留在友链等站内链接上，Chromium 补发的 pointerover
-  // 会触发悬停预取，读取该页数据（如 /friends 的 list_friend_links）。先把指针移到页边空白处。
+  // 可能触发其它页面的悬停预取。先把指针移到页边空白处。
   await page.mouse.move(1, 500);
   await page.keyboard.press('Escape');
   await waitHidden(page.locator('.lightbox-overlay'));

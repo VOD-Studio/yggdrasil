@@ -145,7 +145,7 @@ async function verifyChangelogDocument(page: Page, base: string) {
   await page.locator('.changelog-nav[data-ready]').waitFor({ state: 'attached' });
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 
-  await page.goto(`${base}/friends`);
+  await page.goto(`${base}/archives`);
   await hydrated(page);
   await page.locator('footer a[href="/changelog"]').click();
   await page.locator('.changelog-items').first().waitFor({ state: 'attached' });

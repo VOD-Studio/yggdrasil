@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "bundle": "vite build && vite build --config vite.enhance.config.ts && vite build --config vite.auth.config.ts && vite build --config vite.public.config.ts && vite build --config vite.palette.config.ts && vite build --config vite.changelog.config.ts && vite build --config vite.writing.config.ts"
+    "bundle": "vite build && vite build --config vite.enhance.config.ts && vite build --config vite.auth.config.ts && vite build --config vite.public.config.ts && vite build --config vite.palette.config.ts && vite build --config vite.changelog.config.ts && vite build --config vite.writing.config.ts && vite build --config vite.friends.config.ts"
   },
   "dependencies": {
     "@yggdrasil/shared": "workspace:*",

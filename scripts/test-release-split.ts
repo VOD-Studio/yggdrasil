@@ -19,6 +19,7 @@ const SITE = path.join(RELEASE_OUT, 'public');
 const SERVER_BIN = path.join(RELEASE_OUT, 'server');
 const SIZE_LIMIT = 594603;
 const WASM_FILE_LIMIT = 40;
+const DOCUMENT_ROUTES = new Set(['/about', '/about/writing', '/changelog', '/friends']);
 const SIZE_ROUTES = [
   '/',
   '/post/split-a',
@@ -821,7 +822,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await withPage(browser, { blockFonts: false }, async ({ page }) => {
       const log = watchPage(page);
       await page.goto(`${base}${route}`);
-      if (route === '/about' || route === '/about/writing' || route === '/changelog') {
+      if (DOCUMENT_ROUTES.has(route)) {
         await page.locator('html[data-page-ready="true"]').waitFor({ state: 'attached' });
         check(`6 ${route} 没有 WASM 请求`, log.wasm.length === 0, names(log.wasm));
       } else {

@@ -46,6 +46,7 @@ pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
 }
 
 /// 友链页「交换友链」展示的本站信息。
+#[cfg(feature = "server")]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SiteCard {
     pub name: String,
@@ -54,7 +55,16 @@ pub struct SiteCard {
     pub description: String,
 }
 
+#[cfg(feature = "server")]
 impl SiteCard {
+    pub(crate) fn from_settings(settings: &SiteSettings, base_url: &str) -> Self {
+        Self {
+            name: "Yggdrasil".to_string(),
+            url: base_url.trim().trim_end_matches('/').to_string(),
+            description: settings.description().to_string(),
+        }
+    }
+
     /// RSS 订阅地址。
     pub fn feed_url(&self) -> String {
         format!("{}/feed.xml", self.url)
@@ -62,20 +72,11 @@ impl SiteCard {
 }
 
 /// 读取友链交换信息：站名、站点地址与简介（公开接口）。
-#[cfg_attr(not(feature = "server"), server(GetSiteCard, endpoint = "get_site_card", input = leptos::server_fn::codec::Json))]
+#[cfg(feature = "server")]
 pub async fn get_site_card() -> Result<SiteCard, ApiError> {
     let settings = get_site_settings().await?;
-    let url = crate::api::settings::runtime_security_settings()
-        .await
-        .app_base_url
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
-    Ok(SiteCard {
-        name: "Yggdrasil".to_string(),
-        url,
-        description: settings.description().to_string(),
-    })
+    let security = crate::api::settings::runtime_security_settings().await;
+    Ok(SiteCard::from_settings(&settings, &security.app_base_url))
 }
 
 /// 更新站点公开配置（仅 admin，写入前规范化并原子落库，写后失效站点与 SSR 缓存）。

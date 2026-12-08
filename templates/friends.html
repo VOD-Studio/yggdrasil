@@ -1,0 +1,27 @@
+{% extends "public.html" %}
+
+{% block public_head %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+
+{% block main %}
+<div class="friends">
+    {{ listing|safe }}
+    {% if !rows.is_empty() %}
+    <section class="friends-swap page-enter" style="--enter-index: 2" aria-labelledby="friends-swap-title">
+        <h2 id="friends-swap-title" class="friends-swap-title">交换友链</h2>
+        <p class="friends-swap-intro">欢迎持续写作的个人站点。这是本站的信息，点击即可复制。</p>
+        <dl class="friends-swap-grid">
+            {% for (label, value, mono) in rows %}
+            <div class="friends-swap-row">
+                <dt>{{ label }}</dt>
+                <dd class="{% if mono %}is-mono{% endif %}">{{ value }}</dd>
+                <button type="button" class="friends-swap-copy" data-state="idle" aria-label="复制{{ label }}">复制</button>
+                <span class="sr-only" role="status" aria-live="polite"></span>
+            </div>
+            {% endfor %}
+        </dl>
+    </section>
+    {% endif %}
+</div>
+{% endblock %}

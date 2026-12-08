@@ -28,7 +28,6 @@ pub(crate) use csr_lazy_route;
 pub mod admin;
 pub mod archives;
 pub mod components_showcase;
-pub mod friends;
 pub mod home;
 pub mod not_found;
 pub mod note_editor;

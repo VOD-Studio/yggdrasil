@@ -22,8 +22,8 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Search => &["search"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
-        RouteTarget::Friends => &["friends"],
-        RouteTarget::WritingGuide
+        RouteTarget::Friends
+        | RouteTarget::WritingGuide
         | RouteTarget::About
         | RouteTarget::Changelog
         | RouteTarget::Login
@@ -88,7 +88,6 @@ mod wasm {
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::archives::ArchivesRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
-    use crate::pages::friends::FriendsRoute;
     use crate::pages::home::HomeRoute;
     use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
     use crate::pages::post_detail::PostRoute;
@@ -111,8 +110,8 @@ mod wasm {
             RouteTarget::Search => spawn_local(SearchRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
-            RouteTarget::Friends => spawn_local(FriendsRoute::preload()),
-            RouteTarget::WritingGuide
+            RouteTarget::Friends
+            | RouteTarget::WritingGuide
             | RouteTarget::About
             | RouteTarget::Changelog
             | RouteTarget::Login
@@ -156,8 +155,8 @@ mod wasm {
             RouteTarget::Archives => ArchivesRoute::prefetch_data(),
             RouteTarget::Tag { tag } => TagRoute::prefetch_data(tag),
             RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
-            RouteTarget::Friends => FriendsRoute::prefetch_data(),
             RouteTarget::Search
+            | RouteTarget::Friends
             | RouteTarget::WritingGuide
             | RouteTarget::About
             | RouteTarget::Changelog

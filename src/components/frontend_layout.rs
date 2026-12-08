@@ -23,8 +23,8 @@ use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::skeletons::public::{
-    ArchiveSkeleton, FriendsSkeleton, HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton,
-    SearchSkeleton, TagDetailSkeleton,
+    ArchiveSkeleton, HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton, SearchSkeleton,
+    TagDetailSkeleton,
 };
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
@@ -48,8 +48,6 @@ enum SkeletonKind {
     Archives,
     /// 单个标签（`/tags/<tag>`），携带解码后的标签名。
     TagDetail(String),
-    /// 友链。
-    Friends,
     /// 搜索。
     Search,
     /// 文章详情。
@@ -90,7 +88,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
     }
     match path {
         "/archives" => SkeletonKind::Archives,
-        "/friends" => SkeletonKind::Friends,
         "/search" => SkeletonKind::Search,
         _ => SkeletonKind::Fallback,
     }
@@ -103,12 +100,6 @@ fn skeleton_view(path: &str) -> AnyView {
         SkeletonKind::HomePage(page) => view! { <HomeSkeleton current_page=page/> }.into_any(),
         SkeletonKind::Archives => view! { <ArchiveSkeleton/> }.into_any(),
         SkeletonKind::TagDetail(tag) => view! { <TagDetailSkeleton tag=tag/> }.into_any(),
-        SkeletonKind::Friends => view! {
-            <div class="friends">
-                <FriendsSkeleton/>
-            </div>
-        }
-        .into_any(),
         SkeletonKind::Search => view! { <SearchSkeleton/> }.into_any(),
         SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
@@ -333,7 +324,6 @@ mod tests {
         assert_eq!(skeleton_kind("/page/-4"), SkeletonKind::HomePage(1));
         assert_eq!(skeleton_kind("/archives"), SkeletonKind::Archives);
         assert_eq!(skeleton_kind("/archives/"), SkeletonKind::Archives);
-        assert_eq!(skeleton_kind("/friends"), SkeletonKind::Friends);
         assert_eq!(skeleton_kind("/search"), SkeletonKind::Search);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
