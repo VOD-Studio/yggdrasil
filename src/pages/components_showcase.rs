@@ -1370,28 +1370,17 @@ mod tests {
 
     #[test]
     fn large_embedded_documents_stay_out_of_wasm() {
-        // 两份文档只供服务端渲染与 server function 下发，不能随 WASM 发给每位访客。
-        for (path, source, embed) in [
-            (
-                "components_showcase",
-                include_str!("components_showcase.rs"),
-                "static SHOWCASE: LazyLock",
-            ),
-            (
-                "api/writing_guide",
-                include_str!("../api/writing_guide.rs"),
-                "pub const SKILL_SOURCE",
-            ),
-        ] {
-            let before = source
-                .split_once(embed)
-                .unwrap_or_else(|| panic!("{path} should embed its document"))
-                .0;
-            assert!(
-                before.trim_end().ends_with("#[cfg(feature = \"server\")]"),
-                "{path} must gate its embedded document behind the server feature"
-            );
-        }
+        // 图鉴数据只在服务端嵌入，写作指南模块整体由服务端编译。
+        let before = include_str!("components_showcase.rs")
+            .split_once("static SHOWCASE: LazyLock")
+            .expect("图鉴嵌入声明")
+            .0;
+        assert!(before.trim_end().ends_with("#[cfg(feature = \"server\")]"));
+        assert!(
+            include_str!("../api/mod.rs")
+                .contains("#[cfg(feature = \"server\")]\npub mod writing_guide;"),
+            "写作指南模块只在服务端编译"
+        );
     }
 
     fn public_component_names(dir: &Path, names: &mut HashSet<String>) {
