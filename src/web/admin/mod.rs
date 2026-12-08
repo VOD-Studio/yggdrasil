@@ -6,6 +6,7 @@ mod friends;
 mod logs;
 mod mcp;
 mod posts;
+mod preview;
 mod profile;
 mod runner;
 
@@ -43,6 +44,8 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         )
         .route("/admin/posts", get(posts::page))
         .route("/admin/posts/trash", get(posts::page))
+        .route("/admin/preview/{slug}", get(preview::page))
+        .route("/admin/fragments/preview/{slug}", get(preview::fragment))
         .route("/admin/fragments/posts", get(posts::fragment))
         .route("/admin/fragments/posts/trash", get(posts::fragment))
         .route("/admin/runner", get(runner::page))

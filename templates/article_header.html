@@ -1,6 +1,6 @@
 {% import "icons.html" as icons %}
 
-{% macro header(article) -%}
+{% macro header(article, draft) -%}
 <header class="post-header">
     <nav class="post-crumbs" aria-label="面包屑">
         <a href="/" data-vt-return="true">文章</a>
@@ -9,7 +9,7 @@
         <a href="{{ tag.href }}">{{ tag.title }}</a>
         {% endif %}
     </nav>
-    <h1 class="post-title" data-vt-post-id="{{ article.id }}" data-vt-role="title">{{ article.title }}</h1>
+    <h1 class="post-title" data-vt-post-id="{{ article.id }}" data-vt-role="title">{{ article.title }}{% if draft %}<span class="badge badge-warning post-draft">草稿</span>{% endif %}</h1>
     {% if let Some(summary) = article.summary %}<p class="post-lede">{{ summary }}</p>{% endif %}
     <p class="post-meta" aria-label="文章元信息">
         <time class="post-meta-date" datetime="{{ article.datetime }}">{{ article.date }}</time>

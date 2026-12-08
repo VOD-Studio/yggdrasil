@@ -114,7 +114,7 @@ pub enum Route {
 }
 
 /// 编码一个动态路径段。
-fn seg(value: &str) -> impl fmt::Display + '_ {
+pub(crate) fn seg(value: &str) -> impl fmt::Display + '_ {
     utf8_percent_encode(value, PATH_ASCII_SET)
 }
 

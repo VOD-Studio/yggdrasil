@@ -933,6 +933,17 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         ),
     );
 
+    log.requests.length = 0;
+    const preview = await page.goto(`${base}/admin/preview/split-a`);
+    await waitPageReady(page);
+    check(
+      '4 后台预览直接输出文章并禁止共享缓存，无需 WASM 或浏览器 API',
+      ((await preview?.text()) ?? '').includes('拆分验收 A') &&
+        preview?.headers()['cache-control'] === 'private, no-store' &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
+
     await page.goto(`${base}/admin/write`);
     await hydrated(page);
     await page.locator('#tiptap-editor .ProseMirror').waitFor();

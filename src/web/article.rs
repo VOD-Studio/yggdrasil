@@ -98,7 +98,7 @@ impl<'a> ArticlePage<'a> {
         Self {
             doc,
             shell,
-            article: Article::new(post),
+            article: Article::new(post, true),
             meta,
             assets: ReadingAssets::new(body, fragments.is_some()),
             body,
@@ -107,28 +107,28 @@ impl<'a> ArticlePage<'a> {
     }
 }
 
-struct Link<'a> {
-    href: String,
-    title: &'a str,
+pub(super) struct Link<'a> {
+    pub(super) href: String,
+    pub(super) title: &'a str,
 }
 
-struct Article<'a> {
-    id: i32,
-    title: &'a str,
-    summary: Option<&'a str>,
-    date: String,
-    datetime: String,
-    reading_time: u32,
-    word_count: String,
-    tags: Vec<Link<'a>>,
-    cover: Option<CoverImage>,
-    toc: Option<&'a str>,
-    previous: Option<Link<'a>>,
-    next: Option<Link<'a>>,
+pub(super) struct Article<'a> {
+    pub(super) id: i32,
+    pub(super) title: &'a str,
+    pub(super) summary: Option<&'a str>,
+    pub(super) date: String,
+    pub(super) datetime: String,
+    pub(super) reading_time: u32,
+    pub(super) word_count: String,
+    pub(super) tags: Vec<Link<'a>>,
+    pub(super) cover: Option<CoverImage>,
+    pub(super) toc: Option<&'a str>,
+    pub(super) previous: Option<Link<'a>>,
+    pub(super) next: Option<Link<'a>>,
 }
 
 impl<'a> Article<'a> {
-    fn new(post: &'a PublicPost) -> Self {
+    pub(super) fn new(post: &'a PublicPost, responsive_cover: bool) -> Self {
         let date = post.published_at.unwrap_or(post.created_at);
         let neighbor = |post: &'a crate::models::post::PostNav| Link {
             href: Route::PostDetail {
@@ -159,7 +159,7 @@ impl<'a> Article<'a> {
             cover: post
                 .cover_image
                 .clone()
-                .map(|source| CoverImage::new(source, true)),
+                .map(|source| CoverImage::new(source, responsive_cover)),
             toc: post.toc_html.as_deref().filter(|text| !text.is_empty()),
             previous: post.prev_post.as_ref().map(neighbor),
             next: post.next_post.as_ref().map(neighbor),

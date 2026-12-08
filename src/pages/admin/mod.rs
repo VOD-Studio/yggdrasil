@@ -11,7 +11,6 @@ use crate::components::admin_layout::AdminLayout;
 pub mod assets;
 pub mod note_editor;
 pub mod notes;
-pub mod preview;
 pub mod settings;
 mod shared;
 pub mod system;

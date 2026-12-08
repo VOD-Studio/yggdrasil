@@ -35,7 +35,7 @@
 {% block main %}
 <div class="post-layout">
     <article class="post-single animate-page-enter" data-vt-detail="{{ article.id }}">
-        {{ parts::header(article) }}
+        {{ parts::header(article, false) }}
         {% if let Some(image) = article.cover %}{{ parts::cover(image, article.id) }}{% endif %}
         <div class="post-content md-content">
             {% if let Some(sections) = sections.as_ref() %}

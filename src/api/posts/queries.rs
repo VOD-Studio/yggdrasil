@@ -155,15 +155,38 @@ pub(crate) async fn fetch_post_by_slug(
     slug: &str,
     published_only: bool,
 ) -> Result<Option<Post>, AppError> {
+    fetch_post_by_slug_with_markdown(client, slug, published_only, true).await
+}
+
+/// 预览只读取渲染结果；旧数据需要补渲染时才读取原文。
+pub(crate) async fn fetch_preview_by_slug(
+    client: &Client,
+    slug: &str,
+) -> Result<Option<Post>, AppError> {
+    fetch_post_by_slug_with_markdown(client, slug, false, false).await
+}
+
+async fn fetch_post_by_slug_with_markdown(
+    client: &Client,
+    slug: &str,
+    published_only: bool,
+    include_markdown: bool,
+) -> Result<Option<Post>, AppError> {
+    let columns = POST_FULL_COLS.replacen(
+        "p.content_md,",
+        "CASE WHEN $3 OR p.content_html IS NULL OR p.word_count <= 0 OR p.reading_time <= 0
+              THEN p.content_md END AS content_md,",
+        1,
+    );
     let row = client
         .query_opt(
             &format!(
-                "SELECT {POST_FULL_COLS}, {POST_TAGS_AGG}
+                "SELECT {columns}, {POST_TAGS_AGG}
                  {POST_TAGS_FROM}
                  WHERE p.slug = $1 AND (NOT $2 OR p.status = 'published') AND p.deleted_at IS NULL
                  GROUP BY p.id"
             ),
-            &[&slug, &published_only],
+            &[&slug, &published_only, &include_markdown],
         )
         .await
         .map_err(AppError::query)?;
