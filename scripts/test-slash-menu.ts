@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import assert from 'node:assert/strict';
 import * as path from 'node:path';
-import { createReporter, launchBrowser, openPage, runCli, navigateTo } from './lib/pw.ts';
+import { createReporter, launchBrowser, navigateTo, openPage, runCli } from './lib/pw.ts';
 
 type EditorWindow = Window & {
   TiptapEditor: { _instances: Map<HTMLElement, { getMarkdown(): string }> };
@@ -86,10 +86,14 @@ async function main() {
     if (native) {
       await page.evaluate(() => {
         sessionStorage.removeItem('slash-editor-cleanup');
-        window.addEventListener('pagehide', () => {
-          const editor = (window as unknown as EditorWindow).TiptapEditor;
-          sessionStorage.setItem('slash-editor-cleanup', String(editor._instances.size));
-        }, { once: true });
+        window.addEventListener(
+          'pagehide',
+          () => {
+            const editor = (window as unknown as EditorWindow).TiptapEditor;
+            sessionStorage.setItem('slash-editor-cleanup', String(editor._instances.size));
+          },
+          { once: true },
+        );
       });
     }
     page.once('dialog', (d) => d.accept());
