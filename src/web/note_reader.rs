@@ -76,7 +76,7 @@ async fn page(
     }
 }
 
-async fn viewer(headers: &HeaderMap) -> Option<i32> {
+pub(super) async fn viewer(headers: &HeaderMap) -> Option<i32> {
     auth::admin_user_request(Some(headers))
         .await
         .ok()

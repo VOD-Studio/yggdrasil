@@ -1,0 +1,79 @@
+{% extends "public.html" %}
+{% import "icons.html" as icons %}
+{% import "notes_stream_compose.html" as compose %}
+{% import "note_inline_editor.html" as inline %}
+{% import "note_editor_settings.html" as settings %}
+{% import "note_asset_picker.html" as assets_picker %}
+{% import "load_error.html" as error %}
+
+{% block public_head %}
+{% if let Some(admin) = assets.admin_css %}<link id="ygg-admin-css" rel="stylesheet" href="{{ admin }}">{% endif %}
+{% if let Some(highlight) = assets.highlight %}<link rel="stylesheet" href="{{ highlight }}">{% endif %}
+{% if let Some(katex) = assets.katex %}<link rel="stylesheet" href="{{ katex }}">{% endif %}
+{% if let Some(lightbox) = assets.lightbox_css %}<link rel="stylesheet" href="{{ lightbox }}">{% endif %}
+<script id="ygg-asset-versions" type="application/json">{{ assets.versions|safe }}</script>
+<script defer src="{{ assets.script }}"></script>
+{% if let Some(enhance) = assets.enhance %}<script defer src="{{ enhance }}"></script>{% endif %}
+{% if let Some(lightbox) = assets.lightbox_js %}<script defer src="{{ lightbox }}"></script>{% endif %}
+{% if let Some(runner) = assets.runner %}<script defer src="{{ runner }}"></script>{% endif %}
+{% if let Some(owner) = assets.owner %}<script defer src="{{ owner }}"></script>{% endif %}
+{% endblock %}
+
+{% block main %}
+<div class="notes" data-notes-stream-page{% if let Some(owner) = owner %} data-stream-owner="{{ owner }}"{% endif %}>
+    <header class="notes-header page-enter">
+        <div><h1 class="notes-title page-title">笔记</h1><p class="notes-intro">随手记下的发现，和反复琢磨后成形的主题。</p></div>
+        {% if let Some(stats) = stats %}<p class="notes-count tabular-nums">{{ stats.total() }} 条 · {{ books.len() }} 个笔记本</p>{% endif %}
+    </header>
+    <div class="notes-layout">
+        <aside class="notes-side page-enter" style="--enter-index: 1" aria-label="笔记筛选">
+            <form class="notes-filter" role="search">
+                {{ icons::icon(crate::components::ui::IconName::Search, 14) }}
+                <label class="sr-only" for="notes-filter-input">筛选笔记</label>
+                <input id="notes-filter-input" type="search" placeholder="筛选笔记" autocomplete="off" maxlength="200" value="">
+            </form>
+            <nav class="notes-side-group" aria-label="笔记类型">
+                <p class="notes-side-label">类型</p>
+                <div class="notes-kinds">
+                    {% for (kind, label, count) in self.kinds() %}
+                    <button type="button" class="notes-side-item" data-notes-kind="{{ kind }}" aria-pressed="{{ loop.first }}">
+                        <span>{{ label }}</span>{% if let Some(count) = count %}<span class="notes-side-count tabular-nums">{{ count }}</span>{% endif %}
+                    </button>
+                    {% endfor %}
+                </div>
+            </nav>
+            {% if !books.is_empty() %}
+            <nav class="notes-side-group notes-side-extra" aria-label="笔记本">
+                <p class="notes-side-label">笔记本</p>
+                {% for book in books %}
+                <a class="notes-side-item" href="/notes/book/{{ book.id }}">
+                    {{ icons::with_class(crate::components::ui::IconName::BookOpen, 15, "notes-side-icon") }}
+                    <span class="notes-side-text">{{ book.title }}</span><span class="notes-side-count tabular-nums">{{ book.note_count }}</span>
+                </a>
+                {% endfor %}
+            </nav>
+            {% endif %}
+            {% if !self.tags().is_empty() %}
+            <div class="notes-side-group notes-side-extra">
+                <p class="notes-side-label" id="notes-tags-label">标签</p>
+                <div class="notes-side-tags" role="group" aria-labelledby="notes-tags-label">
+                    {% for (tag, count) in self.tags() %}<button class="chip" type="button" aria-pressed="false" data-notes-tag="{{ tag }}" title="{{ count }} 条">{{ tag }}</button>{% endfor %}
+                </div>
+            </div>
+            {% endif %}
+        </aside>
+        <section class="notes-stream page-enter" style="--enter-index: 2" aria-label="笔记列表" aria-busy="false">
+            {% if owner.is_some() %}{{ compose::form() }}{% endif %}
+            {{ rows|safe }}
+        </section>
+    </div>
+    <template data-notes-failed><div data-notes-stream-rows>{{ error::load_error("笔记暂时没能加载", "") }}</div></template>
+    {% if owner.is_some() %}
+    {{ inline::editor("compose") }}
+    {{ inline::editor("moment") }}
+    {{ settings::settings() }}
+    {{ settings::toasts() }}
+    {{ assets_picker::picker() }}
+    {% endif %}
+</div>
+{% endblock %}

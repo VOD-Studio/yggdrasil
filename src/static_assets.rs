@@ -54,6 +54,10 @@ pub const NOTEBOOK_JS: &str = "/yggdrasil-core/yggdrasil-notebook.js";
 pub const NOTE_READER_JS: &str = "/yggdrasil-core/yggdrasil-note-reader.js";
 /// 笔记就地编辑器，由编辑入口在需要时加载。
 pub const NOTE_INLINE_EDITOR_JS: &str = "/yggdrasil-core/yggdrasil-note-inline-editor.js";
+/// 笔记流的类型、标签、查询和加载更多。
+pub const NOTES_STREAM_JS: &str = "/yggdrasil-core/yggdrasil-notes-stream.js";
+/// 笔记流的站长发布与原地编辑入口。
+pub const NOTES_STREAM_OWNER_JS: &str = "/yggdrasil-core/yggdrasil-notes-stream-owner.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -85,6 +89,8 @@ pub const ALL: &[&str] = &[
     NOTEBOOK_JS,
     NOTE_READER_JS,
     NOTE_INLINE_EDITOR_JS,
+    NOTES_STREAM_JS,
+    NOTES_STREAM_OWNER_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

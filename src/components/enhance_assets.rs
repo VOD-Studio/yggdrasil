@@ -33,6 +33,7 @@ pub(crate) struct MarkdownStyles {
 }
 
 impl MarkdownStyles {
+    #[cfg(feature = "server")]
     pub(crate) fn include(&mut self, other: Self) {
         self.highlight |= other.highlight;
         self.katex |= other.katex;

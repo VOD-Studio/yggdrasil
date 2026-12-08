@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Browser, Page } from 'playwright';
-import { chromium, runCli, waitHydrated, waitPageReady, watchPage, withPage } from './lib/pw.ts';
+import { chromium, runCli, waitPageReady, watchPage, withPage } from './lib/pw.ts';
 import {
   EnvGuard,
   freePort,
@@ -36,7 +36,6 @@ interface ReadResult {
 }
 const until = (check: () => Promise<boolean>, msg: string, timeoutMs = 20000) =>
   waitFor(check, msg, { timeoutMs, intervalMs: 100 });
-const hydrated = (page: Page) => waitHydrated(page, { timeout: 60000 });
 
 async function read(base: string, route: string, options: RequestInit = {}): Promise<ReadResult> {
   const response = await fetch(base + route, { redirect: 'manual', ...options });
@@ -170,7 +169,7 @@ async function verifyChangelogDocument(page: Page, base: string) {
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 
   await page.goto(`${base}/notes`);
-  await hydrated(page);
+  await waitPageReady(page);
   await page.locator('footer a[href="/changelog"]').click();
   await page.locator('.changelog-items').first().waitFor({ state: 'attached' });
   assert.equal(
@@ -422,7 +421,9 @@ async function verifyNoteStream(page: Page, base: string) {
   ]) {
     assert.equal(source.match(pat)?.length, 1);
   }
-  await hydrated(page);
+  await waitPageReady(page);
+  assert(!source.includes('__RESOLVED_RESOURCES'));
+  assert(!source.includes('application/wasm'));
   const moments = page.locator('.notes-stream .note-moment-body');
   await page.waitForFunction(
     () => document.querySelectorAll('.notes-stream .note-moment-body .copy-code').length === 19,

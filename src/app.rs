@@ -37,7 +37,6 @@ use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
 use crate::pages::admin::AdminShellRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::not_found::NotFound;
-use crate::pages::notes::NotesRoute;
 use crate::theme::provide_theme;
 
 /// 服务端渲染的 HTML 文档外壳。
@@ -204,12 +203,6 @@ pub fn App() -> impl IntoView {
                     }
                 }>
                     <ParentRoute path=path!("") view=|| view! { <FrontendLayout/> }>
-                        // 随记正文在异步取数后声明增强脚本与灯箱样式，必须等 head 收集完再发送。
-                        <Route
-                            path=path!("notes")
-                            view={Lazy::<NotesRoute>::new()}
-                            ssr=SsrMode::Async
-                        />
                         <Route
                             path=path!("about/components")
                             view={Lazy::<ShowcaseRoute>::new()}

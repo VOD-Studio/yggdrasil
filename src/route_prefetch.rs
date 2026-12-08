@@ -12,10 +12,10 @@ use crate::routes::{AdminPage, RouteTarget};
 #[cfg(feature = "server")]
 pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
     match target {
-        RouteTarget::Notes => &["notes"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Home { .. }
+        | RouteTarget::Notes
         | RouteTarget::Note { .. }
         | RouteTarget::Notebook { .. }
         | RouteTarget::Post { .. }
@@ -87,7 +87,6 @@ mod wasm {
     use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
-    use crate::pages::notes::NotesRoute;
     use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
@@ -95,10 +94,10 @@ mod wasm {
     /// 预取视图分包。`preload()` 失败不缓存，下次悬停或点击仍会重试。
     pub(super) fn preload(target: &RouteTarget, is_admin: bool) {
         match target {
-            RouteTarget::Notes => spawn_local(NotesRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Home { .. }
+            | RouteTarget::Notes
             | RouteTarget::Note { .. }
             | RouteTarget::Notebook { .. }
             | RouteTarget::Post { .. }
@@ -143,8 +142,8 @@ mod wasm {
     /// `Login`/`Register`、全部 `Admin(..)`（后台数据依赖会话且常被写操作改动）。
     pub(super) fn prefetch_data(target: RouteTarget) {
         match target {
-            RouteTarget::Notes => NotesRoute::prefetch_data(),
-            RouteTarget::Search
+            RouteTarget::Notes
+            | RouteTarget::Search
             | RouteTarget::Note { .. }
             | RouteTarget::Notebook { .. }
             | RouteTarget::Post { .. }

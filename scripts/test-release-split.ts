@@ -27,6 +27,7 @@ const DOCUMENT_ROUTES = new Set([
   '/archives',
   '/changelog',
   '/friends',
+  '/notes',
   '/notes/book/1',
   '/notes/split-moment-1?book=1',
   '/page/2',
@@ -440,27 +441,30 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
 
     await page.locator('.site-nav a[href="/notes"]').click();
     await page.waitForURL(`${base}/notes`);
+    await waitPageReady(page);
+    check('2 从文章进入笔记流也无需 WASM', log.wasm.length === 0, names(log.wasm));
+    await page.goto(`${base}/about/components`);
     await hydrated(page);
     check(
-      '2 从文章进入仍需水合的笔记页才加载主包及随记分包',
-      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('notes_route')),
+      '2 进入仍需水合的图鉴才加载主包及图鉴分包',
+      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('showcase_route')),
       names(log.wasm),
     );
     await page.evaluate(() => {
       (window as Window & { __marker?: number }).__marker = 1;
     });
     log.wasm.length = 0;
-    await spaPush(page, '/about/components');
-    await page.waitForURL(`${base}/about/components`);
-    await page.waitForSelector('.showcase-gallery', { timeout: 15000 });
+    await spaPush(page, '/about/components/button');
+    await page.waitForURL(`${base}/about/components/button`);
+    await page.waitForSelector('.showcase-detail', { timeout: 15000 });
     await page.waitForLoadState('networkidle');
     check(
       '2 SPA 导航保留页面状态',
       (await page.evaluate(() => (window as Window & { __marker?: number }).__marker)) === 1,
     );
     check(
-      '2 导航按需加载图鉴分包且不再请求主包',
-      log.wasm.some((p) => p.includes('showcase_route')) && !log.wasm.includes(mainWasm),
+      '2 导航按需加载图鉴详情分包且不再请求主包',
+      log.wasm.some((p) => p.includes('showcase_detail_route')) && !log.wasm.includes(mainWasm),
       names(log.wasm),
     );
     check('2 SPA 导航无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
@@ -494,15 +498,21 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     check(
       '3 文章 SSR：正文只输出一次，无水合数据或 WASM 预载',
       body.split('<p>拆分验收正文</p>').length === 2 &&
-        !body.includes('__RESOLVED_RESOURCES') && !head.includes('application/wasm'),
+        !body.includes('__RESOLVED_RESOURCES') &&
+        !head.includes('application/wasm'),
     );
 
     const homeBody = await (await fetch(`${base}/`)).text();
-    const notesPreloadHead = (await (await fetch(`${base}/notes`)).text()).split('</head>', 1)[0];
-    const showcaseHead = (await (await fetch(`${base}/about/components`)).text()).split('</head>', 1)[0];
+    const showcaseHead = (await (await fetch(`${base}/about/components`)).text()).split(
+      '</head>',
+      1,
+    )[0];
+    const showcaseDetailHead = (
+      await (await fetch(`${base}/about/components/button`)).text()
+    ).split('</head>', 1)[0];
     for (const [route, routeHead, view] of [
-      ['/notes', notesPreloadHead, 'split___notes_route_view_'],
       ['/about/components', showcaseHead, 'split___showcase_route_view_'],
+      ['/about/components/button', showcaseDetailHead, 'split___showcase_detail_route_view_'],
     ]) {
       const wasmPreloads = routeHead.match(/<link[^>]*type="application\/wasm"[^>]*>/g) ?? [];
       check(
@@ -556,9 +566,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       styleStale.headers.get('cache-control') === 'public, no-cache',
       `cache-control=${styleStale.headers.get('cache-control')}`,
     );
-    const versions = body.match(
-      /<script[^>]*id="ygg-asset-versions"[^>]*>([^<]*)<\/script>/,
-    )?.[1];
+    const versions = body.match(/<script[^>]*id="ygg-asset-versions"[^>]*>([^<]*)<\/script>/)?.[1];
     check(
       '3 版本表含按需加载的浏览器库',
       !!versions &&
@@ -603,7 +611,8 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       check(
         '3 缓存命中页正常就绪且无 WASM',
         (await resp!.allHeaders())['x-ssr-cache'] === 'HIT' &&
-          cachedLog.wasm.length === 0 && scriptErrors(cachedLog).length === 0,
+          cachedLog.wasm.length === 0 &&
+          scriptErrors(cachedLog).length === 0,
         scriptErrors(cachedLog).join(' | '),
       );
 
@@ -701,11 +710,14 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await withPage(browser, { blockFonts: false }, async ({ page }) => {
       const log = watchPage(page);
       await page.goto(`${base}/notes`);
-      await hydrated(page);
+      await waitPageReady(page);
+      check('3 公开笔记流无需 WASM', log.wasm.length === 0, names(log.wasm));
       check(
         '3 公开随记直开保留正文',
-        (await page.locator('.note-moment .post-content').allTextContents()).sort().join('|') ===
-          '随记水合正文 1|随记水合正文 2',
+        (await page.locator('.note-moment .post-content').allTextContents())
+          .map((text) => text.trim())
+          .sort()
+          .join('|') === '随记水合正文 1|随记水合正文 2',
       );
       await page.getByRole('button', { name: '主题笔记 0', exact: true }).click();
       await page.getByText('没有找到相关笔记', { exact: true }).waitFor();
@@ -718,7 +730,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         (await page.locator('#note-content').textContent())?.includes('随记水合正文') === true,
       );
       check(
-        '3 公开随记水合后筛选与阅读可用，无脚本错误',
+        '3 公开随记筛选与阅读可用，无脚本错误',
         scriptErrors(log).length === 0,
         scriptErrors(log).join(' | '),
       );

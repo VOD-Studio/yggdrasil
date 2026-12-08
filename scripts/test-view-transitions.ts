@@ -339,20 +339,6 @@ async function delayRoute(
 const delayWasm = (page: Page, ms: number) =>
   delayRoute(page, '**/pkg/**', ms, (url) => url.split('?')[0].endsWith('.wasm'));
 
-async function awaitTransitionUpdate(page: Page, index?: number, selector = '[data-vt-detail]') {
-  await page.waitForFunction(
-    (i) => Boolean((i === undefined ? __vtCalls.at(-1) : __vtCalls[i])?.updateDoneAt),
-    index,
-  );
-  return page.evaluate(
-    ({ index, selector }) => ({
-      trace: index === undefined ? __vtCalls.at(-1) : __vtCalls[index],
-      detail: Boolean(document.querySelector(selector)),
-    }),
-    { index, selector },
-  );
-}
-
 async function assertLateChunkSkeleton(
   page: Page,
   opts: {
@@ -626,7 +612,7 @@ async function runPublic(state: BrowserState) {
 
   await push(page, '/about/components/button');
   await page.evaluate(() => {
-    __routeTransitions.push('/notes');
+    __routeTransitions.push('/about/components/icon-button');
     __routeTransitions.push(window.location.pathname);
     __routeTransitions.push('/about/components');
   });
@@ -761,62 +747,55 @@ const shareMeta = () =>
     );
   });
 
-async function legacyNotesLink(page: Page) {
+async function legacyGalleryLink(page: Page) {
   await push(page, '/about/components/button');
   await waitPageReady(page);
   await page.locator('.showcase-detail').waitFor();
-  return page.locator('.site-nav a[href="/notes"]');
+  return page.locator('main a[href="/about/components"]').first();
 }
 
 const slowResponse = () =>
   withScenario(
     async ({ page, errors }) => {
-      await legacyNotesLink(page);
-      const calls = await callCount(page);
-      await spaPush(page, '/notes');
-      const early = await awaitTransitionUpdate(page, calls, '.notes-stream .note-moment-link');
-      assert(!early.detail, 'slow response must show the loading view at deadline');
-      assert(early.trace, 'slow response must start a transition');
-      assert(
-        early.trace.updateDoneAt! - early.trace.started < 450,
-        'slow response exceeds wait budget',
-      );
-      await page.waitForSelector('.note-moment-link');
-      await settle(page);
-      assert.equal(await callCount(page), calls + 1, 'late content must not replay');
+      await push(page, '/notes');
+      const original = page.locator('.notes-stream .note-moment-link').first();
+      await original.waitFor();
+      const started = page.waitForRequest((request) => request.url().includes('kind=topic'));
+      await page.getByRole('button', { name: /^主题笔记/ }).click();
+      await started;
+      assert(await original.isVisible(), '慢请求期间继续显示笔记');
+      await page.getByRole('button', { name: /^全部/ }).click();
+      await page.waitForLoadState('networkidle');
+      assert(await original.isVisible(), '已经取消的响应不会覆盖当前筛选');
+      assert.equal(await page.locator('.notes-stream').getAttribute('aria-busy'), 'false');
       assert.deepEqual(errors, []);
-      console.log('PASS 300ms-response-budget-no-replay');
+      console.log('PASS notes-filter-slow-cancellation');
     },
-    { beforeFresh: ({ page }) => delayRoute(page, '**/api/list_notes*', 800) },
+    { beforeFresh: ({ page }) => delayRoute(page, '**/api/notes/stream-html?*', 800) },
   );
 
-// 悬停即预取目标路由分包与页面数据：点击时命中缓存，赶上 300ms 等待窗口且不重复请求。
 const prefetch = () =>
   withScenario(async ({ page, errors }) => {
-    const apiRequests: string[] = [];
-    page.on('request', (r) => {
-      if (r.url().includes('/api/list_notes')) apiRequests.push(r.url());
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/api/notes/stream-html')) requests.push(request.url());
     });
-    await delayRoute(page, '**/api/list_notes*', 800);
-    const link = await legacyNotesLink(page);
-    await link.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    const chunk = page.waitForResponse((r) => /split___notes_route_view_.*\.wasm/.test(r.url()));
-    const data = page.waitForResponse((r) => r.url().includes('/api/list_notes'));
-    await link.hover();
-    await Promise.all([chunk, data]); // 悬停即拿到分包与数据
-    const before = await callCount(page);
-    await link.click();
-    const early = await awaitTransitionUpdate(page, before, '.notes-stream .note-moment-link');
-    assert(early.detail, '预取命中后应在等待窗口内渲染详情');
-    assert.equal(apiRequests.length, 1, '点击后不应再次请求笔记数据');
-    await page.waitForSelector('.notes-title');
+    await push(page, '/notes');
+    const note = page.locator('.notes-stream .note-moment-link').first();
+    await note.waitFor();
+    assert.equal(requests.length, 0, '首屏直接读取模板里的列表');
+    await page.getByRole('button', { name: /^主题笔记/ }).click();
+    await note.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^全部/ }).click();
+    await note.waitFor();
+    assert.equal(requests.length, 1, '恢复默认筛选时复用首屏');
     assert.deepEqual(errors, []);
-    console.log('PASS hover-prefetch-chunk-and-data');
+    console.log('PASS notes-filter-reuses-ssr');
   });
 
 // 目标页分包超出 300ms 预算：协调器跳过空过渡，旧正文淡出，新页进场且不重播。
 async function runChunkLateFadeOut({ page, errors }: BrowserState) {
-  const link = await legacyNotesLink(page);
+  const link = await legacyGalleryLink(page);
   await delayWasm(page, 1200);
   await page.evaluate(() => {
     const frames: TransitionFrame[] = [];
@@ -841,8 +820,10 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
         slot: slotStyle
           ? { display: slotStyle.display !== 'none', opacity: Number(slotStyle.opacity) }
           : null,
-        skeletonInView: Array.from(document.querySelectorAll('main .skeleton')).some(inView),
-        detail: Boolean(document.querySelector('.notes-stream .note-moment-link')),
+        skeletonInView: Array.from(document.querySelectorAll('main .showcase-loading')).some(
+          inView,
+        ),
+        detail: Boolean(document.querySelector('.showcase-gallery')),
       });
       requestAnimationFrame(sample);
     };
@@ -850,7 +831,7 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
   });
   const calls = await callCount(page);
   await link.click();
-  await page.waitForSelector('.note-moment-link', { timeout: 30000 });
+  await page.waitForSelector('.showcase-gallery', { timeout: 30000 });
   await settle(page);
   const result = await page.evaluate(
     (count) => ({
@@ -914,18 +895,18 @@ async function chunkLate() {
   await withScenario(runChunkLateFadeOut);
   // 旧页面已滚到页底时，路由骨架仍须在视口内（sticky 槽位贴在页头下方）。
   await withScenario(async ({ page, errors }) => {
-    await legacyNotesLink(page);
+    await legacyGalleryLink(page);
     await delayWasm(page, 1200);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await assertLateChunkSkeleton(page, {
-      route: '/notes',
+      route: '/about/components',
       slotSelector: 'main > .route-pending',
-      skeletonSelector: 'main .skeleton',
+      skeletonSelector: 'main .showcase-loading',
       slotMissingMsg: 'route skeleton slot must be displayed',
       skeletonMsg: 'route skeleton must be visible after the old page was scrolled down',
       checkNearTop: true,
       waitDone: async () => {
-        await page.locator('.note-moment-link').first().waitFor({ timeout: 30000 });
+        await page.locator('.showcase-gallery').first().waitFor({ timeout: 30000 });
         await settle(page);
       },
       passName: 'chunk-late-skeleton-in-view',
@@ -939,14 +920,10 @@ async function chunkLate() {
 // 用请求屏障保证导航发生在目标视图分包尚未加载时，不能靠固定延迟碰运气。
 async function chunkInterrupted(kind: 'back' | 'push') {
   const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
-  const chunk = /\/pkg\/split___notes_route_view_.*\.wasm(?:\?|$)/;
+  const chunk = /\/pkg\/split___showcase_route_view_.*\.wasm(?:\?|$)/;
   await withScenario(
     async ({ page, errors, consoleErrors, httpErrors }) => {
-      const clickNav = async (href: string) => {
-        await page.locator(`.site-nav a[href="${href}"]`).click();
-        await ready(page, href);
-      };
-      await legacyNotesLink(page);
+      await legacyGalleryLink(page);
       const original = await page.evaluate(() => ({
         document: __vtDocument,
         route: location.pathname + location.search,
@@ -957,7 +934,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await route.continue();
       });
       const requested = page.waitForRequest(chunk);
-      await spaPush(page, '/notes');
+      await spaPush(page, '/about/components');
       await requested;
       await waitPending(page, true);
       assert.equal(
@@ -1012,9 +989,10 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
 
       // 真实点击并检查正文与文档身份，防止 URL 改变或整页刷新掩盖 WASM 已失效。
-      await clickNav('/notes');
+      await spaPush(page, '/about/components');
+      await ready(page, '/about/components');
       await waitPending(page, false);
-      assert.equal(await page.locator('main h1').textContent(), '笔记');
+      await page.locator('.showcase-gallery').waitFor();
       assert.deepEqual(
         await page.evaluate(() => ({
           path: location.pathname,
@@ -1022,12 +1000,22 @@ async function chunkInterrupted(kind: 'back' | 'push') {
           opacity: Number(getComputedStyle(document.querySelector('main')!).opacity),
           document: __vtDocument,
         })),
-        { path: '/notes', route: '/notes', opacity: 1, document: original.document },
+        {
+          path: '/about/components',
+          route: '/about/components',
+          opacity: 1,
+          document: original.document,
+        },
       );
       assertClean('subsequent navigation');
       console.log(`PASS chunk-late-${kind}-keeps-spa-alive`);
     },
     {
+      async beforeFresh({ page }) {
+        await page.route('**/missing-avatar-for-showcase.png', (route) =>
+          route.fulfill({ status: 200, contentType: 'image/png', body: '' }),
+        );
+      },
       async cleanup({ page }) {
         release();
         await page.unrouteAll({ behavior: 'wait' });
