@@ -96,16 +96,6 @@ pub fn dispose_toc_sidebar(nav: Option<&str>) {
     call("__disposeTocSidebar", &[opt(nav)]);
 }
 
-/// 初始化更新日志页的版本导航。
-pub fn init_changelog_nav() {
-    call("__initChangelogNav", &[]);
-}
-
-/// 卸载更新日志页的版本导航。
-pub fn dispose_changelog_nav() {
-    call("__disposeChangelogNav", &[]);
-}
-
 /// 初始化组件图鉴的瀑布流布局。
 pub fn init_showcase_masonry() {
     call("__initShowcaseMasonry", &[]);

@@ -23,8 +23,8 @@ use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::skeletons::public::{
-    ArchiveSkeleton, ChangelogSkeleton, FriendsSkeleton, HomeSkeleton, NotesRouteSkeleton,
-    PostDetailSkeleton, SearchSkeleton, TagDetailSkeleton, WritingGuideSkeleton,
+    ArchiveSkeleton, FriendsSkeleton, HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton,
+    SearchSkeleton, TagDetailSkeleton, WritingGuideSkeleton,
 };
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
@@ -54,8 +54,6 @@ enum SkeletonKind {
     Search,
     /// 文章详情。
     PostDetail,
-    /// 更新日志。
-    Changelog,
     /// 写作指南。
     WritingGuide,
     /// 组件图鉴及其详情。
@@ -96,7 +94,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
         "/archives" => SkeletonKind::Archives,
         "/friends" => SkeletonKind::Friends,
         "/search" => SkeletonKind::Search,
-        "/changelog" => SkeletonKind::Changelog,
         "/about/writing" => SkeletonKind::WritingGuide,
         _ => SkeletonKind::Fallback,
     }
@@ -117,7 +114,6 @@ fn skeleton_view(path: &str) -> AnyView {
         .into_any(),
         SkeletonKind::Search => view! { <SearchSkeleton/> }.into_any(),
         SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
-        SkeletonKind::Changelog => view! { <ChangelogSkeleton/> }.into_any(),
         SkeletonKind::WritingGuide => view! { <WritingGuideSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
             view! { <div class="showcase-loading" role="status">"正在翻开组件图鉴…"</div> }
@@ -344,7 +340,6 @@ mod tests {
         assert_eq!(skeleton_kind("/friends"), SkeletonKind::Friends);
         assert_eq!(skeleton_kind("/search"), SkeletonKind::Search);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
-        assert_eq!(skeleton_kind("/changelog"), SkeletonKind::Changelog);
         assert_eq!(skeleton_kind("/about/writing"), SkeletonKind::WritingGuide);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
         assert_eq!(

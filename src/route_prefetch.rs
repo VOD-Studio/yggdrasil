@@ -24,8 +24,10 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Friends => &["friends"],
-        RouteTarget::Changelog => &["changelog"],
-        RouteTarget::About | RouteTarget::Login | RouteTarget::Register => &[],
+        RouteTarget::About
+        | RouteTarget::Changelog
+        | RouteTarget::Login
+        | RouteTarget::Register => &[],
         RouteTarget::Admin(page) => match page {
             AdminPage::Dashboard => &["admin_shell", "dashboard"],
             AdminPage::Write => &["admin_shell", "write"],
@@ -85,7 +87,6 @@ mod wasm {
     use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::archives::ArchivesRoute;
-    use crate::pages::changelog::ChangelogRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
     use crate::pages::friends::FriendsRoute;
     use crate::pages::home::HomeRoute;
@@ -113,8 +114,10 @@ mod wasm {
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Friends => spawn_local(FriendsRoute::preload()),
-            RouteTarget::Changelog => spawn_local(ChangelogRoute::preload()),
-            RouteTarget::About | RouteTarget::Login | RouteTarget::Register => {}
+            RouteTarget::About
+            | RouteTarget::Changelog
+            | RouteTarget::Login
+            | RouteTarget::Register => {}
             RouteTarget::Admin(page) if is_admin => {
                 spawn_local(AdminShellRoute::preload());
                 match page {
@@ -155,10 +158,10 @@ mod wasm {
             RouteTarget::Tag { tag } => TagRoute::prefetch_data(tag),
             RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
             RouteTarget::Friends => FriendsRoute::prefetch_data(),
-            RouteTarget::Changelog => ChangelogRoute::prefetch_data(),
             RouteTarget::WritingGuide => WritingGuideRoute::prefetch_data(),
             RouteTarget::Search
             | RouteTarget::About
+            | RouteTarget::Changelog
             | RouteTarget::Showcase
             | RouteTarget::ShowcaseDetail
             | RouteTarget::Login

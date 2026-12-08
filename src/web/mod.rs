@@ -2,6 +2,7 @@
 
 mod about;
 mod auth;
+mod changelog;
 mod public;
 
 use askama::Template;
@@ -11,12 +12,16 @@ use axum::Router;
 
 use crate::static_assets;
 
-pub(crate) const DOCUMENT_ROUTES: &str = "/about /login /register";
+pub(crate) const DOCUMENT_ROUTES: &str = "/about /changelog /login /register";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    auth::routes().route("/about", axum::routing::get(about::page))
+    use axum::routing::get;
+
+    auth::routes()
+        .route("/about", get(about::page))
+        .route("/changelog", get(changelog::page))
 }
 
 struct Document<'a> {

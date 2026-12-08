@@ -10,7 +10,8 @@ pub mod admin_stats;
 pub mod assets;
 /// 认证相关的 Leptos server function。
 pub mod auth;
-/// 更新日志（内嵌 CHANGELOG.md 渲染）的 Leptos server function。
+/// 更新日志（内嵌 CHANGELOG.md 渲染）与发布版本数据。
+#[cfg(feature = "server")]
 pub mod changelog;
 /// 代码运行接口与数据结构。
 pub mod code_runner;

@@ -18,6 +18,7 @@ const suites: Record<string, string> = {
   runner: 'test-runner-ui.ts',
   auth: 'test-auth-pages.ts',
   'public-shell': 'test-public-shell.ts',
+  changelog: 'test-changelog-nav.ts',
   'public-rpc': 'test-public-rpc.ts',
 };
 if (mode !== 'database' && !suites[mode]) throw new Error(`Unknown suite: ${mode}`);
@@ -151,6 +152,8 @@ INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-0000000
       VT_BASE: base,
       SHOWCASE_BASE: base,
       SHOWCASE_ARTIFACT_DIR: artifacts,
+      CHANGELOG_BASE: base,
+      CHANGELOG_SCREENSHOTS: artifacts,
       ADMIN_POST_ID: '1',
       ADMIN_SESSION: 'regression-admin',
       ADMIN_ARTIFACT_DIR: artifacts,

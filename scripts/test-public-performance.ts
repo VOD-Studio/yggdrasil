@@ -123,7 +123,7 @@ async function verifyHome(page: Page, base: string) {
   }
 }
 
-async function verifyChangelogHydration(page: Page, base: string) {
+async function verifyChangelogDocument(page: Page, base: string) {
   const response = await page.goto(`${base}/changelog`);
   assert(response && response.ok());
   const source = await response.text();
@@ -137,18 +137,12 @@ async function verifyChangelogHydration(page: Page, base: string) {
     { src: source, sel: fragments },
   );
   assert(expected.some((t) => t?.trim().length));
-  const resources = [...source.matchAll(/__RESOLVED_RESOURCES\[\d+\] = ("(?:[^"\\]|\\.)*")/g)];
-  const changelog = resources.map((m) => JSON.parse(JSON.parse(m[1])).Ok).find((v) => v?.versions);
-  assert(changelog, '缺少更新日志水合数据');
-  for (const version of changelog.versions) {
-    for (const html of [
-      version.intro_html,
-      ...version.groups.map((g: { items_html: string }) => g.items_html),
-    ]) {
-      assert.equal(html.replace(/<!--.*?-->/g, '').trim(), '', '水合数据重复携带正文');
-    }
-  }
-  await hydrated(page);
+  const scripts = source.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) ?? [];
+  assert(
+    scripts.every((body) => !body.includes('__RESOLVED_RESOURCES')),
+    '更新日志应直接输出正文',
+  );
+  await page.locator('.changelog-nav[data-ready]').waitFor({ state: 'attached' });
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 
   await page.goto(`${base}/friends`);
@@ -157,7 +151,7 @@ async function verifyChangelogHydration(page: Page, base: string) {
   await page.locator('.changelog-items').first().waitFor({ state: 'attached' });
   assert.equal(
     await page.evaluate(() => performance.getEntriesByType('navigation')[0].name),
-    `${base}/friends`,
+    `${base}/changelog`,
   );
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 }
@@ -881,7 +875,7 @@ COMMIT;`);
           if (theme === 'light') {
             await verifyArticleLayout(page, bases[0]);
             await verifyHome(page, bases[0]);
-            await verifyChangelogHydration(page, bases[0]);
+            await verifyChangelogDocument(page, bases[0]);
             await verifyBeforeHydration(page, bases[0], mobile);
             await verifyNoteHydration(page, bases[0], mobile);
             await verifyCopyNavigation(page, bases[0], mobile);
@@ -924,6 +918,7 @@ COMMIT;`);
         ...process.env,
         VT_BASE: bases[0],
         CHANGELOG_BASE: bases[0],
+        REGRESSION_CHANGELOG_NATIVE: '1',
         HOME_READING_SCREENSHOTS: artifacts,
         CHANGELOG_SCREENSHOTS: artifacts,
         WRITING_QA_DIR: path.join(artifacts, 'writing-guide'),

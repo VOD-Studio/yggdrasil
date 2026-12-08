@@ -36,7 +36,6 @@ use crate::pages::admin::system::SystemRoute;
 use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
 use crate::pages::admin::AdminShellRoute;
 use crate::pages::archives::ArchivesRoute;
-use crate::pages::changelog::ChangelogRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::friends::FriendsRoute;
 use crate::pages::home::HomeRoute;
@@ -292,11 +291,6 @@ pub fn App() -> impl IntoView {
                             path=path!("friends")
                             view={Lazy::<FriendsRoute>::new()}
                             ssr=SsrMode::InOrder
-                        />
-                        <Route
-                            path=path!("changelog")
-                            view={Lazy::<ChangelogRoute>::new()}
-                            ssr=SsrMode::Async
                         />
                     </ParentRoute>
                     <ParentRoute path=path!("admin") view={Lazy::<AdminShellRoute>::new()}>

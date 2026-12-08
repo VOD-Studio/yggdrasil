@@ -31,6 +31,8 @@ document.addEventListener('click', (event) => {
   if (event.target.closest('[data-open-search]')) {
     event.preventDefault();
     void openSearch();
+  } else if (event.target.closest('[data-return-home]')) {
+    location.assign('/');
   } else if (event.target.closest('[data-scroll-top]')) {
     window.scrollTo({ top: 0, behavior: 'smooth' });
     if (location.hash) history.replaceState(history.state, '', location.pathname + location.search);

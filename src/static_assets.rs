@@ -32,6 +32,8 @@ pub const AUTH_JS: &str = "/yggdrasil-core/yggdrasil-auth.js";
 pub const PUBLIC_JS: &str = "/yggdrasil-core/yggdrasil-public.js";
 /// 全站搜索面板，首次打开时加载。
 pub const PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-palette.js";
+/// 更新日志版本目录。
+pub const CHANGELOG_JS: &str = "/yggdrasil-core/yggdrasil-changelog.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -52,6 +54,7 @@ pub const ALL: &[&str] = &[
     AUTH_JS,
     PUBLIC_JS,
     PALETTE_JS,
+    CHANGELOG_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

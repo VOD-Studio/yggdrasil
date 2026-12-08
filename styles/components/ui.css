@@ -893,7 +893,9 @@
     background-color: var(--color-surface-3);
   }
 
-  .segmented-item[data-active] {
+  /* 已保存浅色或深色时，跟随系统图标仍沿用原页头的前景色。 */
+  .segmented-item[data-active],
+  .segmented[data-ready] > .segmented-item[data-theme-choice="system"] {
     color: var(--color-fg);
     font-weight: 500;
   }

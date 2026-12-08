@@ -5,6 +5,7 @@ import { launchBrowser, runCli, withPage } from './lib/pw.ts';
 
 const base = process.env.CHANGELOG_BASE || 'http://localhost:8080';
 const output = process.env.CHANGELOG_SCREENSHOTS || '/tmp';
+const expectNative = process.env.REGRESSION_CHANGELOG_NATIVE === '1';
 declare global {
   interface Window {
     __changelogDocument: number;
@@ -43,9 +44,21 @@ runCli(async () => {
             { dark: s.dark, origin: new URL(base).origin },
           );
 
-          await page.goto(`${base}/changelog`);
+          const wasm = new Set<string>();
+          page.on('request', (request) => {
+            if (new URL(request.url()).pathname.endsWith('.wasm')) wasm.add(request.url());
+          });
+          const response = await page.goto(`${base}/changelog`);
+          assert.equal(response?.status(), 200);
           await page.waitForSelector('.changelog-nav[data-ready]');
           await page.waitForTimeout(500);
+          const native = (await page.locator('html[data-page-ready="true"]').count()) === 1;
+          if (expectNative) assert(native, '更新日志应来自原生模板');
+          if (native) {
+            assert.equal(wasm.size, 0, '更新日志首屏不应请求 WASM');
+            const scripts = await page.locator('script').allTextContents();
+            assert(scripts.every((body) => !body.includes('__RESOLVED_RESOURCES')));
+          }
           const marker = await page.evaluate(() => window.__changelogDocument);
           const nav = page.locator('.changelog-nav');
           const scroller = page.locator('.changelog-nav-scroll');
@@ -63,7 +76,10 @@ runCli(async () => {
             await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
             'no page horizontal overflow',
           );
-          await page.screenshot({ path: `${output}/changelog-${s.name}.png` });
+          await page.screenshot({
+            path: `${output}/changelog-${s.name}.png`,
+            animations: 'disabled',
+          });
 
           if (!s.reduced) {
             const motion = await page.evaluate(async () => {
@@ -167,7 +183,10 @@ runCli(async () => {
           );
           assert(landing.visible, 'active version remains visible in the directory');
           assert.equal(landing.transition, s.reduced ? '0s' : '0.32s, 0.32s');
-          await page.screenshot({ path: `${output}/changelog-${s.name}-old-version.png` });
+          await page.screenshot({
+            path: `${output}/changelog-${s.name}-old-version.png`,
+            animations: 'disabled',
+          });
 
           // 从空白页直开，避免 Chromium 把当前 URL 的重复导航当成同文档锚点跳转。
           await page.goto('about:blank');
@@ -209,11 +228,9 @@ runCli(async () => {
           await page.waitForURL(`${base}/friends`);
           await page.locator('footer a[href="/changelog"]').click();
           await page.waitForSelector('.changelog-nav[data-ready]');
-          assert.equal(
-            await page.evaluate(() => window.__changelogDocument),
-            spaMarker,
-            'SPA remount keeps the same document',
-          );
+          const returnedMarker = await page.evaluate(() => window.__changelogDocument);
+          if (native) assert.notEqual(returnedMarker, spaMarker);
+          else assert.equal(returnedMarker, spaMarker, 'SPA remount keeps the same document');
           assert.equal(await page.locator('.changelog-nav-link[aria-current]').count(), 1);
           assert.deepEqual(errors, []);
           console.log(
