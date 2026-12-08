@@ -28,6 +28,7 @@ import {
   type OpenPageOptions,
   runCli,
   spaPush,
+  waitPageReady,
   withPage,
 } from './lib/pw.ts';
 
@@ -199,7 +200,16 @@ async function navigateBy(page: Page, route: string, action: () => Promise<unkno
   await page.waitForURL(`${BASE}${route}`);
 }
 
-const push = (page: Page, route: string) => navigateBy(page, route, () => spaPush(page, route));
+async function push(page: Page, route: string) {
+  await waitPageReady(page);
+  const hasClientRouter = await page.evaluate(() =>
+    Boolean((window as ScriptWindow).__routeTransitions),
+  );
+  await navigateBy(page, route, () =>
+    hasClientRouter ? spaPush(page, route) : page.evaluate((path) => location.assign(path), route),
+  );
+  await waitPageReady(page);
+}
 
 async function capture(target: Page | Locator, name: string) {
   const file = path.join(ARTIFACTS, `${name}.png`);
@@ -482,6 +492,12 @@ async function catalog(page: Page) {
   await search.fill('Checkbox');
   const checkboxCard = page.locator('#showcase-checkbox');
   assert.equal(await checkboxCard.evaluate((el) => getComputedStyle(el).cursor), 'pointer');
+  assert.deepEqual(
+    await checkboxCard.locator('input[type="checkbox"]').evaluateAll((inputs) =>
+      inputs.map((input) => (input as HTMLInputElement).checked),
+    ),
+    [true, false, true],
+  );
   await checkboxCard.locator('label').first().click();
   assert.equal(
     new URL(page.url()).pathname,
@@ -870,7 +886,29 @@ async function interactions(page: Page, onlyModalResets = false) {
   await page.getByText('暂无评论').waitFor();
   await btn(page, '评论与待审核').click();
   await page.getByText('这条样例评论正在等待审核').waitFor();
+  await btn(page, '回复 青禾 的评论').first().click();
+  await page.getByRole('form', { name: '回复评论' }).locator('.ProseMirror').waitFor();
+  await btn(page, '收起回复').first().click();
+  await waitHidden(page.getByRole('form', { name: '回复评论' }));
   pass('comment list states');
+
+  await goto(page, '/about/components/comment-item');
+  await btn(page, '展开回复与草稿').click();
+  const itemReply = page.getByRole('form', { name: '回复评论' });
+  await itemReply.locator('.ProseMirror').fill('预览中的回复草稿');
+  await btn(itemReply, '取消').click();
+  await btn(page, '回复 青禾 的评论').first().click();
+  await itemReply.getByText('预览中的回复草稿').waitFor();
+  pass('comment item reply mode and draft');
+
+  await goto(page, '/about/components/comment-card-shell');
+  const shellReply = btn(page, '回复 青禾 的评论').first();
+  await shellReply.click();
+  const slot = page.getByText('children 插槽生效中：可挂载回复表单或快捷操作栏。');
+  await slot.waitFor();
+  await shellReply.click();
+  await waitHidden(slot);
+  pass('comment card shell slot and collapse');
 
   await goto(page, '/about/components/comment-form');
   const form = page.getByRole('form', { name: '发表评论' });
@@ -890,7 +928,7 @@ async function interactions(page: Page, onlyModalResets = false) {
   await reply.locator('.ProseMirror').fill('本地回复草稿');
   await btn(reply, '取消').click();
   await replyBtn.click();
-  assert((await reply.locator('.ProseMirror').innerText()).includes('本地回复草稿'));
+  await reply.locator('.ProseMirror').getByText('本地回复草稿').waitFor();
   await fillCommentAuthor(reply);
   await btn(reply, '回复', true).click();
   await page.getByText('本地回复草稿').waitFor();
@@ -898,9 +936,9 @@ async function interactions(page: Page, onlyModalResets = false) {
 
   await goto(page, '/about/components/post-content');
   const content = page.locator('[data-showcase-preview="post-content"] .post-content');
-  const original = await content.innerText();
+  const original = await content.textContent();
   await btn(page, '切换文章样例').click();
-  assert.notEqual(await content.innerText(), original);
+  assert.notEqual(await content.textContent(), original);
   pass('article content switches inside preview');
 
   await goto(page, '/about/components/post-toc');
@@ -1074,11 +1112,39 @@ async function lifecycle(page: Page) {
         1,
         `${slug} should own one instance`,
       );
+      const crossDocument = await page.evaluate((n) => {
+        const documentMode = document.documentElement.dataset.documentRoutes
+          ?.split(/\s+/)
+          .includes('/about/components/*');
+        if (documentMode) {
+          window.addEventListener(
+            'pagehide',
+            (event) => {
+              const remaining = (window as ScriptWindow)[n]?._instances.size ?? 0;
+              sessionStorage.setItem(
+                'showcase-regression-instances',
+                event.persisted ? '缓存' : String(remaining),
+              );
+            },
+            { once: true },
+          );
+        }
+        return documentMode;
+      }, global);
       await push(page, '/search');
-      await page.waitForFunction((n) => (window as ScriptWindow)[n]?._instances.size === 0, global);
+      await page.waitForFunction(
+        (n) => ((window as ScriptWindow)[n]?._instances.size ?? 0) === 0,
+        global,
+      );
+      if (crossDocument) {
+        const remaining = await page.evaluate(() =>
+          sessionStorage.getItem('showcase-regression-instances'),
+        );
+        assert.equal(remaining, '0');
+      }
     }
   }
-  pass('browser instances return to zero after five SPA round trips each');
+  pass('browser instances return to zero after five navigation round trips each');
   await push(page, '/about/components/lightbox');
   await page.locator('.showcase-browser-lightbox-grid img').first().click();
   await page.locator('.lightbox-overlay').waitFor();

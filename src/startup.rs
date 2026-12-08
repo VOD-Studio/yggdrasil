@@ -13,7 +13,6 @@ use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
 use axum::serve::ListenerExt;
 use leptos::config::{Env, LeptosOptions};
-use leptos_axum::LeptosRoutes;
 
 const IMAGE_UPLOAD_MAX_BYTES: usize = 10 * 1024 * 1024;
 const IMAGE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
@@ -502,35 +501,27 @@ fn build_router(options: ServerOptions) -> axum::Router {
 
     spawn_background_tasks_once();
 
-    // 尚未迁移的页面与 server fn 由 leptos_routes 注册。
-    // 其余请求依次匹配 Axum 页面、独立接口、静态资源和 404 文档。
-    let routes = leptos_axum::generate_route_list(crate::app::App);
-    let leptos_app = axum::Router::new()
-        .leptos_routes(&leptos_opts, routes, {
-            let leptos_opts = leptos_opts.clone();
-            move || crate::app::shell(leptos_opts.clone())
-        })
+    let app = axum::Router::new()
         .merge(crate::api::web::routes())
         .merge(crate::web::routes())
-        .fallback(site_fallback)
-        .with_state(leptos_opts.clone());
+        .fallback(site_fallback);
 
     // 旧发布资源保留窗口（plan §6.7）：滚动更新后，已打开标签页与缓存 HTML
     // 仍引用上一发布的带 hash 资源（含按路由懒加载的 WASM 分包）；当前发布未收录时
     // 按 404 回退到 YGG_PREVIOUS_PUBLIC_DIR，保留窗口覆盖部署、HTML 缓存、回滚与长开标签页。
-    let leptos_app = match previous_public_dir() {
+    let app = match previous_public_dir() {
         Some(previous_root) => {
             tracing::info!(
                 dir = %previous_root.display(),
                 "旧发布资源保留窗口已启用（分包与旧版浏览器资源缺失时回退）"
             );
-            leptos_app.layer(axum::middleware::from_fn(
+            app.layer(axum::middleware::from_fn(
                 move |req: axum::extract::Request, next: axum::middleware::Next| {
                     crate::middleware::previous_release_assets(previous_root.clone(), req, next)
                 },
             ))
         }
-        None => leptos_app,
+        None => app,
     };
 
     let upload_route = axum::Router::new()
@@ -615,7 +606,7 @@ fn build_router(options: ServerOptions) -> axum::Router {
         )
         .layer(axum::middleware::from_fn(crate::api::csrf::csrf_middleware));
 
-    let mut app_routes = leptos_app
+    let mut app_routes = app
         .layer(axum::middleware::from_fn(
             crate::middleware::share_context_middleware,
         ))

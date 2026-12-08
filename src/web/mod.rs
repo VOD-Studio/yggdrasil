@@ -15,6 +15,7 @@ mod notebook;
 mod notes_stream;
 mod public;
 mod search;
+mod showcase;
 mod writing_guide;
 
 use askama::Template;
@@ -25,7 +26,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/ /about /about/writing /admin /admin/assets /admin/comments /admin/comments/* /admin/friends /admin/logs /admin/mcp /admin/notebooks /admin/notes /admin/notes/new /admin/notes/edit/* /admin/posts /admin/posts/trash /admin/preview/* /admin/profile /admin/runner /admin/settings /admin/system /admin/write /admin/write/* /archives /changelog /friends /login /notes /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
+    "/ /about /about/components /about/components/* /about/writing /admin /admin/assets /admin/comments /admin/comments/* /admin/friends /admin/logs /admin/mcp /admin/notebooks /admin/notes /admin/notes/new /admin/notes/edit/* /admin/posts /admin/posts/trash /admin/preview/* /admin/profile /admin/runner /admin/settings /admin/system /admin/write /admin/write/* /archives /changelog /friends /login /notes /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
@@ -35,6 +36,8 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     auth::routes()
         .merge(admin::routes())
         .route("/about", get(about::page))
+        .route("/about/components", get(showcase::gallery))
+        .route("/about/components/{slug}", get(showcase::detail))
         .route("/about/writing", get(writing_guide::page))
         .route("/changelog", get(changelog::page))
         .merge(archives::routes())

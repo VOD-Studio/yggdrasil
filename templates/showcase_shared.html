@@ -1,0 +1,62 @@
+{% import "icons.html" as icons %}
+{% macro assets(head) %}
+<link rel="stylesheet" href="{{ head.admin_css }}" id="ygg-admin-css">
+<link rel="stylesheet" href="{{ head.highlight }}">
+<script type="application/json" id="ygg-asset-versions">{{ head.versions|safe }}</script>
+<script defer src="{{ head.script }}"></script>
+{% endmacro %}
+
+{% macro highlight(tokens) %}
+{%- for item in tokens.iter() -%}
+    {%- if let Some(class) = item.class -%}<span class="{{ class }}">{{ item.text }}</span>{%- else -%}{{ item.text }}{%- endif -%}
+{%- endfor -%}
+{% endmacro %}
+
+{% macro inspector(card) %}
+<aside class="showcase-inspector" aria-label="组件详情">
+    <div class="showcase-inspector-head">
+        <div class="showcase-inspector-title"><h2>{{ card.spec.label }}</h2><code>{{ card.spec.name }}</code></div>
+        <p>{{ card.spec.description }}</p>
+        <p class="showcase-inspector-states">状态：{{ card.spec.states }}</p>
+    </div>
+    {% if !card.spec.props.is_empty() %}
+    <section class="showcase-inspector-section">
+        <h3>属性</h3>
+        <dl class="showcase-inspector-props">
+            {% for prop in card.spec.props %}<div><dt><code>{{ prop[0] }}</code><span>{{ prop[1] }}</span></dt><dd>{{ prop[3] }}</dd></div>{% endfor %}
+        </dl>
+    </section>
+    {% endif %}
+    <section class="showcase-inspector-section">
+        <h3>用法</h3>
+        <div class="showcase-code-panel"><pre><code>{{ highlight(card.code) }}</code></pre></div>
+        <p class="showcase-inspector-source">{{ card.spec.source }}</p>
+    </section>
+    <div class="showcase-inspector-foot">
+        <a class="btn btn-sm btn-secondary" href="/about/components/{{ card.spec.slug }}">打开详情页{{ icons::icon(crate::components::ui::IconName::ArrowRight, 14) }}</a>
+    </div>
+</aside>
+{% endmacro %}
+
+{% macro variants(items) %}
+    {% for item in items %}<template data-preview-fixture="{{ item[0] }}">{{ item[1]|safe }}</template>{% endfor %}
+{% endmacro %}
+
+{% macro demo_runner(value) %}
+<template data-preview-fixture="runner">{{ value|safe }}</template>
+{% endmacro %}
+
+{% macro helpers() %}
+<template data-showcase-avatar><span class="avatar-placeholder" role="img">{{ icons::with_class(crate::components::ui::IconName::ImageOff, 24, "avatar-placeholder-icon") }}</span></template>
+<template data-showcase-spinner><span class="btn-spinner">{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 16) }}</span></template>
+<template data-showcase-time><template>
+    <div class="floating-scrim"></div>
+    <div class="listbox time-panel" data-placement="bottom" role="dialog" aria-label="选择时间">
+        <div class="time-columns"><div class="time-column" role="listbox" aria-label="小时"></div><div class="time-column" role="listbox" aria-label="分钟"></div></div>
+        <div class="time-footer"><span></span><button class="btn btn-xs btn-primary" type="button">确定</button></div>
+    </div>
+</template></template>
+<template data-showcase-alert-icon="0">{{ icons::icon(crate::components::ui::IconName::CircleCheck, 16) }}</template>
+<template data-showcase-alert-icon="1">{{ icons::icon(crate::components::ui::IconName::CircleAlert, 16) }}</template>
+<template data-showcase-alert-icon="2">{{ icons::icon(crate::components::ui::IconName::Info, 16) }}</template>
+{% endmacro %}

@@ -6,6 +6,7 @@ interface Editor {
   getValue(): string;
   setValue(source: string): void;
   setVim(enabled: boolean): Promise<void>;
+  setLanguage(language: string): Promise<void>;
   setTheme(theme: ThemeName): void;
   setSchema(schema: { tables: { name: string; columns: string[] }[] }): void;
   destroy(): void;
@@ -13,6 +14,7 @@ interface Editor {
 
 interface Terminal {
   clear(): void;
+  setTheme(theme: ThemeName): void;
   writeStdout(text: string): void;
   writeStderr(text: string): void;
   writeAll(stdout: string, stderr: string): void;
@@ -108,7 +110,14 @@ function finish(outcome: RunOutcome) {
   }
 }
 
-function mountRunner(root: HTMLElement) {
+interface RunnerExample {
+  stdout: string;
+  stderr: string;
+  detail: string;
+  error: string;
+}
+
+export function mountRunner(root: HTMLElement, example?: RunnerExample) {
   const life = new AbortController();
   const signal = life.signal;
   const original = JSON.parse(root.dataset.runnerSource!) as string;
@@ -130,7 +139,7 @@ function mountRunner(root: HTMLElement) {
   let terminal: Terminal | undefined;
   let preparingEditor: Promise<void> | undefined;
   let output: HTMLElement | undefined;
-  let vim = preferVim();
+  let vim = example ? !matchMedia('(pointer: coarse)').matches : preferVim();
   let pendingRun = false;
   let running = false;
   let wroteOutput = false;
@@ -208,7 +217,7 @@ function mountRunner(root: HTMLElement) {
       busy(false);
       return;
     }
-    if (pendingRun) void run();
+    if (pendingRun || example) void run();
   }
 
   function activate() {
@@ -240,27 +249,53 @@ function mountRunner(root: HTMLElement) {
     hint.textContent = state.hint;
   }
 
+  function showOutput() {
+    if (output) return output;
+    output = outputTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+    outputTemplate.before(output);
+    if (example) {
+      output.querySelector('[data-runner-output-label]')!.textContent = '输出示例';
+      output.querySelector('[data-runner-meta]')!.textContent = example.detail;
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.textContent = '清空';
+      clear.addEventListener(
+        'click',
+        () => {
+          terminal?.clear();
+          status.textContent = '未运行';
+          root.dataset.tone = 'neutral';
+          output!.querySelector('[data-runner-meta]')!.textContent = '';
+          output!.querySelector<HTMLElement>('.runner-note')!.hidden = true;
+        },
+        { signal },
+      );
+      output.querySelector('.runner-output-meta')!.append(clear);
+    }
+    return output;
+  }
+
   async function run() {
     if (running || !editor || signal.aborted) return;
     pendingRun = false;
     running = true;
     busy(true);
-    if (!output) {
-      output = outputTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
-      outputTemplate.before(output);
-    }
+    output = showOutput();
     const terminalError = output.querySelector<HTMLElement>('[data-runner-terminal-error]')!;
     const skeleton = output.querySelector<HTMLElement>('.runner-terminal-skeleton')!;
     const meta = output.querySelector<HTMLElement>('[data-runner-meta]')!;
     const note = output.querySelector<HTMLElement>('.runner-note')!;
     const requestSource = editor.getValue();
-    output.querySelector('[data-runner-output-label]')!.textContent =
-      requestSource === original ? '输出' : '输出 · 修改后的代码';
+    output.querySelector('[data-runner-output-label]')!.textContent = example
+      ? '输出示例'
+      : requestSource === original
+        ? '输出'
+        : '输出 · 修改后的代码';
     terminalError.hidden = true;
     note.hidden = true;
     meta.textContent = '';
     wroteOutput = false;
-    displayPhase('preparing');
+    if (!example) displayPhase('preparing');
     if (!terminal) {
       try {
         await (window.__loadBrowserLibrary ?? loadBrowserLibrary)('xterm');
@@ -285,6 +320,20 @@ function mountRunner(root: HTMLElement) {
       }
     }
     terminal.clear();
+    if (example) {
+      terminal.writeAll(example.stdout, example.stderr);
+      status.classList.remove('is-live');
+      status.textContent = '示例';
+      root.dataset.tone = example.error ? 'danger' : 'neutral';
+      meta.textContent = example.detail;
+      note.querySelector('[data-runner-note]')!.textContent = example.error;
+      note.querySelector('button')!.hidden = true;
+      note.hidden = !example.error;
+      skeleton.hidden = true;
+      running = false;
+      busy(false);
+      return;
+    }
     const outcome = await execute(
       { language, source: requestSource, overrides },
       {
@@ -413,10 +462,12 @@ function mountRunner(root: HTMLElement) {
         refreshDirty();
       } else if (action === 'vim') {
         vim = !vim;
-        try {
-          localStorage.setItem(vimKey, String(vim));
-        } catch {
-          /* 当前实例仍生效。 */
+        if (!example) {
+          try {
+            localStorage.setItem(vimKey, String(vim));
+          } catch {
+            /* 当前实例仍生效。 */
+          }
         }
         void editor?.setVim(vim);
         renderVim();
@@ -435,13 +486,17 @@ function mountRunner(root: HTMLElement) {
   );
 
   renderVim();
+  if (example) {
+    status.textContent = '示例';
+    showOutput();
+  }
   const observer = new IntersectionObserver(
     (entries) => {
       if (!entries.some((entry) => entry.isIntersecting)) return;
       observer.disconnect();
       activate();
     },
-    { rootMargin: '0px 0px 100% 0px' },
+    { rootMargin: example ? '0px' : '0px 0px 100% 0px' },
   );
   observer.observe(editorHost);
 
@@ -456,7 +511,7 @@ function mountRunner(root: HTMLElement) {
 
 const mounted = new WeakMap<HTMLElement, () => void>();
 const runners = (scope: ParentNode) =>
-  scope.querySelectorAll<HTMLElement>('[data-runner-language]');
+  scope.querySelectorAll<HTMLElement>('[data-runner-language]:not([data-runner-example])');
 window.__mountNativeRunners = (scope) => {
   for (const runner of runners(scope)) {
     if (!mounted.has(runner)) mounted.set(runner, mountRunner(runner));
