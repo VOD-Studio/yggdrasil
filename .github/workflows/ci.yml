@@ -438,28 +438,8 @@ jobs:
           echo "image arch: $arch"
           [ "$arch" = "amd64" ] || { echo "expected amd64"; exit 1; }
 
-      # 镜像启动冒烟测试：编译只证明"能 build"，这里验证容器真的能启动。
-      # scratch 镜像无 Postgres，容器会在 ensure_database() 阶段失败(预期)。
-      # 设 MIGRATE_STARTUP_TIMEOUT_SECS=2 让它 ~2s 内快速失败(而非默认 30s 重试)。
-      # 验证两点：(1) 启动横幅 "running database migrations" → 二进制可执行、
-      #   tracing/build_info 初始化正常、镜像架构匹配；(2) "failed to ensure target
-      #   database exists" → 启动流程完整走到 DB 连接阶段(非更早的 config panic)。
       - name: Smoke test (container boot)
-        run: |
-          docker run -d --name smoke -e MIGRATE_STARTUP_TIMEOUT_SECS=2 yggdrasil:amd64
-          # 轮询容器退出(已设 2s 超时，最多再等 10s 兜底网络/调度延迟)
-          for _ in $(seq 1 10); do
-            [ "$(docker inspect -f '{{.State.Status}}' smoke 2>/dev/null)" = "exited" ] && break
-            sleep 1
-          done
-          docker logs smoke 2>&1 | tee /tmp/smoke.log
-          echo "container exit code: $(docker inspect -f '{{.State.ExitCode}}' smoke)"
-          docker rm -f smoke >/dev/null
-          grep -q "running database migrations" /tmp/smoke.log \
-            || { echo "::error::启动横幅缺失，二进制可能无法启动或架构不匹配"; exit 1; }
-          grep -q "failed to ensure target database exists" /tmp/smoke.log \
-            || { echo "::error::未到达 DB 连接阶段，可能存在更早的配置 panic"; exit 1; }
-          echo "smoke: 镜像可启动，初始化流程完整(无 Postgres 时 exit 1 属预期)"
+        run: bash scripts/test-container-boot.sh yggdrasil:amd64
 
       # tag 成 localhost/yggdrasil:latest 后导出（服务器 load 后即此名）。
       - name: Save amd64 image artifact
