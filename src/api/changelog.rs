@@ -120,6 +120,16 @@ const CHANGELOG_MD: &str = include_str!("../../CHANGELOG.md");
 static CHANGELOG_PARSED: std::sync::LazyLock<ChangelogData> =
     std::sync::LazyLock::new(|| parse_changelog(CHANGELOG_MD));
 
+#[cfg(feature = "server")]
+pub(crate) async fn changelog_data() -> Result<&'static ChangelogData, ApiError> {
+    if let Some(data) = std::sync::LazyLock::get(&CHANGELOG_PARSED) {
+        return Ok(data);
+    }
+    tokio::task::spawn_blocking(|| &*CHANGELOG_PARSED)
+        .await
+        .map_err(|_| crate::api::error::AppError::Internal("更新日志解析任务失败").into())
+}
+
 /// 剥去 CHANGELOG.md 开头的 `# Changelog` 标题与 Keep a Changelog 说明段，
 /// 从第一个 `## ` 版本段起返回；不符合预期格式时回退全文。
 #[cfg(feature = "server")]
@@ -265,21 +275,17 @@ fn render_section(md: &str) -> String {
 /// 获取结构化的更新日志数据（首次解析后 `LazyLock` 缓存）。
 #[cfg_attr(not(feature = "server"), server(GetChangelog, endpoint = "get_changelog", input = leptos::server_fn::codec::Json))]
 pub async fn get_changelog() -> Result<ChangelogData, ApiError> {
-    let data = tokio::task::spawn_blocking(|| CHANGELOG_PARSED.clone())
-        .await
-        .map_err(|_| crate::api::error::AppError::Internal("更新日志解析任务失败"))?;
-    Ok(data)
+    Ok(changelog_data().await?.clone())
 }
 
 /// 最新已发布版本的版本号与日期，供关于页显示。
 #[cfg_attr(not(feature = "server"), server(LatestRelease, endpoint = "latest_release", input = leptos::server_fn::codec::Json))]
 pub async fn latest_release() -> Result<Option<(String, Option<String>)>, ApiError> {
-    let data = get_changelog().await?;
-    Ok(data
+    Ok(changelog_data()
+        .await?
         .versions
-        .into_iter()
-        .next()
-        .map(|v| (v.version, v.date)))
+        .first()
+        .map(|v| (v.version.clone(), v.date.clone())))
 }
 
 #[cfg(all(test, feature = "server"))]

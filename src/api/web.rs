@@ -57,7 +57,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "suggest_posts" => SuggestPosts { query: String } => posts::suggest_posts_request [headers],
         "posts_per_year" => PostsPerYear {} => posts::posts_per_year,
         "list_tags" => ListTags {} => posts::list_tags,
-        "get_changelog" => GetChangelog {} => changelog::get_changelog,
+        "get_changelog" => GetChangelog {} => changelog::changelog_data,
         "latest_release" => LatestRelease {} => changelog::latest_release,
         "get_writing_guide" => GetWritingGuide {} => writing_guide::get_writing_guide,
         "get_showcase_data" => GetShowcaseData {} => components_showcase::get_showcase_data,
