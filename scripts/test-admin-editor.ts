@@ -173,8 +173,11 @@ async function verifyEditorScrollAcrossModes(page: Playwright.Page) {
 
 async function spa(page: Playwright.Page, route: string) {
   const native = await page.locator('html[data-page-ready="true"]').count();
-  if (native) await page.locator(`.admin-side-slot a[href="${route}"]`).click();
-  else {
+  if (native) {
+    const link = page.locator(`.admin-side-slot a[href="${route}"]`);
+    if (await link.count()) await link.click();
+    else await page.goto(`${BASE}${route}`);
+  } else {
     await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
     await spaPush(page, route);
   }
@@ -188,6 +191,9 @@ const editorCounts = (page: Playwright.Page) =>
     destroys: (window as ScriptWindow).__adminRegression.editorDestroys,
     active: (window as ScriptWindow).TiptapEditor?._instances?.size || 0,
   }));
+
+const editorDocument = (page: Playwright.Page) =>
+  page.evaluate(() => (window as ScriptWindow).__adminRegression.document);
 
 const editorMarkdown = (page: Playwright.Page) =>
   page.evaluate(() =>
@@ -395,7 +401,7 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   const titleInput = page.locator('#write-title');
   const summaryInput = page.locator('#write-summary');
   const waitEditorsCleared = () =>
-    page.waitForFunction(() => (window as ScriptWindow).TiptapEditor._instances.size === 0);
+    page.waitForFunction(() => !(window as ScriptWindow).TiptapEditor?._instances.size);
 
   stage = 'editor-backfill';
   const read = page.waitForResponse((response) => isApi(response, 'getpostbyid'));
@@ -512,9 +518,14 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   );
   await page.locator('.write-status', { hasText: '已保存' }).waitFor();
   assert.equal(new URL(page.url()).pathname, EDIT_PATH, 'saving keeps the editor open');
+  const initialDocument = await editorDocument(page);
   await spa(page, '/admin/posts');
   await waitEditorsCleared();
-  assert.deepEqual(await editorCounts(page), { creates: 1, destroys: 1, active: 0 });
+  const sameDocument = (await editorDocument(page)) === initialDocument;
+  assert.deepEqual(
+    await editorCounts(page),
+    sameDocument ? { creates: 1, destroys: 1, active: 0 } : { creates: 0, destroys: 0, active: 0 },
+  );
   const reread = page.waitForResponse((response) => isApi(response, 'getpostbyid'));
   await spa(page, EDIT_PATH);
   const persisted = ((await (await reread).json()) as { post: PostFixture }).post;
@@ -524,12 +535,18 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   assert.deepEqual([...persisted.tags].sort(), ['Rust', '测试', '表单'].sort());
   assert.equal(persisted.summary, '后台浏览器回归摘要');
   assert.equal(persisted.cover_image, fixture.cover_image);
-  assert.deepEqual(await editorCounts(page), { creates: 2, destroys: 1, active: 1 });
+  assert.deepEqual(
+    await editorCounts(page),
+    sameDocument ? { creates: 2, destroys: 1, active: 1 } : { creates: 1, destroys: 0, active: 1 },
+  );
   await page.getByRole('link', { name: '返回文章列表', exact: true }).click();
   await page.waitForURL(`${BASE}/admin/posts`);
   await waitEditorsCleared();
-  assert.deepEqual(await editorCounts(page), { creates: 2, destroys: 2, active: 0 });
-  pass('real retry persists one form snapshot; SPA remount/unmount creates and destroys handles');
+  assert.deepEqual(
+    await editorCounts(page),
+    sameDocument ? { creates: 2, destroys: 2, active: 0 } : { creates: 0, destroys: 0, active: 0 },
+  );
+  pass('real retry persists one snapshot; leaving and reopening retain one active editor');
 
   stage = 'load-failure-retry';
   spy.failOnce('getpostbyid', 503, 'Acceptance load failure');

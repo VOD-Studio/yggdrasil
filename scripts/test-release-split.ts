@@ -882,12 +882,15 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         ),
     );
 
-    await page.goto(`${base}/admin/posts`);
-    await hydrated(page);
+    log.requests.length = 0;
+    const posts = await page.goto(`${base}/admin/posts`);
+    await waitPageReady(page);
     check(
-      '4 后台直开加载后台分包',
-      log.wasm.some((p) => p.includes('admin')),
-      names(log.wasm),
+      '4 文章列表首屏含真实文章且无需 WASM 或浏览器 API',
+      ((await posts?.text()) ?? '').includes('拆分验收 A') &&
+        posts?.headers()['cache-control'] === 'private, no-store' &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
     );
     const adminRules = await page.evaluate(
       () =>
@@ -896,6 +899,16 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     );
     check('4 后台直开带后台样式', adminRules > 0, `cssRules=${adminRules}`);
     check('4 后台无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
+
+    log.requests.length = 0;
+    const trash = await page.goto(`${base}/admin/posts/trash`);
+    await waitPageReady(page);
+    check(
+      '4 回收站首屏直接输出列表状态且无需 WASM 或浏览器 API',
+      ((await trash?.text()) ?? '').includes('回收站是空的') &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
 
     await page.goto(`${base}/admin/write`);
     await hydrated(page);

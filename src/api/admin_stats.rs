@@ -35,7 +35,12 @@ admin_endpoint! {
 #[cfg(feature = "server")]
 pub(crate) async fn load_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
     let stats = crate::api::posts::load_post_stats().await?;
+    load_admin_nav_counts_for(stats.total).await
+}
 
+/// 文章页已经读取文章统计时，复用同一份总数。
+#[cfg(feature = "server")]
+pub(crate) async fn load_admin_nav_counts_for(posts: i64) -> Result<AdminNavCounts, ApiError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let row = client
         .query_one(
@@ -65,7 +70,7 @@ pub(crate) async fn load_admin_nav_counts() -> Result<AdminNavCounts, ApiError> 
     };
 
     Ok(AdminNavCounts {
-        posts: stats.total,
+        posts,
         assets: row.get("assets"),
         comments: row.get("comments"),
         pending_comments,

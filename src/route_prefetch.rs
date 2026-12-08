@@ -74,8 +74,6 @@ mod wasm {
     use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
     use crate::pages::admin::notes::notebooks::NotebooksRoute;
     use crate::pages::admin::notes::AdminNotesRoute;
-    use crate::pages::admin::posts::PostsRoute;
-    use crate::pages::admin::posts_trash::PostsTrashRoute;
     use crate::pages::admin::preview::PreviewRoute;
     use crate::pages::admin::settings::SettingsRoute;
     use crate::pages::admin::system::SystemRoute;
@@ -112,8 +110,7 @@ mod wasm {
                     AdminPage::Write => spawn_local(WriteRoute::preload()),
                     AdminPage::WriteEdit => spawn_local(WriteEditRoute::preload()),
                     AdminPage::Preview => spawn_local(PreviewRoute::preload()),
-                    AdminPage::Posts => spawn_local(PostsRoute::preload()),
-                    AdminPage::PostsTrash => spawn_local(PostsTrashRoute::preload()),
+                    AdminPage::Posts | AdminPage::PostsTrash => {}
                     AdminPage::Notes => spawn_local(AdminNotesRoute::preload()),
                     AdminPage::NewNote => spawn_local(NewNoteRoute::preload()),
                     AdminPage::EditNote => spawn_local(EditNoteRoute::preload()),

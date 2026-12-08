@@ -23,8 +23,6 @@ use crate::pages::admin::mcp::McpRoute;
 use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
 use crate::pages::admin::notes::notebooks::NotebooksRoute;
 use crate::pages::admin::notes::AdminNotesRoute;
-use crate::pages::admin::posts::PostsRoute;
-use crate::pages::admin::posts_trash::PostsTrashRoute;
 use crate::pages::admin::preview::PreviewRoute;
 use crate::pages::admin::settings::SettingsRoute;
 use crate::pages::admin::system::SystemRoute;
@@ -213,8 +211,6 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("write") view={Lazy::<WriteRoute>::new()}/>
                         <Route path=path!("write/:id") view={Lazy::<WriteEditRoute>::new()}/>
                         <Route path=path!("preview/:slug") view={Lazy::<PreviewRoute>::new()}/>
-                        <Route path=path!("posts") view={Lazy::<PostsRoute>::new()}/>
-                        <Route path=path!("posts/trash") view={Lazy::<PostsTrashRoute>::new()}/>
                         <Route path=path!("notes") view={Lazy::<AdminNotesRoute>::new()}/>
                         <Route path=path!("notes/new") view={Lazy::<NewNoteRoute>::new()}/>
                         <Route path=path!("notes/edit/:id") view={Lazy::<EditNoteRoute>::new()}/>

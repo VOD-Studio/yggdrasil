@@ -32,7 +32,9 @@ pub(crate) use batch::batch_posts_request;
 #[cfg(feature = "server")]
 pub(crate) use editor::{check_markdown_roundtrip_request, render_mermaid_preview_request};
 #[cfg(feature = "server")]
-pub(crate) use list::{list_deleted_posts_request, list_posts_request};
+pub(crate) use list::{
+    list_deleted_posts_request, list_posts_request, load_admin_posts, load_deleted_posts,
+};
 #[cfg(feature = "server")]
 pub(crate) use read::{get_post_by_id_request, get_post_preview_request};
 #[cfg(feature = "server")]

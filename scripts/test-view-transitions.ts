@@ -101,7 +101,7 @@ declare global {
 const hasTitle = (names?: TransitionName[]) =>
   Boolean(names?.some((n) => n.name === 'vt-post-title'));
 const navEntry = (page: Page) =>
-  page.evaluate(() => (history.state as NavigationHistoryState).__yggdrasilNavigation);
+  page.evaluate(() => (history.state as NavigationHistoryState | null)?.__yggdrasilNavigation);
 const callCount = (page: Page) => page.evaluate(() => __vtCalls.length);
 const docId = (page: Page) => page.evaluate(() => __vtDocument);
 const firstPost = (page: Page) => page.locator('a[data-vt-post-link]').first();
@@ -1071,8 +1071,8 @@ async function admin() {
     // 登录后 URL 先于后台外壳提交：等外壳与仪表盘挂载，否则推送发生在登录页上。
     await page.waitForSelector('.admin-shell main .admin-dash');
     await settle(page);
-    await push(page, '/admin/posts');
-    await page.locator('a[data-vt-post-link]').first().waitFor();
+    await push(page, '/admin/assets');
+    await page.locator('.admin-assets').waitFor();
     const mcpChunk = /\/pkg\/split___mcp_route_view_.*\.wasm(?:\?|$)/;
     await delayRoute(page, mcpChunk, 1200);
     try {
@@ -1092,6 +1092,14 @@ async function admin() {
 
     await push(page, '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
+    const nativePosts = (await page.locator('[data-admin-posts]').count()) > 0;
+    if (nativePosts) {
+      const response = await page.request.post(`${BASE}/api/list_posts`, {
+        headers: { Origin: BASE },
+        data: { page: 1, per_page: 20, query: {} },
+      });
+      seed = ((await response.json()) as { posts: AdminPost[] }).posts;
+    }
     const published = seed.find((p) => p.status === 'Published');
     assert(published, 'published-to-preview regression requires one published post');
     const publishedLink = page.locator(`a[data-vt-post-link="${published.id}"]`);
@@ -1110,7 +1118,7 @@ async function admin() {
     console.log('PASS published-admin-article-preview-return');
 
     paginationFixture = true;
-    await push(page, '/admin/');
+    await push(page, '/admin');
     await push(page, '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
     await page.getByRole('tab', { name: '草稿', exact: true }).click();
@@ -1119,14 +1127,12 @@ async function admin() {
     await input.press('Enter');
     await page.waitForTimeout(250);
     await page.getByRole('button', { name: /下一页/ }).click();
-    await page.waitForFunction(
-      () =>
-        (
-          JSON.parse(
-            __routeTransitions.readState('admin-posts') || '{}',
-          ) as Partial<AdminPostsState>
-        ).page === 2,
-    );
+    await page.waitForFunction(() => {
+      const current =
+        history.state?.yggAdminPosts ??
+        JSON.parse(window.__routeTransitions?.readState('admin-posts') || '{}');
+      return (current as Partial<AdminPostsState>).page === 2;
+    });
     await page.waitForTimeout(250);
     await input.fill('Browser unsubmitted');
     const scrollVal = () =>
@@ -1143,8 +1149,13 @@ async function admin() {
     await page.goBack();
     await ready(page, '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
+    await page.locator('.table-pager-page').getByText('2 / 3').waitFor();
     const restored = await page.evaluate(
-      () => JSON.parse(__routeTransitions.readState('admin-posts')!) as AdminPostsState,
+      () =>
+        (history.state?.yggAdminPosts ??
+          JSON.parse(
+            window.__routeTransitions?.readState('admin-posts') || '{}',
+          )) as AdminPostsState,
     );
     assert.deepEqual(
       {
@@ -1161,7 +1172,7 @@ async function admin() {
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await ready(page, '/login');
     const previousValues = await page.evaluate(
-      (id) => window.__routeTransitions?.entries.get(id)?.values.size,
+      (id) => (id ? window.__routeTransitions?.entries.get(id)?.values.size : undefined),
       source.entry,
     );
     assert(previousValues === undefined || previousValues === 0);
@@ -1195,6 +1206,33 @@ async function admin() {
         }));
         data.total = 60;
         await route.fulfill({ response, json: data });
+      });
+      await page.route('**/admin/fragments/posts?**', async (route) => {
+        if (!paginationFixture) return route.fallback();
+        const currentPage = Number(new URL(route.request().url()).searchParams.get('page')) || 1;
+        const response = await route.fetch({ url: `${BASE}/admin/fragments/posts?page=1` });
+        const body = await page.evaluate(
+          ({ html, current }) => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const table = doc.querySelector<HTMLElement>('[data-post-table]')!;
+            const row = table.querySelector<HTMLElement>('tbody tr')!;
+            const copy = Array.from({ length: 19 }, (_, i) => {
+              const next = row.cloneNode(true) as HTMLElement;
+              next.dataset.postId = String(900000 + i);
+              next.querySelector('a')!.textContent = `Browser-only row ${i}`;
+              return next;
+            });
+            row.parentElement!.replaceChildren(row, ...copy);
+            table.dataset.page = String(current);
+            table.dataset.total = '60';
+            table.querySelector('nav')!.innerHTML =
+              '<button type="button" data-post-action="next">下一页</button>' +
+              `<span class="table-pager-page">${current} / 3</span>`;
+            return table.outerHTML;
+          },
+          { html: await response.text(), current: currentPage },
+        );
+        await route.fulfill({ response, body });
       });
       await page.route('**/api/get_post_preview*', async (route) => {
         const response = await route.fetch();

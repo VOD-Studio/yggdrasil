@@ -324,11 +324,17 @@ pub(crate) async fn admin_guard(
         if let Some(Ok(Some(user))) = session {
             req.extensions_mut().insert(user);
         }
-        next.run(req).await
+        let mut response = next.run(req).await;
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("private, no-store"),
+        );
+        response
     } else {
         Response::builder()
             .status(StatusCode::FOUND)
             .header(header::LOCATION, "/login")
+            .header(header::CACHE_CONTROL, "private, no-store")
             .body(Body::empty())
             .expect("静态 302 重定向响应（合法 status + 固定 header + 空 body）必然构造成功")
     }

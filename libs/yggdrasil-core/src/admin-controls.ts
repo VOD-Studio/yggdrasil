@@ -3,7 +3,6 @@ export function bindSelect(root: HTMLElement, change: (value: string) => void) {
   const choice = trigger.querySelector<HTMLElement>('.select-value')!;
   const scrim = root.querySelector<HTMLElement>('.floating-scrim')!;
   const panel = root.querySelector<HTMLElement>('.listbox')!;
-  const results = root.querySelector<HTMLElement>('.listbox-scroll')!;
   const filterRow = root.querySelector<HTMLElement>('.listbox-filter')!;
   const input = filterRow.querySelector('input')!;
   const empty = root.querySelector<HTMLElement>('.listbox-empty')!;
@@ -21,12 +20,7 @@ export function bindSelect(root: HTMLElement, change: (value: string) => void) {
     const focused = filterable ? input : trigger;
     if (item) {
       focused.setAttribute('aria-activedescendant', item.id);
-      if (scroll) {
-        const outer = results.getBoundingClientRect();
-        const inner = item.getBoundingClientRect();
-        if (inner.top < outer.top) results.scrollTop -= outer.top - inner.top;
-        else if (inner.bottom > outer.bottom) results.scrollTop += inner.bottom - outer.bottom;
-      }
+      if (scroll) item.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     } else focused.removeAttribute('aria-activedescendant');
   }
 
@@ -60,7 +54,7 @@ export function bindSelect(root: HTMLElement, change: (value: string) => void) {
     scrim.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     highlight(visible().find((option) => option.dataset.value === value) ?? visible()[0], true);
-    if (filterable) input.focus({ preventScroll: true });
+    if (filterable) input.focus();
   }
 
   function set(next: string) {

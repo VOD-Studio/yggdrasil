@@ -3,6 +3,7 @@
 mod dashboard;
 mod friends;
 mod logs;
+mod posts;
 mod profile;
 mod runner;
 
@@ -29,6 +30,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/fragments/friends", get(friends::fragment))
         .route("/admin/logs", get(logs::page))
         .route("/admin/fragments/logs", get(logs::fragment))
+        .route("/admin/posts", get(posts::page))
+        .route("/admin/posts/trash", get(posts::page))
+        .route("/admin/fragments/posts", get(posts::fragment))
+        .route("/admin/fragments/posts/trash", get(posts::fragment))
         .route("/admin/runner", get(runner::page))
         .route("/admin/profile", get(profile::page))
 }

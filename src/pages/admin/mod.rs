@@ -13,8 +13,6 @@ pub mod comments;
 pub mod mcp;
 pub mod note_editor;
 pub mod notes;
-pub mod posts;
-pub mod posts_trash;
 pub mod preview;
 pub mod settings;
 mod shared;

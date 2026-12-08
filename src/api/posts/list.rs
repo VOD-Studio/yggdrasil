@@ -102,34 +102,43 @@ admin_endpoint! {
         per_page: i32,
         query: AdminPostQuery,
     ) -> Result<PostListResponse, ApiError> {
-        let (page, per_page) = clamp_pagination(page, per_page);
         let _user = crate::api::auth::admin_user_request(headers).await?;
 
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-
-        // 标题搜索词：trim 后为空视为不搜索；限长 200 字符并转义 LIKE 通配符。
-        let title_pattern: Option<String> = query
-            .search
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-            .map(|s| {
-                let truncated: String = s.chars().take(200).collect();
-                format!(
-                    "%{}%",
-                    crate::utils::server::escape_like_pattern(&truncated)
-                )
-            });
-        let filter = PostListFilter {
-            title_pattern,
-            status: query.status.as_ref().map(|s| s.as_str()),
-            tag: query.tag.as_deref().filter(|t| !t.is_empty()),
-            ..Default::default()
-        };
-
-        let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page).await?;
-        Ok(PostListResponse { posts, total })
+        load_admin_posts(page, per_page, query).await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_admin_posts(
+    page: i32,
+    per_page: i32,
+    query: AdminPostQuery,
+) -> Result<PostListResponse, ApiError> {
+    let (page, per_page) = clamp_pagination(page, per_page);
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+
+    // 标题搜索词：trim 后为空视为不搜索；限长 200 字符并转义 LIKE 通配符。
+    let title_pattern: Option<String> = query
+        .search
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            let truncated: String = s.chars().take(200).collect();
+            format!(
+                "%{}%",
+                crate::utils::server::escape_like_pattern(&truncated)
+            )
+        });
+    let filter = PostListFilter {
+        title_pattern,
+        status: query.status.as_ref().map(|s| s.as_str()),
+        tag: query.tag.as_deref().filter(|t| !t.is_empty()),
+        ..Default::default()
+    };
+
+    let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page).await?;
+    Ok(PostListResponse { posts, total })
 }
 
 admin_endpoint! {
@@ -138,17 +147,25 @@ admin_endpoint! {
     ///
     /// 需要 admin 权限；按删除时间降序，不走缓存。
     pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResponse, ApiError> {
-        let (page, per_page) = clamp_pagination(page, per_page);
         let _user = crate::api::auth::admin_user_request(headers).await?;
 
-        let client = get_conn().await.map_err(AppError::db_conn)?;
-        let filter = PostListFilter {
-            trashed: true,
-            ..Default::default()
-        };
-        let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page).await?;
-        Ok(PostListResponse { posts, total })
+        load_deleted_posts(page, per_page).await
     }
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn load_deleted_posts(
+    page: i32,
+    per_page: i32,
+) -> Result<PostListResponse, ApiError> {
+    let (page, per_page) = clamp_pagination(page, per_page);
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let filter = PostListFilter {
+        trashed: true,
+        ..Default::default()
+    };
+    let (posts, total) = queries::list_posts_filtered(&client, &filter, page, per_page).await?;
+    Ok(PostListResponse { posts, total })
 }
 
 /// 获取指定标签下的全部已发布文章（上限 200），用于无分页 UI 的标签详情页。
