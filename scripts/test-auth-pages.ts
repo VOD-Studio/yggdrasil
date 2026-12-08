@@ -47,6 +47,13 @@ try {
           path: join(artifacts, `${name}${path.replaceAll('/', '-')}.png`),
           animations: 'disabled',
         });
+        const original = options.colorScheme === 'dark' ? 'dark' : 'light';
+        const switched = original === 'dark' ? 'light' : 'dark';
+        const color = (scheme: string) => `html${scheme === 'dark' ? '.dark' : ':not(.dark)'}`;
+        await page.emulateMedia({ colorScheme: switched });
+        await page.locator(color(switched)).waitFor({ state: 'attached' });
+        await page.emulateMedia({ colorScheme: original });
+        await page.locator(color(original)).waitFor({ state: 'attached' });
       }
     });
   }

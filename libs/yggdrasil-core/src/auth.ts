@@ -1,6 +1,15 @@
 const form = document.querySelector<HTMLFormElement>('.auth-form');
 if (form) bindAuthForm(form);
 
+// 首屏脚本已经设好主题。停留在认证页面时，系统偏好仍可能变化。
+const colorScheme = window.matchMedia('(prefers-color-scheme: dark)');
+function syncSystemTheme() {
+  const html = document.documentElement;
+  if (html.dataset.themeMode === 'system') html.classList.toggle('dark', colorScheme.matches);
+}
+colorScheme.addEventListener('change', syncSystemTheme);
+window.addEventListener('pageshow', syncSystemTheme);
+
 type AuthReply = { success: boolean; message: string };
 type ApiError = { code: string; message: unknown };
 
