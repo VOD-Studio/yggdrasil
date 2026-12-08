@@ -6,6 +6,7 @@ mod friends;
 mod logs;
 mod mcp;
 mod note_edit;
+mod notebooks;
 mod notes;
 mod posts;
 mod preview;
@@ -41,6 +42,9 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/fragments/logs", get(logs::fragment))
         .route("/admin/mcp", get(mcp::page))
         .route("/admin/notes", get(notes::page))
+        .route("/admin/notebooks", get(notebooks::page))
+        .route("/admin/fragments/notebooks", get(notebooks::grid))
+        .route("/admin/fragments/notebooks/{id}", get(notebooks::editor))
         .route("/admin/fragments/notes", get(notes::fragment))
         .route("/admin/notes/new", get(note_edit::new_page))
         .route("/admin/notes/edit/{id}", get(note_edit::edit_page))

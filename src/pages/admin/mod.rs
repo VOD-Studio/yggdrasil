@@ -9,7 +9,6 @@ use leptos_router::{lazy_route, LazyRoute};
 use crate::components::admin_layout::AdminLayout;
 
 pub mod assets;
-pub mod notes;
 pub mod settings;
 mod shared;
 pub mod system;

@@ -7,6 +7,7 @@ export function mountModal(
   lifetime: AbortSignal,
   onClose: () => void,
   before: Node | null = null,
+  canDismiss: () => boolean = () => true,
 ) {
   const panel = overlay.firstElementChild as HTMLElement;
   const previous = document.activeElement;
@@ -32,7 +33,7 @@ export function mountModal(
   overlay.addEventListener(
     'click',
     (event) => {
-      if (event.target === overlay) close();
+      if (event.target === overlay && canDismiss()) close();
     },
     { signal: events.signal },
   );
@@ -42,7 +43,7 @@ export function mountModal(
       if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         event.stopImmediatePropagation();
-        close();
+        if (canDismiss()) close();
       } else if (event.key === 'Tab') {
         const controls = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
           (control) => control.offsetParent !== null,

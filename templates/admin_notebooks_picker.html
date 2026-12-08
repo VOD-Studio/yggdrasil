@@ -1,0 +1,69 @@
+{% import "icons.html" as icons %}
+{% import "load_error.html" as error %}
+
+{% macro check() %}
+<span class="ygg-cb"><input type="checkbox"><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+{% endmacro %}
+
+{% macro navigate(icon, label, action, align) %}
+<span class="tooltip-wrap">
+    <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="{{ label }}" data-picker-action="{{ action }}">{{ icons::icon(icon, 16) }}</button>
+    <span class="tooltip" role="tooltip" data-placement="top" data-align="{{ align }}">{{ label }}</span>
+</span>
+{% endmacro %}
+
+{% macro picker() %}
+<template data-book-picker>
+    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-responsive">
+        <div class="dialog-panel modal-panel animate-modal-panel-enter asset-modal notebook-picker" aria-modal="true" aria-label="添加笔记" role="dialog" tabindex="-1">
+            <div class="asset-modal-head">
+                <div><h2>添加笔记</h2><p class="admin-notebook-hint" data-picker-title></p></div>
+                {{ navigate(crate::components::ui::IconName::X, "关闭", "close", "center") }}
+            </div>
+            <div class="asset-modal-bar notebook-picker-tools">
+                <div class="segmented-wrap segmented-sm notebook-picker-filter">
+                    <div class="segmented" role="radiogroup" aria-label="筛选笔记">
+                        <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
+                        {% for (mode, label) in [("all", "全部"), ("missing", "未加入"), ("selected", "已选")] %}
+                        <button class="segmented-item" type="button" role="radio" data-picker-mode="{{ mode }}"><span class="segmented-label">{{ label }}</span></button>
+                        {% endfor %}
+                    </div>
+                </div>
+                <label class="field field-sm admin-filter-search asset-modal-search" data-picker-search>
+                    {{ icons::icon(crate::components::ui::IconName::Search, 14) }}<span class="sr-only">搜索标题、正文或标签</span>
+                    <input type="search" maxlength="200" placeholder="搜索标题、正文或标签">
+                </label>
+            </div>
+            <div class="asset-modal-body" aria-busy="true" data-picker-body>
+                <p class="asset-modal-empty" role="status" data-picker-status>正在读取笔记…</p>
+                <div data-picker-error hidden>{{ error::load_error("笔记加载失败", "") }}</div>
+                <ul class="notebook-picker-list" aria-label="笔记"></ul>
+                <template data-picker-row>
+                    <li><label class="notebook-picker-row">{{ check() }}
+                        <span class="notebook-picker-row-copy"><span class="notebook-picker-row-title"></span><span class="admin-notebook-hint"></span></span>
+                    </label></li>
+                </template>
+            </div>
+            <div class="asset-modal-pager notebook-picker-pager" data-picker-pager hidden>
+                <label>{{ check() }}全选本页可加入的笔记</label>
+                <nav class="table-pager" aria-label="分页导航">
+                    <span class="table-pager-range"></span>
+                    <div class="table-pager-controls">
+                        {{ navigate(crate::components::ui::IconName::ChevronLeft, "上一页", "previous", "center") }}
+                        <span class="table-pager-page" aria-current="page"></span>
+                        {{ navigate(crate::components::ui::IconName::ChevronRight, "下一页", "next", "end") }}
+                    </div>
+                </nav>
+            </div>
+            <p class="notebook-picker-error" role="alert" data-picker-add-error hidden></p>
+            <div class="asset-modal-foot">
+                <div class="notebook-picker-selection"><p role="status" data-picker-count>已选 0 篇</p><p class="admin-notebook-hint" data-picker-public hidden>访客可在目录中看到已发布的笔记。</p></div>
+                <div class="asset-modal-foot-actions">
+                    <button class="btn btn-ghost" type="button" data-picker-action="cancel"><span class="btn-label">取消</span></button>
+                    <button class="btn btn-primary" type="button" data-picker-action="insert" disabled><span class="btn-label">加入</span><span class="btn-spinner" hidden>{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 16) }}</span></button>
+                </div>
+            </div>
+        </div>
+    </div>
+</template>
+{% endmacro %}

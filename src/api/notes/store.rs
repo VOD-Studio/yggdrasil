@@ -850,6 +850,14 @@ pub async fn notebooks(access: Access) -> Result<Vec<Notebook>, AppError> {
     query_notebooks(&client, access, None).await
 }
 
+pub(crate) async fn owner_notebook(owner: i32, id: i32) -> Result<Option<Notebook>, AppError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    Ok(query_notebooks(&client, Access::Owner(owner), Some(id))
+        .await?
+        .into_iter()
+        .next())
+}
+
 async fn query_notebooks(
     client: &tokio_postgres::Client,
     access: Access,
