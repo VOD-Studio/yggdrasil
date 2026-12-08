@@ -21,7 +21,7 @@ html[data-vt-section] {
   view-transition-name: none;
 }
 
-/* 只命名最外层 main（与 is-route-pending 一致）：嵌套的 main 重名会让浏览器放弃整个过渡。 */
+/* 只命名最外层 main，避免嵌套的 main 重名中止过渡。 */
 html[data-vt-section] main:not(main main) {
   view-transition-name: vt-section-content;
 }
@@ -108,74 +108,43 @@ html[data-vt-section='fade'] {
 }
 
 /* 未匹配到目标的旧元素与 root 同步淡出，不延长降级过渡。 */
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-post-title),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-post-cover) {
+html[data-vt-document-post]::view-transition-group(vt-post-title) {
   animation-duration: 200ms;
   animation-timing-function: var(--ease-out-expo);
 }
 
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-post-title),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-post-cover) {
+html[data-vt-document-post]::view-transition-old(vt-post-title) {
   animation: vt-fade-out 200ms var(--ease-out-expo) both;
   mix-blend-mode: normal;
 }
 
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-post-title),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-post-cover) {
+html[data-vt-document-post]::view-transition-new(vt-post-title) {
   animation: vt-fade-in 200ms var(--ease-out-expo) both;
   mix-blend-mode: normal;
 }
 
-/* 协调器在新快照就绪后按角色启用双向匹配，标题与封面独立降级。 */
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-group(
-  vt-post-title
-),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-old(
-  vt-post-title
-),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-new(
-  vt-post-title
-),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-group(
-  vt-post-cover
-),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-old(
-  vt-post-cover
-),
-html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-new(
-  vt-post-cover
-) {
+/* 文章与列表之间按共享标题执行双向弹簧过渡。 */
+html[data-vt-document-post].vt-shared-title::view-transition-group(vt-post-title),
+html[data-vt-document-post].vt-shared-title::view-transition-old(vt-post-title),
+html[data-vt-document-post].vt-shared-title::view-transition-new(vt-post-title) {
   animation-duration: var(--spring-snappy-duration);
   animation-timing-function: var(--ease-spring-snappy);
 }
 
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-post-cover),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-post-cover) {
-  height: 100%;
-  object-fit: cover;
-}
-
 /* 相同布局的固定外壳独立捕获；只展示新快照，避免文字重影。 */
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(
-  vt-frontend-header
-),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(
-  vt-frontend-footer
-),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-admin-sidebar) {
+html[data-vt-document-post]::view-transition-group(vt-frontend-header),
+html[data-vt-document-post]::view-transition-group(vt-frontend-footer) {
   animation: none;
   z-index: 2;
 }
 
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-frontend-header),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-frontend-footer),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-admin-sidebar) {
+html[data-vt-document-post]::view-transition-old(vt-frontend-header),
+html[data-vt-document-post]::view-transition-old(vt-frontend-footer) {
   display: none;
 }
 
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-frontend-header),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-frontend-footer),
-html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-admin-sidebar) {
+html[data-vt-document-post]::view-transition-new(vt-frontend-header),
+html[data-vt-document-post]::view-transition-new(vt-frontend-footer) {
   animation: none;
   mix-blend-mode: normal;
 }
@@ -197,39 +166,6 @@ html[data-vt-document-post] [data-vt-shell='frontend-footer'] {
   to {
     opacity: 0;
   }
-}
-
-/* 目标页分包超出 300ms 等待预算仍未就绪：协调器跳过空过渡并加 is-route-pending，
-   新页面提交后撤销。只匹配最外层 main。
-   外壳在 main 里放了 .route-pending（目标页骨架）时：旧正文淡出、骨架淡入并贴在视口顶部；
-   没放（跨外壳、登录页、目标即当前页）时整块 main 淡出。 */
-.route-pending {
-  display: none;
-}
-
-html.is-route-pending main:not(main main):not(:has(> .route-pending)),
-html.is-route-pending main:not(main main):has(> .route-pending) > :not(.route-pending) {
-  animation: vt-fade-out 140ms var(--ease-out-expo) forwards;
-  pointer-events: none;
-}
-
-/* 骨架向下溢出：滚到页底时不盖住页脚。clip 不建立滚动容器，sticky 仍相对视口。
-   外壳可经 --route-pending-overflow 放开横向（骨架比 main 宽时），自行负责横向裁剪。 */
-html.is-route-pending main:not(main main):has(> .route-pending) {
-  overflow: var(--route-pending-overflow, clip);
-}
-
-/* 高度为 0 的 sticky 槽位：不改变旧正文布局，内容盖在其上；
-   未滚动时停在正文起点，滚动后贴在 --route-pending-top（由外壳设置）。 */
-html.is-route-pending main:not(main main) > .route-pending {
-  display: block;
-  position: sticky;
-  top: var(--route-pending-top, 0px);
-  z-index: 1;
-  flex: none;
-  height: 0;
-  pointer-events: none;
-  animation: vt-fade-in 140ms var(--ease-out-expo) both;
 }
 
 @keyframes vt-fade-in {

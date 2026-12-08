@@ -54,22 +54,7 @@
     padding-inline: 1.5rem;
   }
 
-  /* 路由挂起骨架贴在页头下方，与主区的移动端上内边距一致。
-     main 的宽度跟随已显示的页面，目标页可能更宽（880px 页面切到 1152px 图鉴）：槽位按外壳宽度
-     （挂起期间外壳是尺寸查询容器）以 main 中心居中、由目标页的宽度类封顶，内边距与 main
-     相同，骨架内容区即目标页内容区。 */
-  .site-route-pending {
-    --route-pending-top: calc(var(--site-header-height) + 1.5rem);
-    width: 100cqw;
-    margin-left: 50%;
-    translate: -50% 0;
-    padding-inline: 1.5rem;
-  }
-
-  /* 骨架伸出 main 时不被 main 横向裁掉：main 挂起期间只裁纵向（不盖页脚），
-     横向裁剪上移到外壳，旧正文的横向溢出仍不会撑出页面横向滚动。 */
   .site-shell {
-    --route-pending-overflow: visible clip;
     display: flex;
     flex-direction: column;
     background-color: var(--color-surface-0);
@@ -94,11 +79,6 @@
 
   @media (min-width: 48rem) {
     .site-main { padding-block: 3rem; }
-  }
-
-  html.is-route-pending .site-shell:has(> main > .route-pending) {
-    container-type: inline-size;
-    overflow-x: clip;
   }
 
   .wordmark {
@@ -143,17 +123,14 @@
       background-color 150ms var(--ease-out-expo);
   }
 
-  /* 点击后路由过渡截图期间命中测试落到 <html>，悬停态会丢一下；
-     协调器给被点链接挂 data-vt-pressed 维持悬停外观，避免文字暗闪。 */
-  .nav-item:hover,
-  .nav-item[data-vt-pressed] {
+  .nav-item:hover {
     color: var(--color-fg);
   }
   .nav-item[aria-current='page'] {
     color: var(--color-fg);
   }
 
-  /* 胶囊垫在文字下方，转场时在实时页头里从旧栏目滑来。 */
+  /* 胶囊留在导航文字下方，转场使用独立快照。 */
   .nav-indicator {
     position: absolute;
     inset: 0;
