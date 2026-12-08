@@ -503,6 +503,7 @@ fn build_router(options: ServerOptions) -> axum::Router {
             move || crate::app::shell(leptos_opts.clone())
         })
         .merge(crate::api::web::routes())
+        .merge(crate::web::routes())
         .fallback(site_fallback)
         .with_state(leptos_opts.clone());
 

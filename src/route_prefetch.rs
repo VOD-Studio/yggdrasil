@@ -26,8 +26,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Friends => &["friends"],
         RouteTarget::Changelog => &["changelog"],
-        RouteTarget::Login => &["login"],
-        RouteTarget::Register => &["register"],
+        RouteTarget::Login | RouteTarget::Register => &[],
         RouteTarget::Admin(page) => match page {
             AdminPage::Dashboard => &["admin_shell", "dashboard"],
             AdminPage::Write => &["admin_shell", "write"],
@@ -92,10 +91,8 @@ mod wasm {
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
     use crate::pages::friends::FriendsRoute;
     use crate::pages::home::HomeRoute;
-    use crate::pages::login::LoginRoute;
     use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
     use crate::pages::post_detail::PostRoute;
-    use crate::pages::register::RegisterRoute;
     use crate::pages::search::SearchRoute;
     use crate::pages::tags::TagRoute;
     use crate::pages::writing_guide::WritingGuideRoute;
@@ -120,8 +117,7 @@ mod wasm {
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Friends => spawn_local(FriendsRoute::preload()),
             RouteTarget::Changelog => spawn_local(ChangelogRoute::preload()),
-            RouteTarget::Login => spawn_local(LoginRoute::preload()),
-            RouteTarget::Register => spawn_local(RegisterRoute::preload()),
+            RouteTarget::Login | RouteTarget::Register => {}
             RouteTarget::Admin(page) if is_admin => {
                 spawn_local(AdminShellRoute::preload());
                 match page {

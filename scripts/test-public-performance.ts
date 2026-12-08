@@ -95,22 +95,31 @@ async function verifyHome(page: Page, base: string) {
     { from: '/login', selector: 'a.auth-home', settingsRequests: 1 },
   ]) {
     await page.goto(base + t.from);
-    await hydrated(page);
+    await page.locator('html[data-hydrated], html[data-page-ready]').waitFor({ state: 'attached' });
+    const documentNavigation = (await page.locator('html[data-page-ready]').count()) > 0;
     settingsRequests.length = 0;
-    const recentResponse = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === '/api/recent_public_notes',
-    );
-    await page.locator(t.selector).first().click();
+    if (documentNavigation) {
+      const landing = page.waitForResponse(
+        (r) => r.url() === `${base}/` && r.request().isNavigationRequest(),
+      );
+      await page.locator(t.selector).first().click();
+      assert((await landing).ok(), '原生导航应直接收到首页 HTML');
+    } else {
+      const recentResponse = page.waitForResponse(
+        (r) => new URL(r.url()).pathname === '/api/recent_public_notes',
+      );
+      await page.locator(t.selector).first().click();
+      const notes = await (await recentResponse).json();
+      assert.deepEqual(
+        notes.map((n: { slug: string }) => n.slug),
+        slugs,
+      );
+      assert.deepEqual(Object.keys(notes[0]).sort(), ['date', 'slug', 'title']);
+    }
     await page.waitForURL(`${base}/`);
-    const notes = await (await recentResponse).json();
-    assert.deepEqual(
-      notes.map((n: { slug: string }) => n.slug),
-      slugs,
-    );
-    assert.deepEqual(Object.keys(notes[0]).sort(), ['date', 'slug', 'title']);
     await recentLinks.first().waitFor();
     await page.locator('footer a[aria-label="GitHub"]').waitFor();
-    assert.equal(settingsRequests.length, t.settingsRequests);
+    assert.equal(settingsRequests.length, documentNavigation ? 0 : t.settingsRequests);
   }
 }
 

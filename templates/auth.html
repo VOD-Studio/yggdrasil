@@ -1,0 +1,51 @@
+{% extends "document.html" %}
+{% import "icons.html" as icons %}
+{% block head %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+{% block content %}
+<div class="auth">
+    <a class="auth-wordmark" href="/"><span class="wordmark-mark" aria-hidden="true"></span>Yggdrasil</a>
+    <main class="auth-panel page-enter" aria-labelledby="auth-title">
+        <h1 id="auth-title" class="auth-title">{{ title }}</h1>
+        {% if register %}
+        <p class="auth-note"><span class="auth-note-dot" aria-hidden="true"></span>首个注册的账号会自动成为管理员。</p>
+        {% else %}
+        <p class="auth-subtitle">进入后台，管理文章、笔记与站点。</p>
+        <span class="auth-mascot" aria-hidden="true">
+            <img class="mascot auth-mascot-img" src="{{ mascot }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+            <img class="mascot auth-mascot-img auth-mascot-upset" src="{{ upset_mascot }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+        </span>
+        {% endif %}
+        <form class="auth-form" method="post" action="/api/{{ action }}"{% if register %} novalidate{% endif %}>
+            {% for field in fields %}
+            {% let password = field.kind == "password" %}
+            <div class="auth-field">
+                <label class="auth-label" for="{{ action }}-{{ field.name }}">
+                    <span>{{ field.label }}</span>
+                    {% if !field.hint.is_empty() %}<span class="auth-hint">{{ field.hint }}</span>{% endif %}
+                </label>
+                <div class="field auth-input{% if password %} has-action{% endif %}">
+                    <input id="{{ action }}-{{ field.name }}" name="{{ field.name }}" type="{{ field.kind }}" autocomplete="{{ field.autocomplete }}">
+                    {% if password %}
+                    <button type="button" class="auth-eye" aria-label="显示密码" aria-pressed="false">{{ icons::icon(show_icon, 16) }}</button>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+            <button class="btn btn-lg btn-primary auth-submit" type="submit">
+                <span class="btn-label">{% if register %}创建账号{% else %}登录{% endif %}</span>
+            </button>
+        </form>
+        <p class="auth-switch">{% if register %}已有账号？<a href="/login">去登录</a>{% else %}还没有账号？<a href="/register">去注册</a>{% endif %}</p>
+    </main>
+    <a class="auth-home" href="/">{{ icons::icon(back_icon, 14) }}返回首页</a>
+</div>
+<template id="auth-eye-open">{{ icons::icon(show_icon, 16) }}</template>
+<template id="auth-eye-closed">{{ icons::icon(hide_icon, 16) }}</template>
+<template id="auth-spinner"><span class="btn-spinner">{{ icons::icon(loading_icon, 18) }}</span></template>
+<template id="auth-error"><p class="alert auth-alert" role="alert" data-tone="danger">{{ icons::icon(error_icon, 15) }}<span></span></p></template>
+{% if register %}
+<template id="auth-success"><div class="alert auth-alert" role="status" data-tone="success"><span>注册成功，<a href="/login">现在去登录</a>。</span></div></template>
+{% endif %}
+{% endblock %}

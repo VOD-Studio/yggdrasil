@@ -1046,10 +1046,13 @@ async function admin() {
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await ready(page, '/login');
     const previousValues = await page.evaluate(
-      (id) => __routeTransitions.entries.get(id)?.values.size,
+      (id) => window.__routeTransitions?.entries.get(id)?.values.size,
       source.entry,
     );
     assert(previousValues === undefined || previousValues === 0);
+    const protectedPage = await page.request.get(`${BASE}/admin`, { maxRedirects: 0 });
+    assert.equal(protectedPage.status(), 302);
+    assert.equal(protectedPage.headers().location, '/login');
     console.log('PASS login-logout-clears-admin-history');
 
     await page.getByRole('link', { name: '去注册', exact: true }).click();

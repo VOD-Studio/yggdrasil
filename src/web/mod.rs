@@ -1,0 +1,50 @@
+//! Axum 页面渲染。
+
+mod auth;
+
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::{Html, IntoResponse, Response};
+use axum::Router;
+
+use crate::static_assets;
+
+pub(crate) const DOCUMENT_ROUTES: &str = "/login /register";
+pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
+    "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
+
+pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    auth::routes()
+}
+
+struct Document<'a> {
+    title: &'static str,
+    route: &'a str,
+    css: String,
+    theme_script: &'static str,
+    navigation_script: &'static str,
+    transition_style: &'static str,
+}
+
+impl<'a> Document<'a> {
+    fn new(title: &'static str, route: &'a str) -> Self {
+        Self {
+            title,
+            route,
+            css: static_assets::url(static_assets::STYLE_CSS),
+            theme_script: crate::theme::THEME_PRELOAD_SCRIPT,
+            navigation_script: include_str!("../../libs/yggdrasil-core/src/early-navigation.js"),
+            transition_style: DOCUMENT_TRANSITION_STYLE,
+        }
+    }
+}
+
+fn render(template: &impl Template) -> Response {
+    match template.render() {
+        Ok(html) => Html(html).into_response(),
+        Err(error) => {
+            tracing::error!("页面模板渲染失败：{error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}

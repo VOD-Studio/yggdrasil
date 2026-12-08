@@ -64,6 +64,22 @@ describe('page entry snapshot handling', () => {
     expect(doc.querySelector('main')?.hasAttribute('data-vt-enter-handled')).toBe(true);
   });
 
+  it('跨文档过渡中止时完成导航且不产生未处理的拒绝', () => {
+    for (const type of ['pageswap', 'pagereveal']) {
+      const reject = () => Promise.reject(new DOMException('跳过过渡', 'InvalidStateError'));
+      const viewTransition = {
+        ready: reject(),
+        finished: reject(),
+        updateCallbackDone: reject(),
+      };
+      const handled = Object.values(viewTransition).map((promise) => vi.spyOn(promise, 'catch'));
+      const event = new Event(type);
+      Object.defineProperty(event, 'viewTransition', { value: viewTransition });
+      win.dispatchEvent(event);
+      expect(handled.every((catchSpy) => catchSpy.mock.calls.length === 1)).toBe(true);
+    }
+  });
+
   it('marks the document before a streaming route wrapper exists', () => {
     doc.body.innerHTML = '';
     reveal(nativeTransition());

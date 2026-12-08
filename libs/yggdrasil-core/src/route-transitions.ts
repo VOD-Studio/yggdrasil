@@ -209,6 +209,9 @@ export class RouteTransitions {
   private cancelIdle: (() => void) | undefined;
   /** 原生过渡 update 阶段（浏览器暂停绘制）收到的站内跳转，等 ready 后接力，只留最新一次。 */
   private queued: { route: string; kind: 'push' | 'replace'; intent?: LinkIntent } | undefined;
+  private readonly documentRoutes = new Set(
+    document.documentElement.dataset.documentRoutes?.match(/\S+/g),
+  );
 
   constructor(events?: NavigationEvents) {
     // SSR 已在 head 注册原生监听，接管时保留监听顺序。独立挂载时自行注册。
@@ -685,6 +688,12 @@ export class RouteTransitions {
     const intent = this.intent?.url === target ? this.intent : undefined;
     this.intent = undefined;
     if (!this.canLeave(target)) return;
+    if (this.documentRoutes.has(target.split(/[?#]/, 1)[0])) {
+      const url = this.prefix + target;
+      if (kind === 'replace') window.location.replace(url);
+      else window.location.assign(url);
+      return;
+    }
     const origin = this.active.origin;
     const source =
       intent?.returning && origin && page(origin.url) === page(target)

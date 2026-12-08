@@ -16,6 +16,7 @@ const suites: Record<string, string> = {
   notes: 'test-notes-editor.ts',
   backup: 'test-backup-ui.ts',
   runner: 'test-runner-ui.ts',
+  auth: 'test-auth-pages.ts',
   'public-rpc': 'test-public-rpc.ts',
 };
 if (mode !== 'database' && !suites[mode]) throw new Error(`Unknown suite: ${mode}`);
@@ -118,11 +119,12 @@ async function main() {
     hint: artifacts,
   });
 
-  const hash = createHash('sha256').update('regression-admin').digest('hex');
-  const fixture = path.join(guard.runtime, 'fixture.sql');
-  fs.writeFileSync(
-    fixture,
-    `INSERT INTO users(id,username,email,password_hash,role) VALUES(1,'regression','regression@test.invalid','unused','admin');
+  if (mode !== 'auth') {
+    const hash = createHash('sha256').update('regression-admin').digest('hex');
+    const fixture = path.join(guard.runtime, 'fixture.sql');
+    fs.writeFileSync(
+      fixture,
+      `INSERT INTO users(id,username,email,password_hash,role) VALUES(1,'regression','regression@test.invalid','unused','admin');
 INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(1,'${hash}',NOW()+INTERVAL '1 hour');
 INSERT INTO posts(id,author_id,title,slug,summary,content_md,content_html,status,cover_image)
   VALUES(1,1,'回归测试文章','regression-post','摘要','回归正文','<p>回归正文</p>','draft','/uploads/fixture.webp');
@@ -130,10 +132,11 @@ SELECT setval('posts_id_seq',1); SELECT setval('users_id_seq',1);
 INSERT INTO assets(id,path,filename,mime,size_bytes,width,height)
   VALUES('00000000-0000-4000-8000-000000000001','fixture.webp','fixture.webp','image/webp',1,100,100);
 INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-000000000001',1);`,
-  );
-  await guard.run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_browser_test', '-f', fixture], {
-    env: pg.pgEnv,
-  });
+    );
+    await guard.run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_browser_test', '-f', fixture], {
+      env: pg.pgEnv,
+    });
+  }
 
   await guard.run(['bun', path.join(ROOT, 'scripts', suites[mode])], {
     env: {

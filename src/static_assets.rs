@@ -26,6 +26,8 @@ pub const KATEX_CSS: &str = "/katex/katex.min.css";
 pub const CORE_JS: &str = "/yggdrasil-core/yggdrasil-core.js";
 /// 正文增强脚本（mermaid、目录、changelog、瀑布流）。
 pub const ENHANCE_JS: &str = "/yggdrasil-core/yggdrasil-enhance.js";
+/// 登录与注册页的表单交互。
+pub const AUTH_JS: &str = "/yggdrasil-core/yggdrasil-auth.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -43,6 +45,7 @@ pub const ALL: &[&str] = &[
     KATEX_CSS,
     CORE_JS,
     ENHANCE_JS,
+    AUTH_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

@@ -243,7 +243,7 @@ pub fn use_resolved_theme() -> Memo<ResolvedTheme> {
     expect_context::<Memo<ResolvedTheme>>()
 }
 
-const THEME_PRELOAD_SCRIPT: &str = r#"
+pub(crate) const THEME_PRELOAD_SCRIPT: &str = r#"
 (function() {
     var theme = 'system';
     try {

@@ -57,6 +57,8 @@ pub mod static_assets;
 pub mod tasks;
 pub mod theme;
 pub mod utils;
+#[cfg(feature = "server")]
+pub(crate) mod web;
 
 /// 浏览器端入口：懒加载路由的水合。
 #[cfg(feature = "hydrate")]

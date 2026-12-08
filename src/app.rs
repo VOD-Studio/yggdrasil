@@ -41,11 +41,9 @@ use crate::pages::changelog::ChangelogRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::friends::FriendsRoute;
 use crate::pages::home::HomeRoute;
-use crate::pages::login::LoginRoute;
 use crate::pages::not_found::NotFound;
 use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
 use crate::pages::post_detail::PostRoute;
-use crate::pages::register::RegisterRoute;
 use crate::pages::search::SearchRoute;
 use crate::pages::tags::TagRoute;
 use crate::pages::writing_guide::WritingGuideRoute;
@@ -64,7 +62,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 
     view! {
         <!DOCTYPE html>
-        <html lang="zh-CN">
+        <html lang="zh-CN" data-document-routes=crate::web::DOCUMENT_ROUTES>
             <head>
                 <meta charset="utf-8"/>
                 <meta name="viewport" content="width=device-width, initial-scale=1"/>
@@ -88,8 +86,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
                             />
                         }
                     })}
-                // 原生跨文档过渡须由页面声明。Bun 1.4 的 CSS 打包器尚不识别此规则。
-                <style inner_html="@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}"></style>
+                // 必须用表达式传值，以免静态模板把 inner_html 输出为 HTML 属性。
+                <style inner_html=crate::web::DOCUMENT_TRANSITION_STYLE></style>
                 <script
                     type="application/json"
                     id=static_assets::VERSIONS_ELEMENT_ID
@@ -332,8 +330,6 @@ pub fn App() -> impl IntoView {
                         <Route path=path!("settings") view={Lazy::<SettingsRoute>::new()}/>
                         <Route path=path!("profile") view={Lazy::<ProfileRoute>::new()}/>
                     </ParentRoute>
-                    <Route path=path!("login") view={Lazy::<LoginRoute>::new()}/>
-                    <Route path=path!("register") view={Lazy::<RegisterRoute>::new()}/>
                 </Routes>
             </RouteMarker>
         </Router>

@@ -342,6 +342,7 @@ jobs:
       - name: Isolated browser acceptance
         run: |
           make test-browser BROWSER_SUITE=smoke
+          REGRESSION_AUTH_NATIVE=1 make test-browser BROWSER_SUITE=auth
           make test-browser BROWSER_SUITE=admin
           make test-browser BROWSER_SUITE=notes
           make test-browser BROWSER_SUITE=backup
