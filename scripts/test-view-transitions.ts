@@ -94,6 +94,7 @@ declare global {
   var __routeTransitions: RouteTransitions;
   var __vtCalls: TransitionCall[];
   var __vtDocument: string;
+  var __vtDocumentTitles: { from: string; to: string; both: boolean }[];
   var __vtFrames: TransitionFrame[];
 }
 
@@ -169,6 +170,29 @@ async function instrument(page: Page, { unsupported = false }: InstrumentOptions
     ({ unsupported }) => {
       window.__vtCalls = [];
       window.__vtDocument = Math.random().toString(36);
+      window.__vtDocumentTitles = [];
+      window.addEventListener('pagereveal', (event) => {
+        const activation = window.navigation?.activation;
+        if (!activation?.from?.url || !activation.entry?.url) return;
+        const from = new URL(activation.from.url).pathname;
+        const to = new URL(activation.entry.url).pathname;
+        void event.viewTransition?.ready.then(
+          () => {
+            if (!document.documentElement.hasAttribute('data-vt-document-post')) return;
+            const both = ['old', 'new'].every(
+              (side) =>
+                parseFloat(
+                  getComputedStyle(
+                    document.documentElement,
+                    `::view-transition-${side}(vt-post-title)`,
+                  ).width,
+                ) > 0,
+            );
+            window.__vtDocumentTitles.push({ from, to, both });
+          },
+          () => {},
+        );
+      });
       if (unsupported) {
         Object.defineProperty(document, 'startViewTransition', {
           configurable: true,
@@ -229,7 +253,9 @@ async function settle(page: Page) {
   await page.waitForFunction(
     () =>
       !document.documentElement.classList.contains('is-route-transitioning') &&
-      !document.documentElement.classList.contains('is-theme-transitioning'),
+      !document.documentElement.classList.contains('is-theme-transitioning') &&
+      !document.documentElement.hasAttribute('data-vt-document-section') &&
+      !document.documentElement.hasAttribute('data-vt-document-post'),
   );
   await page.waitForTimeout(80);
 }
@@ -450,6 +476,80 @@ async function titleRoundTrip(
   return { id, href, scroll: before.y };
 }
 
+async function indexTitleRoundTrip(page: Page) {
+  if (!(await page.locator('html[data-page-ready="true"]').count()))
+    return titleRoundTrip(page, '.archive-entry');
+
+  const links = page.locator('.archive-entry');
+  const link = links.nth(Math.min((await links.count()) - 1, 12));
+  const href = await link.getAttribute('href');
+  assert(href);
+  await link.evaluate((element) =>
+    element.scrollIntoView({ block: 'center', behavior: 'instant' }),
+  );
+  const from = new URL(page.url()).pathname;
+  const before = await docId(page);
+  await page.evaluate(() => {
+    sessionStorage.removeItem('vt-index-test-scroll');
+    window.addEventListener(
+      'pageswap',
+      () => {
+        sessionStorage.setItem('vt-index-test-scroll', String(scrollY));
+      },
+      { once: true },
+    );
+  });
+  const titleBox = await link.locator('.archive-entry-title').boundingBox();
+  assert(titleBox);
+  await page.mouse.click(
+    titleBox.x + Math.min(50, titleBox.width / 2),
+    titleBox.y + titleBox.height / 2,
+  );
+  await ready(page, href);
+  assert.notEqual(await docId(page), before, '文章由新文档接管');
+  assert.deepEqual(await page.evaluate(() => __vtDocumentTitles.at(-1)), {
+    from,
+    to: href,
+    both: true,
+  });
+  await page.goBack();
+  await ready(page, from);
+  assert.deepEqual(await page.evaluate(() => __vtDocumentTitles.at(-1)), {
+    from: href,
+    to: from,
+    both: true,
+  });
+  const after = await page.evaluate(() => ({
+    saved: sessionStorage.getItem('vt-index-test-scroll'),
+    scroll: scrollY,
+  }));
+  assert(after.saved !== null);
+  const saved = Number(after.saved);
+  if (from === '/archives' && (await links.count()) > 12) assert(saved > 0);
+  assert(Math.abs(after.scroll - saved) < 5, `恢复滚动位置 ${saved}，实测 ${after.scroll}`);
+  return { href, scroll: saved };
+}
+
+async function runIndex(state: BrowserState) {
+  const { page } = state;
+  await push(page, TAG_PATH);
+  await page.locator('.archive-entry').first().waitFor();
+  assert.equal(await page.locator('.archive-tags .chip[aria-current="page"]').count(), 1);
+  console.log('PASS tag-detail-back', JSON.stringify(await indexTitleRoundTrip(page)));
+
+  await page.locator('.archive-back').click();
+  await ready(page, '/archives');
+  const toggle = page.locator('.archive-tags-toggle');
+  const canExpand = (await toggle.count()) > 0;
+  if (canExpand) {
+    await toggle.click();
+    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  }
+  console.log('PASS archive-detail-back', JSON.stringify(await indexTitleRoundTrip(page)));
+  if (canExpand) assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
+  console.log('PASS archive-open-restored');
+}
+
 async function runPublic(state: BrowserState) {
   const { page } = state;
   console.log('PASS home-detail-back', JSON.stringify(await titleRoundTrip(page)));
@@ -472,31 +572,17 @@ async function runPublic(state: BrowserState) {
   assert.deepEqual(await page.locator('.search-result-title').allTextContents(), beforeTitles);
   console.log('PASS search-query-results-restored', beforeTitles.length);
 
-  await push(page, TAG_PATH);
-  assert.equal(await page.locator('.archive-tags .chip[aria-current="page"]').count(), 1);
-  console.log('PASS tag-detail-back', JSON.stringify(await titleRoundTrip(page, '.archive-entry')));
+  await runIndex(state);
 
-  await push(page, '/archives');
-  // 标签多于 16 个时才有展开按钮；展开状态随历史记录恢复。
-  const toggle = page.locator('.archive-tags-toggle');
-  const canExpand = (await toggle.count()) > 0;
-  if (canExpand) {
-    await toggle.click();
-    assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  }
-  console.log(
-    'PASS archive-detail-back',
-    JSON.stringify(await titleRoundTrip(page, '.archive-entry')),
-  );
-  if (canExpand) assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
-  console.log('PASS archive-open-restored');
-
-  if (TOC_POST_PATH) await push(page, TOC_POST_PATH);
-  else {
+  if (TOC_POST_PATH) {
+    await page.goto(BASE + TOC_POST_PATH);
+    await ready(page, TOC_POST_PATH);
+  } else {
     await page.locator('.archive-entry').first().click();
     await page.waitForSelector('[data-vt-detail]');
     await settle(page);
   }
+  await page.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
   const anchorEntry = await navEntry(page);
   const anchorCalls = await callCount(page);
   const tocLink = page.locator('.toc-sidebar a[href^="#"]').first();
@@ -513,7 +599,7 @@ async function runPublic(state: BrowserState) {
 
   await page.evaluate(() => {
     __routeTransitions.push('/notes');
-    __routeTransitions.push('/archives');
+    __routeTransitions.push('/');
     __routeTransitions.push('/search');
   });
   await ready(page, '/search');
@@ -843,7 +929,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         'blocked destination must not replace the home DOM',
       );
 
-      const recoveredRoute = kind === 'back' ? '/' : '/archives';
+      const recoveredRoute = kind === 'back' ? '/' : '/search';
       if (kind === 'back') {
         await page.goBack();
         await ready(page, recoveredRoute);
@@ -874,7 +960,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
       assert.equal(
         await page.locator('main h1').textContent(),
-        kind === 'back' ? original.heading : '归档',
+        kind === 'back' ? original.heading : '搜索',
       );
       assert.equal(
         await page.locator('main').evaluate((m) => Number(getComputedStyle(m).opacity)),
@@ -887,9 +973,9 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await clickNav('/');
         assert.equal(await page.locator('main h1').textContent(), original.heading);
       }
-      await clickNav('/archives');
+      await clickNav('/search');
       await waitPending(page, false);
-      assert.equal(await page.locator('main h1').textContent(), '归档');
+      assert.equal(await page.locator('main h1').textContent(), '搜索');
       assert.deepEqual(
         await page.evaluate(() => ({
           path: location.pathname,
@@ -897,7 +983,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
           opacity: Number(getComputedStyle(document.querySelector('main')!).opacity),
           document: __vtDocument,
         })),
-        { path: '/archives', route: '/archives', opacity: 1, document: original.document },
+        { path: '/search', route: '/search', opacity: 1, document: original.document },
       );
       assertClean('subsequent navigation');
       console.log(`PASS chunk-late-${kind}-keeps-spa-alive`);
@@ -1100,6 +1186,11 @@ async function admin() {
 
 const SCENARIOS: Record<string, () => Promise<void>> = {
   public: main,
+  index: () =>
+    withScenario(async (state) => {
+      await runIndex(state);
+      assert.deepEqual(state.errors, []);
+    }),
   reduced: () => fallback({ name: 'reduced-motion', reducedMotion: 'reduce' }),
   unsupported: () => fallback({ name: 'unsupported-browser', unsupported: true }),
   mobile,

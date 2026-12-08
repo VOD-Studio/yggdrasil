@@ -23,8 +23,7 @@ use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
 use crate::components::skeletons::public::{
-    ArchiveSkeleton, HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton, SearchSkeleton,
-    TagDetailSkeleton,
+    HomeSkeleton, NotesRouteSkeleton, PostDetailSkeleton, SearchSkeleton,
 };
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
@@ -44,10 +43,6 @@ enum SkeletonKind {
     Notes,
     /// 首页分页（`/page/<n>`），页码至少为 1。
     HomePage(i32),
-    /// 归档。
-    Archives,
-    /// 单个标签（`/tags/<tag>`），携带解码后的标签名。
-    TagDetail(String),
     /// 搜索。
     Search,
     /// 文章详情。
@@ -73,13 +68,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
     {
         return SkeletonKind::HomePage(page.max(1));
     }
-    if let Some(tag) = path.strip_prefix("/tags/").filter(|tag| !tag.contains('/')) {
-        return SkeletonKind::TagDetail(
-            percent_encoding::percent_decode_str(tag)
-                .decode_utf8_lossy()
-                .into_owned(),
-        );
-    }
     if is_post_path(path) {
         return SkeletonKind::PostDetail;
     }
@@ -87,7 +75,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
         return SkeletonKind::Showcase;
     }
     match path {
-        "/archives" => SkeletonKind::Archives,
         "/search" => SkeletonKind::Search,
         _ => SkeletonKind::Fallback,
     }
@@ -98,8 +85,6 @@ fn skeleton_view(path: &str) -> AnyView {
     match skeleton_kind(path) {
         SkeletonKind::Notes => view! { <NotesRouteSkeleton path=path.to_string()/> }.into_any(),
         SkeletonKind::HomePage(page) => view! { <HomeSkeleton current_page=page/> }.into_any(),
-        SkeletonKind::Archives => view! { <ArchiveSkeleton/> }.into_any(),
-        SkeletonKind::TagDetail(tag) => view! { <TagDetailSkeleton tag=tag/> }.into_any(),
         SkeletonKind::Search => view! { <SearchSkeleton/> }.into_any(),
         SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
@@ -110,12 +95,9 @@ fn skeleton_view(path: &str) -> AnyView {
     }
 }
 
-/// 布局 Suspense 兜底：标签页与图鉴立即显示，其余延迟 200ms（见 `DelayedSkeleton`）。
+/// 布局 Suspense 兜底：图鉴立即显示，其余延迟 200ms（见 `DelayedSkeleton`）。
 fn route_skeleton(path: &str) -> AnyView {
-    if matches!(
-        skeleton_kind(path),
-        SkeletonKind::TagDetail(_) | SkeletonKind::Showcase
-    ) {
+    if matches!(skeleton_kind(path), SkeletonKind::Showcase) {
         return skeleton_view(path);
     }
     let path = path.to_string();
@@ -322,8 +304,6 @@ mod tests {
         assert_eq!(skeleton_kind("/page/3"), SkeletonKind::HomePage(3));
         assert_eq!(skeleton_kind("/page/0"), SkeletonKind::HomePage(1));
         assert_eq!(skeleton_kind("/page/-4"), SkeletonKind::HomePage(1));
-        assert_eq!(skeleton_kind("/archives"), SkeletonKind::Archives);
-        assert_eq!(skeleton_kind("/archives/"), SkeletonKind::Archives);
         assert_eq!(skeleton_kind("/search"), SkeletonKind::Search);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
@@ -331,16 +311,6 @@ mod tests {
             skeleton_kind("/about/components/button"),
             SkeletonKind::Showcase
         );
-    }
-
-    #[test]
-    fn skeleton_kind_decodes_tag_name() {
-        assert_eq!(
-            skeleton_kind("/tags/Rust%20%E7%BC%96%E7%A8%8B"),
-            SkeletonKind::TagDetail("Rust 编程".to_string())
-        );
-        // `/tags` 本身不是标签页（服务端重定向到 /archives）。
-        assert_eq!(skeleton_kind("/tags"), SkeletonKind::Fallback);
     }
 
     #[test]

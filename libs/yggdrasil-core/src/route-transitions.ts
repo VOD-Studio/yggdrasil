@@ -213,6 +213,15 @@ export class RouteTransitions {
     document.documentElement.dataset.documentRoutes?.match(/\S+/g),
   );
 
+  private loadsDocument(route: string): boolean {
+    const path = route.split(/[?#]/, 1)[0];
+    const lastSlash = path.lastIndexOf('/');
+    return (
+      this.documentRoutes.has(path) ||
+      (lastSlash < path.length - 1 && this.documentRoutes.has(`${path.slice(0, lastSlash)}/*`))
+    );
+  }
+
   constructor(events?: NavigationEvents) {
     // SSR 已在 head 注册原生监听，接管时保留监听顺序。独立挂载时自行注册。
     if (events) {
@@ -489,7 +498,7 @@ export class RouteTransitions {
   private requestPrefetch(url: string, withData: boolean): void {
     if (!this.prefetch || !this.active || constrainedNetwork()) return;
     const target = page(url);
-    if (target === page(this.displayed)) return; // 当前页（含页内锚点）不预取
+    if (target === page(this.displayed) || this.loadsDocument(target)) return;
     // 只预取分包的请求单独节流：触屏按下随后还要预取数据，不能被视口预取挡住。
     const key = withData ? target : `${target}\0code`;
     const now = performance.now();
@@ -688,7 +697,7 @@ export class RouteTransitions {
     const intent = this.intent?.url === target ? this.intent : undefined;
     this.intent = undefined;
     if (!this.canLeave(target)) return;
-    if (this.documentRoutes.has(target.split(/[?#]/, 1)[0])) {
+    if (this.loadsDocument(target)) {
       const url = this.prefix + target;
       if (kind === 'replace') window.location.replace(url);
       else window.location.assign(url);

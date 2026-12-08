@@ -16,13 +16,13 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Notes => &["notes"],
         RouteTarget::Notebook { .. } => &["notebook"],
         RouteTarget::Note { .. } => &["note"],
-        RouteTarget::Archives => &["archives"],
-        RouteTarget::Tag { .. } => &["tag"],
         RouteTarget::Post { .. } => &["post"],
         RouteTarget::Search => &["search"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
-        RouteTarget::Friends
+        RouteTarget::Archives
+        | RouteTarget::Tag { .. }
+        | RouteTarget::Friends
         | RouteTarget::WritingGuide
         | RouteTarget::About
         | RouteTarget::Changelog
@@ -86,13 +86,11 @@ mod wasm {
     use crate::pages::admin::system::SystemRoute;
     use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
     use crate::pages::admin::AdminShellRoute;
-    use crate::pages::archives::ArchivesRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
     use crate::pages::home::HomeRoute;
     use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
     use crate::pages::post_detail::PostRoute;
     use crate::pages::search::SearchRoute;
-    use crate::pages::tags::TagRoute;
     use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
@@ -104,13 +102,13 @@ mod wasm {
             RouteTarget::Notes => spawn_local(NotesRoute::preload()),
             RouteTarget::Notebook { .. } => spawn_local(NotebookRoute::preload()),
             RouteTarget::Note { .. } => spawn_local(NoteRoute::preload()),
-            RouteTarget::Archives => spawn_local(ArchivesRoute::preload()),
-            RouteTarget::Tag { .. } => spawn_local(TagRoute::preload()),
             RouteTarget::Post { .. } => spawn_local(PostRoute::preload()),
             RouteTarget::Search => spawn_local(SearchRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
-            RouteTarget::Friends
+            RouteTarget::Archives
+            | RouteTarget::Tag { .. }
+            | RouteTarget::Friends
             | RouteTarget::WritingGuide
             | RouteTarget::About
             | RouteTarget::Changelog
@@ -152,10 +150,10 @@ mod wasm {
             RouteTarget::Notes => NotesRoute::prefetch_data(),
             RouteTarget::Notebook { id } => NotebookRoute::prefetch_data(&id),
             RouteTarget::Note { slug, book } => NoteRoute::prefetch_data(slug, book.as_deref()),
-            RouteTarget::Archives => ArchivesRoute::prefetch_data(),
-            RouteTarget::Tag { tag } => TagRoute::prefetch_data(tag),
             RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
             RouteTarget::Search
+            | RouteTarget::Archives
+            | RouteTarget::Tag { .. }
             | RouteTarget::Friends
             | RouteTarget::WritingGuide
             | RouteTarget::About

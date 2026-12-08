@@ -19,8 +19,10 @@
     return ['/', '/notes', '/archives', '/friends', '/about', '/search'].indexOf(path);
   };
   const isFrontend = (path) => !/^\/(?:admin(?:\/|$)|login$|register$)/.test(path);
-  let sectionTransition;
-  const applySectionTransition = (transition, activation) => {
+  const isArchive = (path) => path === '/archives' || /^\/tags\/[^/]+$/.test(path);
+  const isPost = (path) => /^\/post\/[^/]+$/.test(path);
+  let clearTransition;
+  const applyTransition = (transition, activation, incoming) => {
     const from = activation?.from?.url;
     const to = activation?.entry?.url;
     if (
@@ -34,28 +36,58 @@
     const fromPath = new URL(from).pathname;
     const toPath = new URL(to).pathname;
     if (!isFrontend(fromPath) || !isFrontend(toPath)) return;
-    const source = section(fromPath);
-    const destination = section(toPath);
     const root = document.documentElement;
-    sectionTransition = transition;
-    root.dataset.vtSection =
-      source < 0 || destination < 0 || source === destination
-        ? 'fade'
-        : source < destination
-          ? 'forward'
-          : 'backward';
-    root.dataset.vtDocumentSection = '';
+    const localPath = incoming ? toPath : fromPath;
+    const otherPath = incoming ? fromPath : toPath;
+    clearTransition?.();
+    let title;
+    let oldName;
+    if (
+      (isPost(localPath) && isArchive(otherPath)) ||
+      (isArchive(localPath) && isPost(otherPath))
+    ) {
+      // 归档行与文章标题共用名称，浏览器可在两个文档的快照之间延续同一个标题。
+      if (isPost(localPath)) {
+        title = document.querySelector('[data-vt-detail] [data-vt-role="title"]');
+      } else {
+        const link = [...document.querySelectorAll('[data-vt-post-link]')].find(
+          (anchor) => anchor.pathname === otherPath,
+        );
+        title = link?.querySelector('[data-vt-role="title"]');
+      }
+      if (title) {
+        oldName = title.style.viewTransitionName;
+        title.style.viewTransitionName = 'vt-post-title';
+        root.classList.add('vt-shared-title');
+      }
+      root.dataset.vtDocumentPost = '';
+    } else {
+      const source = section(fromPath);
+      const destination = section(toPath);
+      root.dataset.vtSection =
+        source < 0 || destination < 0 || source === destination
+          ? 'fade'
+          : source < destination
+            ? 'forward'
+            : 'backward';
+      root.dataset.vtDocumentSection = '';
+    }
     const clear = () => {
-      if (sectionTransition !== transition) return;
-      sectionTransition = undefined;
+      if (clearTransition !== clear) return;
+      clearTransition = undefined;
+      if (title?.style.viewTransitionName === 'vt-post-title')
+        title.style.viewTransitionName = oldName;
+      root.classList.remove('vt-shared-title');
+      delete root.dataset.vtDocumentPost;
       delete root.dataset.vtDocumentSection;
       delete root.dataset.vtSection;
     };
+    clearTransition = clear;
     void transition.finished.then(clear, clear);
   };
   window.addEventListener('pageswap', (event) => {
     observeTransition(event);
-    applySectionTransition(event.viewTransition, event.activation);
+    applyTransition(event.viewTransition, event.activation, false);
   });
   window.addEventListener('pagereveal', (event) => {
     observeTransition(event);
@@ -63,6 +95,6 @@
       return;
     const wrapper = document.querySelector('[data-vt-route]') ?? document.documentElement;
     wrapper.setAttribute('data-vt-enter-handled', 'true');
-    applySectionTransition(event.viewTransition, window.navigation?.activation);
+    applyTransition(event.viewTransition, window.navigation?.activation, true);
   });
 })();

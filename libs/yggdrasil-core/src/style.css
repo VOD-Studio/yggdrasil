@@ -108,60 +108,73 @@ html[data-vt-section='fade'] {
 }
 
 /* 未匹配到目标的旧元素与 root 同步淡出，不延长降级过渡。 */
-html.is-route-transitioning::view-transition-group(vt-post-title),
-html.is-route-transitioning::view-transition-group(vt-post-cover) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-post-title),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-post-cover) {
   animation-duration: 200ms;
   animation-timing-function: var(--ease-out-expo);
 }
 
-html.is-route-transitioning::view-transition-old(vt-post-title),
-html.is-route-transitioning::view-transition-old(vt-post-cover) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-post-title),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-post-cover) {
   animation: vt-fade-out 200ms var(--ease-out-expo) both;
   mix-blend-mode: normal;
 }
 
-html.is-route-transitioning::view-transition-new(vt-post-title),
-html.is-route-transitioning::view-transition-new(vt-post-cover) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-post-title),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-post-cover) {
   animation: vt-fade-in 200ms var(--ease-out-expo) both;
   mix-blend-mode: normal;
 }
 
 /* 协调器在新快照就绪后按角色启用双向匹配，标题与封面独立降级。 */
-html.is-route-transitioning.vt-shared-title::view-transition-group(vt-post-title),
-html.is-route-transitioning.vt-shared-title::view-transition-old(vt-post-title),
-html.is-route-transitioning.vt-shared-title::view-transition-new(vt-post-title),
-html.is-route-transitioning.vt-shared-cover::view-transition-group(vt-post-cover),
-html.is-route-transitioning.vt-shared-cover::view-transition-old(vt-post-cover),
-html.is-route-transitioning.vt-shared-cover::view-transition-new(vt-post-cover) {
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-group(vt-post-title),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-old(vt-post-title),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-title::view-transition-new(vt-post-title),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-group(vt-post-cover),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-old(vt-post-cover),
+html:is(.is-route-transitioning, [data-vt-document-post]).vt-shared-cover::view-transition-new(vt-post-cover) {
   animation-duration: var(--spring-snappy-duration);
   animation-timing-function: var(--ease-spring-snappy);
 }
 
-html.is-route-transitioning::view-transition-old(vt-post-cover),
-html.is-route-transitioning::view-transition-new(vt-post-cover) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-post-cover),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-post-cover) {
   height: 100%;
   object-fit: cover;
 }
 
 /* 相同布局的固定外壳独立捕获；只展示新快照，避免文字重影。 */
-html.is-route-transitioning::view-transition-group(vt-frontend-header),
-html.is-route-transitioning::view-transition-group(vt-frontend-footer),
-html.is-route-transitioning::view-transition-group(vt-admin-sidebar) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-frontend-header),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-frontend-footer),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-group(vt-admin-sidebar) {
   animation: none;
   z-index: 2;
 }
 
-html.is-route-transitioning::view-transition-old(vt-frontend-header),
-html.is-route-transitioning::view-transition-old(vt-frontend-footer),
-html.is-route-transitioning::view-transition-old(vt-admin-sidebar) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-frontend-header),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-frontend-footer),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-old(vt-admin-sidebar) {
   display: none;
 }
 
-html.is-route-transitioning::view-transition-new(vt-frontend-header),
-html.is-route-transitioning::view-transition-new(vt-frontend-footer),
-html.is-route-transitioning::view-transition-new(vt-admin-sidebar) {
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-frontend-header),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-frontend-footer),
+html:is(.is-route-transitioning, [data-vt-document-post])::view-transition-new(vt-admin-sidebar) {
   animation: none;
   mix-blend-mode: normal;
+}
+
+/* 文章与归档之间也把固定外壳从正文快照中分离。 */
+html[data-vt-document-post]::view-transition {
+  pointer-events: none;
+}
+
+html[data-vt-document-post] [data-vt-shell='frontend-header'] {
+  view-transition-name: vt-frontend-header;
+}
+
+html[data-vt-document-post] [data-vt-shell='frontend-footer'] {
+  view-transition-name: vt-frontend-footer;
 }
 
 @keyframes vt-fade-out {

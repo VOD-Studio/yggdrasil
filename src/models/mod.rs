@@ -4,6 +4,7 @@
 //! 这些结构体通过 serde 在服务端与客户端之间共享序列化。
 
 /// 归档时间线的轻量展示模型。
+#[cfg(feature = "server")]
 pub mod archive;
 /// 素材（图片）模型：assets 注册表与引用关联的 serde DTO。
 pub mod asset;

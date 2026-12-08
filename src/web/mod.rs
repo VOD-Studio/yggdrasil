@@ -1,6 +1,7 @@
 //! Axum 页面渲染。
 
 mod about;
+mod archives;
 mod auth;
 mod changelog;
 mod friends;
@@ -15,7 +16,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/about /about/writing /changelog /friends /login /register";
+    "/about /about/writing /archives /changelog /friends /login /register /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
@@ -26,11 +27,12 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/about", get(about::page))
         .route("/about/writing", get(writing_guide::page))
         .route("/changelog", get(changelog::page))
+        .merge(archives::routes())
         .merge(friends::routes())
 }
 
 struct Document<'a> {
-    title: &'static str,
+    title: &'a str,
     route: &'a str,
     css: String,
     theme_script: &'static str,
@@ -39,7 +41,7 @@ struct Document<'a> {
 }
 
 impl<'a> Document<'a> {
-    fn new(title: &'static str, route: &'a str) -> Self {
+    fn new(title: &'a str, route: &'a str) -> Self {
         Self {
             title,
             route,

@@ -19,7 +19,14 @@ const SITE = path.join(RELEASE_OUT, 'public');
 const SERVER_BIN = path.join(RELEASE_OUT, 'server');
 const SIZE_LIMIT = 594603;
 const WASM_FILE_LIMIT = 40;
-const DOCUMENT_ROUTES = new Set(['/about', '/about/writing', '/changelog', '/friends']);
+const DOCUMENT_ROUTES = new Set([
+  '/about',
+  '/about/writing',
+  '/archives',
+  '/changelog',
+  '/friends',
+  '/tags/split',
+]);
 const SIZE_ROUTES = [
   '/',
   '/post/split-a',

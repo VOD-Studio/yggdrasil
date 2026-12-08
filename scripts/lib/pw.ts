@@ -140,7 +140,8 @@ export async function waitSettled(page: Playwright.Page): Promise<void> {
     const html = document.documentElement;
     return (
       !html.classList.contains('is-route-transitioning') &&
-      !html.hasAttribute('data-vt-document-section')
+      !html.hasAttribute('data-vt-document-section') &&
+      !html.hasAttribute('data-vt-document-post')
     );
   });
 }

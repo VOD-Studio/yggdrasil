@@ -149,7 +149,7 @@ pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResp
 
 /// 获取指定标签下的全部已发布文章（上限 200），用于无分页 UI 的标签详情页。
 /// 结果缓存于按标签的键空间。
-#[cfg_attr(not(feature = "server"), server(GetPostsByTag, endpoint = "get_posts_by_tag", input = leptos::server_fn::codec::Json))]
+#[cfg(feature = "server")]
 pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiError> {
     let (cache_gen, cached) = crate::cache::get_posts_by_tag(&tag_name).await;
     if let Some((cached_posts, cached_total)) = cached {

@@ -234,11 +234,11 @@ runCli(async () => {
           if (mobile) await page.getByRole('button', { name: '打开导航' }).click();
           await page
             .locator(
-              '[data-vt-shell="frontend-header"] a[href="/archives"]:visible, #mobile-nav-menu a[href="/archives"]:visible',
+              '[data-vt-shell="frontend-header"] a[href="/notes"]:visible, #mobile-nav-menu a[href="/notes"]:visible',
             )
             .first()
             .click();
-          await page.waitForURL(`${base}/archives`);
+          await page.waitForURL(`${base}/notes`);
           await page.locator('footer a[href="/changelog"]').click();
           await page.waitForSelector('.changelog-nav[data-ready]');
           const returnedMarker = await page.evaluate(() => window.__changelogDocument);

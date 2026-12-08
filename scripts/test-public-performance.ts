@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type { Browser, Page, Route } from 'playwright';
-import { chromium, runCli, waitHydrated, withPage } from './lib/pw.ts';
+import { chromium, runCli, waitHydrated, waitPageReady, watchPage, withPage } from './lib/pw.ts';
 import {
   EnvGuard,
   freePort,
@@ -91,7 +91,7 @@ async function verifyHome(page: Page, base: string) {
     if (new URL(r.url()).pathname === '/api/get_site_settings') settingsRequests.push(r.url());
   });
   for (const t of [
-    { from: '/archives', selector: 'header a[href="/"]', settingsRequests: 0 },
+    { from: '/notes', selector: 'header a[href="/"]', settingsRequests: 0 },
     { from: '/login', selector: 'a.auth-home', settingsRequests: 1 },
   ]) {
     await page.goto(base + t.from);
@@ -145,7 +145,7 @@ async function verifyChangelogDocument(page: Page, base: string) {
   await page.locator('.changelog-nav[data-ready]').waitFor({ state: 'attached' });
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 
-  await page.goto(`${base}/archives`);
+  await page.goto(`${base}/notes`);
   await hydrated(page);
   await page.locator('footer a[href="/changelog"]').click();
   await page.locator('.changelog-items').first().waitFor({ state: 'attached' });
@@ -642,6 +642,12 @@ SELECT 1,'归档文章 '||g,'perf-'||lpad(g::text,3,'0'),'无需发送到归档�
   WHEN g=151 THEN NULL ELSE '<p>文章正文</p>' END,
   'published',NOW()-g*INTERVAL '1 minute',CASE WHEN g=151 THEN 0 ELSE 300 END,CASE WHEN g=151 THEN 0 ELSE 2 END
 FROM generate_series(1,151) g;
+INSERT INTO tags(name) SELECT '索引回归 '||g FROM generate_series(1,20) g;
+INSERT INTO tags(name) VALUES ('Rust');
+INSERT INTO post_tags(post_id,tag_id)
+SELECT p.id, t.id FROM posts p JOIN tags t ON t.id = ((p.id - 1) % 20) + 1;
+INSERT INTO post_tags(post_id,tag_id)
+SELECT p.id, t.id FROM posts p JOIN tags t ON t.name = 'Rust' WHERE p.slug = 'perf-001';
 INSERT INTO comments(post_id,author_name,author_email,content_md,content_html,status)
 VALUES (2,'读者','comment@test.invalid','公开评论','<p>公开评论</p>','approved');
 INSERT INTO comments(post_id,author_name,author_email,author_url,content_md,content_html,status)
@@ -860,9 +866,20 @@ COMMIT;`);
             path: path.join(artifacts, `${mobile ? 'mobile' : 'desktop'}-${theme}-comments.png`),
           });
 
+          const archives = watchPage(page, { base: bases[0] });
           await page.goto(`${bases[0]}/archives`);
-          await hydrated(page);
+          await waitPageReady(page);
+          assert.deepEqual(archives.wasm, [], '归档首屏无需 WASM');
+          assert(!archives.requests.some((url) => url.startsWith('/api/')), '归档首屏无需接口请求');
           assert.equal(await page.locator('.archive-entry').count(), 100);
+          if (!mobile && theme === 'light') {
+            const fragment = '**/api/archives/list-html?page=2';
+            await page.route(fragment, (request) => request.fulfill({ status: 503 }));
+            await page.getByRole('button', { name: '加载更早的文章' }).click();
+            await page.getByText('没能加载更早的文章，再试一次。').waitFor();
+            assert.equal(await page.locator('.archive-entry').count(), 100);
+            await page.unroute(fragment);
+          }
           await page.getByRole('button', { name: '加载更早的文章' }).click();
           await page.waitForFunction(
             () => document.querySelectorAll('.archive-entry').length === 151,
@@ -872,6 +889,7 @@ COMMIT;`);
           await page.waitForFunction(() =>
             document.querySelector('h1.post-title')?.textContent?.includes('断线后更新'),
           );
+          await hydrated(page);
           if (theme === 'light') {
             await verifyArticleLayout(page, bases[0]);
             await verifyHome(page, bases[0]);
@@ -911,6 +929,7 @@ COMMIT;`);
     ['scripts/test-home-reading.ts'],
     ['scripts/test-changelog-nav.ts'],
     ['scripts/test-writing-guide.ts'],
+    ['scripts/test-view-transitions.ts', 'index'],
     ['scripts/test-view-transitions.ts', 'chunk'],
   ]) {
     await guard.run(['bun', ...args], {

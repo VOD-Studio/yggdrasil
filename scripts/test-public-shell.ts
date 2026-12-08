@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
-import { launchBrowser, spaPush, waitHydrated, withPage } from './lib/pw.ts';
+import { launchBrowser, spaPush, waitHydrated, waitSettled, withPage } from './lib/pw.ts';
 import { runPsqlSync } from './lib/test-env.ts';
 
 const base = process.env.ADMIN_BASE;
@@ -146,6 +146,7 @@ try {
           await input.press('Enter');
           await page.waitForURL(`${base}/tags/Rust`);
           await dialog.waitFor({ state: 'detached' });
+          await waitSettled(page);
           assert.equal(
             await page.evaluate(() => localStorage.getItem('yggdrasil-search-recent')),
             '["Rust"]',

@@ -5,6 +5,7 @@
 
 #![allow(clippy::unused_unit, deprecated, unused_imports)]
 
+#[cfg(feature = "server")]
 mod archive;
 mod batch;
 mod editor;
@@ -25,6 +26,7 @@ mod types;
 mod validation;
 mod write;
 
+#[cfg(feature = "server")]
 pub use archive::{
     list_archive_posts, posts_per_year, ArchiveResponse, YearCount, ARCHIVE_PAGE_SIZE,
 };
@@ -32,8 +34,10 @@ pub use archive::{
 pub use batch::batch_posts;
 /// 后台编辑器的 Mermaid 预览与富文本往返渲染一致性检查。
 pub use editor::{check_markdown_roundtrip, render_mermaid_preview};
+#[cfg(feature = "server")]
+pub use list::get_posts_by_tag;
 /// 文章列表与标签云查询。
-pub use list::{get_posts_by_tag, list_deleted_posts, list_posts, list_published_posts, list_tags};
+pub use list::{list_deleted_posts, list_posts, list_published_posts, list_tags};
 pub(crate) use list::{list_public_tags, ranked_tags};
 /// 文章详情与首页目录预览。
 pub use read::{

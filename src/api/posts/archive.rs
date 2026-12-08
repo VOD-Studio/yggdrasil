@@ -1,7 +1,5 @@
 //! 固定大小的公开归档分页，与首页列表的 50 条上限独立。
 use crate::api::error::ApiError;
-#[cfg(not(feature = "server"))]
-use leptos::prelude::*;
 
 use crate::models::archive::ArchivePost;
 
@@ -13,7 +11,6 @@ pub struct ArchiveResponse {
     pub total: i64,
 }
 
-#[cfg_attr(not(feature = "server"), server(ListArchivePosts, endpoint = "list_archive_posts", input = leptos::server_fn::codec::Json))]
 pub async fn list_archive_posts(page: i32) -> Result<ArchiveResponse, ApiError> {
     use crate::api::error::AppError;
     let page = page.clamp(1, 10_000);
@@ -73,7 +70,6 @@ pub struct YearCount {
 
 /// 每年发布的篇数，按年份升序；中间没有文章的年份补 0。关于页的柱状图使用，
 /// 在服务端聚合并随文章列表缓存一起失效。
-#[cfg_attr(not(feature = "server"), server(PostsPerYear, endpoint = "posts_per_year", input = leptos::server_fn::codec::Json))]
 pub async fn posts_per_year() -> Result<Vec<YearCount>, ApiError> {
     use crate::api::error::AppError;
     let (cache_gen, cached) = crate::cache::get_year_counts().await;

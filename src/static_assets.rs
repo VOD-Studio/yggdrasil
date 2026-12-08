@@ -38,6 +38,8 @@ pub const CHANGELOG_JS: &str = "/yggdrasil-core/yggdrasil-changelog.js";
 pub const WRITING_JS: &str = "/yggdrasil-core/yggdrasil-writing.js";
 /// 友链头像、复制与列表重试。
 pub const FRIENDS_JS: &str = "/yggdrasil-core/yggdrasil-friends.js";
+/// 归档与标签详情的展开、分页和重试。
+pub const ARCHIVES_JS: &str = "/yggdrasil-core/yggdrasil-archives.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -61,6 +63,7 @@ pub const ALL: &[&str] = &[
     CHANGELOG_JS,
     WRITING_JS,
     FRIENDS_JS,
+    ARCHIVES_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

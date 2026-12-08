@@ -35,14 +35,12 @@ use crate::pages::admin::settings::SettingsRoute;
 use crate::pages::admin::system::SystemRoute;
 use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
 use crate::pages::admin::AdminShellRoute;
-use crate::pages::archives::ArchivesRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::home::HomeRoute;
 use crate::pages::not_found::NotFound;
 use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
 use crate::pages::post_detail::PostRoute;
 use crate::pages::search::SearchRoute;
-use crate::pages::tags::TagRoute;
 use crate::theme::provide_theme;
 
 /// 服务端渲染的 HTML 文档外壳。
@@ -252,16 +250,6 @@ pub fn App() -> impl IntoView {
                         <Route
                             path=path!("notes/:slug")
                             view={Lazy::<NoteRoute>::new()}
-                            ssr=SsrMode::Async
-                        />
-                        <Route
-                            path=path!("archives")
-                            view={Lazy::<ArchivesRoute>::new()}
-                            ssr=SsrMode::InOrder
-                        />
-                        <Route
-                            path=path!("tags/:tag")
-                            view={Lazy::<TagRoute>::new()}
                             ssr=SsrMode::Async
                         />
                         <Route
