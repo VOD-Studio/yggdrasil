@@ -17,12 +17,12 @@ use crate::api::comments::helpers::{
 #[cfg(feature = "server")]
 use crate::api::error::AppError;
 #[cfg(feature = "server")]
-use crate::auth::session::get_session_from_ctx;
+use crate::auth::session::session_from_headers;
 #[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 创建一条新评论。
-#[server(CreateComment, endpoint = "create_comment", input = leptos::server_fn::codec::Json)]
+#[cfg_attr(not(feature = "server"), server(CreateComment, endpoint = "create_comment", input = leptos::server_fn::codec::Json))]
 pub async fn create_comment(
     post_id: i32,
     parent_id: Option<i64>,
@@ -32,15 +32,59 @@ pub async fn create_comment(
     content_md: String,
     honeypot: String,
 ) -> Result<CommentResponse, ApiError> {
-    if let Some(headers) = crate::request_ctx::request_headers() {
-        let ip = crate::api::rate_limit::get_client_ip(&headers).await;
+    let headers = crate::request_ctx::request_headers();
+    create_comment_request(
+        headers.as_ref(),
+        CreateComment {
+            post_id,
+            parent_id,
+            author_name,
+            author_email,
+            author_url,
+            content_md,
+            honeypot,
+        },
+    )
+    .await
+}
+
+#[cfg(feature = "server")]
+#[derive(serde::Deserialize)]
+pub(crate) struct CreateComment {
+    post_id: i32,
+    parent_id: Option<i64>,
+    author_name: String,
+    author_email: String,
+    author_url: Option<String>,
+    content_md: String,
+    honeypot: String,
+}
+
+#[cfg(feature = "server")]
+pub(crate) async fn create_comment_request(
+    headers: Option<&http::HeaderMap>,
+    CreateComment {
+        post_id,
+        parent_id,
+        author_name,
+        author_email,
+        author_url,
+        content_md,
+        honeypot,
+    }: CreateComment,
+) -> Result<CommentResponse, ApiError> {
+    let ip_address = if let Some(headers) = headers {
+        let ip = crate::api::rate_limit::get_client_ip(headers).await;
         if let Err(msg) = crate::api::rate_limit::check_comment_limit(&ip) {
             return Ok(CommentResponse::error("rate_limited", msg));
         }
-    }
+        Some(ip)
+    } else {
+        None
+    };
 
-    let session_user = match get_session_from_ctx() {
-        Some(token) => get_user_by_token(&token).await?,
+    let session_user = match headers.and_then(session_from_headers) {
+        Some(token) => get_user_by_token(token).await?,
         None => None,
     };
 
@@ -138,12 +182,7 @@ pub async fn create_comment(
             None,
             Some(u.id),
         ),
-        None => (
-            author_name.clone(),
-            author_email.clone(),
-            author_url.clone(),
-            None,
-        ),
+        None => (author_name, author_email, author_url, None),
     };
     let author_key = match user_id {
         Some(id) => format!("user:{id}"),
@@ -153,9 +192,9 @@ pub async fn create_comment(
     let content_hash = compute_content_hash(post_id, parent_id, &author_key, &content_md);
 
     // Markdown 渲染（syntect + KaTeX）属 CPU 密集任务，移入阻塞线程池。
-    let md_for_render = content_md.clone();
-    let content_html = tokio::task::spawn_blocking(move || {
-        crate::api::comments::markdown::render_comment_markdown(&md_for_render)
+    let (content_md, content_html) = tokio::task::spawn_blocking(move || {
+        let html = crate::api::comments::markdown::render_comment_markdown(&content_md);
+        (content_md, html)
     })
     .await
     .map_err(|_| AppError::Internal("Markdown 渲染任务失败"))?;
@@ -165,12 +204,7 @@ pub async fn create_comment(
         .as_ref()
         .map(|u| crate::utils::html::escape_html(u.trim()))
         .filter(|u| !u.is_empty());
-    let request_headers = crate::request_ctx::request_headers();
-    let ip_address = match &request_headers {
-        Some(headers) => Some(crate::api::rate_limit::get_client_ip(headers).await),
-        None => None,
-    };
-    let user_agent = request_headers.as_ref().and_then(|headers| {
+    let user_agent = headers.and_then(|headers| {
         headers
             .get("user-agent")
             .and_then(|v| v.to_str().ok())

@@ -341,6 +341,7 @@ jobs:
           docker build -t yggdrasil-runner-python:latest docker/runner-python
       - name: Isolated browser acceptance
         run: |
+          make test-browser BROWSER_SUITE=public-rpc
           make test-browser BROWSER_SUITE=smoke
           REGRESSION_AUTH_NATIVE=1 make test-browser BROWSER_SUITE=auth
           make test-browser BROWSER_SUITE=admin

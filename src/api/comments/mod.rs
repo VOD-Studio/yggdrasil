@@ -1,6 +1,6 @@
 //! 评论模块：提供评论的 CRUD、Markdown 渲染、审核状态流转与分页查询。
 //!
-//! 所有 Leptos server function 均注册在 `/api` 路径下，供前端与服务端调用。
+//! `/api` 下的公开提交和读取接口由 Axum 处理，后台接口迁移期间保留旧注册方式。
 //! 仅在 `feature = "server"` 启用的服务端构建中执行数据库操作与缓存失效。
 
 #![allow(clippy::unused_unit, deprecated, unused_imports)]
@@ -16,8 +16,12 @@ mod update;
 
 /// 查询一组评论的当前审核状态。
 pub use check::check_pending_status;
+#[cfg(feature = "server")]
+pub(crate) use check::check_pending_status_request;
 /// 创建一条新评论。
 pub use create::create_comment;
+#[cfg(feature = "server")]
+pub(crate) use create::{create_comment_request, CreateComment};
 /// 获取全部评论分页列表。
 pub use list::get_all_comments;
 /// 后台评论分页列表（不鉴权，供 web 与 MCP 入口共用）。

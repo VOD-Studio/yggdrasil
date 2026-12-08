@@ -38,7 +38,7 @@ macro_rules! post_endpoints {
 }
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
-    use crate::api::{changelog, friends, notes, posts, settings, writing_guide};
+    use crate::api::{changelog, comments, friends, notes, posts, settings, writing_guide};
     use crate::models::note::NoteFilter;
     use crate::pages::components_showcase;
 
@@ -68,7 +68,14 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "note_stats" => NoteStatsSummary {} => notes::note_stats,
         "get_note_context" => GetNoteContext { slug: String, book: Option<i32> } => notes::get_note_context,
         "list_notebooks" => ListNotebooks {} => notes::list_notebooks,
+        "get_comments" => GetComments { post_id: i32 } => comments::get_comments,
+        "check_pending_status" => CheckPendingStatus { ids: Vec<i64> } => comments::check_pending_status_request [headers],
     }
+    .route("/api/create_comment", post(|request| {
+        legacy_json("/api/create_comment", request, |args: comments::CreateComment, headers| async move {
+            (comments::create_comment_request(Some(&headers), args).await, HeaderMap::new())
+        })
+    }))
     .merge(auth_routes())
 }
 

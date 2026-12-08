@@ -15,6 +15,9 @@ INSERT INTO posts(id,author_id,title,slug,summary,content_md,content_html,toc_ht
 VALUES (2,1,'公开文章','rpc-post','摘要','# 第一节','<h2 id="one">第一节</h2>','<ul><li><a href="#one">第一节</a></li></ul>','published',100,1,'2026-01-02','2026-01-01','2026-01-02');
 INSERT INTO tags(id,name) VALUES (1,'协议');
 INSERT INTO post_tags(post_id,tag_id) VALUES (2,1);
+INSERT INTO comments(post_id,author_name,author_email,content_md,content_html,status,created_at,updated_at)
+VALUES (2,'已审核','public@example.invalid','公开评论','<p>公开评论</p>','approved','2026-01-03','2026-01-03'),
+       (2,'待审核','pending@example.invalid','待审正文','<p>待审正文</p>','pending','2026-01-03','2026-01-03');
 INSERT INTO notes(id,owner_id,slug,version,published_version,published_at,created_at,updated_at)
 VALUES (1,1,'rpc-note',1,1,'2026-01-02','2026-01-01','2026-01-02'),
        (2,1,'rpc-private',1,NULL,NULL,'2026-01-01','2026-01-02');
@@ -58,6 +61,22 @@ const endpoints: [name: string, payload?: object, status?: number][] = [
   ['note_stats'],
   ['get_note_context', { slug: 'rpc-note', book: 1 }],
   ['list_notebooks'],
+  ['get_comments', { post_id: 2 }],
+  ['get_comments', { post_id: 1 }],
+  ['check_pending_status', { ids: [2, 1, 999, 2] }],
+  ['check_pending_status', { ids: [] }],
+  [
+    'create_comment',
+    {
+      post_id: 2,
+      parent_id: null,
+      author_name: '访客',
+      author_email: 'reader@example.invalid',
+      author_url: null,
+      content_md: '测试评论',
+      honeypot: '不可填',
+    },
+  ],
 ];
 const headers = ['allow', 'cache-control', 'content-type', 'location', 'serverfnerror', 'vary'];
 const referer = `${base}/friends?keep=1&__path=old&__err=old`;
@@ -95,6 +114,7 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
     const payload = await response.text();
     assert.equal(response.status, entry.status, `${id}: ${payload.slice(0, 160)}`);
     assert(!payload.includes('私密正文'), id);
+    assert(!payload.includes('待审正文'), id);
     report.push({
       id,
       status: response.status,
@@ -135,10 +155,53 @@ for (const [endpoint, client, burst] of [
   assert.deepEqual(await query('198.51.100.4'), ['rpc-post'], endpoint);
 }
 
+const submit = async (cookie?: string): Promise<Response> => {
+  const headers = new Headers({
+    Origin: base,
+    'Content-Type': 'application/json',
+    'User-Agent': 'Yggdrasil public RPC regression',
+    'X-Real-IP': '198.51.100.10',
+  });
+  if (cookie) headers.set('Cookie', cookie);
+  return fetch(`${base}/api/create_comment`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      post_id: 2,
+      parent_id: 1,
+      author_name: cookie ? '' : '公开访客',
+      author_email: cookie ? '' : 'reader@example.invalid',
+      author_url: null,
+      content_md: '回复已审核评论',
+      honeypot: '',
+    }),
+  });
+};
+const guest = await submit();
+assert.equal(guest.status, 200);
+const guestReply = await guest.json();
+assert.equal(guestReply.message, '评论已提交，等待审核');
+assert.equal(guestReply.depth, 1);
+const duplicate = await submit();
+assert.equal(duplicate.status, 200);
+assert.equal((await duplicate.json()).error_code, 'duplicate');
+const owner = await submit('session=regression-admin');
+assert.equal(owner.status, 200);
+const ownerReply = await owner.json();
+assert.equal(ownerReply.message, '评论已发布');
+assert.equal(ownerReply.depth, 1);
+assert.equal(
+  runPsqlSync(
+    'ygg_browser_test',
+    `SELECT id, status, coalesce(user_id, 0), ip_address, user_agent FROM comments WHERE id > 2 ORDER BY id`,
+  ),
+  `${guestReply.comment_id}|pending|0|198.51.100.10|Yggdrasil public RPC regression\n${ownerReply.comment_id}|approved|1|198.51.100.10|Yggdrasil public RPC regression`,
+);
+
 if (process.env.REGRESSION_RPC_REFERENCE) {
   const expected = await Bun.file(process.env.REGRESSION_RPC_REFERENCE).json();
-  assert.deepEqual(report, expected, '公开读取接口与正式发布包的响应不一致');
+  assert.deepEqual(report, expected, '公开接口与正式发布包的响应不一致');
 }
 const output = join(artifacts, 'public-rpc.json');
 await Bun.write(output, JSON.stringify(report, null, 2));
-console.log(`公开读取接口 ${report.length} 个场景通过：${output}`);
+console.log(`公开接口 ${report.length} 个协议场景及搜索限流、评论提交通过：${output}`);
