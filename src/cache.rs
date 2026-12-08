@@ -312,7 +312,7 @@ define_caches! {
     // 按键缓存（标准单值读写）
     mapped ARCHIVE_CACHE: i32 => ArchiveResponse, cap = 100, ttl = 60, stats = None,
         get = get_archive(page: i32), set = set_archive => page;
-    mapped SINGLE_POST_CACHE: String => PublicPost, cap = 200, ttl = 600, stats = Some("单篇文章"),
+    mapped SINGLE_POST_CACHE: String => Arc<PublicPost>, cap = 200, ttl = 600, stats = Some("单篇文章"),
         get = get_post_by_slug(slug: &str), set = set_post_by_slug => slug.to_string();
     mapped COMMENT_CACHE: i32 => Vec<PublicComment>, cap = 200, ttl = 60, stats = Some("评论"),
         get = get_comments_by_post(post_id: i32), set = set_comments_by_post => post_id;
@@ -521,9 +521,9 @@ mod tests {
         }
     }
 
-    fn sample_public_post(id: i32, title: &str, slug: &str) -> PublicPost {
+    fn sample_public_post(id: i32, title: &str, slug: &str) -> Arc<PublicPost> {
         let now = chrono::Utc::now();
-        PublicPost {
+        Arc::new(PublicPost {
             id,
             author_id: 1,
             title: title.into(),
@@ -540,7 +540,7 @@ mod tests {
             toc_html: None,
             prev_post: None,
             next_post: None,
-        }
+        })
     }
 
     #[test]

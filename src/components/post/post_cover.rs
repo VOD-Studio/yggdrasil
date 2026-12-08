@@ -21,38 +21,13 @@ pub fn PostCover(
     #[prop(optional, into)] post_id: MaybeProp<i32>,
     #[prop(optional)] eager: bool,
 ) -> impl IntoView {
-    let upload = src.strip_prefix("/uploads/");
-    // SSR 时读真实尺寸算 --ar；WASM 端不读（HTML 已在 SSR 写入）。
-    let ar_style = {
-        #[cfg_attr(not(feature = "server"), allow(unused_mut))]
-        let mut s = String::new();
-        #[cfg(feature = "server")]
-        {
-            if let Some(rel) = upload.map(|p| p.split(['?', '#']).next().unwrap_or(p)) {
-                if let Some((w, h)) = crate::api::image::get_image_dimensions(rel) {
-                    // CSS aspect-ratio 用斜杠分隔（width / height）
-                    s = format!("--ar:{} / {};", w, h);
-                }
-            }
-        }
-        s
-    };
-
-    // 只有站内上传端点支持按宽度缩放，外链和静态图片沿用原地址。
-    let placeholder_src = upload.map(|_| width_url(&src, 20));
-    let srcset = (eager && upload.is_some()).then(|| {
-        [480, 800, 1200]
-            .map(|width| format!("{} {width}w", width_url(&src, width)))
-            .join(", ")
-    });
-    let sizes = srcset
-        .as_ref()
-        .map(|_| "(max-width: 728px) calc(100vw - 3rem), 680px");
-    let full_src = if upload.is_some() {
-        width_url(&src, 1200)
-    } else {
-        src
-    };
+    let CoverImage {
+        source,
+        placeholder,
+        srcset,
+        sizes,
+        ratio_style,
+    } = CoverImage::new(src, eager);
     let post_id = post_id.get_untracked();
 
     view! {
@@ -61,19 +36,64 @@ pub fn PostCover(
             data-vt-post-id=post_id.map(|id| id.to_string())
             data-vt-role=post_id.map(|_| "cover")
         >
-            <span class="blur-img entry-cover-blur lightbox-single" style=ar_style>
-                {placeholder_src.map(|src| view! { <img class="blur-img-placeholder" src=src alt=""/> })}
+            <span class="blur-img entry-cover-blur lightbox-single" style=ratio_style>
+                {placeholder.map(|src| view! { <img class="blur-img-placeholder" src=src alt=""/> })}
                 <img
                     class="blur-img-full"
                     alt="封面图片"
                     fetchpriority=eager.then_some("high")
                     sizes=sizes
                     srcset=srcset
-                    src=eager.then(|| full_src.clone())
-                    data-src=full_src
+                    src=eager.then(|| source.clone())
+                    data-src=source
                 />
             </span>
         </figure>
+    }
+}
+
+/// 封面缩放、渐进加载与真实宽高。阅读模板和组件共用同一组资源地址。
+pub(crate) struct CoverImage {
+    pub(crate) source: String,
+    pub(crate) placeholder: Option<String>,
+    pub(crate) srcset: Option<String>,
+    pub(crate) sizes: Option<&'static str>,
+    pub(crate) ratio_style: String,
+}
+
+impl CoverImage {
+    pub(crate) fn new(source: String, eager: bool) -> Self {
+        let upload = source.strip_prefix("/uploads/");
+        #[cfg(feature = "server")]
+        let ratio_style = upload
+            .and_then(|path| path.split(['?', '#']).next())
+            .and_then(crate::api::image::get_image_dimensions)
+            .map(|(width, height)| format!("--ar:{width} / {height};"))
+            .unwrap_or_default();
+        #[cfg(not(feature = "server"))]
+        let ratio_style = String::new();
+
+        let placeholder = upload.map(|_| width_url(&source, 20));
+        let srcset = (eager && upload.is_some()).then(|| {
+            [480, 800, 1200]
+                .map(|width| format!("{} {width}w", width_url(&source, width)))
+                .join(", ")
+        });
+        let sizes = srcset
+            .as_ref()
+            .map(|_| "(max-width: 728px) calc(100vw - 3rem), 680px");
+        let source = if upload.is_some() {
+            width_url(&source, 1200)
+        } else {
+            source
+        };
+        Self {
+            source,
+            placeholder,
+            srcset,
+            sizes,
+            ratio_style,
+        }
     }
 }
 

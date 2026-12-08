@@ -6,6 +6,8 @@
 
 use crate::api::error::ApiError;
 use leptos::prelude::*;
+#[cfg(feature = "server")]
+use std::sync::Arc;
 
 #[cfg(feature = "server")]
 use super::helpers::{get_current_admin_user, row_to_post_full};
@@ -41,17 +43,25 @@ pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiErr
 /// 阅读页使用独立协议，避免新部署破坏已打开页面的旧客户端。
 #[cfg_attr(not(feature = "server"), server(GetPublicPostBySlug, endpoint = "get_public_post_by_slug", input = leptos::server_fn::codec::Json))]
 pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
-    let (cache_gen, cached) = crate::cache::get_post_by_slug(&slug).await;
+    Ok(PublicPostResponse {
+        post: load_public_post(&slug).await?.as_deref().cloned(),
+    })
+}
+
+/// 阅读页直接使用缓存中的正文，不复制整篇文章。
+#[cfg(feature = "server")]
+pub(crate) async fn load_public_post(slug: &str) -> Result<Option<Arc<PublicPost>>, ApiError> {
+    let (cache_gen, cached) = crate::cache::get_post_by_slug(slug).await;
     if let Some(post) = cached {
-        return Ok(PublicPostResponse { post: Some(post) });
+        return Ok(Some(post));
     }
-    let post = read_published_post(&slug, false)
+    let post = read_published_post(slug, false)
         .await?
-        .map(PublicPost::from);
+        .map(|post| Arc::new(PublicPost::from(post)));
     if let Some(post) = &post {
-        crate::cache::set_post_by_slug(cache_gen, &slug, post.clone()).await;
+        crate::cache::set_post_by_slug(cache_gen, slug, Arc::clone(post)).await;
     }
-    Ok(PublicPostResponse { post })
+    Ok(post)
 }
 
 #[cfg(feature = "server")]
