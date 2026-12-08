@@ -19,6 +19,7 @@
 
 {% block head %}
 <style>{{ shell.theme_style|safe }}</style>
+{% block share_meta %}
 <meta name="description" content="{{ shell.share.description }}">
 <meta property="og:site_name" content="Yggdrasil">
 <meta property="og:locale" content="zh_CN">
@@ -32,6 +33,7 @@
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Yggdrasil">
 <meta name="twitter:card" content="summary_large_image">
+{% endblock %}
 <script defer src="{{ shell.script }}"></script>
 {% block public_head %}{% endblock %}
 {% endblock %}

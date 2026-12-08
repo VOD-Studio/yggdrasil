@@ -30,21 +30,32 @@ pub struct PostShareCard {
 
 impl PostShareCard {
     pub fn from_post(post: &Post) -> Self {
-        let at = post.published_at.unwrap_or(post.created_at);
+        Self::from_fields(
+            &post.title,
+            post.summary.as_deref(),
+            post.published_at.unwrap_or(post.created_at),
+            post.reading_time,
+            post.tags.first().map(String::as_str),
+        )
+    }
+
+    pub(crate) fn from_fields(
+        title: &str,
+        summary: Option<&str>,
+        at: chrono::DateTime<chrono::Utc>,
+        reading_time: u32,
+        first_tag: Option<&str>,
+    ) -> Self {
         let mut meta = vec![crate::utils::time::ymd(&at, '.')];
-        if post.reading_time > 0 {
-            meta.push(format!("{} 分钟", post.reading_time));
+        if reading_time > 0 {
+            meta.push(format!("{reading_time} 分钟"));
         }
-        if let Some(tag) = post.tags.first() {
-            meta.push(tag.clone());
+        if let Some(tag) = first_tag {
+            meta.push(tag.to_owned());
         }
         Self {
-            title: collapse_whitespace(&post.title),
-            summary: post
-                .summary
-                .as_deref()
-                .map(collapse_whitespace)
-                .unwrap_or_default(),
+            title: collapse_whitespace(title),
+            summary: summary.map(collapse_whitespace).unwrap_or_default(),
             meta: meta.join(SEPARATOR),
         }
     }

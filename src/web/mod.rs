@@ -2,6 +2,8 @@
 
 mod about;
 mod archives;
+mod article;
+mod article_comments;
 mod auth;
 mod changelog;
 mod friends;
@@ -19,7 +21,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/ /about /about/writing /archives /changelog /friends /login /page/* /register /search /tags /tags/*";
+    "/ /about /about/writing /archives /changelog /friends /login /page/* /post/* /register /search /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
@@ -33,6 +35,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .merge(archives::routes())
         .merge(friends::routes())
         .merge(home::routes())
+        .merge(article::routes())
         .merge(search::routes())
 }
 

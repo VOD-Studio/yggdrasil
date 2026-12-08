@@ -726,10 +726,9 @@ pub fn WriteSkeleton() -> impl IntoView {
 
 /// 草稿/文章预览页骨架屏组件。
 ///
-/// 结构（与真实页面逐段对应）：预览横幅 + 与 [`PostDetailSkeleton`] 共享的正文
+/// 结构（与真实页面逐段对应）：预览横幅和正文
 /// （面包屑/标题/摘要/元信息/封面图/正文(多段)/页脚占位，见 [`PostDetailBody`]）。
 ///
-/// [`PostDetailSkeleton`]: crate::components::skeletons::public::PostDetailSkeleton
 #[component]
 pub fn PostPreviewSkeleton() -> impl IntoView {
     // 结构与 preview.rs 一致：post-preview > 预览条 + preview-frame(max-width 680) > article。

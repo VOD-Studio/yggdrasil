@@ -22,7 +22,7 @@ use crate::components::palette::use_search_palette_provider;
 use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::public::{NotesRouteSkeleton, PostDetailSkeleton};
+use crate::components::skeletons::public::NotesRouteSkeleton;
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
 use crate::navigation::use_rendered_route;
@@ -39,8 +39,6 @@ use crate::utils::error::is_not_found;
 enum SkeletonKind {
     /// 笔记索引、笔记本与单篇笔记（`/notes` 及其子路径）。
     Notes,
-    /// 文章详情。
-    PostDetail,
     /// 组件图鉴及其详情。
     Showcase,
     /// 其余路径没有骨架。
@@ -56,9 +54,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
     if path == "/notes" || path.starts_with("/notes/") {
         return SkeletonKind::Notes;
     }
-    if is_post_path(path) {
-        return SkeletonKind::PostDetail;
-    }
     if is_showcase_path(path) {
         return SkeletonKind::Showcase;
     }
@@ -69,7 +64,6 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
 fn skeleton_view(path: &str) -> AnyView {
     match skeleton_kind(path) {
         SkeletonKind::Notes => view! { <NotesRouteSkeleton path=path.to_string()/> }.into_any(),
-        SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
             view! { <div class="showcase-loading" role="status">"正在翻开组件图鉴…"</div> }
                 .into_any()
@@ -284,7 +278,7 @@ mod tests {
         assert_eq!(skeleton_kind("/notes"), SkeletonKind::Notes);
         assert_eq!(skeleton_kind("/notes/book/3"), SkeletonKind::Notes);
         assert_eq!(skeleton_kind("/notes/some-note"), SkeletonKind::Notes);
-        assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
+        assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
         assert_eq!(
             skeleton_kind("/about/components/button"),

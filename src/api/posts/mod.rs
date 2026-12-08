@@ -43,6 +43,8 @@ pub use list::{get_posts_by_tag, list_published_posts};
 pub use list::{list_deleted_posts, list_posts, list_tags};
 #[cfg(feature = "server")]
 pub use read::latest_post_outline;
+#[cfg(feature = "server")]
+pub(crate) use read::load_public_post;
 /// 文章详情。
 pub use read::{get_post_by_id, get_post_by_slug, get_post_preview, get_public_post_by_slug};
 /// 重新渲染文章的 Markdown HTML 与目录（批量 / 单篇）。

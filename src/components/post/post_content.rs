@@ -22,7 +22,7 @@ use crate::infra::runner_config::ResourceLimits;
 
 /// 内容片段：普通 HTML 文本，或一个可运行代码块。
 #[derive(Clone, PartialEq, Debug)]
-enum ContentFragment {
+pub(crate) enum ContentFragment {
     /// 原始 HTML 片段（含语法高亮等），直接以 `inner_html` 渲染。
     Html(String),
     /// 可运行代码块：语言、源码、可选资源覆盖，以及服务端高亮好的代码 HTML
@@ -147,7 +147,7 @@ fn fragment_cache() -> &'static Mutex<VecDeque<(u64, FragmentCacheEntry)>> {
 }
 
 /// 带内容缓存的片段解析：内容相同（含更新）时复用上次解析结果。
-fn split_content_fragments_cached(html: &str) -> Arc<Vec<ContentFragment>> {
+pub(crate) fn split_content_fragments_cached(html: &str) -> Arc<Vec<ContentFragment>> {
     let key = {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         html.hash(&mut hasher);
@@ -220,38 +220,6 @@ pub fn PostContent(
 ) -> impl IntoView {
     let styles = MarkdownStyles::for_html(&content_html);
     post_content_view(styles, fragment_views(&content_html), scope_id, managed)
-}
-
-/// 文章路由已有 Suspense；只在正文包含运行器时等待相应视图分包。
-pub(crate) async fn article_content(content_html: String) -> AnyView {
-    let styles = MarkdownStyles::for_html(&content_html);
-    let body = if content_html.contains(RUNNABLE_START) {
-        runnable_article_body(content_html).await
-    } else if content_html.trim().is_empty() {
-        Vec::new()
-    } else {
-        vec![view! { <div inner_html=content_html></div> }.into_any()]
-    };
-    post_content_view(styles, body, None, false).into_any()
-}
-
-#[leptos::lazy]
-fn runnable_article_body(content_html: String) -> Vec<AnyView> {
-    fragment_views(&content_html)
-}
-
-/// SSR 已经输出运行器时，Suspend 的首次轮询必须直接得到相同的视图。
-/// 先实例化对应分包，再开始水合；站内导航仍可在原来的 Suspense 中等待。
-#[cfg(feature = "hydrate")]
-pub(crate) async fn preload_ssr_article_runner() {
-    if document()
-        .query_selector("article[data-vt-detail] .post-content .runner")
-        .ok()
-        .flatten()
-        .is_some()
-    {
-        __preload_runnable_article_body().await;
-    }
 }
 
 fn fragment_views(content_html: &str) -> Vec<AnyView> {

@@ -86,6 +86,8 @@ DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-friends.js public/
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-archives.js public/yggdrasil-core/yggdrasil-archives.js.map
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-home.js public/yggdrasil-core/yggdrasil-home.js.map
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-search-page.js public/yggdrasil-core/yggdrasil-search-page.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-article.js public/yggdrasil-core/yggdrasil-article.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-article-runner.js public/yggdrasil-core/yggdrasil-article-runner.js.map
 
 define dev_lib_rule
 $(DEV_ASSET_DIR)/$(1).stamp: $(call dev_lib_inputs,$(1)) $(DEV_COMMON_INPUTS)

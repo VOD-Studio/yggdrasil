@@ -38,7 +38,6 @@ use crate::pages::admin::AdminShellRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::not_found::NotFound;
 use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
-use crate::pages::post_detail::PostRoute;
 use crate::theme::provide_theme;
 
 /// 服务端渲染的 HTML 文档外壳。
@@ -112,7 +111,7 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 #[component]
 fn HydrationScriptsWithPreload(options: LeptosOptions) -> impl IntoView {
     use crate::route_prefetch::route_view_names;
-    use crate::routes::{match_route, RouteTarget};
+    use crate::routes::match_route;
 
     let scripts = view! { <HydrationScripts options/> };
     let route = crate::request_ctx::request_parts().and_then(|parts| match_route(parts.uri.path()));
@@ -131,7 +130,7 @@ fn HydrationScriptsWithPreload(options: LeptosOptions) -> impl IntoView {
             })
         })
         .unzip();
-    let resources = view! {
+    view! {
         {scripts}
         {loader.map(|href| view! { <link rel="modulepreload" href=href/> })}
         {modules
@@ -150,25 +149,8 @@ fn HydrationScriptsWithPreload(options: LeptosOptions) -> impl IntoView {
                 }
             })
             .collect_view()}
-    };
-    if matches!(
-        route,
-        Some(RouteTarget::Home { .. } | RouteTarget::Post { .. })
-    ) {
-        // 阅读页先把带宽留给样式。经典内联脚本等前面的样式表就绪后才执行，
-        // 此时一次发出所有预载；水合入口仍在 defer 导航脚本及正文解析完成后启动。
-        view! {
-            <template id="ygg-reading-hydration">{resources}</template>
-            <script nonce=leptos::nonce::use_nonce() inner_html=r#"(() => {
-const template = document.getElementById('ygg-reading-hydration');
-for (const link of template.content.querySelectorAll('link')) document.head.append(link);
-document.addEventListener('DOMContentLoaded', () => template.replaceWith(template.content), { once: true });
-})();"#></script>
-        }
-        .into_any()
-    } else {
-        resources.into_any()
     }
+    .into_any()
 }
 
 /// 清单里这些路由视图（键形如 `__<name>_route_view_<哈希>`）依赖的全部模块，去重后按首次出现排序。
@@ -236,11 +218,6 @@ pub fn App() -> impl IntoView {
                         <Route
                             path=path!("notes/:slug")
                             view={Lazy::<NoteRoute>::new()}
-                            ssr=SsrMode::Async
-                        />
-                        <Route
-                            path=path!("post/:slug")
-                            view={Lazy::<PostRoute>::new()}
                             ssr=SsrMode::Async
                         />
                         <Route

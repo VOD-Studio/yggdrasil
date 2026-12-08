@@ -15,10 +15,10 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Notes => &["notes"],
         RouteTarget::Notebook { .. } => &["notebook"],
         RouteTarget::Note { .. } => &["note"],
-        RouteTarget::Post { .. } => &["post"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Home { .. }
+        | RouteTarget::Post { .. }
         | RouteTarget::Archives
         | RouteTarget::Tag { .. }
         | RouteTarget::Friends
@@ -88,7 +88,6 @@ mod wasm {
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
     use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
-    use crate::pages::post_detail::PostRoute;
     use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
@@ -99,10 +98,10 @@ mod wasm {
             RouteTarget::Notes => spawn_local(NotesRoute::preload()),
             RouteTarget::Notebook { .. } => spawn_local(NotebookRoute::preload()),
             RouteTarget::Note { .. } => spawn_local(NoteRoute::preload()),
-            RouteTarget::Post { .. } => spawn_local(PostRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Home { .. }
+            | RouteTarget::Post { .. }
             | RouteTarget::Archives
             | RouteTarget::Tag { .. }
             | RouteTarget::Friends
@@ -147,8 +146,8 @@ mod wasm {
             RouteTarget::Notes => NotesRoute::prefetch_data(),
             RouteTarget::Notebook { id } => NotebookRoute::prefetch_data(&id),
             RouteTarget::Note { slug, book } => NoteRoute::prefetch_data(slug, book.as_deref()),
-            RouteTarget::Post { slug } => PostRoute::prefetch_data(slug),
             RouteTarget::Search
+            | RouteTarget::Post { .. }
             | RouteTarget::Home { .. }
             | RouteTarget::Archives
             | RouteTarget::Tag { .. }

@@ -1,0 +1,75 @@
+{% import "icons.html" as icons %}
+
+{% macro block(run) -%}
+<figure class="runner" data-tone="neutral" data-runner-language="{{ run.language }}" data-runner-source="{{ run.source_json }}" data-runner-overrides="{{ run.overrides_json }}">
+    <div class="runner-head">
+        <div class="runner-head-start">
+            <span class="runner-lang">{{ run.language }}</span>
+            <span class="runner-badge">可运行</span>
+            <span class="runner-dirty" hidden>已修改</span>
+            <button class="runner-revert runner-wide" type="button" data-runner-action="revert" hidden>还原</button>
+        </div>
+        <div class="runner-head-end">
+            <span class="runner-status" role="status" aria-live="polite">未运行</span>
+            <button class="runner-vim runner-wide" type="button" aria-pressed="true" title="Vim 键位，偏好保存在本机" data-runner-action="vim">Vim</button>
+            <span class="runner-wide">
+                <span class="tooltip-wrap">
+                    <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="复制代码" data-runner-action="copy">{{ icons::icon(crate::components::ui::IconName::Copy, 15) }}</button>
+                    <span class="tooltip" role="tooltip" data-placement="top" data-align="center" data-runner-copy-label>复制代码</span>
+                </span>
+            </span>
+            <span class="runner-narrow">
+                <span class="menu-wrap">
+                    <span class="tooltip-wrap">
+                        <button id="code-menu-trigger-{{ run.index }}" class="btn btn-ghost btn-sm btn-icon" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" data-runner-menu>{{ icons::icon(crate::components::ui::IconName::Ellipsis, 16) }}</button>
+                        <span class="tooltip" role="tooltip" data-placement="top" data-align="center">更多操作</span>
+                    </span>
+                    <div class="floating-scrim" hidden data-runner-menu-scrim></div>
+                    <div id="code-menu-{{ run.index }}" class="menu" role="menu" aria-labelledby="code-menu-trigger-{{ run.index }}" data-placement="bottom" data-align="end" hidden>
+                        <button class="menu-item" type="button" role="menuitem" tabindex="-1" data-runner-action="copy">{{ icons::icon(crate::components::ui::IconName::Copy, 15) }}<span data-runner-copy-label>复制代码</span></button>
+                        <button class="menu-item" type="button" role="menuitem" tabindex="-1" data-runner-action="revert" hidden>{{ icons::icon(crate::components::ui::IconName::RotateCcw, 15) }}<span>还原</span></button>
+                        <div class="menu-separator" role="separator"></div>
+                        <button class="menu-item" type="button" role="menuitem" tabindex="-1" data-runner-action="vim">{{ icons::icon(crate::components::ui::IconName::Keyboard, 15) }}<span data-runner-vim-label>关闭 Vim 键位</span></button>
+                    </div>
+                </span>
+            </span>
+            <button class="btn btn-primary btn-sm" type="button" data-runner-action="run">
+                <span class="btn-label">{{ icons::icon(crate::components::ui::IconName::Play, 16) }}<span class="runner-run-label"><span data-runner-run-label>运行</span><span class="runner-run-reserve" aria-hidden="true">再次运行</span></span></span>
+                <span class="btn-spinner" hidden>{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 16) }}</span>
+            </button>
+        </div>
+    </div>
+    <div role="alert" class="library-load-failure" data-runner-editor-error hidden>
+        <span data-runner-error-text></span><button type="button" data-runner-action="editor-retry">重试</button>
+    </div>
+    <div id="code-runner-{{ run.index }}" class="runner-editor">
+        <div class="runner-placeholder code-runner-static" aria-hidden="true" title="点击启用编辑" style="--runner-lines: {{ run.lines }}; --runner-digits: {{ run.digits }};">
+            <pre class="runner-placeholder-gutter">{{ run.gutter }}</pre>
+            <pre class="runner-placeholder-code"><code>{{ run.highlighted|safe }}</code></pre>
+        </div>
+    </div>
+    <div class="runner-vim-status" data-mode="NORMAL">
+        <span class="runner-vim-mode">-- NORMAL --</span><span class="runner-vim-hint">i 插入 · v 选择 · ⌘↵ 运行</span>
+    </div>
+    <template data-runner-copied-icon>{{ icons::icon(crate::components::ui::IconName::Check, 15) }}</template>
+    <template data-runner-output>
+        <div class="runner-output">
+            <div role="alert" class="library-load-failure" data-runner-terminal-error hidden>
+                <span data-runner-error-text></span><button type="button" data-runner-action="terminal-retry">重试</button>
+            </div>
+            <div class="runner-output-head">
+                <span data-runner-output-label>输出</span>
+                <div class="runner-output-meta"><span class="tabular-nums" data-runner-meta></span></div>
+            </div>
+            <div id="code-runner-output-{{ run.index }}" class="runner-terminal">
+                <div class="runner-terminal-skeleton" hidden>
+                    <div class="skeleton" style="width: 40%; --skeleton-height: 0.625rem;"></div>
+                    <div class="skeleton" style="width: 64%; --skeleton-height: 0.625rem;"></div>
+                    <span class="runner-terminal-hint" hidden></span>
+                </div>
+            </div>
+            <div class="runner-note" hidden><span data-runner-note></span><button type="button" class="runner-retry" data-runner-action="run" hidden>重试</button></div>
+        </div>
+    </template>
+</figure>
+{%- endmacro %}

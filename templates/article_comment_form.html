@@ -1,0 +1,43 @@
+{% import "icons.html" as icons %}
+{% macro form(reply, suffix) -%}
+<div class="comment-form{% if reply %} is-reply{% endif %}" role="form" aria-label="{% if reply %}回复评论{% else %}发表评论{% endif %}" data-comment-form>
+    <div class="comment-form-message" aria-live="polite" data-comment-message hidden></div>
+    <div class="library-load-failure" role="alert" data-comment-library-error hidden>
+        <span>加载失败，请检查网络后重试。</span>
+        <button type="button" data-comment-library-retry>重新加载</button>
+    </div>
+    <div class="composer{% if reply %} composer-sm{% endif %} composer-stacked comment-composer">
+        <div class="comment-identity" data-comment-identity hidden>
+            <span data-comment-identity-avatar></span>
+            <span>以 <strong data-comment-identity-name></strong> 的身份{% if reply %}回复{% else %}发表评论{% endif %}</span>
+        </div>
+        <div class="comment-editor">
+            <div class="comment-editor-mount{% if reply %} is-reply{% endif %}"></div>
+            <span class="comment-editor-loading">正在加载编辑器…</span>
+        </div>
+        <textarea hidden aria-hidden="true" tabindex="-1" data-comment-trap></textarea>
+        <div class="comment-fields">
+            <input id="comment-name-post-{{ suffix }}" class="comment-field field-input" type="text" placeholder="昵称" aria-label="昵称（必填）" data-comment-name>
+            <input id="comment-email-post-{{ suffix }}" class="comment-field field-input" type="email" placeholder="邮箱（不公开）" aria-label="邮箱（必填，不公开）" data-comment-email>
+            <input id="comment-url-post-{{ suffix }}" class="comment-field field-input" type="url" placeholder="网站（可选）" aria-label="网站（可选）" data-comment-url>
+        </div>
+        <div class="comment-bar">
+            <div class="comment-bar-start">
+                <label for="comment-image-post-{{ suffix }}" class="btn btn-sm btn-icon btn-ghost" title="上传图片（也可直接粘贴到输入框）" aria-label="上传图片">{{ icons::icon(crate::components::ui::IconName::Image, 16) }}</label>
+                <input id="comment-image-post-{{ suffix }}" type="file" hidden accept="image/jpeg,image/png,image/gif,image/webp" multiple data-comment-images>
+                <span class="comment-hint comment-hint-wide" data-comment-hint>支持 Markdown 与图片，审核后显示</span>
+                <span class="comment-hint" data-comment-uploading hidden>
+                    <span class="comment-upload-spinner">{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 14) }}</span>图片上传中…
+                </span>
+            </div>
+            <div class="comment-bar-end">
+                {% if reply %}<button type="button" class="btn btn-sm btn-ghost" data-comment-cancel>取消</button>{% endif %}
+                <button class="btn btn-primary btn-sm" type="button" data-comment-submit disabled>
+                    <span class="btn-label">{% if reply %}回复{% else %}发表{% endif %}</span>
+                    <span class="btn-spinner" hidden>{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 14) }}</span>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+{%- endmacro %}

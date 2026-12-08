@@ -28,6 +28,7 @@ const DOCUMENT_ROUTES = new Set([
   '/changelog',
   '/friends',
   '/page/2',
+  '/post/split-a',
   '/search',
   '/tags/split',
 ]);
@@ -207,7 +208,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
   const browser = await launchBrowser();
   guard.onCleanup(() => browser.close());
 
-  // 慢连接：core 迟到时正文可见，WASM 迟到时复制与灯箱可用。
+  // 慢连接下，正文可在公共脚本抵达前阅读，复制与灯箱独立于评论脚本。
   await withPage(
     browser,
     {
@@ -219,11 +220,11 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     async ({ page }) => {
       const log = watchPage(page);
       const css = await holdRoute(page, '**/style.css*');
-      const core = await holdRoute(page, '**/yggdrasil-core.js*');
-      const wasm = await holdRoute(page, '**/*.wasm');
+      const core = await holdRoute(page, '**/yggdrasil-public.js*');
+      const article = await holdRoute(page, '**/yggdrasil-article.js*');
       try {
         await page.goto(`${base}/post/split-c`, { waitUntil: 'commit' });
-        await page.locator('template#ygg-reading-hydration').waitFor({ state: 'attached' });
+        await page.locator('.post-content pre').waitFor({ state: 'attached' });
         check('阅读页样式就绪前不启动 WASM 请求', log.wasm.length === 0);
         css.resolve();
         await page.locator('.post-content pre').waitFor({ state: 'visible' });
@@ -252,10 +253,11 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
           ),
         );
         core.resolve();
+        await waitPageReady(page);
         const copy = page.locator('.post-content .copy-code');
         await copy.click();
         check(
-          '水合前首次点击可复制正文代码',
+          '评论脚本抵达前首次点击可复制正文代码',
           (await page.evaluate(() => navigator.clipboard.readText())).trim() === 'print(1)',
         );
         await cover.click();
@@ -270,41 +272,44 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         await page.getByAltText('正文插图').click();
         await page.locator('.lightbox-overlay').waitFor({ state: 'visible' });
         await page.keyboard.press('Escape');
-        check('水合前可打开正文灯箱', !(await page.locator('html[data-hydrated]').count()));
-        wasm.resolve();
-        await hydrated(page);
-        check('水合后复制按钮唯一', (await copy.count()) === 1);
+        check('正文灯箱可打开，全程无需 WASM', log.wasm.length === 0);
+        article.resolve();
+        await page.waitForLoadState('load');
+        check('评论脚本就绪后复制按钮唯一', (await copy.count()) === 1);
         check(
           '普通文章不下载运行器正文分包',
           await page.evaluate(() =>
             performance
               .getEntriesByType('resource')
-              .every((e) => !e.name.includes('runnable_article_body')),
+              .every((e) => !e.name.includes('/yggdrasil-article-runner.js')),
           ),
         );
       } finally {
         css.resolve();
         core.resolve();
-        wasm.resolve();
+        article.resolve();
       }
     },
   );
 
-  // 直开含运行器的文章，分包迟到时也要保留 SSR 源码并完成水合。
+  // 直开含运行器的文章，按需脚本迟到时仍保留 SSR 源码。
   await withPage(browser, { blockFonts: false }, async ({ page }) => {
     const log = watchPage(page);
-    const runner = await holdRoute(page, '**/split_runnable_article_body_*.wasm');
+    const runner = await holdRoute(page, '**/yggdrasil-article-runner.js*');
     try {
       await page.goto(`${base}/post/split-runner`, { waitUntil: 'commit' });
       check(
         '运行器分包下载前已显示源码',
         (await page.locator('.runner .runner-placeholder-code code').textContent()) === 'print(1)',
       );
+      const loading = page.waitForResponse('**/yggdrasil-article-runner.js*');
       runner.resolve();
-      await hydrated(page);
+      const response = await loading;
+      await waitPageReady(page);
+      await page.locator('.runner .cm-editor').waitFor();
       check(
-        '含运行器的文章加载分包并正常水合',
-        log.wasm.some((p) => p.includes('runnable_article_body')) && scriptErrors(log).length === 0,
+        '含运行器的文章加载编辑器且无需 WASM',
+        response.ok() && log.wasm.length === 0 && scriptErrors(log).length === 0,
         scriptErrors(log).join(' | '),
       );
     } finally {
@@ -312,18 +317,19 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     }
   });
 
-  // 文章目录不等水合：增强脚本接管 scroll-spy、阅读进度与悬浮条开合，水合不打断已打开的浮层。
+  // 增强脚本接管目录、阅读进度与浮层，评论加载不打断浮层。
   await withPage(
     browser,
     { blockFonts: false, viewport: { width: 390, height: 844 } },
     async ({ page }) => {
       const log = watchPage(page);
-      const wasm = await holdRoute(page, '**/*.wasm');
-      const notHydrated = async () => (await page.locator('html[data-hydrated]').count()) === 0;
+      const comments = await holdRoute(page, '**/api/article/comments/*');
+      const skeleton = page.locator('.comment-section .skeleton').first();
       try {
         await page.goto(`${base}/post/split-toc`, { waitUntil: 'domcontentloaded' });
         const pill = page.locator('#post-toc-pill');
         const current = page.locator('.toc-pill-current');
+        await skeleton.waitFor();
         await page
           .locator('.toc-pill-percent')
           .filter({ hasText: /^\d+%$/ })
@@ -336,8 +342,8 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
           () => document.querySelector('.toc-pill-current')?.textContent === '第二节',
         );
         check(
-          '水合前目录跟随阅读位置',
-          (await notHydrated()) &&
+          '评论返回前目录跟随阅读位置',
+          (await skeleton.isVisible()) &&
             (await page.locator('.toc-pill-percent').textContent()) !== '0%' &&
             (await page.locator('.toc-sidebar a.active').getAttribute('href')) === '#toc-two',
         );
@@ -357,21 +363,21 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         await page.waitForFunction(
           () => document.querySelector('.toc-pill-current')?.textContent === '第一节',
         );
-        check('水合前悬浮条可开合，选中小节后收起并跳转', await notHydrated());
+        check('评论返回前悬浮条可开合，选中小节后收起并跳转', await skeleton.isVisible());
 
         const menu = page.locator('#mobile-nav-menu');
         await page.getByRole('button', { name: '打开导航' }).click();
         await menu.waitFor({ state: 'visible' });
         await page.keyboard.press('Escape');
         await menu.waitFor({ state: 'hidden' });
-        check('水合前页头菜单可开合', await notHydrated());
+        check('评论返回前页头菜单可开合', await skeleton.isVisible());
 
         await pill.click();
         await page.locator('.post-toc.is-open').waitFor();
-        wasm.resolve();
-        await hydrated(page);
+        comments.resolve();
+        await page.locator('.comment-section .comment-empty').waitFor();
         check(
-          '水合不收起已打开的目录',
+          '评论更新不收起已打开的目录',
           (await page.locator('.post-toc.is-open').count()) === 1 &&
             (await pill.getAttribute('aria-expanded')) === 'true' &&
             (await current.textContent()) === '第一节',
@@ -388,17 +394,17 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         await page.waitForURL(`${base}/archives`);
         await menu.waitFor({ state: 'hidden' });
         check(
-          '水合后目录照常开合，菜单选中栏目后跳转并收起，无脚本错误',
-          pillClosed && scriptErrors(log).length === 0,
+          '目录照常开合，菜单选中栏目后跳转并收起，无 WASM 及脚本错误',
+          pillClosed && log.wasm.length === 0 && scriptErrors(log).length === 0,
           scriptErrors(log).join(' | '),
         );
       } finally {
-        wasm.resolve();
+        comments.resolve();
       }
     },
   );
 
-  // 1 & 2. 原生首页与仍共用主包的阅读页面
+  // 1 & 2. 原生首页与文章的跨文档导航，以及旧页面内的分包复用
   await withPage(browser, { blockFonts: false }, async ({ page }) => {
     const log = watchPage(page);
     await page.goto(`${base}/`);
@@ -417,12 +423,8 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
 
     await page.locator('a[href="/post/split-a"]').first().click();
     await page.waitForURL(`${base}/post/split-a`);
-    await hydrated(page);
-    check(
-      '2 首页进入文章后才加载主包及文章分包',
-      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('post_route')),
-      names(log.wasm),
-    );
+    await waitPageReady(page);
+    check('2 首页进入文章也无需 WASM', log.wasm.length === 0, names(log.wasm));
     check(
       '2 导航到带代码和公式的文章加载两份样式',
       (await markdownStyles.evaluateAll(
@@ -430,21 +432,29 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       )) === 2,
     );
 
+    await page.locator('.site-nav a[href="/notes"]').click();
+    await page.waitForURL(`${base}/notes`);
+    await hydrated(page);
+    check(
+      '2 从文章进入仍需水合的笔记页才加载主包及随记分包',
+      log.wasm.includes(mainWasm) && log.wasm.some((p) => p.includes('notes_route')),
+      names(log.wasm),
+    );
     await page.evaluate(() => {
       (window as Window & { __marker?: number }).__marker = 1;
     });
     log.wasm.length = 0;
-    await spaPush(page, '/notes');
-    await page.waitForURL(`${base}/notes`);
-    await page.waitForSelector('.notes-title', { timeout: 15000 });
+    await spaPush(page, '/about/components');
+    await page.waitForURL(`${base}/about/components`);
+    await page.waitForSelector('.showcase-gallery', { timeout: 15000 });
     await page.waitForLoadState('networkidle');
     check(
       '2 SPA 导航保留页面状态',
       (await page.evaluate(() => (window as Window & { __marker?: number }).__marker)) === 1,
     );
     check(
-      '2 导航按需加载随记分包且不再请求主包',
-      log.wasm.some((p) => p.includes('notes_route')) && !log.wasm.includes(mainWasm),
+      '2 导航按需加载图鉴分包且不再请求主包',
+      log.wasm.some((p) => p.includes('showcase_route')) && !log.wasm.includes(mainWasm),
       names(log.wasm),
     );
     check('2 SPA 导航无脚本错误', scriptErrors(log).length === 0, scriptErrors(log).join(' | '));
@@ -475,20 +485,18 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       '3 文章 SSR：200 且 <head> 含文章标题',
       first.status === 200 && /<title>[^<]*拆分验收 A/.test(head),
     );
-    const resolved = [...body.matchAll(/__RESOLVED_RESOURCES\[\d+\] = ("(?:[^"\\]|\\.)*")/g)].map(
-      (m) => m[1],
-    );
     check(
-      '3 文章 SSR：每份路由数据只序列化一次',
-      resolved.length > 0 && new Set(resolved).size === resolved.length,
-      `${resolved.length} 份，去重后 ${new Set(resolved).size}`,
+      '3 文章 SSR：正文只输出一次，无水合数据或 WASM 预载',
+      body.split('<p>拆分验收正文</p>').length === 2 &&
+        !body.includes('__RESOLVED_RESOURCES') && !head.includes('application/wasm'),
     );
 
     const homeBody = await (await fetch(`${base}/`)).text();
     const notesPreloadHead = (await (await fetch(`${base}/notes`)).text()).split('</head>', 1)[0];
+    const showcaseHead = (await (await fetch(`${base}/about/components`)).text()).split('</head>', 1)[0];
     for (const [route, routeHead, view] of [
       ['/notes', notesPreloadHead, 'split___notes_route_view_'],
-      ['/post/split-a', head, 'split___post_route_view_'],
+      ['/about/components', showcaseHead, 'split___showcase_route_view_'],
     ]) {
       const wasmPreloads = routeHead.match(/<link[^>]*type="application\/wasm"[^>]*>/g) ?? [];
       check(
@@ -585,17 +593,18 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await withPage(browser, { blockFonts: false }, async ({ context, page }) => {
       const cachedLog = watchPage(page);
       const resp = await page.goto(`${base}/post/split-a`);
-      await hydrated(page);
+      await waitPageReady(page);
       check(
-        '3 缓存命中页正常水合',
-        (await resp!.allHeaders())['x-ssr-cache'] === 'HIT' && scriptErrors(cachedLog).length === 0,
+        '3 缓存命中页正常就绪且无 WASM',
+        (await resp!.allHeaders())['x-ssr-cache'] === 'HIT' &&
+          cachedLog.wasm.length === 0 && scriptErrors(cachedLog).length === 0,
         scriptErrors(cachedLog).join(' | '),
       );
 
       const p2 = await context.newPage();
       const log = watchPage(p2);
       await p2.goto(`${base}/post/split-b`);
-      await hydrated(p2);
+      await waitPageReady(p2);
       const comment = p2.getByRole('form', { name: '发表评论', exact: true });
       await comment.scrollIntoViewIfNeeded();
       const textbox = comment.getByRole('textbox', { name: '评论内容' });

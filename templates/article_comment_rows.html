@@ -1,0 +1,29 @@
+<template data-comment-response data-count="{{ count }}"{% if let Some(highlight) = highlight %} data-highlight="{{ highlight }}"{% endif %}{% if let Some(katex) = katex %} data-katex="{{ katex }}"{% endif %}>
+    {% for row in rows %}
+    <div class="comment{% if row.depth > 0 %} is-child{% endif %}"{% if row.indent > 0 %} style="--comment-indent: {{ row.indent }};"{% endif %} data-comment-id="{{ row.comment.id }}"{% if let Some(parent) = row.comment.parent_id %} data-parent-id="{{ parent }}"{% endif %} data-indent="{{ row.indent }}">
+        {% if row.comment.avatar_url.trim().is_empty() %}
+        <span class="comment-avatar avatar-initial">{{ row.initial }}</span>
+        {% else %}
+        <img class="comment-avatar avatar-image" src="{{ row.comment.avatar_url }}" alt="{{ row.comment.author_name }} 的头像" loading="lazy" decoding="async">
+        {% endif %}
+        <div class="comment-main">
+            <div class="comment-head">
+                {% if let Some(url) = row.author_url() %}
+                <a class="comment-author" href="{{ url }}" rel="nofollow noopener" target="_blank">{{ row.comment.author_name }}</a>
+                {% else %}
+                <span class="comment-author">{{ row.comment.author_name }}</span>
+                {% endif %}
+                {% if row.comment.is_author %}<span class="comment-badge">作者</span>{% endif %}
+                <time class="comment-time" datetime="{{ row.comment.created_at_iso }}" title="{{ row.comment.created_at_iso }}">{{ row.comment.created_at }}</time>
+            </div>
+            <div class="comment-body md-content">{% if let Some(html) = row.comment.content_html.as_ref() %}{{ html|safe }}{% endif %}</div>
+            {% if row.depth < 20 %}
+            <div class="comment-actions">
+                <button class="comment-reply" type="button" aria-expanded="false" aria-label="回复 {{ row.comment.author_name }} 的评论">回复</button>
+            </div>
+            {% endif %}
+            <div data-comment-reply-slot hidden></div>
+        </div>
+    </div>
+    {% endfor %}
+</template>

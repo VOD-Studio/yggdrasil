@@ -286,12 +286,12 @@ async function verifyCopyNavigation(page: Page, base: string, mobile: boolean) {
 
   const post = `${base}/post/perf-002`;
   await page.goto(post);
-  await hydrated(page);
+  await waitPageReady(page);
   await verifyButton('归档文章 2');
   await page.locator('.post-nav a[href="/post/perf-003"]').click();
   await page.waitForURL(`${base}/post/perf-003`);
   await verifyButton('归档文章 3');
-  assert.equal(await docUrl(), post);
+  assert.equal(await docUrl(), `${base}/post/perf-003`);
 
   const note = `${base}/notes/recent-test-02?book=1`;
   const nextNote = '/notes/recent-test-03?book=1';
@@ -316,7 +316,7 @@ async function verifyCommentLifecycle(page: Page, base: string) {
   const route = '/post/perf-004';
   const response = await page.goto(base + route);
   assert(response?.ok());
-  await hydrated(page);
+  await waitPageReady(page);
   await page.locator('html').evaluate((html) => {
     html.dataset.commentRegressionDocument = 'original';
   });
@@ -366,14 +366,14 @@ async function verifyCommentLifecycle(page: Page, base: string) {
   assert.equal(await child.count(), 1);
   assert.equal(await child.getByText('审核中', { exact: true }).count(), 0);
 
-  // 保持同一文档导航，让旧文章的评论区真正卸载。
+  // 进入下一篇文章并核对旧文章的回复草稿和编辑器已离开当前文档。
   await reply.click();
   await editor.fill('离开文章时仍挂载的编辑器');
   await page.locator('.post-nav a[href="/post/perf-005"]').click();
   await page.waitForURL(`${base}/post/perf-005`);
   await page.getByText('还没有评论', { exact: false }).waitFor();
   assert.equal(await page.locator('.comment-list').getByText(draft).count(), 0);
-  assert.equal(
+  assert.notEqual(
     await page.locator('html').getAttribute('data-comment-regression-document'),
     'original',
   );
@@ -382,7 +382,7 @@ async function verifyCommentLifecycle(page: Page, base: string) {
 async function verifyArticleLayout(page: Page, base: string) {
   const response = await page.goto(`${base}/post/perf-004`);
   assert(response?.ok());
-  await hydrated(page);
+  await waitPageReady(page);
   const narrow = page.locator('#narrow-table');
   const narrowInsets = await narrow.evaluate((wrap) => {
     const outer = wrap.getBoundingClientRect();
@@ -813,7 +813,7 @@ COMMIT;`);
           page.on('pageerror', (e) => errors.push(e.message));
 
           await page.goto(bases[0] + route);
-          await hydrated(page);
+          await waitPageReady(page);
           await page.waitForTimeout(500);
           assert.equal(editorRequests.length, 0, 'Offscreen comments must not download the editor');
           assert.equal(
@@ -913,7 +913,7 @@ COMMIT;`);
           await page.waitForFunction(() =>
             document.querySelector('h1.post-title')?.textContent?.includes('断线后更新'),
           );
-          await hydrated(page);
+          await waitPageReady(page);
           if (theme === 'light') {
             await verifyArticleLayout(page, bases[0]);
             await verifyHome(page, bases[0]);

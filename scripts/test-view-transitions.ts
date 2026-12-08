@@ -339,17 +339,17 @@ async function delayRoute(
 const delayWasm = (page: Page, ms: number) =>
   delayRoute(page, '**/pkg/**', ms, (url) => url.split('?')[0].endsWith('.wasm'));
 
-async function awaitTransitionUpdate(page: Page, index?: number) {
+async function awaitTransitionUpdate(page: Page, index?: number, selector = '[data-vt-detail]') {
   await page.waitForFunction(
     (i) => Boolean((i === undefined ? __vtCalls.at(-1) : __vtCalls[i])?.updateDoneAt),
     index,
   );
   return page.evaluate(
-    (i) => ({
-      trace: i === undefined ? __vtCalls.at(-1) : __vtCalls[i],
-      detail: Boolean(document.querySelector('[data-vt-detail]')),
+    ({ index, selector }) => ({
+      trace: index === undefined ? __vtCalls.at(-1) : __vtCalls[index],
+      detail: Boolean(document.querySelector(selector)),
     }),
-    index,
+    { index, selector },
   );
 }
 
@@ -605,21 +605,26 @@ async function runPublic(state: BrowserState) {
     await page.waitForSelector('[data-vt-detail]');
     await settle(page);
   }
-  await page.locator('html[data-hydrated="true"]').waitFor({ state: 'attached' });
-  const anchorEntry = await navEntry(page);
+  await waitPageReady(page);
+  const anchorDocument = await docId(page);
+  const anchorHistory = await page.evaluate(() => history.length);
   const anchorCalls = await callCount(page);
   const tocLink = page.locator('.toc-sidebar a[href^="#"]').first();
   const hash = await tocLink.getAttribute('href');
   await tocLink.evaluate((a) => (a as HTMLAnchorElement).click());
   await page.waitForFunction((h) => location.hash === h, hash);
-  assert.equal(await navEntry(page), anchorEntry);
+  assert.equal(await docId(page), anchorDocument);
+  assert.equal(await page.evaluate(() => history.length), anchorHistory);
   assert.equal(await callCount(page), anchorCalls);
   assert.equal(
-    await page.evaluate(() => window.__routeTransitions.currentRoute()),
+    await page.evaluate(
+      () => window.__routeTransitions?.currentRoute() ?? location.pathname + location.hash,
+    ),
     await page.evaluate(() => location.pathname + location.hash),
   );
   console.log('PASS hash-preserves-history-and-skips-animation', hash);
 
+  await push(page, '/about/components/button');
   await page.evaluate(() => {
     __routeTransitions.push('/notes');
     __routeTransitions.push(window.location.pathname);
@@ -756,54 +761,33 @@ const shareMeta = () =>
     );
   });
 
-async function legacyArticleLink(page: Page) {
-  const article = await firstPost(page).evaluate((link: HTMLAnchorElement) => ({
-    href: link.getAttribute('href')!,
-    id: link.dataset.vtPostLink!,
-    title: link.querySelector('[data-vt-role="title"]')!.textContent!,
-  }));
+async function legacyNotesLink(page: Page) {
   await push(page, '/about/components/button');
   await waitPageReady(page);
   await page.locator('.showcase-detail').waitFor();
-  // 用仍具备分包导航的页面承载测试链接，复现列表进入文章的分包与预取。
-  await page.evaluate(({ href, id, title }) => {
-    const list = document.createElement('section');
-    list.dataset.vtList = 'true';
-    const link = document.createElement('a');
-    link.href = href;
-    link.dataset.vtPostLink = id;
-    link.dataset.vtFixture = '';
-    const text = document.createElement('span');
-    text.dataset.vtPostId = id;
-    text.dataset.vtRole = 'title';
-    text.textContent = title;
-    link.append(text);
-    list.append(link);
-    document.querySelector('main')!.prepend(list);
-  }, article);
-  return page.locator('a[data-vt-fixture]');
+  return page.locator('.site-nav a[href="/notes"]');
 }
 
 const slowResponse = () =>
   withScenario(
     async ({ page, errors }) => {
-      const link = await legacyArticleLink(page);
+      await legacyNotesLink(page);
       const calls = await callCount(page);
-      await link.click();
-      const early = await awaitTransitionUpdate(page, calls);
+      await spaPush(page, '/notes');
+      const early = await awaitTransitionUpdate(page, calls, '.notes-stream .note-moment-link');
       assert(!early.detail, 'slow response must show the loading view at deadline');
       assert(early.trace, 'slow response must start a transition');
       assert(
         early.trace.updateDoneAt! - early.trace.started < 450,
         'slow response exceeds wait budget',
       );
-      await page.waitForSelector('[data-vt-detail]');
+      await page.waitForSelector('.note-moment-link');
       await settle(page);
       assert.equal(await callCount(page), calls + 1, 'late content must not replay');
       assert.deepEqual(errors, []);
       console.log('PASS 300ms-response-budget-no-replay');
     },
-    { beforeFresh: ({ page }) => delayRoute(page, '**/api/get_public_post_by_slug*', 800) },
+    { beforeFresh: ({ page }) => delayRoute(page, '**/api/list_notes*', 800) },
   );
 
 // 悬停即预取目标路由分包与页面数据：点击时命中缓存，赶上 300ms 等待窗口且不重复请求。
@@ -811,29 +795,28 @@ const prefetch = () =>
   withScenario(async ({ page, errors }) => {
     const apiRequests: string[] = [];
     page.on('request', (r) => {
-      if (r.url().includes('/api/get_public_post_by_slug')) apiRequests.push(r.url());
+      if (r.url().includes('/api/list_notes')) apiRequests.push(r.url());
     });
-    await delayRoute(page, '**/api/get_public_post_by_slug*', 800);
-    const link = await legacyArticleLink(page);
+    await delayRoute(page, '**/api/list_notes*', 800);
+    const link = await legacyNotesLink(page);
     await link.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    const chunk = page.waitForResponse((r) => /split___post_route_view_.*\.wasm/.test(r.url()));
-    const data = page.waitForResponse((r) => r.url().includes('/api/get_public_post_by_slug'));
+    const chunk = page.waitForResponse((r) => /split___notes_route_view_.*\.wasm/.test(r.url()));
+    const data = page.waitForResponse((r) => r.url().includes('/api/list_notes'));
     await link.hover();
     await Promise.all([chunk, data]); // 悬停即拿到分包与数据
     const before = await callCount(page);
     await link.click();
-    const early = await awaitTransitionUpdate(page, before);
+    const early = await awaitTransitionUpdate(page, before, '.notes-stream .note-moment-link');
     assert(early.detail, '预取命中后应在等待窗口内渲染详情');
-    assert(hasTitle(early.trace?.newNames), '共享标题过渡应保留');
-    assert.equal(apiRequests.length, 1, '点击后不应再次请求文章数据');
-    await page.waitForSelector('[data-vt-detail]');
+    assert.equal(apiRequests.length, 1, '点击后不应再次请求笔记数据');
+    await page.waitForSelector('.notes-title');
     assert.deepEqual(errors, []);
     console.log('PASS hover-prefetch-chunk-and-data');
   });
 
 // 目标页分包超出 300ms 预算：协调器跳过空过渡，旧正文淡出，新页进场且不重播。
 async function runChunkLateFadeOut({ page, errors }: BrowserState) {
-  const link = await legacyArticleLink(page);
+  const link = await legacyNotesLink(page);
   await delayWasm(page, 1200);
   await page.evaluate(() => {
     const frames: TransitionFrame[] = [];
@@ -859,7 +842,7 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
           ? { display: slotStyle.display !== 'none', opacity: Number(slotStyle.opacity) }
           : null,
         skeletonInView: Array.from(document.querySelectorAll('main .skeleton')).some(inView),
-        detail: Boolean(document.querySelector('[data-vt-detail]')),
+        detail: Boolean(document.querySelector('.notes-stream .note-moment-link')),
       });
       requestAnimationFrame(sample);
     };
@@ -867,7 +850,7 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
   });
   const calls = await callCount(page);
   await link.click();
-  await page.waitForSelector('[data-vt-detail]', { timeout: 30000 });
+  await page.waitForSelector('.note-moment-link', { timeout: 30000 });
   await settle(page);
   const result = await page.evaluate(
     (count) => ({
@@ -931,7 +914,7 @@ async function chunkLate() {
   await withScenario(runChunkLateFadeOut);
   // 旧页面已滚到页底时，路由骨架仍须在视口内（sticky 槽位贴在页头下方）。
   await withScenario(async ({ page, errors }) => {
-    await legacyArticleLink(page);
+    await legacyNotesLink(page);
     await delayWasm(page, 1200);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await assertLateChunkSkeleton(page, {
@@ -942,13 +925,7 @@ async function chunkLate() {
       skeletonMsg: 'route skeleton must be visible after the old page was scrolled down',
       checkNearTop: true,
       waitDone: async () => {
-        await page.waitForFunction(
-          () => document.querySelector('main h1')?.textContent === '笔记',
-          null,
-          {
-            timeout: 30000,
-          },
-        );
+        await page.locator('.note-moment-link').first().waitFor({ timeout: 30000 });
         await settle(page);
       },
       passName: 'chunk-late-skeleton-in-view',
@@ -969,9 +946,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await page.locator(`.site-nav a[href="${href}"]`).click();
         await ready(page, href);
       };
-      const link = await legacyArticleLink(page);
-      const href = await link.getAttribute('href');
-      assert(href);
+      await legacyNotesLink(page);
       const original = await page.evaluate(() => ({
         document: __vtDocument,
         route: location.pathname + location.search,
@@ -991,7 +966,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         'blocked destination must preserve the current document',
       );
 
-      const recoveredRoute = kind === 'back' ? original.route : href;
+      const recoveredRoute = kind === 'back' ? original.route : '/about/components/icon-button';
       if (kind === 'back') {
         await page.goBack();
         await ready(page, recoveredRoute);
@@ -1029,7 +1004,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
       if (kind === 'back')
         assert.equal(await page.locator('main h1').textContent(), original.heading);
-      else assert(await page.locator('[data-vt-detail]').count(), '文章正文必须已恢复');
+      else assert(await page.locator('.showcase-detail').count(), '组件图鉴详情必须已恢复');
       assert.equal(
         await page.locator('main').evaluate((m) => Number(getComputedStyle(m).opacity)),
         1,

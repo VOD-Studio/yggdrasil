@@ -12,8 +12,7 @@ use leptos::text_prop::TextProp;
 use leptos_meta::Meta;
 
 use crate::hooks::ssr_resource::JsonSliceCodec;
-use crate::models::post::Post;
-use crate::models::share::{PostShareCard, ShareContext};
+use crate::models::share::ShareContext;
 
 /// 应用根组件调用一次：服务端从请求扩展读取分享上下文并序列化进页面，浏览器水合时读回同一份值。
 /// 必须在水合期间创建（App 根部）：水合结束后才创建的 `SharedValue` 会在浏览器端重新求值，只能得到空值。
@@ -56,39 +55,6 @@ pub(crate) fn SiteShareMeta(#[prop(into)] path: Signal<String>) -> impl IntoView
             image=format!("{}{}", ctx.base_url, ctx.site_image)
             image_alt="Yggdrasil"
         />
-    }
-}
-
-/// 文章页：标题、摘要、文章分享图与发布时间、标签。
-#[component]
-pub(crate) fn PostShareMeta(post: Post) -> impl IntoView {
-    let ctx = use_share_context();
-    let card = PostShareCard::from_post(&post);
-    let description = if card.summary.is_empty() {
-        ctx.description.clone()
-    } else {
-        card.summary.clone()
-    };
-    let published = post.published_at.unwrap_or(post.created_at).to_rfc3339();
-    let url = format!("{}/post/{}", ctx.base_url, post.slug);
-    let image = format!("{}{}", ctx.base_url, card.image_path(&post.slug));
-    let tags = post
-        .tags
-        .iter()
-        .map(|tag| view! { <Meta property="article:tag" content=tag.clone()/> })
-        .collect_view();
-
-    view! {
-        <ShareTags
-            kind="article"
-            title=card.title.clone()
-            description=description
-            url=url
-            image=image
-            image_alt=card.title.clone()
-        />
-        <Meta property="article:published_time" content=published/>
-        {tags}
     }
 }
 

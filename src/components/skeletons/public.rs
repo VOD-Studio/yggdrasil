@@ -15,9 +15,7 @@ const PARAGRAPH_WIDTHS: [&str; 8] = [
     "width: 60%",
 ];
 
-/// 文章详情/预览页共享的正文骨架屏片段。供 [`PostDetailSkeleton`] 与
-/// [`crate::components::skeletons::admin::PostPreviewSkeleton`]
-/// 复用，两者视觉上唯一差异是预览页顶部多一段预览横幅。
+/// 预览页的正文骨架屏。
 #[component]
 pub fn PostDetailBody() -> impl IntoView {
     view! {
@@ -33,18 +31,6 @@ pub fn PostDetailBody() -> impl IntoView {
                 .map(|width| view! { <SkeletonBox height="0.875rem" style=*width/> })
                 .collect_view()}
             <SkeletonBox class="post-skeleton-block"/>
-        </div>
-    }
-}
-
-/// 文章详情页骨架屏组件。
-#[component]
-pub fn PostDetailSkeleton() -> impl IntoView {
-    view! {
-        <div class="post-layout">
-            <article class="post-single" role="status" aria-label="正在加载文章">
-                <PostDetailBody/>
-            </article>
         </div>
     }
 }

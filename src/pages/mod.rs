@@ -30,4 +30,3 @@ pub mod components_showcase;
 pub mod not_found;
 pub mod note_editor;
 pub mod notes;
-pub mod post_detail;
