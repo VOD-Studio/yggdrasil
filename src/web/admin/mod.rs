@@ -1,5 +1,6 @@
 //! 后台页面共用的服务端外壳、导航与会话。
 
+mod comments;
 mod dashboard;
 mod friends;
 mod logs;
@@ -26,6 +27,9 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
         .route("/admin", get(dashboard::page))
         .route("/admin/fragments/dashboard", get(dashboard::fragment))
+        .route("/admin/comments", get(comments::page))
+        .route("/admin/comments/{page}", get(comments::page))
+        .route("/admin/fragments/comments", get(comments::fragment))
         .route("/admin/friends", get(friends::page))
         .route("/admin/fragments/friends", get(friends::fragment))
         .route("/admin/logs", get(logs::page))

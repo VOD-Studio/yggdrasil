@@ -34,7 +34,7 @@ pub(crate) use create::{create_comment_request, CreateComment};
 pub use list::get_all_comments;
 /// 后台评论分页列表（不鉴权，供 web 与 MCP 入口共用）。
 #[cfg(feature = "server")]
-pub(crate) use list::list_admin_comments_impl;
+pub(crate) use list::{list_admin_comments_impl, load_admin_comments_page};
 /// 获取指定文章的已审核评论列表。
 pub use read::get_comments;
 /// 评论 API 的请求与响应数据结构。

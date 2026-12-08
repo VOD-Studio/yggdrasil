@@ -78,6 +78,8 @@ pub const ADMIN_PROFILE_JS: &str = "/yggdrasil-core/yggdrasil-admin-profile.js";
 pub const ADMIN_LOGS_JS: &str = "/yggdrasil-core/yggdrasil-admin-logs.js";
 /// 文章分页、筛选、行菜单与回收站操作。
 pub const ADMIN_POSTS_JS: &str = "/yggdrasil-core/yggdrasil-admin-posts.js";
+/// 后台评论筛选、审核与回复。
+pub const ADMIN_COMMENTS_JS: &str = "/yggdrasil-core/yggdrasil-admin-comments.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -121,6 +123,7 @@ pub const ALL: &[&str] = &[
     ADMIN_PROFILE_JS,
     ADMIN_LOGS_JS,
     ADMIN_POSTS_JS,
+    ADMIN_COMMENTS_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

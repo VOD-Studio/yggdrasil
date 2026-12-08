@@ -124,7 +124,7 @@ const reasonByStatus: Record<number, string> = {
 
 export async function notesRpc<T>(
   endpoint: string,
-  args: object,
+  args: object | string,
   signal?: AbortSignal,
   receipt?: string,
 ): Promise<T> {
@@ -137,7 +137,7 @@ export async function notesRpc<T>(
         Accept: 'application/json',
         ...(receipt ? { 'X-Ygg-Receipt': receipt } : {}),
       },
-      body: JSON.stringify(args),
+      body: typeof args === 'string' ? args : JSON.stringify(args),
       signal,
       keepalive: Boolean(receipt),
     });

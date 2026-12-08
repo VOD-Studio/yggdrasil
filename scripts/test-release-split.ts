@@ -910,6 +910,17 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         log.requests.every((path) => !path.startsWith('/api/')),
     );
 
+    log.requests.length = 0;
+    const moderation = await page.goto(`${base}/admin/comments/2`);
+    await waitPageReady(page);
+    check(
+      '4 评论管理按原路径直出分页和状态，无需 WASM 或浏览器 API',
+      ((await moderation?.text()) ?? '').includes('data-comment-rows') &&
+        (await page.locator('[data-comment-rows]').getAttribute('data-page')) === '2' &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
+
     await page.goto(`${base}/admin/write`);
     await hydrated(page);
     await page.locator('#tiptap-editor .ProseMirror').waitFor();
