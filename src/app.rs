@@ -121,7 +121,8 @@ pub fn shell(options: LeptosOptions) -> impl IntoView {
 #[cfg(feature = "server")]
 #[component]
 fn HydrationScriptsWithPreload(options: LeptosOptions) -> impl IntoView {
-    use crate::route_prefetch::{match_route, route_view_names, RouteTarget};
+    use crate::route_prefetch::route_view_names;
+    use crate::routes::{match_route, RouteTarget};
 
     let scripts = view! { <HydrationScripts options/> };
     let route = crate::request_ctx::request_parts().and_then(|parts| match_route(parts.uri.path()));
@@ -217,7 +218,7 @@ pub fn App() -> impl IntoView {
     // 路由器是否正在切换：RouteMarker 据此避开切换中的无效通知，RouteProgress 据此显示进度条。
     let (is_routing, set_is_routing) = signal(false);
 
-    // 悬停预取的路由匹配表在 `route_prefetch::match_route`，改路由表时同步修改。
+    // 页面识别的匹配表在 `routes::match_route`，改路由表时同步修改。
     view! {
         <Title text="Yggdrasil Blog"/>
         <Router set_is_routing>

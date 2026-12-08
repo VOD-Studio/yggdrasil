@@ -1057,8 +1057,8 @@ pub(crate) fn AdminSidebar(
 fn admin_pending(target: &str, rendered: &str) -> bool {
     target != rendered
         && matches!(
-            crate::route_prefetch::match_route(target),
-            Some(crate::route_prefetch::RouteTarget::Admin(_))
+            crate::routes::match_route(target),
+            Some(crate::routes::RouteTarget::Admin(_))
         )
 }
 

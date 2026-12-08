@@ -2,141 +2,9 @@
 //!
 //! JS 协调器（`libs/yggdrasil-core/src/route-transitions.ts`）在鼠标停留、键盘聚焦或触屏
 //! 按下站内链接时，把“路径 + 查询”（无前缀、无哈希）交给 [`prefetch`]。
-//!
-//! [`match_route`] 的匹配表与 `src/app.rs` 的路由表一一对应，**新增路由时两处一起改**；
-//! 漏改只会少一次预取，不影响导航。
 
-use leptos_router::location::Url;
-
-/// 悬停目标。参数是路由器会看到的值：路径段经 `Url::unescape` 解码，查询值同样解码。
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RouteTarget {
-    /// `/`（`None`）或 `/page/:page`（原始段，由 `HomeRoute` 自己解析）。
-    Home {
-        page: Option<String>,
-    },
-    Notes,
-    Notebook {
-        id: String,
-    },
-    /// `/notes/:slug`，`book` 来自查询串 `?book=`。
-    Note {
-        slug: String,
-        book: Option<String>,
-    },
-    Archives,
-    Tag {
-        tag: String,
-    },
-    Post {
-        slug: String,
-    },
-    Search,
-    About,
-    WritingGuide,
-    Showcase,
-    ShowcaseDetail,
-    Friends,
-    Changelog,
-    Login,
-    Register,
-    Admin(AdminPage),
-}
-
-/// `/admin/*` 子页面。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdminPage {
-    Dashboard,
-    Write,
-    WriteEdit,
-    Preview,
-    Posts,
-    PostsTrash,
-    Notes,
-    NewNote,
-    EditNote,
-    Notebooks,
-    Assets,
-    Friends,
-    Comments,
-    System,
-    Runner,
-    Mcp,
-    Logs,
-    Settings,
-    Profile,
-}
-
-/// 查询串里第一个名为 `key` 的参数值（键、值都解码）。
-fn query_value(search: &str, key: &str) -> Option<String> {
-    search.split('&').find_map(|pair| {
-        let (k, v) = pair.split_once('=')?;
-        (Url::unescape(k) == key).then(|| Url::unescape(v))
-    })
-}
-
-/// `route` 为“路径 + 可选查询”（无前缀、无哈希）。不匹配任何页面返回 `None`。
-pub fn match_route(route: &str) -> Option<RouteTarget> {
-    let (path, search) = route.split_once('?').unwrap_or((route, ""));
-    let rest = path.strip_prefix('/')?;
-    let segments: Vec<&str> = if rest.is_empty() {
-        Vec::new()
-    } else {
-        rest.split('/').collect()
-    };
-    // 任何空段（尾斜杠、`//`）都不匹配；单个尾斜杠由服务端 308 中间件与前端路由器统一规范化。
-    if segments.iter().any(|s| s.is_empty()) {
-        return None;
-    }
-    let param = |s: &str| Url::unescape(s);
-    Some(match segments.as_slice() {
-        [] => RouteTarget::Home { page: None },
-        ["page", page] => RouteTarget::Home {
-            page: Some(param(page)),
-        },
-        ["notes"] => RouteTarget::Notes,
-        ["notes", "book", id] => RouteTarget::Notebook { id: param(id) },
-        ["notes", slug] => RouteTarget::Note {
-            slug: param(slug),
-            book: query_value(search, "book"),
-        },
-        ["archives"] => RouteTarget::Archives,
-        ["tags", tag] => RouteTarget::Tag { tag: param(tag) },
-        ["post", slug] => RouteTarget::Post { slug: param(slug) },
-        ["search"] => RouteTarget::Search,
-        ["about"] => RouteTarget::About,
-        ["about", "writing"] => RouteTarget::WritingGuide,
-        ["about", "components"] => RouteTarget::Showcase,
-        ["about", "components", _] => RouteTarget::ShowcaseDetail,
-        ["friends"] => RouteTarget::Friends,
-        ["changelog"] => RouteTarget::Changelog,
-        ["login"] => RouteTarget::Login,
-        ["register"] => RouteTarget::Register,
-        ["admin", rest @ ..] => RouteTarget::Admin(match rest {
-            [] => AdminPage::Dashboard,
-            ["write"] => AdminPage::Write,
-            ["write", _] => AdminPage::WriteEdit,
-            ["preview", _] => AdminPage::Preview,
-            ["posts"] => AdminPage::Posts,
-            ["posts", "trash"] => AdminPage::PostsTrash,
-            ["notes"] => AdminPage::Notes,
-            ["notes", "new"] => AdminPage::NewNote,
-            ["notes", "edit", _] => AdminPage::EditNote,
-            ["notebooks"] => AdminPage::Notebooks,
-            ["assets"] => AdminPage::Assets,
-            ["friends"] => AdminPage::Friends,
-            ["comments"] | ["comments", _] => AdminPage::Comments,
-            ["system"] => AdminPage::System,
-            ["runner"] => AdminPage::Runner,
-            ["mcp"] => AdminPage::Mcp,
-            ["logs"] => AdminPage::Logs,
-            ["settings"] => AdminPage::Settings,
-            ["profile"] => AdminPage::Profile,
-            _ => return None,
-        }),
-        _ => return None,
-    })
-}
+#[cfg(feature = "server")]
+use crate::routes::{AdminPage, RouteTarget};
 
 /// 直开该页面时水合要加载的路由视图分包名：`Lazy::<XxxRoute>` 的视图函数在分包清单里
 /// 叫 `__xxx_route_view_<哈希>`，这里给出其中的 `xxx`（后台页面先是外壳，再是子页面）。
@@ -188,7 +56,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
 /// `is_admin` 为假时跳过 `/admin*`：访客悬停后台链接不下载后台分包。
 pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
     #[cfg(target_arch = "wasm32")]
-    if let Some(target) = match_route(route) {
+    if let Some(target) = crate::routes::match_route(route) {
         wasm::preload(&target, is_admin);
         if with_data {
             wasm::prefetch_data(target);
@@ -200,7 +68,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use super::{AdminPage, RouteTarget};
     use crate::pages::about::AboutRoute;
     use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::comments::AdminCommentsRoute;
@@ -232,6 +99,7 @@ mod wasm {
     use crate::pages::search::SearchRoute;
     use crate::pages::tags::TagRoute;
     use crate::pages::writing_guide::WritingGuideRoute;
+    use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
 
@@ -303,108 +171,6 @@ mod wasm {
             | RouteTarget::Login
             | RouteTarget::Register
             | RouteTarget::Admin(_) => {}
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn post(slug: &str) -> Option<RouteTarget> {
-        Some(RouteTarget::Post { slug: slug.into() })
-    }
-
-    #[test]
-    fn notebook_needs_three_segments() {
-        assert_eq!(
-            match_route("/notes/book/3"),
-            Some(RouteTarget::Notebook { id: "3".into() })
-        );
-        assert_eq!(
-            match_route("/notes/book"),
-            Some(RouteTarget::Note {
-                slug: "book".into(),
-                book: None
-            })
-        );
-    }
-
-    #[test]
-    fn params_are_percent_decoded() {
-        assert_eq!(
-            match_route("/tags/%E4%B8%AD%E6%96%87"),
-            Some(RouteTarget::Tag {
-                tag: "中文".into()
-            })
-        );
-        assert_eq!(match_route("/post/a%20b"), post("a b"));
-    }
-
-    #[test]
-    fn note_takes_the_first_book_query() {
-        assert_eq!(
-            match_route("/notes/x?book=7&book=8"),
-            Some(RouteTarget::Note {
-                slug: "x".into(),
-                book: Some("7".into())
-            })
-        );
-        assert_eq!(
-            match_route("/notes/x?other=1"),
-            Some(RouteTarget::Note {
-                slug: "x".into(),
-                book: None
-            })
-        );
-    }
-
-    #[test]
-    fn home_pages() {
-        assert_eq!(match_route("/"), Some(RouteTarget::Home { page: None }));
-        assert_eq!(
-            match_route("/page/2"),
-            Some(RouteTarget::Home {
-                page: Some("2".into())
-            })
-        );
-    }
-
-    #[test]
-    fn admin_pages() {
-        assert_eq!(
-            match_route("/admin"),
-            Some(RouteTarget::Admin(AdminPage::Dashboard))
-        );
-        assert_eq!(
-            match_route("/admin/comments/2"),
-            Some(RouteTarget::Admin(AdminPage::Comments))
-        );
-        assert_eq!(
-            match_route("/admin/write/5"),
-            Some(RouteTarget::Admin(AdminPage::WriteEdit))
-        );
-        assert_eq!(
-            match_route("/admin/notes/edit/9"),
-            Some(RouteTarget::Admin(AdminPage::EditNote))
-        );
-        assert_eq!(match_route("/admin/unknown"), None);
-    }
-
-    #[test]
-    fn unmatched_routes() {
-        for route in [
-            "/post/",
-            "/post",
-            "/post/a/b",
-            "//",
-            "/unknown",
-            "/api/x",
-            "",
-            "post/a",
-            "/archives/",
-        ] {
-            assert_eq!(match_route(route), None, "{route:?}");
         }
     }
 }

@@ -30,8 +30,8 @@ use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
 use crate::navigation::use_rendered_route;
 use crate::pages::not_found::{NotFound, PageLoadFailed};
-use crate::route_prefetch::{match_route, RouteTarget};
 use crate::routes::{is_post_path, is_showcase_path};
+use crate::routes::{match_route, RouteTarget};
 use crate::theme::ThemeToggle;
 use crate::utils::error::is_not_found;
 

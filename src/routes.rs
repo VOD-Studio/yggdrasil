@@ -1,4 +1,4 @@
-//! 站内地址枚举：只负责生成 href，不参与路由匹配。
+//! 站内页面的地址生成与匹配。
 //!
 //! 路由匹配由 `crate::app` 里的 `<Routes>` 表完成；这里的 [`Route`] 让调用方用
 //! 类型安全的变体拼地址（`<a href=Route::PostDetail { slug }.to_string()>`、
@@ -9,6 +9,9 @@
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use std::fmt;
+
+mod matching;
+pub use matching::{match_route, AdminPage, RouteTarget};
 
 /// 查询值需要编码的字符。`%` 与 `&`/`=`/`+` 是 `application/x-www-form-urlencoded`
 /// 的转义符、分隔符和空格写法，不编码时 `C++`、`R&D`、`100%` 会被解析成别的值。

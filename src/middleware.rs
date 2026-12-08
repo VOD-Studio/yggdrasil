@@ -101,7 +101,7 @@ pub(crate) fn canonical_trailing_slash_redirect(
     if stripped.is_empty() || stripped.starts_with("//") || stripped.ends_with('/') {
         return None;
     }
-    crate::route_prefetch::match_route(stripped)?;
+    crate::routes::match_route(stripped)?;
     Some(match uri.query() {
         Some(query) => format!("{stripped}?{query}"),
         None => stripped.to_owned(),
