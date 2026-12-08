@@ -25,7 +25,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/ /about /about/writing /admin /admin/comments /admin/comments/* /admin/friends /admin/logs /admin/mcp /admin/notebooks /admin/notes /admin/notes/new /admin/notes/edit/* /admin/posts /admin/posts/trash /admin/preview/* /admin/profile /admin/runner /admin/write /admin/write/* /archives /changelog /friends /login /notes /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
+    "/ /about /about/writing /admin /admin/assets /admin/comments /admin/comments/* /admin/friends /admin/logs /admin/mcp /admin/notebooks /admin/notes /admin/notes/new /admin/notes/edit/* /admin/posts /admin/posts/trash /admin/preview/* /admin/profile /admin/runner /admin/write /admin/write/* /archives /changelog /friends /login /notes /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 

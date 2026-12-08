@@ -1,0 +1,50 @@
+{% import "icons.html" as icons %}
+
+{% macro uploader() %}
+<template data-asset-upload-modal>
+    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter">
+        <div class="dialog-panel modal-panel animate-modal-panel-enter asset-modal asset-uploader" role="dialog" aria-modal="true" aria-label="上传素材" tabindex="-1">
+            <div class="asset-modal-head">
+                <h2>上传素材</h2>
+                <span class="tooltip-wrap">
+                    <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="关闭" data-upload-action="close">{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button>
+                    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">关闭</span>
+                </span>
+            </div>
+            <div class="asset-modal-body asset-upload-body">
+                <label class="asset-drop">
+                    <span class="asset-drop-content">{{ icons::icon(crate::components::ui::IconName::Upload, 22) }}<span class="asset-drop-title">拖拽图片到这里，或点击选择</span><span class="asset-drop-hint">也可以粘贴 · JPEG / PNG / GIF / WebP · 单张不超过 5MB</span></span>
+                    <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple class="sr-only">
+                </label>
+                <ul class="asset-upload-rows" hidden></ul>
+            </div>
+            <div class="asset-modal-foot">
+                <span role="status" data-upload-summary>可以一次选择多张，也可以直接粘贴</span>
+                <button class="btn btn-secondary" type="button" data-upload-action="close">完成</button>
+            </div>
+        </div>
+    </div>
+</template>
+<template data-asset-upload-row>
+    <li class="asset-upload-row">
+        <span class="asset-upload-thumb" aria-hidden="true"></span>
+        <span class="asset-upload-text">
+            <span class="asset-upload-name"></span>
+            <span class="asset-upload-size"></span>
+            <span class="asset-upload-bar" aria-hidden="true" hidden><span></span></span>
+            <span class="asset-upload-error" hidden></span>
+        </span>
+        <span class="asset-upload-status">
+            <span data-upload-wait>等待中</span><span data-upload-live hidden>上传中</span>
+            <span data-upload-done style="display:contents" hidden>{{ icons::icon(crate::components::ui::IconName::Check, 13) }}已上传</span>
+            <span data-upload-failure style="display:contents" hidden>
+                <button class="btn btn-xs btn-ghost" type="button" data-upload-action="retry">重试</button>
+                <span class="tooltip-wrap">
+                    <button class="btn btn-xs btn-ghost btn-icon" type="button" aria-label="移除" data-upload-action="remove">{{ icons::icon(crate::components::ui::IconName::X, 14) }}</button>
+                    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">移除</span>
+                </span>
+            </span>
+        </span>
+    </li>
+</template>
+{% endmacro %}

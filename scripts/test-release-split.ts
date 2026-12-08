@@ -990,6 +990,22 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       );
     }
 
+    for (const [route, marker] of [
+      ['/admin/notebooks', 'data-book-grid-root'],
+      ['/admin/assets', 'data-asset-list data-page'],
+    ] as const) {
+      log.requests.length = 0;
+      const response = await page.goto(`${base}${route}`);
+      await waitPageReady(page);
+      check(
+        `4 ${route} 直接输出列表，无需 WASM 或首屏取数`,
+        ((await response?.text()) ?? '').includes(marker) &&
+          response?.headers()['cache-control'] === 'private, no-store' &&
+          log.wasm.length === 0 &&
+          log.requests.every((path) => !/^\/(api|admin\/fragments)\//.test(path)),
+      );
+    }
+
     log.codemirror.length = 0;
     await page.goto(`${base}/admin/system`);
     await hydrated(page);

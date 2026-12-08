@@ -37,7 +37,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
             AdminPage::Notes => &[],
             AdminPage::NewNote | AdminPage::EditNote => &[],
             AdminPage::Notebooks => &[],
-            AdminPage::Assets => &["admin_shell", "assets"],
+            AdminPage::Assets => &[],
             AdminPage::Friends => &[],
             AdminPage::Comments => &["admin_shell", "admin_comments"],
             AdminPage::System => &["admin_shell", "system"],
@@ -66,7 +66,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 
 #[cfg(target_arch = "wasm32")]
 mod wasm {
-    use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::settings::SettingsRoute;
     use crate::pages::admin::system::SystemRoute;
     use crate::pages::admin::AdminShellRoute;
@@ -105,7 +104,7 @@ mod wasm {
                     AdminPage::Notes => {}
                     AdminPage::NewNote | AdminPage::EditNote => {}
                     AdminPage::Notebooks => {}
-                    AdminPage::Assets => spawn_local(AssetsRoute::preload()),
+                    AdminPage::Assets => {}
                     AdminPage::Friends => {}
                     AdminPage::Comments => {}
                     AdminPage::System => spawn_local(SystemRoute::preload()),

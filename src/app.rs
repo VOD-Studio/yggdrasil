@@ -17,7 +17,6 @@ use crate::components::share_meta::provide_share_context;
 use crate::components::ui::{provide_toaster, ToastRegion};
 use crate::context::{ShowcaseFilters, UserContext};
 use crate::navigation::{NavigationBridge, RouteMarker, RouteProgress};
-use crate::pages::admin::assets::AssetsRoute;
 use crate::pages::admin::settings::SettingsRoute;
 use crate::pages::admin::system::SystemRoute;
 use crate::pages::admin::AdminShellRoute;
@@ -201,7 +200,6 @@ pub fn App() -> impl IntoView {
                         />
                     </ParentRoute>
                     <ParentRoute path=path!("admin") view={Lazy::<AdminShellRoute>::new()}>
-                        <Route path=path!("assets") view={Lazy::<AssetsRoute>::new()}/>
                         <Route path=path!("system") view={Lazy::<SystemRoute>::new()}/>
                         <Route path=path!("settings") view={Lazy::<SettingsRoute>::new()}/>
                     </ParentRoute>

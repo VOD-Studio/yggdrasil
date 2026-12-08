@@ -1,5 +1,6 @@
 //! 后台页面共用的服务端外壳、导航与会话。
 
+mod assets;
 mod comments;
 mod dashboard;
 mod friends;
@@ -43,6 +44,9 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/admin/mcp", get(mcp::page))
         .route("/admin/notes", get(notes::page))
         .route("/admin/notebooks", get(notebooks::page))
+        .route("/admin/assets", get(assets::page))
+        .route("/admin/fragments/assets", get(assets::grid))
+        .route("/admin/fragments/assets/{id}", get(assets::detail))
         .route("/admin/fragments/notebooks", get(notebooks::grid))
         .route("/admin/fragments/notebooks/{id}", get(notebooks::editor))
         .route("/admin/fragments/notes", get(notes::fragment))
