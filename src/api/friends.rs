@@ -74,10 +74,12 @@ admin_endpoint! {
         avatar_url: Option<String>,
         description: String,
         sort_order: i32,
+        is_active: Option<bool>,
     ) -> Result<FriendLink, ApiError> {
         let _admin = crate::api::auth::admin_user_request(headers).await?;
         let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
         let (name, url, description) = trim_fields(name, url, description);
+        let is_active = is_active.unwrap_or(true);
 
         let mut client = get_conn().await.map_err(AppError::db_conn)?;
         let tx = client.transaction().await.map_err(AppError::tx)?;
@@ -89,11 +91,11 @@ admin_endpoint! {
         let row = tx
             .query_one(
                 "INSERT INTO friend_links \
-                    (name, url, avatar_url, description, sort_order) \
-                 VALUES ($1, $2, $3, $4, $5) \
+                    (name, url, avatar_url, description, sort_order, is_active) \
+                 VALUES ($1, $2, $3, $4, $5, $6) \
                  RETURNING id, name, url, avatar_url, description, sort_order, is_active, \
                            created_at, updated_at",
-                &[&name, &url, &avatar_url, &description, &sort_order],
+                &[&name, &url, &avatar_url, &description, &sort_order, &is_active],
             )
             .await
             .map_err(AppError::tx)?;

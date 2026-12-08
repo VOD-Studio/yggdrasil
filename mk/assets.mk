@@ -96,6 +96,9 @@ DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-notes-stream-owner
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-admin-shell.js public/yggdrasil-core/yggdrasil-admin-shell.js.map
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-admin-palette.js public/yggdrasil-core/yggdrasil-admin-palette.js.map
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-dashboard.js public/yggdrasil-core/yggdrasil-dashboard.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-admin-friends.js public/yggdrasil-core/yggdrasil-admin-friends.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-asset-picker.js public/yggdrasil-core/yggdrasil-asset-picker.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-friend-write-feedback.js public/yggdrasil-core/yggdrasil-friend-write-feedback.js.map
 
 define dev_lib_rule
 $(DEV_ASSET_DIR)/$(1).stamp: $(call dev_lib_inputs,$(1)) $(DEV_COMMON_INPUTS)

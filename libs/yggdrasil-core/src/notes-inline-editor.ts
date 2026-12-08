@@ -1,5 +1,5 @@
 import { loadBrowserLibrary } from './browser-library';
-import { pickNoteAssets } from './notes-asset-picker';
+import { pickAssets } from './notes-asset-picker';
 import { mountNoteSettings, showNoteToast } from './notes-editor-settings';
 import {
   type NoteDraft,
@@ -249,7 +249,7 @@ export function mountInlineNoteEditor(
     if (assetsOpen) return;
     assetsOpen = true;
     try {
-      const items = await pickNoteAssets(host.parentElement!, signal, (isUploading) => {
+      const items = await pickAssets(host.parentElement!, signal, (isUploading) => {
         pickingUpload = isUploading;
         refreshUploads();
       });

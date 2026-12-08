@@ -40,7 +40,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
             AdminPage::EditNote => &["admin_shell", "edit_note"],
             AdminPage::Notebooks => &["admin_shell", "notebooks"],
             AdminPage::Assets => &["admin_shell", "assets"],
-            AdminPage::Friends => &["admin_shell", "friends_admin"],
+            AdminPage::Friends => &[],
             AdminPage::Comments => &["admin_shell", "admin_comments"],
             AdminPage::System => &["admin_shell", "system"],
             AdminPage::Runner => &["admin_shell", "runner"],
@@ -70,7 +70,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 mod wasm {
     use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::comments::AdminCommentsRoute;
-    use crate::pages::admin::friends::FriendsAdminRoute;
     use crate::pages::admin::logs::LogsRoute;
     use crate::pages::admin::mcp::McpRoute;
     use crate::pages::admin::note_editor::{EditNoteRoute, NewNoteRoute};
@@ -123,7 +122,7 @@ mod wasm {
                     AdminPage::EditNote => spawn_local(EditNoteRoute::preload()),
                     AdminPage::Notebooks => spawn_local(NotebooksRoute::preload()),
                     AdminPage::Assets => spawn_local(AssetsRoute::preload()),
-                    AdminPage::Friends => spawn_local(FriendsAdminRoute::preload()),
+                    AdminPage::Friends => {}
                     AdminPage::Comments => spawn_local(AdminCommentsRoute::preload()),
                     AdminPage::System => spawn_local(SystemRoute::preload()),
                     AdminPage::Runner => spawn_local(RunnerRoute::preload()),

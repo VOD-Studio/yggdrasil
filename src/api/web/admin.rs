@@ -39,7 +39,7 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         "get_task_progress" => GetTaskProgress { task_id: String } => database::tasks::get_task_progress_request [headers],
         "list_backups" => ListBackups {  } => database::backup::list_backups_request [headers],
         "restore_backup" => RestoreBackup { filename: String, confirm: bool } => database::backup::restore_backup_request [headers],
-        "create_friend_link" => CreateFriendLink { name: String, url: String, avatar_url: Option<String>, description: String, sort_order: i32 } => friends::create_friend_link_request [headers],
+        "create_friend_link" => CreateFriendLink { name: String, url: String, avatar_url: Option<String>, description: String, sort_order: i32, is_active: Option<bool> } => friends::create_friend_link_request [headers],
         "delete_friend_link" => DeleteFriendLink { id: i32 } => friends::delete_friend_link_request [headers],
         "list_all_friend_links" => ListAllFriendLinks {  } => friends::list_all_friend_links_request [headers],
         "update_friend_link" => UpdateFriendLink { id: i32, name: String, url: String, avatar_url: Option<String>, description: String, sort_order: i32, is_active: bool } => friends::update_friend_link_request [headers],

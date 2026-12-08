@@ -25,14 +25,18 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, 
   return value;
 }
 
-export function pickNoteAssets(
+export function pickAssets(
   parent: HTMLElement,
   signal: AbortSignal,
   onUploading: (loading: boolean) => void,
+  title = '选择公开素材',
+  multi = true,
 ): Promise<AssetSelection[]> {
   if (signal.aborted) return Promise.resolve([]);
   const template = document.querySelector<HTMLTemplateElement>('[data-note-asset-picker]')!;
   const dialog = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  dialog.querySelector('h2')!.textContent = title;
+  if (!multi) dialog.querySelector<HTMLElement>('.asset-modal-foot')!.hidden = true;
   const query = dialog.querySelector<HTMLInputElement>('[data-picker-search]')!;
   const file = dialog.querySelector<HTMLInputElement>('[data-picker-file]')!;
   const field = (name: string) => dialog.querySelector<HTMLElement>(`[data-picker-${name}]`)!;
@@ -52,8 +56,10 @@ export function pickNoteAssets(
   let uploaded: string | undefined;
   let uploading = false;
   let preview: string | undefined;
+  let pickOne: (item: AssetSelection) => void;
 
   function selection() {
+    if (!multi) return;
     field('count').textContent = selected.size
       ? `已选 ${selected.size} 张 · 按勾选顺序插入`
       : '可以多选，插入顺序与勾选顺序一致';
@@ -82,7 +88,7 @@ export function pickNoteAssets(
     pick.type = 'button';
     pick.title = filename;
     pick.dataset.pickerItem = src;
-    pick.setAttribute('role', 'checkbox');
+    if (multi) pick.setAttribute('role', 'checkbox');
     pick.setAttribute('aria-label', filename);
     const thumb = node('span', 'asset-pick-thumb');
     const image = node('img', '');
@@ -91,11 +97,16 @@ export function pickNoteAssets(
     image.loading = 'lazy';
     const order = node('span', 'asset-pick-order');
     order.setAttribute('aria-hidden', 'true');
-    thumb.append(image, order);
+    thumb.append(image);
+    if (multi) thumb.append(order);
     if (fresh) thumb.append(node('span', 'asset-pick-fresh', '刚上传'));
     pick.append(thumb, node('span', 'asset-pick-name', filename));
     li.append(pick);
     pick.addEventListener('click', () => {
+      if (!multi) {
+        pickOne(alt === null ? { src } : { src, alt });
+        return;
+      }
       if (!selected.delete(src)) selected.set(src, alt === null ? { src } : { src, alt });
       selection();
     });
@@ -210,7 +221,7 @@ export function pickNoteAssets(
       renderGrid();
       try {
         uploaded = await uploadNoteEditorImage('/api/upload', upload, lifetime.signal);
-        if (!selected.delete(uploaded)) selected.set(uploaded, { src: uploaded });
+        if (multi && !selected.delete(uploaded)) selected.set(uploaded, { src: uploaded });
       } catch (reason) {
         error = editorFailure('上传失败', reason);
       } finally {
@@ -234,6 +245,10 @@ export function pickNoteAssets(
     };
     signal.addEventListener('abort', finish, { once: true });
     const close = mountModal(dialog, parent, signal, finish);
+    pickOne = (item) => {
+      result = [item];
+      close();
+    };
     button('close').addEventListener('click', close);
     button('clear').addEventListener('click', () => {
       selected.clear();

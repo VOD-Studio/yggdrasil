@@ -64,6 +64,12 @@ pub const ADMIN_SHELL_JS: &str = "/yggdrasil-core/yggdrasil-admin-shell.js";
 pub const ADMIN_PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-admin-palette.js";
 /// 仪表盘柱图、浏览器时区和原地重试。
 pub const DASHBOARD_JS: &str = "/yggdrasil-core/yggdrasil-dashboard.js";
+/// 友链后台表单与排序。
+pub const ADMIN_FRIENDS_JS: &str = "/yggdrasil-core/yggdrasil-admin-friends.js";
+/// 后台单选素材窗口，打开后才下载。
+pub const ASSET_PICKER_JS: &str = "/yggdrasil-core/yggdrasil-asset-picker.js";
+/// 换页时仍未收到友链提交结果，才读取反馈。
+pub const FRIEND_WRITE_FEEDBACK_JS: &str = "/yggdrasil-core/yggdrasil-friend-write-feedback.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -100,6 +106,9 @@ pub const ALL: &[&str] = &[
     ADMIN_SHELL_JS,
     ADMIN_PALETTE_JS,
     DASHBOARD_JS,
+    ADMIN_FRIENDS_JS,
+    ASSET_PICKER_JS,
+    FRIEND_WRITE_FEEDBACK_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

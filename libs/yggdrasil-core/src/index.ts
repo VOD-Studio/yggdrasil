@@ -1,6 +1,7 @@
 import { initAnchorClick } from './anchor-click';
 import { loadBrowserLibrary } from './browser-library';
 import type { EnhanceCall } from './enhance-queue';
+import { resumeFriendWrite } from './friend-write-recovery';
 import { scrollToHash } from './hash-scroll';
 import { routeTransitions } from './route-transitions';
 import { initSheets } from './sheet';
@@ -52,5 +53,6 @@ window.__flushEnhanceCalls ??= () => {
 
 // Same-page links also appear on the homepage, before any article is mounted.
 initAnchorClick();
+resumeFriendWrite();
 // 底部抽屉随 SSR 输出（页头菜单在每一页），水合前就要能聚焦、拖动与选中后收起。
 initSheets();

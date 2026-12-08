@@ -1,4 +1,5 @@
 import type { openAdminPalette } from './admin-palette';
+import { resumeFriendWrite } from './friend-write-recovery';
 import { bindThemeChoices } from './theme-choices';
 import { skipActiveAnimation } from './view-transition-lifecycle';
 
@@ -297,4 +298,5 @@ window.addEventListener('pagehide', () => {
   saveScroll();
 });
 renderSidebar();
+resumeFriendWrite();
 document.documentElement.dataset.pageReady = 'true';

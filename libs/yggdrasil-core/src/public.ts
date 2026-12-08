@@ -1,4 +1,5 @@
 import { initAnchorClick } from './anchor-click';
+import { resumeFriendWrite } from './friend-write-recovery';
 import type { SearchPalette } from './search-palette';
 import { initSheets } from './sheet';
 import { bindThemeChoices } from './theme-choices';
@@ -52,5 +53,6 @@ window.addEventListener('keydown', (event) => {
 
 window.__skipViewTransition = skipActiveAnimation;
 initAnchorClick();
+resumeFriendWrite();
 initSheets();
 document.documentElement.dataset.pageReady = 'true';

@@ -172,8 +172,12 @@ async function verifyEditorScrollAcrossModes(page: Playwright.Page) {
 }
 
 async function spa(page: Playwright.Page, route: string) {
-  await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
-  await spaPush(page, route);
+  const native = await page.locator('html[data-page-ready="true"]').count();
+  if (native) await page.locator(`.admin-side-slot a[href="${route}"]`).click();
+  else {
+    await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
+    await spaPush(page, route);
+  }
   await page.waitForURL(`${BASE}${route}`);
   await waitSettled(page);
 }

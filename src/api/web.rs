@@ -36,6 +36,7 @@ macro_rules! post_endpoints {
 }
 
 mod admin;
+mod feedback;
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     use crate::api::code_runner::{execute as runner, ExecRequest};
@@ -96,6 +97,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     }))
     .merge(auth_routes())
     .merge(admin::routes())
+    .merge(feedback::routes())
 }
 
 #[derive(serde::Deserialize)]
@@ -206,6 +208,7 @@ where
 {
     // 先应用和旧端点相同的 Axum 包体上限，再移交原请求头。
     let (parts, body) = request.with_limited_body().into_parts();
+    let feedback_key = feedback::key(path, &parts.headers);
     let form_target = parts
         .headers
         .get(ACCEPT)
@@ -234,6 +237,9 @@ where
         serde_json::to_vec(&output)
             .map_err(|error| ApiError::Framework(ServerFnError::Serialization(error.to_string())))
     });
+    if let Some(key) = feedback_key {
+        feedback::record(key, output.as_ref().err()).await;
+    }
     let (mut status, body, redirect) = match output {
         Ok(body) => (StatusCode::OK, body, form_target.map(clear_form_error)),
         Err(error) => {

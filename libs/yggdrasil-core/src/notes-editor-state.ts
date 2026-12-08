@@ -126,17 +126,23 @@ export async function notesRpc<T>(
   endpoint: string,
   args: object,
   signal?: AbortSignal,
+  receipt?: string,
 ): Promise<T> {
   let response: Response;
   try {
     response = await fetch(`/api/${endpoint}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(receipt ? { 'X-Ygg-Receipt': receipt } : {}),
+      },
       body: JSON.stringify(args),
       signal,
+      keepalive: Boolean(receipt),
     });
   } catch {
-    throw new Error('网络连接中断，请检查网络后重试');
+    throw new DOMException('网络连接中断，请检查网络后重试', 'NetworkError');
   }
   let payload: unknown;
   try {
