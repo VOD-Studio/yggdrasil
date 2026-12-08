@@ -290,7 +290,7 @@ fn panic_response(err: Box<dyn std::any::Any + Send + 'static>) -> axum::respons
 /// - 无 token、token 无效/过期或非管理员直接 302 跳转 `/login`；
 /// - 仅 DB 错误时 **fail-open** 放行，由客户端 `AdminLayout` 兜底，避免 DB 抖动误踢已登录管理员。
 pub(crate) async fn admin_guard(
-    req: axum::extract::Request,
+    mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     use axum::body::Body;
@@ -311,15 +311,19 @@ pub(crate) async fn admin_guard(
     let token = crate::auth::session::parse_session_token(cookie);
 
     let session = match token {
-        Some(t) => Some(
-            crate::api::auth::get_user_by_token(t)
-                .await
-                .map(|user| user.map(|u| u.role)),
-        ),
+        Some(t) => Some(crate::api::auth::get_user_by_token(t).await),
         None => None,
     };
 
-    if admin_guard_allows(session) {
+    let role = session.as_ref().map(|result| {
+        result
+            .as_ref()
+            .map(|user| user.as_ref().map(|user| user.role.clone()))
+    });
+    if admin_guard_allows(role) {
+        if let Some(Ok(Some(user))) = session {
+            req.extensions_mut().insert(user);
+        }
         next.run(req).await
     } else {
         Response::builder()

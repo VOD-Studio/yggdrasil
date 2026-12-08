@@ -58,6 +58,12 @@ pub const NOTE_INLINE_EDITOR_JS: &str = "/yggdrasil-core/yggdrasil-note-inline-e
 pub const NOTES_STREAM_JS: &str = "/yggdrasil-core/yggdrasil-notes-stream.js";
 /// 笔记流的站长发布与原地编辑入口。
 pub const NOTES_STREAM_OWNER_JS: &str = "/yggdrasil-core/yggdrasil-notes-stream-owner.js";
+/// 后台外壳、抽屉和导航。
+pub const ADMIN_SHELL_JS: &str = "/yggdrasil-core/yggdrasil-admin-shell.js";
+/// 后台命令面板，打开时加载。
+pub const ADMIN_PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-admin-palette.js";
+/// 仪表盘柱图、浏览器时区和原地重试。
+pub const DASHBOARD_JS: &str = "/yggdrasil-core/yggdrasil-dashboard.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -91,6 +97,9 @@ pub const ALL: &[&str] = &[
     NOTE_INLINE_EDITOR_JS,
     NOTES_STREAM_JS,
     NOTES_STREAM_OWNER_JS,
+    ADMIN_SHELL_JS,
+    ADMIN_PALETTE_JS,
+    DASHBOARD_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

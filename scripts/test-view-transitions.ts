@@ -1071,6 +1071,8 @@ async function admin() {
     // 登录后 URL 先于后台外壳提交：等外壳与仪表盘挂载，否则推送发生在登录页上。
     await page.waitForSelector('.admin-shell main .admin-dash');
     await settle(page);
+    await push(page, '/admin/posts');
+    await page.locator('a[data-vt-post-link]').first().waitFor();
     const logsChunk = /\/pkg\/split___logs_route_view_.*\.wasm(?:\?|$)/;
     await delayRoute(page, logsChunk, 1200);
     try {

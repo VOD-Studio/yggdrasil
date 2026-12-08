@@ -19,7 +19,6 @@ use crate::context::{ShowcaseFilters, UserContext};
 use crate::navigation::{NavigationBridge, RouteMarker, RouteProgress};
 use crate::pages::admin::assets::AssetsRoute;
 use crate::pages::admin::comments::AdminCommentsRoute;
-use crate::pages::admin::dashboard::DashboardRoute;
 use crate::pages::admin::friends::FriendsAdminRoute;
 use crate::pages::admin::logs::LogsRoute;
 use crate::pages::admin::mcp::McpRoute;
@@ -215,7 +214,6 @@ pub fn App() -> impl IntoView {
                         />
                     </ParentRoute>
                     <ParentRoute path=path!("admin") view={Lazy::<AdminShellRoute>::new()}>
-                        <Route path=path!("") view={Lazy::<DashboardRoute>::new()}/>
                         <Route path=path!("write") view={Lazy::<WriteRoute>::new()}/>
                         <Route path=path!("write/:id") view={Lazy::<WriteEditRoute>::new()}/>
                         <Route path=path!("preview/:slug") view={Lazy::<PreviewRoute>::new()}/>

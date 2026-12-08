@@ -1,0 +1,17 @@
+{% import "icons.html" as icons %}
+
+{% macro theme(modes, icon_only) %}
+<div class="theme-seg">
+    <div class="segmented-wrap segmented-sm {% if icon_only %}segmented-icon-only{% else %}segmented-adaptive{% endif %} ">
+        <div class="segmented" role="radiogroup" aria-label="外观">
+            <span class="segmented-thumb" aria-hidden="true" style="opacity: 0;"></span>
+            {% for (icon, mode, label) in modes %}
+            <button type="button" class="segmented-item" role="radio" data-theme-choice="{{ mode }}"{% if loop.last %} aria-checked="true" data-active="true" tabindex="0"{% else %} aria-checked="false" tabindex="-1"{% endif %}{% if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}>
+                {{ icons::icon(icon, 14) }}
+                {%- if !icon_only %}<span class="segmented-label">{{ label }}</span>{% endif %}
+            </button>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endmacro %}

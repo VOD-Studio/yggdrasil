@@ -1,21 +1,8 @@
 {% extends "document.html" %}
 {% import "icons.html" as icons %}
+{% import "theme_toggle.html" as choice %}
 
-{% macro theme(icon_only) %}
-<div class="theme-seg">
-    <div class="segmented-wrap segmented-sm {% if icon_only %}segmented-icon-only{% else %}segmented-adaptive{% endif %} ">
-        <div class="segmented" role="radiogroup" aria-label="外观">
-            <span class="segmented-thumb" aria-hidden="true" style="opacity: 0;"></span>
-            {% for (icon, mode, label) in shell.theme_modes %}
-            <button type="button" class="segmented-item" role="radio" data-theme-choice="{{ mode }}"{% if loop.last %} aria-checked="true" data-active="true" tabindex="0"{% else %} aria-checked="false" tabindex="-1"{% endif %}{% if icon_only %} aria-label="{{ label }}" title="{{ label }}"{% endif %}>
-                {{ icons::icon(icon, 14) }}
-                {%- if !icon_only %}<span class="segmented-label">{{ label }}</span>{% endif %}
-            </button>
-            {% endfor %}
-        </div>
-    </div>
-</div>
-{% endmacro %}
+
 
 {% block head %}
 <style>{{ shell.theme_style|safe }}</style>
@@ -52,7 +39,7 @@
                 <a class="search-trigger" href="/search" data-open-search aria-label="搜索" aria-keyshortcuts="Meta+K Control+K"{% if shell.search_active %} aria-current="page"{% endif %}>
                     {{ icons::icon(shell.search_icon, 15) }}<span>搜索</span><kbd>⌘K</kbd>
                 </a>
-                {{ theme(true) }}
+                {{ choice::theme(shell.theme_modes, true) }}
                 <button class="touch-icon" type="button" data-open-search aria-label="搜索" aria-haspopup="dialog">{{ icons::icon(shell.search_icon, 19) }}</button>
                 <button class="touch-icon" type="button" aria-label="打开导航" aria-haspopup="dialog" aria-controls="mobile-nav-menu" popovertarget="mobile-nav-menu">{{ icons::icon(shell.menu_icon, 19) }}</button>
             </div>
@@ -69,7 +56,7 @@
                 </ul>
             </nav>
             <div class="mobile-nav-divider"></div>
-            <div class="sheet-row"><span>外观</span>{{ theme(false) }}</div>
+            <div class="sheet-row"><span>外观</span>{{ choice::theme(shell.theme_modes, false) }}</div>
             <div class="sheet-links">
                 <a href="/feed.xml" rel="external">RSS</a>
                 <a href="/changelog">更新日志</a>

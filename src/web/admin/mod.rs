@@ -1,0 +1,145 @@
+//! 后台页面共用的服务端外壳、导航与会话。
+
+mod dashboard;
+
+use askama::Template;
+use axum::extract::OriginalUri;
+use axum::response::Response;
+use axum::{routing::get, Router};
+
+use crate::api::admin_stats::AdminNavCounts;
+use crate::components::admin_layout::{
+    admin_crumbs, nav_count, AdminPage, AdminSection, NAV_GROUPS, SIDEBAR_PRELOAD_SCRIPT,
+};
+use crate::components::ui::{Crumb, IconName};
+use crate::models::user::SessionUser;
+use crate::static_assets;
+
+use super::{render, Document};
+
+pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
+    Router::new()
+        .route("/admin", get(dashboard::page))
+        .route("/admin/fragments/dashboard", get(dashboard::fragment))
+}
+
+struct NavItem {
+    label: &'static str,
+    href: String,
+    icon: IconName,
+    active: bool,
+    count: Option<(String, bool)>,
+}
+
+struct NavGroup {
+    label: Option<&'static str>,
+    items: Vec<NavItem>,
+}
+
+struct Avatar<'a> {
+    name: &'a str,
+    url: &'a str,
+    initial: String,
+}
+
+impl<'a> Avatar<'a> {
+    fn new(name: &'a str, url: &'a str) -> Self {
+        Self {
+            name,
+            url: url.trim(),
+            initial: name
+                .chars()
+                .next()
+                .map_or_else(|| "?".to_owned(), |c| c.to_uppercase().collect()),
+        }
+    }
+}
+
+struct AdminShell<'a> {
+    user: Option<Avatar<'a>>,
+    nav: Vec<NavGroup>,
+    crumbs: Vec<Crumb>,
+    title: &'static str,
+    write: bool,
+    fixed: bool,
+    internal_scroll: bool,
+    profile: bool,
+    sidebar_preload: &'static str,
+    theme_style: &'static str,
+    theme_modes: [(IconName, &'static str, &'static str); 3],
+    admin_css: String,
+    admin_js: String,
+    palette_js: String,
+    asset_versions: String,
+}
+
+impl<'a> AdminShell<'a> {
+    fn new(page: AdminPage, user: Option<&'a SessionUser>, counts: Option<AdminNavCounts>) -> Self {
+        let active = AdminSection::of(page);
+        let (crumbs, title) = admin_crumbs(page);
+        let nav = NAV_GROUPS
+            .into_iter()
+            .map(|(label, sections)| NavGroup {
+                label,
+                items: sections
+                    .iter()
+                    .map(|&section| {
+                        let (label, icon, route) = section.nav_item();
+                        NavItem {
+                            label,
+                            href: route.to_string(),
+                            icon,
+                            active: active == Some(section),
+                            count: nav_count(section, counts),
+                        }
+                    })
+                    .collect(),
+            })
+            .collect();
+        let internal_scroll = page.scrolls_internally();
+        Self {
+            user: user.map(|user| {
+                Avatar::new(
+                    user.display_name.as_deref().unwrap_or(&user.username),
+                    user.avatar_url.as_deref().unwrap_or_default(),
+                )
+            }),
+            nav,
+            crumbs,
+            title,
+            write: page.is_write(),
+            internal_scroll,
+            fixed: internal_scroll || user.is_none(),
+            profile: page == AdminPage::Profile,
+            sidebar_preload: SIDEBAR_PRELOAD_SCRIPT,
+            theme_style: crate::theme::THEME_SEGMENT_STYLE,
+            theme_modes: [
+                (IconName::Sun, "light", "浅色"),
+                (IconName::Moon, "dark", "深色"),
+                (IconName::Monitor, "system", "跟随系统"),
+            ],
+            admin_css: static_assets::url(static_assets::ADMIN_CSS),
+            admin_js: static_assets::url(static_assets::ADMIN_SHELL_JS),
+            palette_js: static_assets::url(static_assets::ADMIN_PALETTE_JS),
+            asset_versions: static_assets::versions_json(),
+        }
+    }
+}
+
+#[derive(Template)]
+#[template(path = "admin_auth_error.html")]
+struct AuthErrorPage<'a> {
+    doc: Document<'a>,
+    shell: AdminShell<'a>,
+}
+
+fn auth_error(uri: OriginalUri, page: AdminPage) -> Response {
+    let route = uri
+        .0
+        .path_and_query()
+        .map_or(uri.0.path(), |route| route.as_str());
+    render(&AuthErrorPage {
+        doc: Document::new("Yggdrasil Blog", route),
+        shell: AdminShell::new(page, None, None),
+    })
+}

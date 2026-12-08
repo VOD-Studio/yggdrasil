@@ -1,0 +1,10 @@
+{% import "icons.html" as icons %}
+
+{% macro render(avatar, class) %}
+{% if avatar.url.is_empty() %}
+<span class="{{ class }} avatar-initial">{{ avatar.initial }}</span>
+{% else %}
+<img class="{{ class }} avatar-image" src="{{ avatar.url }}" alt="{{ avatar.name }} 的头像" loading="lazy" decoding="async" data-admin-avatar>
+<span class="{{ class }} avatar-placeholder" role="img" aria-label="{{ avatar.name }} 的头像" hidden>{{ icons::with_class(crate::components::ui::IconName::Image, 16, "avatar-placeholder-icon") }}</span>
+{% endif %}
+{% endmacro %}

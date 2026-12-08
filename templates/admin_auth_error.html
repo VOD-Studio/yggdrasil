@@ -1,0 +1,6 @@
+{% extends "admin_shell.html" %}
+{% import "load_error.html" as error %}
+
+{% block admin_main %}
+{{ error::load_error("登录状态验证失败", "") }}
+{% endblock %}

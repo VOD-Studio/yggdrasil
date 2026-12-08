@@ -1,6 +1,7 @@
 //! Axum 页面渲染。
 
 mod about;
+mod admin;
 mod archives;
 mod article;
 mod article_comments;
@@ -24,7 +25,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/ /about /about/writing /archives /changelog /friends /login /notes /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
+    "/ /about /about/writing /admin /archives /changelog /friends /login /notes /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
@@ -32,6 +33,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     use axum::routing::get;
 
     auth::routes()
+        .merge(admin::routes())
         .route("/about", get(about::page))
         .route("/about/writing", get(writing_guide::page))
         .route("/changelog", get(changelog::page))

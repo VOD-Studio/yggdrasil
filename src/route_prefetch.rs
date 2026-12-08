@@ -29,7 +29,7 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         | RouteTarget::Login
         | RouteTarget::Register => &[],
         RouteTarget::Admin(page) => match page {
-            AdminPage::Dashboard => &["admin_shell", "dashboard"],
+            AdminPage::Dashboard => &[],
             AdminPage::Write => &["admin_shell", "write"],
             AdminPage::WriteEdit => &["admin_shell", "write_edit"],
             AdminPage::Preview => &["admin_shell", "preview"],
@@ -70,7 +70,6 @@ pub fn prefetch(route: &str, with_data: bool, is_admin: bool) {
 mod wasm {
     use crate::pages::admin::assets::AssetsRoute;
     use crate::pages::admin::comments::AdminCommentsRoute;
-    use crate::pages::admin::dashboard::DashboardRoute;
     use crate::pages::admin::friends::FriendsAdminRoute;
     use crate::pages::admin::logs::LogsRoute;
     use crate::pages::admin::mcp::McpRoute;
@@ -113,7 +112,7 @@ mod wasm {
             RouteTarget::Admin(page) if is_admin => {
                 spawn_local(AdminShellRoute::preload());
                 match page {
-                    AdminPage::Dashboard => spawn_local(DashboardRoute::preload()),
+                    AdminPage::Dashboard => {}
                     AdminPage::Write => spawn_local(WriteRoute::preload()),
                     AdminPage::WriteEdit => spawn_local(WriteEditRoute::preload()),
                     AdminPage::Preview => spawn_local(PreviewRoute::preload()),

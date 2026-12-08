@@ -93,6 +93,9 @@ DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-note-reader.js pub
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-note-inline-editor.js public/yggdrasil-core/yggdrasil-note-inline-editor.js.map
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-notes-stream.js public/yggdrasil-core/yggdrasil-notes-stream.js.map
 DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-notes-stream-owner.js public/yggdrasil-core/yggdrasil-notes-stream-owner.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-admin-shell.js public/yggdrasil-core/yggdrasil-admin-shell.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-admin-palette.js public/yggdrasil-core/yggdrasil-admin-palette.js.map
+DEV_OUTPUTS_yggdrasil-core += public/yggdrasil-core/yggdrasil-dashboard.js public/yggdrasil-core/yggdrasil-dashboard.js.map
 
 define dev_lib_rule
 $(DEV_ASSET_DIR)/$(1).stamp: $(call dev_lib_inputs,$(1)) $(DEV_COMMON_INPUTS)

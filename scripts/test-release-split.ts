@@ -804,6 +804,28 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       { name: 'session', value: sessionToken, url: base, httpOnly: true, sameSite: 'Lax' },
     ]);
     const log = watchPage(page);
+    const dashboard = await page.goto(`${base}/admin`);
+    await waitPageReady(page);
+    const dashboardBody = (await dashboard?.text()) ?? '';
+    check(
+      '4 仪表盘首屏带统计且无需 WASM 或浏览器 API',
+      dashboardBody.includes('每月发布篇数') &&
+        dashboardBody.includes('拆分验收 A') &&
+        log.wasm.length === 0 &&
+        log.requests.every((path) => !path.startsWith('/api/')),
+    );
+    check(
+      '4 仪表盘仅在打开命令面板时加载其脚本',
+      log.requests.every((path) => !path.includes('yggdrasil-admin-palette.js')),
+    );
+    await page.locator('.admin-side-slot .admin-search').click();
+    await page.getByRole('dialog', { name: '命令面板' }).waitFor();
+    check(
+      '4 命令面板仅加载自己的脚本',
+      log.requests.some((path) => path.includes('yggdrasil-admin-palette.js')) &&
+        log.wasm.length === 0,
+    );
+    await page.keyboard.press('Escape');
     await page.goto(`${base}/admin/posts`);
     await hydrated(page);
     check(

@@ -148,7 +148,8 @@ async function verifyHome(page: Page, base: string) {
 
 async function verifyChangelogDocument(page: Page, base: string) {
   const response = await page.goto(`${base}/changelog`);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   const source = await response.text();
   const fragments = '.changelog-intro-html, .changelog-items';
   const expected = await page.evaluate(
@@ -232,7 +233,8 @@ async function verifyNoteDocument(page: Page, base: string, mobile: boolean) {
   const route = '/notes/recent-test-01';
   const marker = 'HOME_NOTE_BODY_FIXTURE';
   const response = await page.goto(base + route);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   assert.equal(
     (await response.text()).split(marker).length - 1,
     1,
@@ -297,7 +299,8 @@ async function verifyCommentLifecycle(page: Page, base: string) {
   );
   const route = '/post/perf-004';
   const response = await page.goto(base + route);
-  assert(response?.ok());
+  assert(response);
+  assert(response.ok());
   await waitPageReady(page);
   await page.locator('html').evaluate((html) => {
     html.dataset.commentRegressionDocument = 'original';
@@ -411,7 +414,8 @@ async function verifyArticleLayout(page: Page, base: string) {
 async function verifyNoteStream(page: Page, base: string) {
   const marker = 'SHORT_MOMENT_BODY_FIXTURE';
   const response = await page.goto(`${base}/notes`);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   const source = await response.text();
   assert.equal(source.split(marker).length - 1, 19);
   for (const pat of [
@@ -440,7 +444,8 @@ async function verifyNoteStream(page: Page, base: string) {
   await moments.first().getByText(marker).waitFor();
 
   const book = await page.goto(`${base}/notes/book/1`);
-  assert(book && book.ok());
+  assert(book);
+  assert(book.ok());
   const catalog = await book.text();
   assert(!catalog.includes(marker));
   assert(!catalog.includes('application/wasm'));
@@ -947,6 +952,8 @@ COMMIT;`);
     ['scripts/test-changelog-nav.ts'],
     ['scripts/test-writing-guide.ts'],
     ['scripts/test-view-transitions.ts', 'index'],
+    ['scripts/test-view-transitions.ts', 'slow'],
+    ['scripts/test-view-transitions.ts', 'prefetch'],
     ['scripts/test-view-transitions.ts', 'chunk'],
   ]) {
     await guard.run(['bun', ...args], {

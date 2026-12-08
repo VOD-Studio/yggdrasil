@@ -1,0 +1,42 @@
+{% import "icons.html" as icons %}
+
+{% macro choice(kind, label, icon, href, mode) %}
+<template data-command="{{ kind }}" data-label="{{ label }}" data-href="{{ href }}" data-mode="{{ mode }}">{{ icons::icon(icon, 15) }}</template>
+{% endmacro %}
+
+{% macro palette() %}
+<template id="admin-palette-template">
+    <div class="palette-scrim"></div>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="命令面板">
+        <div class="palette-input-row">
+            {{ icons::with_class(crate::components::ui::IconName::Search, 18, "palette-input-icon") }}
+            <input id="admin-palette-input" class="palette-input" type="text" role="combobox" aria-label="搜索文章或输入命令" aria-expanded="true" aria-controls="admin-palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" enterkeyhint="go" maxlength="100" placeholder="搜索文章，或输入命令…">
+            <span class="palette-progress" role="status" aria-label="正在搜索" hidden><span></span><span></span><span></span></span>
+            <button type="button" class="palette-esc"><span class="palette-esc-key">Esc</span><span class="palette-esc-cancel">取消</span></button>
+        </div>
+        <div id="admin-palette-list" class="palette-list" role="listbox" aria-label="命令与搜索结果"></div>
+        <div class="palette-footer"><div class="palette-hints">
+            <span><kbd>↑</kbd><kbd>↓</kbd>选择</span>
+            <span><kbd>↵</kbd>执行</span>
+            <span><kbd>Esc</kbd>关闭</span>
+        </div></div>
+    </div>
+    <template data-command-empty>
+        <div class="palette-empty">
+            <img class="mascot palette-empty-mascot" src="{{ crate::components::mascot::Mascot::Panic.src() }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+            <p class="palette-empty-title"></p><p class="palette-empty-hint">文章标题、命令与栏目里都没有命中。</p>
+        </div>
+    </template>
+    {{ choice("action", "写文章", crate::components::ui::IconName::Pencil, "/admin/write", "") }}
+    {{ choice("action", "新建笔记", crate::components::ui::IconName::NotebookPen, "/admin/notes/new", "") }}
+    {{ choice("action", "上传素材", crate::components::ui::IconName::Upload, "/admin/assets", "") }}
+    {{ choice("action", "切换到深色", crate::components::ui::IconName::Moon, "", "dark") }}
+    {{ choice("action", "切换到浅色", crate::components::ui::IconName::Sun, "", "light") }}
+    {{ choice("action", "查看前台", crate::components::ui::IconName::ArrowUpRight, "/", "") }}
+    {{ choice("logout", "退出登录", crate::components::ui::IconName::LogOut, "", "") }}
+    {{ choice("jump", "回收站", crate::components::ui::IconName::Trash, "/admin/posts/trash", "") }}
+    {{ choice("jump", "笔记本", crate::components::ui::IconName::BookOpen, "/admin/notebooks", "") }}
+    {{ choice("jump", "个人资料", crate::components::ui::IconName::User, "/admin/profile", "") }}
+    <template data-command-post>{{ icons::icon(crate::components::ui::IconName::FileText, 15) }}</template>
+</template>
+{% endmacro %}

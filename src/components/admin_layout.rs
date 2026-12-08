@@ -52,7 +52,7 @@ const SIDEBAR_COLLAPSED_KEY: &str = "yggdrasil-admin-sidebar-collapsed";
 
 /// 首屏恢复侧栏宽度与折叠状态，避免 WASM 接管前侧栏跳一下。外壳挂载后改由
 /// 根元素的 `data-sidebar` 与 `--admin-sidebar-w` 决定。
-const SIDEBAR_PRELOAD_SCRIPT: &str = r#"
+pub(crate) const SIDEBAR_PRELOAD_SCRIPT: &str = r#"
 (function() {
     try {
         var html = document.documentElement;
@@ -258,7 +258,7 @@ impl AdminPage {
     }
 
     /// 写文章与笔记编辑器自带页头。
-    fn is_write(self) -> bool {
+    pub(crate) fn is_write(self) -> bool {
         matches!(
             self,
             AdminPage::Write | AdminPage::WriteEdit | AdminPage::NewNote | AdminPage::EditNote
@@ -266,7 +266,7 @@ impl AdminPage {
     }
 
     /// 写作、设置和日志页面在主内容区内部自行滚动。
-    fn scrolls_internally(self) -> bool {
+    pub(crate) fn scrolls_internally(self) -> bool {
         self.is_write() || matches!(self, AdminPage::Settings | AdminPage::Logs)
     }
 }
@@ -288,7 +288,7 @@ pub(crate) enum AdminSection {
 }
 
 /// 侧栏分组：分组名与其中的栏目。
-const NAV_GROUPS: [(Option<&str>, &[AdminSection]); 4] = [
+pub(crate) const NAV_GROUPS: [(Option<&str>, &[AdminSection]); 4] = [
     (None, &[AdminSection::Dashboard]),
     (
         Some("内容"),
@@ -412,7 +412,10 @@ pub(crate) fn admin_crumbs(page: AdminPage) -> (Vec<Crumb>, &'static str) {
 }
 
 /// 侧栏数量文字：评论有待审时显示待审数（陶土强调），否则显示总数。
-fn nav_count(section: AdminSection, counts: Option<AdminNavCounts>) -> Option<(String, bool)> {
+pub(crate) fn nav_count(
+    section: AdminSection,
+    counts: Option<AdminNavCounts>,
+) -> Option<(String, bool)> {
     let counts = counts?;
     match section {
         AdminSection::Posts => Some((counts.posts.to_string(), false)),
