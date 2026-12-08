@@ -48,6 +48,8 @@ pub const SEARCH_PAGE_JS: &str = "/yggdrasil-core/yggdrasil-search-page.js";
 pub const ARTICLE_JS: &str = "/yggdrasil-core/yggdrasil-article.js";
 /// 阅读页中的可运行代码块。
 pub const ARTICLE_RUNNER_JS: &str = "/yggdrasil-core/yggdrasil-article-runner.js";
+/// 笔记本目录的分页与原地重试。
+pub const NOTEBOOK_JS: &str = "/yggdrasil-core/yggdrasil-notebook.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -76,6 +78,7 @@ pub const ALL: &[&str] = &[
     SEARCH_PAGE_JS,
     ARTICLE_JS,
     ARTICLE_RUNNER_JS,
+    NOTEBOOK_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

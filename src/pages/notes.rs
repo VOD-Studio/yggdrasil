@@ -1,9 +1,9 @@
-//! 笔记：列表 `/notes`、笔记本目录 `/notes/book/:id` 与阅读页 `/notes/:slug?book=`。
+//! 笔记列表 `/notes` 与阅读页 `/notes/:slug?book=`。
 //!
 //! 列表与阅读页共用 880px 容器内的「200px 左栏 + 内容」布局：列表页左栏是筛选，
 //! 阅读页左栏是所在笔记本的目录，进入阅读时布局不跳。
 //!
-//! 数据加载：三个路由在 `LazyRoute::data()` 里建 `Resource` 取 SSR 数据，`view()` 在
+//! 数据加载：两个路由在 `LazyRoute::data()` 里建 `Resource` 取 SSR 数据，`view()` 在
 //! `Suspense` 内消费。会刷新的数据（筛选切换、加载更多、重试）一律走
 //! `Effect` / 事件处理里的 `spawn_local` 写镜像信号，不再触碰 `Resource`，
 //! 否则外层 `Suspense` 会把整页退回骨架屏。
@@ -20,9 +20,7 @@ use leptos_router::{lazy_route, LazyRoute};
 
 use crate::api::auth::get_current_user;
 use crate::api::error::ApiError;
-use crate::api::notes::{
-    get_note, get_note_context, list_notebook_entries, list_notebooks, list_notes, note_stats,
-};
+use crate::api::notes::{get_note, get_note_context, list_notebooks, list_notes, note_stats};
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
 use crate::components::enhance_assets::{EnhanceScript, LightboxAssets, MarkdownStyles};
 use crate::components::mascot::Mascot;
@@ -30,9 +28,7 @@ use crate::components::post::post_content::{
     hydration_skeleton, PostContent, HYDRATION_PLACEHOLDER,
 };
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::public::{
-    NoteReaderSkeleton, NotebookSkeleton, NotesPageSkeleton,
-};
+use crate::components::skeletons::public::{NoteReaderSkeleton, NotesPageSkeleton};
 use crate::components::ui::{
     button_class, use_toast, BottomSheet, Button, ButtonSize, ButtonVariant, Composer,
     ComposerInput, Icon, IconButton, IconName, LoadError, StatusDot, ToastTone,
@@ -1494,371 +1490,12 @@ fn TopicCard(note: Note, book: Option<(i32, String)>) -> impl IntoView {
     }
 }
 
-// ======================= 笔记本目录 =======================
-
-/// 笔记本目录路由，对应 `/notes/book/:id`。
-pub struct NotebookRoute {
-    id: Memo<Option<i32>>,
-    books: RouteData<Vec<Notebook>>,
-    notes: RouteData<NotebookPageEntries>,
-}
-
-/// 笔记本 id 参数：非数字为 `None`（渲染 404）。`data()` 与悬停预取共用。
-fn notebook_id(raw: Option<&str>) -> Option<i32> {
-    raw.and_then(|id| id.parse::<i32>().ok())
-}
-
-/// 笔记本目录页的笔记本列表；source 是笔记本 id，仅用于与 `notes` 共用刷新节奏。
-fn notebook_books(
-    _id: Option<i32>,
-) -> impl Future<Output = PageJson<Vec<Notebook>>> + Send + 'static {
-    fetch_notebooks()
-}
-
-/// 笔记本目录页的第一页条目。
-#[leptos::lazy]
-async fn notebook_notes(id: Option<i32>) -> PageJson<NotebookPageEntries> {
-    PageJson::new(match id {
-        Some(id) => load_notebook_entries(id, 1).await,
-        None => Ok(NotebookPageEntries::default()),
-    })
-}
-
-#[leptos::lazy]
-async fn load_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEntries, ApiError> {
-    list_notebook_entries(id, page).await
-}
-
-#[lazy_route]
-impl LazyRoute for NotebookRoute {
-    fn data() -> Self {
-        let params = use_params_map();
-        let id = Memo::new(move |_| notebook_id(params.read().get("id").as_deref()));
-        Self {
-            id,
-            books: route_data(move || id.get(), notebook_books),
-            notes: route_data(move || id.get(), notebook_notes),
-        }
-    }
-
-    fn view(this: Self) -> AnyView {
-        let NotebookRoute { id, books, notes } = this;
-        view! {
-            <Suspense fallback=|| {
-                view! {
-                    <div class="notebook">
-                        <DelayedSkeleton>
-                            <NotebookSkeleton/>
-                        </DelayedSkeleton>
-                    </div>
-                }
-            }>
-                {move || Suspend::new(async move {
-                    let books = books.await;
-                    let notes = notes.await;
-                    match id.get_untracked() {
-                        Some(id) => {
-                            view! {
-                                <div class="notebook">
-                                    <NotebookPage id books notes/>
-                                </div>
-                            }
-                                .into_any()
-                        }
-                        None => view! { <NotFound/> }.into_any(),
-                    }
-                })}
-            </Suspense>
-        }
-        .into_any()
-    }
-}
-
-impl NotebookRoute {
-    /// 悬停预取：与 `data()` 相同的取数函数与 source；`id` 是路由参数原文。
-    pub fn prefetch_data(id: &str) {
-        let id = notebook_id(Some(id));
-        prefetch_route_data(id, notebook_books);
-        prefetch_route_data(id, notebook_notes);
-    }
-}
-
-/// 笔记本页：目录请求失败时如实提示并可重试，不误报「笔记本不存在」。
-/// 重试与加载更多都是事件处理里的后台请求，结果写进本组件的镜像信号。
-#[component]
-fn NotebookPage(
-    id: i32,
-    books: Result<Vec<Notebook>, ApiError>,
-    notes: Result<NotebookPageEntries, ApiError>,
-) -> impl IntoView {
-    let books = RwSignal::new(books);
-    let notes = RwSignal::new(notes);
-    let books_retrying = RwSignal::new(false);
-    let retry_books = move |_| {
-        books_retrying.set(true);
-        spawn_local(async move {
-            let result = list_notebooks().await;
-            let _ = books.try_set(result);
-            let _ = books_retrying.try_set(false);
-        });
-    };
-
-    move || match books.get() {
-        Err(_) => view! {
-            <Title text="笔记本暂时没能加载 · Yggdrasil"/>
-            <NotebookBack/>
-            <LoadError
-                title="笔记本暂时没能加载"
-                retrying=books_retrying
-                on_retry=retry_books
-            />
-        }
-        .into_any(),
-        Ok(books) => match books.iter().find(|b| b.id == id).cloned() {
-            None => view! {
-                <Title text="笔记本不存在 · Yggdrasil"/>
-                <NotebookBack/>
-                <EmptyState
-                    icon=IconName::BookOpen
-                    title="笔记本不存在"
-                    description="这个笔记本尚未公开、已归档，或已经被移除。"
-                />
-            }
-            .into_any(),
-            Some(book) => {
-                let others: Vec<Notebook> = books.iter().filter(|b| b.id != id).cloned().collect();
-                view! { <NotebookContent id book others notes/> }.into_any()
-            }
-        },
-    }
-}
-
-#[component]
-fn NotebookContent(
-    id: i32,
-    book: Notebook,
-    others: Vec<Notebook>,
-    notes: RwSignal<Result<NotebookPageEntries, ApiError>>,
-) -> impl IntoView {
-    let older = RwSignal::new(Vec::<NotebookNote>::new());
-    let next_page = RwSignal::new(2_i32);
-    let loading_more = RwSignal::new(false);
-    let more_failed = RwSignal::new(false);
-    let notes_retrying = RwSignal::new(false);
-
-    let first_note = move || {
-        notes.with(|notes| {
-            notes
-                .as_ref()
-                .ok()
-                .and_then(|page| page.notes.first())
-                .map(|first| note_route(&first.slug, Some(id)).to_string())
-        })
-    };
-    let on_more = move |_| {
-        loading_more.set(true);
-        more_failed.set(false);
-        spawn_local(async move {
-            match load_notebook_entries(id, next_page.get_untracked()).await {
-                Ok(next) => {
-                    let _ = older.try_update(|o| o.extend(next.notes));
-                    let _ = next_page.try_update(|p| *p += 1);
-                }
-                Err(_) => {
-                    let _ = more_failed.try_set(true);
-                }
-            }
-            let _ = loading_more.try_set(false);
-        });
-    };
-    let retry_notes = move |_| {
-        notes_retrying.set(true);
-        spawn_local(async move {
-            let result = load_notebook_entries(id, 1).await;
-            let _ = notes.try_set(result);
-            let _ = notes_retrying.try_set(false);
-        });
-    };
-
-    // 条目：首屏页加已追加的页；编号随位置，追加只会在末尾增加，键用 (序号, id)。
-    let entries = Memo::new(move |_| {
-        notes.with(|notes| match notes {
-            Ok(page) => {
-                let mut all = page.notes.clone();
-                older.with(|extra| all.extend(extra.iter().cloned()));
-                all.into_iter().enumerate().collect::<Vec<_>>()
-            }
-            Err(_) => Vec::new(),
-        })
-    });
-    let has_more = move || {
-        notes.with(|notes| {
-            notes
-                .as_ref()
-                .is_ok_and(|page| (entries.with(|e| e.len()) as i64) < page.total)
-        })
-    };
-    let state = Memo::new(move |_| {
-        notes.with(|notes| match notes {
-            Ok(page) if !page.notes.is_empty() => 1_u8,
-            Ok(_) => 2,
-            Err(_) => 0,
-        })
-    });
-
-    let description = (!book.description.trim().is_empty())
-        .then(|| view! { <p class="notebook-description">{book.description.clone()}</p> });
-    let others_section = (!others.is_empty()).then(|| {
-        view! {
-            <section class="notebook-others" aria-labelledby="notebook-others-title">
-                <h2 id="notebook-others-title" class="section-label">
-                    "其他笔记本"
-                </h2>
-                <div class="notebook-others-grid">
-                    {others
-                        .into_iter()
-                        .map(|other| {
-                            view! {
-                                <a
-                                    class="notebook-other"
-                                    href=Route::NotebookDetail { id: other.id }.to_string()
-                                >
-                                    <span class="notebook-other-title">{other.title}</span>
-                                    <span class="notebook-other-count tabular-nums">
-                                        {format!("{} 篇", other.note_count)}
-                                    </span>
-                                </a>
-                            }
-                        })
-                        .collect_view()}
-                </div>
-            </section>
-        }
-    });
-
-    view! {
-        <Title text=format!("{} · 笔记本", book.title)/>
-        <NotebookBack/>
-        <header class="notebook-header page-enter">
-            <p class="notebook-label">
-                <Icon name=IconName::BookOpen size=14/>
-                "笔记本"
-            </p>
-            <h1 class="notebook-title">{book.title.clone()}</h1>
-            {description}
-            <p class="notebook-meta tabular-nums">
-                <span>{format!("{} 篇", book.note_count)}</span>
-                <span>"按阅读顺序编排"</span>
-                <span>{format!("更新于 {}", md(&book.updated_at, '.'))}</span>
-            </p>
-            {move || {
-                first_note()
-                    .map(|href| {
-                        view! {
-                            <a class="btn btn-primary btn-lg notebook-start" href=href>
-                                "从第一篇读起"
-                                <Icon name=IconName::ArrowRight size=16/>
-                            </a>
-                        }
-                    })
-            }}
-        </header>
-        {move || match state.get() {
-            1 => {
-                view! {
-                    <ol class="notebook-entries page-enter" style="--enter-index: 1">
-                        <For
-                            each=move || entries.get()
-                            key=|(index, note)| (*index, note.id)
-                            children=move |(index, note)| {
-                                view! {
-                                    <li>
-                                        <NotebookEntry note number=index + 1 book=id/>
-                                    </li>
-                                }
-                            }
-                        />
-                    </ol>
-                    <Show when=has_more>
-                        <div class="notes-more">
-                            <Button
-                                variant=ButtonVariant::Secondary
-                                loading=loading_more
-                                onclick=on_more
-                            >
-                                "加载更多"
-                            </Button>
-                            <Show when=move || more_failed.get()>
-                                <p class="notes-more-error" role="alert">
-                                    "没能加载更多笔记，再试一次。"
-                                </p>
-                            </Show>
-                        </div>
-                    </Show>
-                    <p class="notebook-note">"只列出已发布的笔记。"</p>
-                }
-                    .into_any()
-            }
-            2 => {
-                view! {
-                    <EmptyState
-                        mascot=Mascot::Doze
-                        title="这个笔记本还是空的"
-                        description="发布的笔记加入后会按顺序列在这里。"
-                    />
-                }
-                    .into_any()
-            }
-            _ => {
-                view! {
-                    <LoadError
-                        title="目录暂时没能加载"
-                        retrying=notes_retrying
-                        on_retry=retry_notes
-                    />
-                }
-                    .into_any()
-            }
-        }}
-        {others_section}
-    }
-}
-
 #[component]
 fn NotebookBack() -> impl IntoView {
     view! {
         <a class="notes-back page-back" href=Route::Notes.to_string()>
             <Icon name=IconName::ArrowLeft size=14/>
             "全部笔记"
-        </a>
-    }
-}
-
-#[component]
-fn NotebookEntry(note: NotebookNote, number: usize, book: i32) -> impl IntoView {
-    let updated = md(&note.updated_at, '.');
-    let meta = match note.kind {
-        NoteKind::Topic if note.sections > 0 => {
-            format!("主题笔记 · {} 节 · 更新于 {updated}", note.sections)
-        }
-        NoteKind::Topic => format!("主题笔记 · 更新于 {updated}"),
-        NoteKind::Moment => format!("随记 · {updated}"),
-    };
-    let summary = (!note.summary.trim().is_empty() && !note.title.trim().is_empty())
-        .then(|| view! { <span class="notebook-entry-summary">{note.summary.clone()}</span> });
-    let title = display_title(note.kind, &note.title, &note.summary);
-    view! {
-        <a class="notebook-entry" href=note_route(&note.slug, Some(book)).to_string()>
-            <span class="notebook-entry-number tabular-nums" aria-hidden="true">
-                {format!("{number:02}")}
-            </span>
-            <span class="notebook-entry-main">
-                <span class="notebook-entry-title">{title}</span>
-                {summary} <span class="notebook-entry-meta tabular-nums">{meta}</span>
-            </span>
-            <span class="notebook-entry-arrow" aria-hidden="true">
-                <Icon name=IconName::ArrowRight size=15/>
-            </span>
         </a>
     }
 }
@@ -2694,24 +2331,5 @@ mod tests {
         assert!(html.contains(r#"href="/notes/n4?book=2""#));
         assert!(html.contains("3 节 · 更新于 10.15"));
         assert!(html.contains("note-topic-book"));
-    }
-
-    #[test]
-    fn notebook_entry_numbers_and_describes_each_kind() {
-        let moment = NotebookNote {
-            id: 5,
-            slug: "n5".into(),
-            kind: NoteKind::Moment,
-            title: "标题".into(),
-            summary: "摘要".into(),
-            sections: 0,
-            updated_at: note(5, 15, 9).updated_at,
-        };
-        let html =
-            Owner::new().with(|| view! { <NotebookEntry note=moment number=3 book=9/> }.to_html());
-        assert!(html.contains(r#"href="/notes/n5?book=9""#));
-        assert!(html.contains("03"));
-        assert!(html.contains("随记 · 10.15"));
-        assert!(html.contains("notebook-entry-summary"));
     }
 }

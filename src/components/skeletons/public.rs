@@ -119,36 +119,6 @@ pub fn NotesPageSkeleton() -> impl IntoView {
     }
 }
 
-/// 笔记本页占位：标题、简介、开始阅读按钮与条目列表。
-#[component]
-pub fn NotebookSkeleton() -> impl IntoView {
-    view! {
-        <div role="status" aria-label="正在加载笔记本">
-            <div aria-hidden="true">
-                <SkeletonBox height="0.75rem" width="5rem"/>
-                <SkeletonBox height="2.25rem" width="14rem" style="--skeleton-margin-top: 2rem"/>
-                <SkeletonBox height="1rem" width="100%" style="--skeleton-margin-top: 1rem"/>
-                <SkeletonBox height="2.5rem" width="9rem" radius="10px" style="--skeleton-margin-top: 1.5rem"/>
-                <div class="notebook-entries">
-                    {(0..4)
-                        .map(|_| {
-                            view! {
-                                <div class="notebook-entry">
-                                    <SkeletonBox height="1.25rem" width="1.75rem"/>
-                                    <div>
-                                        <SkeletonBox height="1.25rem" width="calc(3 / 5 * 100%)"/>
-                                        <SkeletonBox height="0.75rem" width="100%" style="--skeleton-margin-top: 0.75rem"/>
-                                    </div>
-                                </div>
-                            }
-                        })
-                        .collect_view()}
-                </div>
-            </div>
-        </div>
-    }
-}
-
 /// 阅读页占位：左栏目录与正文。
 #[component]
 pub fn NoteReaderSkeleton() -> impl IntoView {
@@ -174,20 +144,17 @@ pub fn NoteReaderSkeleton() -> impl IntoView {
     }
 }
 
-/// 前台笔记路径的三种版式。
+/// 仍使用客户端路由的前台笔记版式。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NotesLayout {
     /// `/notes`：笔记列表。
     List,
-    /// `/notes/book/:id`：笔记本。
-    Notebook,
     /// `/notes/:slug`：单篇笔记。
     Note,
 }
 
 /// 按路径区分版式；忽略查询串、片段与结尾的 `/`。
-/// 与路由表一致：`/notes/book/:id` 恰好两段才是笔记本，其余单段 `/notes/<x>` 都是笔记
-/// （含 slug 恰为 `book` 的笔记）。
+/// `/notes/<x>` 是单篇笔记，含 slug 恰为 `book` 的笔记。
 fn notes_layout(path: &str) -> NotesLayout {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let mut segments = path
@@ -195,9 +162,8 @@ fn notes_layout(path: &str) -> NotesLayout {
         .unwrap_or_default()
         .split('/')
         .filter(|segment| !segment.is_empty());
-    match (segments.next(), segments.next(), segments.next()) {
-        (Some("book"), Some(_), None) => NotesLayout::Notebook,
-        (Some(_), None, _) => NotesLayout::Note,
+    match (segments.next(), segments.next()) {
+        (Some(_), None) => NotesLayout::Note,
         _ => NotesLayout::List,
     }
 }
@@ -212,12 +178,6 @@ pub fn NotesRouteSkeleton(#[prop(into)] path: String) -> impl IntoView {
             </div>
         }
         .into_any(),
-        NotesLayout::Notebook => view! {
-            <div class="notebook">
-                <NotebookSkeleton/>
-            </div>
-        }
-        .into_any(),
         NotesLayout::List => view! { <NotesPageSkeleton/> }.into_any(),
     }
 }
@@ -227,10 +187,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn notes_layout_distinguishes_list_notebook_and_note() {
+    fn notes_layout_distinguishes_list_and_note() {
         assert_eq!(notes_layout("/notes"), NotesLayout::List);
         assert_eq!(notes_layout("/notes/"), NotesLayout::List);
-        assert_eq!(notes_layout("/notes/book/3"), NotesLayout::Notebook);
         assert_eq!(notes_layout("/notes/hello"), NotesLayout::Note);
         assert_eq!(notes_layout("/notes/hello?book=3"), NotesLayout::Note);
         assert_eq!(notes_layout("/notes/book"), NotesLayout::Note);
@@ -243,7 +202,6 @@ mod tests {
             let path = path.to_string();
             Owner::new().with(|| view! { <NotesRouteSkeleton path=path/> }.to_html())
         };
-        assert!(html("/notes/book/3").contains(r#"class="notebook""#));
         assert!(html("/notes/hello").contains("note-reader"));
         assert!(html("/notes").contains("notes-header"));
     }

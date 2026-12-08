@@ -27,6 +27,7 @@ const DOCUMENT_ROUTES = new Set([
   '/archives',
   '/changelog',
   '/friends',
+  '/notes/book/1',
   '/page/2',
   '/post/split-a',
   '/search',
@@ -39,6 +40,7 @@ const SIZE_ROUTES = [
   '/archives',
   '/tags/split',
   '/notes',
+  '/notes/book/1',
   '/about',
   '/about/writing',
   '/friends',
@@ -197,6 +199,8 @@ INSERT INTO posts(id,author_id,title,slug,content_md,content_html,toc_html,statu
 BEGIN;
 INSERT INTO notes(id,owner_id,slug,version,published_version,published_at) SELECT n,1,'split-moment-' || n,1,1,NOW() FROM generate_series(1,2) n;
 INSERT INTO note_revisions(note_id,version,kind,title,content_md,content_html,summary) SELECT n,1,'moment','水合随记 ' || n,'随记水合正文 ' || n,'<p>随记水合正文 ' || n || '</p>','随记水合正文 ' || n FROM generate_series(1,2) n;
+INSERT INTO notebooks(id,owner_id,title,is_public) VALUES (1,1,'发布验收笔记本',true);
+INSERT INTO notebook_notes(notebook_id,note_id,position) VALUES (1,1,1),(1,2,2);
 SELECT setval('notes_id_seq',2);
 COMMIT;
 SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval('tags_id_seq',1);`,
@@ -664,6 +668,15 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     });
 
     const notesHead = (await (await fetch(`${base}/notes`)).text()).split('</head>', 1)[0];
+    const notebook = await fetch(`${base}/notes/book/1`);
+    const notebookBody = await notebook.text();
+    check(
+      '3 单页笔记本直达含目录与阅读链接，无分页脚本或水合数据',
+      notebook.ok() &&
+        notebookBody.includes('href="/notes/split-moment-1?book=1"') &&
+        !notebookBody.includes('yggdrasil-notebook.js') &&
+        !notebookBody.includes('__RESOLVED_RESOURCES'),
+    );
     check(
       '3 笔记 SSR：head 含正文增强脚本与灯箱资源',
       [

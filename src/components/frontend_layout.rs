@@ -37,7 +37,7 @@ use crate::utils::error::is_not_found;
 /// 纯数据分类，与渲染分离以便单测；渲染见 [`route_skeleton`]。
 #[derive(Debug, Clone, PartialEq)]
 enum SkeletonKind {
-    /// 笔记索引、笔记本与单篇笔记（`/notes` 及其子路径）。
+    /// 笔记索引与单篇笔记。
     Notes,
     /// 组件图鉴及其详情。
     Showcase,
@@ -90,7 +90,10 @@ fn pending_target(target: &str, rendered: &str) -> Option<String> {
         return None;
     }
     match match_route(target)? {
-        RouteTarget::Login | RouteTarget::Register | RouteTarget::Admin(_) => None,
+        RouteTarget::Login
+        | RouteTarget::Register
+        | RouteTarget::Notebook { .. }
+        | RouteTarget::Admin(_) => None,
         _ => Some(target.to_string()),
     }
 }

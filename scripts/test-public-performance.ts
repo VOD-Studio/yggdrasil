@@ -457,17 +457,26 @@ async function verifyNoteStream(page: Page, base: string) {
 
   const book = await page.goto(`${base}/notes/book/1`);
   assert(book && book.ok());
-  assert(!(await book.text()).includes(marker));
-  await hydrated(page);
+  const catalog = await book.text();
+  assert(!catalog.includes(marker));
+  assert(!catalog.includes('application/wasm'));
+  await waitPageReady(page);
   assert.equal(await page.locator('.notebook-entry').count(), 20);
-  const nextEntries = page.waitForResponse((r) =>
-    new URL(r.url()).pathname.endsWith('/api/list_notebook_entries'),
-  );
-  await page.getByRole('button', { name: '加载更多' }).click();
+  const more = page.getByRole('button', { name: '加载更多' });
+  const fragment = '**/api/notes/book/1/entries-html?page=2';
+  await page.route(fragment, (route) => route.fulfill({ status: 503 }));
+  await more.click();
+  await page.getByText('没能加载更多笔记，再试一次。').waitFor();
+  assert.equal(await page.locator('.notebook-entry').count(), 20);
+  await page.unroute(fragment);
+  const nextEntries = page.waitForResponse(fragment);
+  await more.click();
   const next = await nextEntries;
   assert(next.ok());
   assert(!(await next.text()).includes('content_html'));
   await page.waitForFunction(() => document.querySelectorAll('.notebook-entry').length === 22);
+  await more.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.notebook-entry-number').last().textContent(), '22');
 }
 
 async function verifyNotebookCache(bases: string[]) {

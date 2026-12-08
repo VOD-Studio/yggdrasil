@@ -215,6 +215,12 @@ async fn list_rows(
     client.query(&sql, params).await.map_err(AppError::query)
 }
 
+const NOTEBOOK_PAGE_SIZE: i64 = 20;
+
+pub(crate) fn notebook_entries_offset(page: i32) -> i64 {
+    i64::from(page.clamp(1, 100_000) - 1) * NOTEBOOK_PAGE_SIZE
+}
+
 pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEntries, AppError> {
     const FROM: &str = "FROM notebook_notes bn
         JOIN notebooks b ON b.id=bn.notebook_id
@@ -227,13 +233,13 @@ pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEnt
         .await
         .map_err(AppError::query)?
         .get(0);
-    let offset = i64::from(page.clamp(1, 100_000) - 1) * 20;
+    let offset = notebook_entries_offset(page);
     let notes = client
         .query(
             &format!(
                 "SELECT n.id, n.slug, r.kind, r.title, r.summary, r.created_at,
                         CASE WHEN r.kind='topic' THEN r.toc_html ELSE '' END AS toc_html
-                 {FROM} ORDER BY bn.position, r.created_at DESC, n.id DESC LIMIT 20 OFFSET $2"
+                 {FROM} ORDER BY bn.position, r.created_at DESC, n.id DESC LIMIT {NOTEBOOK_PAGE_SIZE} OFFSET $2"
             ),
             &[&id, &offset],
         )
