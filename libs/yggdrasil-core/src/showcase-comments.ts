@@ -1,4 +1,5 @@
 import { loadBrowserLibrary } from './browser-library';
+import { relativeCommentTime } from './comment-storage';
 import type { Fixture } from './showcase-controls';
 
 const forms = '.comment-form';
@@ -87,17 +88,29 @@ export function bindShowcaseComments(
     sync();
   }
 
-  function pending(form: HTMLElement, markdown: string, author: string, parent?: HTMLElement) {
+  function pending(
+    form: HTMLElement,
+    markdown: string,
+    author: string,
+    website: string | undefined,
+    parent?: HTMLElement,
+  ) {
     const scope = form.closest<HTMLElement>('.showcase-comment-demo') ?? content;
     let list = scope.querySelector<HTMLElement>('.comment-list');
     if (!list) {
       list = document.createElement('div');
       list.className = 'comment-list';
-      form.after(list);
+      const empty = scope.querySelector('.comment-empty');
+      if (empty) empty.replaceWith(list);
+      else form.after(list);
     }
     const entry = document.createElement('div');
     const child = Boolean(parent);
     entry.className = `comment${child ? ' is-child' : ''} is-pending`;
+    if (parent?.classList.contains('is-child')) {
+      const indent = Number(parent.style.getPropertyValue('--comment-indent'));
+      entry.style.setProperty('--comment-indent', String(Math.min(indent + 1, 4)));
+    }
     const avatar = document.createElement('span');
     avatar.className = 'comment-avatar avatar-initial';
     avatar.textContent = Array.from(author)[0]?.toUpperCase() ?? '?';
@@ -105,26 +118,52 @@ export function bindShowcaseComments(
     main.className = 'comment-main';
     const title = document.createElement('div');
     title.className = 'comment-head';
-    const name = document.createElement('span');
+    const name =
+      website && /^https?:\/\//i.test(website)
+        ? document.createElement('a')
+        : document.createElement('span');
     name.className = 'comment-author';
     name.textContent = author;
+    if (name instanceof HTMLAnchorElement && website) {
+      name.href = website;
+      name.rel = 'nofollow noopener';
+      name.target = '_blank';
+    }
     const badge = document.createElement('span');
     badge.className = 'comment-badge is-pending';
-    badge.textContent = '待审核';
+    badge.title = '刚提交的评论只有你自己能看到，审核通过后对所有人显示。';
+    badge.textContent = '审核中';
     const time = document.createElement('time');
     time.className = 'comment-time';
     time.dateTime = new Date().toISOString();
-    time.textContent = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' })
-      .format(new Date())
-      .replace('/', '-');
-    title.append(name, badge, time);
+    time.title = time.dateTime;
+    time.textContent = relativeCommentTime(time.dateTime);
+    title.append(name, time, badge);
     const body = document.createElement('div');
     body.className = 'comment-body';
-    body.textContent = markdown;
+    for (const [index, line] of markdown.split('\n').entries()) {
+      if (index > 0) body.append(document.createElement('br'));
+      body.append(line);
+    }
     main.append(title, body);
     entry.append(avatar, main);
-    if (parent) parent.after(entry);
-    else list.prepend(entry);
+    if (parent) {
+      const depth = parent.classList.contains('is-child')
+        ? Number(parent.style.getPropertyValue('--comment-indent')) + 1
+        : 0;
+      let next = parent.nextElementSibling as HTMLElement | null;
+      while (
+        next?.classList.contains('is-child') &&
+        Number(next.style.getPropertyValue('--comment-indent')) + 1 > depth
+      ) {
+        next = next.nextElementSibling as HTMLElement | null;
+      }
+      list.insertBefore(entry, next);
+    } else {
+      list.append(entry);
+    }
+    const count = scope.querySelector('.comment-count');
+    if (count) count.textContent = String(Number(count.textContent) + 1);
   }
 
   function bindForm(form: HTMLElement, life: AbortSignal, initial: string) {
@@ -139,17 +178,27 @@ export function bindShowcaseComments(
     );
     const author = form.querySelector<HTMLInputElement>('input[placeholder="昵称"]');
     const email = form.querySelector<HTMLInputElement>('input[type="email"]');
-    const status = form.querySelector<HTMLElement>('.comment-bar-start')!;
-    function notice(message: string) {
-      let row = status.querySelector<HTMLElement>('[data-demo-comment-message]');
+    const website = form.querySelector<HTMLInputElement>('input[type="url"]');
+    function notice(message: string, success = false) {
+      let row = form.querySelector<HTMLElement>('.comment-form-message');
       if (!row) {
-        row = document.createElement('span');
-        row.dataset.demoCommentMessage = '';
-        row.className = 'comment-notice';
-        row.setAttribute('role', 'status');
-        status.prepend(row);
+        row = document.createElement('div');
+        row.className = 'comment-form-message';
+        row.setAttribute('aria-live', 'polite');
+        form.prepend(row);
       }
-      row.textContent = message;
+      const alert = document.createElement('div');
+      alert.className = 'alert form-alert';
+      alert.dataset.tone = success ? 'success' : 'danger';
+      alert.setAttribute('role', success ? 'status' : 'alert');
+      const icon = document.querySelector<HTMLTemplateElement>(
+        `[data-showcase-alert-icon="${success ? 0 : 1}"]`,
+      );
+      if (icon) alert.append(icon.content.cloneNode(true));
+      const text = document.createElement('span');
+      text.textContent = message;
+      alert.append(text);
+      row.replaceChildren(alert);
     }
 
     async function load() {
@@ -183,26 +232,28 @@ export function bindShowcaseComments(
       'click',
       () => {
         if (!text.trim()) {
-          notice('请输入评论内容');
+          notice('请填写评论内容');
           return;
         }
         if (!author?.value.trim() || !email?.value.trim()) {
-          notice('请填写昵称与邮箱');
+          notice('请填写昵称和邮箱');
           return;
         }
-        pending(form, text.trim(), author.value.trim(), form === reply ? replyOwner : undefined);
+        if (slug === 'comment-form' || slug === 'comment-section') {
+          pending(
+            form,
+            text,
+            author.value,
+            website?.value,
+            form === reply ? replyOwner : undefined,
+          );
+        }
         const message = '已加入本地演示列表，内容不会保存';
         if (form === reply) {
+          if (replyOwner) drafts.delete(replyOwner);
           closeReply(false);
-          const main = content.querySelector<HTMLElement>('.comment-bar-start');
-          if (main) {
-            const result = document.createElement('span');
-            result.className = 'comment-notice';
-            result.textContent = message;
-            main.prepend(result);
-          }
         } else {
-          notice(message);
+          notice(message, true);
           text = '';
           void editor?.setMarkdown('');
         }

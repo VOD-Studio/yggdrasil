@@ -912,16 +912,21 @@ async function interactions(page: Page, onlyModalResets = false) {
 
   await goto(page, '/about/components/comment-form');
   const form = page.getByRole('form', { name: '发表评论' });
+  await btn(form, '发表', true).click();
+  await form.getByRole('alert').getByText('请填写评论内容').waitFor();
   await fillCommentAuthor(form);
   await form.locator('.ProseMirror').fill('这是一条本地演示评论。');
   await btn(form, '发表', true).click();
   await page.getByText('已加入本地演示列表').waitFor();
   await page.getByText('这是一条本地演示评论').waitFor();
+  await page.locator('.comment.is-pending').getByText('审核中').waitFor();
   await page.locator('.showcase-reset').click();
   assert.equal(await page.getByText('这是一条本地演示评论').count(), 0);
   pass('comment form local submit and reset');
 
   await goto(page, '/about/components/comment-section');
+  const commentCount = page.locator('.comment-count');
+  const initialCount = Number(await commentCount.textContent());
   const replyBtn = btn(page, '回复 青禾 的评论').first();
   await replyBtn.click();
   const reply = page.getByRole('form', { name: '回复评论' });
@@ -932,6 +937,7 @@ async function interactions(page: Page, onlyModalResets = false) {
   await fillCommentAuthor(reply);
   await btn(reply, '回复', true).click();
   await page.getByText('本地回复草稿').waitFor();
+  assert.equal(Number(await commentCount.textContent()), initialCount + 1);
   pass('comment reply draft survives cancel and submits locally');
 
   await goto(page, '/about/components/post-content');
