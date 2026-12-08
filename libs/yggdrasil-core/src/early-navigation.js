@@ -20,7 +20,10 @@
   };
   const isFrontend = (path) => !/^\/(?:admin(?:\/|$)|login$|register$)/.test(path);
   const isPostIndex = (path) =>
-    path === '/' || path === '/archives' || /^\/(?:tags\/[^/]+|page\/[+-]?\d+)$/.test(path);
+    path === '/' ||
+    path === '/archives' ||
+    path === '/search' ||
+    /^\/(?:tags\/[^/]+|page\/[+-]?\d+)$/.test(path);
   const isPost = (path) => /^\/post\/[^/]+$/.test(path);
   let clearTransition;
   const applyTransition = (transition, activation, incoming) => {

@@ -22,9 +22,7 @@ use crate::components::palette::use_search_palette_provider;
 use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::public::{
-    NotesRouteSkeleton, PostDetailSkeleton, SearchSkeleton,
-};
+use crate::components::skeletons::public::{NotesRouteSkeleton, PostDetailSkeleton};
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
 use crate::navigation::use_rendered_route;
@@ -41,8 +39,6 @@ use crate::utils::error::is_not_found;
 enum SkeletonKind {
     /// 笔记索引、笔记本与单篇笔记（`/notes` 及其子路径）。
     Notes,
-    /// 搜索。
-    Search,
     /// 文章详情。
     PostDetail,
     /// 组件图鉴及其详情。
@@ -66,17 +62,13 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
     if is_showcase_path(path) {
         return SkeletonKind::Showcase;
     }
-    match path {
-        "/search" => SkeletonKind::Search,
-        _ => SkeletonKind::Fallback,
-    }
+    SkeletonKind::Fallback
 }
 
 /// 路径对应的骨架屏，立即渲染。
 fn skeleton_view(path: &str) -> AnyView {
     match skeleton_kind(path) {
         SkeletonKind::Notes => view! { <NotesRouteSkeleton path=path.to_string()/> }.into_any(),
-        SkeletonKind::Search => view! { <SearchSkeleton/> }.into_any(),
         SkeletonKind::PostDetail => view! { <PostDetailSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
             view! { <div class="showcase-loading" role="status">"正在翻开组件图鉴…"</div> }
@@ -292,7 +284,6 @@ mod tests {
         assert_eq!(skeleton_kind("/notes"), SkeletonKind::Notes);
         assert_eq!(skeleton_kind("/notes/book/3"), SkeletonKind::Notes);
         assert_eq!(skeleton_kind("/notes/some-note"), SkeletonKind::Notes);
-        assert_eq!(skeleton_kind("/search"), SkeletonKind::Search);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::PostDetail);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
         assert_eq!(
@@ -305,6 +296,7 @@ mod tests {
     fn skeleton_kind_falls_back_for_other_routes() {
         assert_eq!(skeleton_kind("/"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/about"), SkeletonKind::Fallback);
+        assert_eq!(skeleton_kind("/search"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/page/abc"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/no-such-page"), SkeletonKind::Fallback);
     }

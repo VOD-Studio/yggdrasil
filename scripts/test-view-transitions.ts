@@ -589,7 +589,7 @@ async function runPublic(state: BrowserState) {
   const beforeTitles = await page.locator('.search-result-title').allTextContents();
   console.log(
     'PASS search-detail-back',
-    JSON.stringify(await titleRoundTrip(page, 'a.search-result')),
+    JSON.stringify(await documentTitleRoundTrip(page, 'a.search-result')),
   );
   assert.equal(await searchInput.inputValue(), SEARCH_QUERY);
   assert.deepEqual(await page.locator('.search-result-title').allTextContents(), beforeTitles);
@@ -623,10 +623,10 @@ async function runPublic(state: BrowserState) {
   await page.evaluate(() => {
     __routeTransitions.push('/notes');
     __routeTransitions.push(window.location.pathname);
-    __routeTransitions.push('/search');
+    __routeTransitions.push('/about/components');
   });
-  await ready(page, '/search');
-  assert.equal(await searchInput.count(), 1);
+  await ready(page, '/about/components');
+  await page.locator('.showcase-gallery').waitFor();
   console.log('PASS rapid-programmatic-navigation');
 
   await page.evaluate(() => {
@@ -756,21 +756,38 @@ const shareMeta = () =>
     );
   });
 
-async function searchResult(page: Page) {
-  await push(page, '/search');
-  const input = page.locator('#article-search');
-  await input.fill(SEARCH_QUERY);
-  await input.press('Enter');
-  const link = page.locator('a.search-result').first();
-  await link.waitFor();
-  await settle(page);
-  return link;
+async function legacyArticleLink(page: Page) {
+  const article = await firstPost(page).evaluate((link: HTMLAnchorElement) => ({
+    href: link.getAttribute('href')!,
+    id: link.dataset.vtPostLink!,
+    title: link.querySelector('[data-vt-role="title"]')!.textContent!,
+  }));
+  await push(page, '/about/components/button');
+  await waitPageReady(page);
+  await page.locator('.showcase-detail').waitFor();
+  // 用仍具备分包导航的页面承载测试链接，复现列表进入文章的分包与预取。
+  await page.evaluate(({ href, id, title }) => {
+    const list = document.createElement('section');
+    list.dataset.vtList = 'true';
+    const link = document.createElement('a');
+    link.href = href;
+    link.dataset.vtPostLink = id;
+    link.dataset.vtFixture = '';
+    const text = document.createElement('span');
+    text.dataset.vtPostId = id;
+    text.dataset.vtRole = 'title';
+    text.textContent = title;
+    link.append(text);
+    list.append(link);
+    document.querySelector('main')!.prepend(list);
+  }, article);
+  return page.locator('a[data-vt-fixture]');
 }
 
 const slowResponse = () =>
   withScenario(
     async ({ page, errors }) => {
-      const link = await searchResult(page);
+      const link = await legacyArticleLink(page);
       const calls = await callCount(page);
       await link.click();
       const early = await awaitTransitionUpdate(page, calls);
@@ -797,7 +814,7 @@ const prefetch = () =>
       if (r.url().includes('/api/get_public_post_by_slug')) apiRequests.push(r.url());
     });
     await delayRoute(page, '**/api/get_public_post_by_slug*', 800);
-    const link = await searchResult(page);
+    const link = await legacyArticleLink(page);
     await link.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
     const chunk = page.waitForResponse((r) => /split___post_route_view_.*\.wasm/.test(r.url()));
     const data = page.waitForResponse((r) => r.url().includes('/api/get_public_post_by_slug'));
@@ -816,7 +833,7 @@ const prefetch = () =>
 
 // 目标页分包超出 300ms 预算：协调器跳过空过渡，旧正文淡出，新页进场且不重播。
 async function runChunkLateFadeOut({ page, errors }: BrowserState) {
-  const link = await searchResult(page);
+  const link = await legacyArticleLink(page);
   await delayWasm(page, 1200);
   await page.evaluate(() => {
     const frames: TransitionFrame[] = [];
@@ -914,7 +931,7 @@ async function chunkLate() {
   await withScenario(runChunkLateFadeOut);
   // 旧页面已滚到页底时，路由骨架仍须在视口内（sticky 槽位贴在页头下方）。
   await withScenario(async ({ page, errors }) => {
-    await searchResult(page);
+    await legacyArticleLink(page);
     await delayWasm(page, 1200);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await assertLateChunkSkeleton(page, {
@@ -947,12 +964,12 @@ async function chunkInterrupted(kind: 'back' | 'push') {
   const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
   const chunk = /\/pkg\/split___notes_route_view_.*\.wasm(?:\?|$)/;
   await withScenario(
-    async ({ page, errors, consoleErrors }) => {
+    async ({ page, errors, consoleErrors, httpErrors }) => {
       const clickNav = async (href: string) => {
         await page.locator(`.site-nav a[href="${href}"]`).click();
         await ready(page, href);
       };
-      const link = await searchResult(page);
+      const link = await legacyArticleLink(page);
       const href = await link.getAttribute('href');
       assert(href);
       const original = await page.evaluate(() => ({
@@ -971,7 +988,7 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       assert.equal(
         await page.locator('[data-vt-route]').getAttribute('data-vt-route'),
         original.route,
-        'blocked destination must not replace the search DOM',
+        'blocked destination must preserve the current document',
       );
 
       const recoveredRoute = kind === 'back' ? original.route : href;
@@ -991,7 +1008,11 @@ async function chunkInterrupted(kind: 'back' | 'push') {
 
       const assertClean = (phase: string) => {
         assert.deepEqual(errors, [], `${kind}: ${phase} must not panic`);
-        assert.deepEqual(consoleErrors, [], `${kind}: ${phase} must not log errors`);
+        assert.deepEqual(
+          consoleErrors,
+          [],
+          `${kind}: ${phase} must not log errors (${httpErrors.map((error) => error.url).join(', ')})`,
+        );
       };
       // 中断后才释放旧请求，迟到的分包不能覆盖当前页或破坏下一次导航。
       const response = page.waitForResponse(chunk);

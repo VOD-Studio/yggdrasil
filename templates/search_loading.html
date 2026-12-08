@@ -1,0 +1,13 @@
+<div class="search-skeleton" role="status" aria-label="正在搜索">
+    <div aria-hidden="true">
+        <div class="skeleton" style="--skeleton-width: 9rem; --skeleton-height: 1rem; --skeleton-margin-bottom: 1rem"></div>
+        {% for width in [62, 78, 54, 70] %}
+        <div class="search-result search-result-skeleton">
+            <div class="skeleton" style="width: {{ width }}%; --skeleton-height: 1rem"></div>
+            <div class="skeleton" style="--skeleton-width: 100%; --skeleton-height: 0.75rem; --skeleton-margin-top: 0.75rem"></div>
+            <div class="skeleton" style="--skeleton-width: calc(4 / 5 * 100%); --skeleton-height: 0.75rem; --skeleton-margin-top: 0.5rem"></div>
+            <div class="skeleton" style="--skeleton-width: 10rem; --skeleton-height: 0.75rem; --skeleton-margin-top: 0.75rem"></div>
+        </div>
+        {% endfor %}
+    </div>
+</div>

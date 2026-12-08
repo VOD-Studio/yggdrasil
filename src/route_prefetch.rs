@@ -16,13 +16,13 @@ pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
         RouteTarget::Notebook { .. } => &["notebook"],
         RouteTarget::Note { .. } => &["note"],
         RouteTarget::Post { .. } => &["post"],
-        RouteTarget::Search => &["search"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Home { .. }
         | RouteTarget::Archives
         | RouteTarget::Tag { .. }
         | RouteTarget::Friends
+        | RouteTarget::Search
         | RouteTarget::WritingGuide
         | RouteTarget::About
         | RouteTarget::Changelog
@@ -89,7 +89,6 @@ mod wasm {
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
     use crate::pages::notes::{NoteRoute, NotebookRoute, NotesRoute};
     use crate::pages::post_detail::PostRoute;
-    use crate::pages::search::SearchRoute;
     use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
@@ -101,13 +100,13 @@ mod wasm {
             RouteTarget::Notebook { .. } => spawn_local(NotebookRoute::preload()),
             RouteTarget::Note { .. } => spawn_local(NoteRoute::preload()),
             RouteTarget::Post { .. } => spawn_local(PostRoute::preload()),
-            RouteTarget::Search => spawn_local(SearchRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Home { .. }
             | RouteTarget::Archives
             | RouteTarget::Tag { .. }
             | RouteTarget::Friends
+            | RouteTarget::Search
             | RouteTarget::WritingGuide
             | RouteTarget::About
             | RouteTarget::Changelog

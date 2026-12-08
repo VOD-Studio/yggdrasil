@@ -1,0 +1,2 @@
+{% import "search_results.html" as search %}
+<template data-search-response data-status="{{ body.status }}">{{ search::output(body) }}</template>

@@ -117,11 +117,20 @@ async function verifyHome(page: Page, base: string) {
   }
 
   const search = page.locator('.home-search input');
+  const searchRequests = log.requests.length;
+  const searchWasm = log.wasm.length;
+  const searchUrl = `${base}/search?q=${encodeURIComponent('归档文章')}`;
+  const searchDocument = page.waitForResponse(
+    (res) => res.url() === searchUrl && res.request().isNavigationRequest(),
+  );
   await search.fill('  归档文章  ');
   await search.press('Enter');
-  await page.waitForURL(`${base}/search?q=${encodeURIComponent('归档文章')}`);
+  assert((await (await searchDocument).text()).includes('id="search-result-0"'));
+  await waitPageReady(page);
   assert.equal(await page.locator('#article-search').inputValue(), '归档文章');
   await page.locator('a.search-result').first().waitFor();
+  assert.equal(log.wasm.length, searchWasm);
+  assert(!log.requests.slice(searchRequests).some((url) => url.startsWith('/api/')));
 
   const requests = log.requests.length;
   const wasm = log.wasm.length;

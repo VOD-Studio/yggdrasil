@@ -1,0 +1,27 @@
+{% extends "public.html" %}
+{% import "icons.html" as icons %}
+{% import "search_results.html" as search %}
+{% import "load_error.html" as feedback %}
+
+{% block public_head %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+
+{% block main %}
+<div class="search-page" data-search-fragment="{{ fragment_url }}" data-submitted="{{ body.query }}">
+    <h1 class="search-title page-enter">搜索</h1>
+    <form class="search-composer page-enter" style="--enter-index: 1" role="search" action="/search" method="get">
+        <div class="composer">
+            {{ icons::icon(crate::components::ui::IconName::Search, 18) }}
+            <label class="sr-only" for="article-search">搜索文章</label>
+            <input id="article-search" class="composer-input" type="search" name="q" enterkeyhint="search" autocomplete="off" maxlength="200" placeholder="标题、摘要或标签…" value="{{ body.query }}">
+            <button class="btn btn-xs btn-icon btn-ghost search-clear" type="button" aria-label="清空搜索"{% if body.query.is_empty() %} hidden{% endif %}>{{ icons::icon(crate::components::ui::IconName::X, 14) }}</button>
+            <button class="composer-send" type="submit" aria-label="搜索"{% if body.query.is_empty() %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::ArrowRight, 16) }}</button>
+        </div>
+    </form>
+    <p class="sr-only" role="status" aria-live="polite" data-search-status>{{ body.status }}</p>
+    <section class="search-content" data-vt-list="true" aria-label="搜索结果" aria-busy="false">{{ search::output(body) }}</section>
+    <template data-search-loading>{% include "search_loading.html" %}</template>
+    <template data-search-error>{{ feedback::load_error("搜索暂时未能完成", "page-enter") }}</template>
+</div>
+{% endblock %}

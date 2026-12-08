@@ -42,6 +42,8 @@ pub const FRIENDS_JS: &str = "/yggdrasil-core/yggdrasil-friends.js";
 pub const ARCHIVES_JS: &str = "/yggdrasil-core/yggdrasil-archives.js";
 /// 首页的搜索提交、历史位置和文章区重试。
 pub const HOME_JS: &str = "/yggdrasil-core/yggdrasil-home.js";
+/// 全文搜索的输入与结果交互。
+pub const SEARCH_PAGE_JS: &str = "/yggdrasil-core/yggdrasil-search-page.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -67,6 +69,7 @@ pub const ALL: &[&str] = &[
     FRIENDS_JS,
     ARCHIVES_JS,
     HOME_JS,
+    SEARCH_PAGE_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

@@ -28,6 +28,7 @@ const DOCUMENT_ROUTES = new Set([
   '/changelog',
   '/friends',
   '/page/2',
+  '/search',
   '/tags/split',
 ]);
 const SIZE_ROUTES = [

@@ -221,9 +221,8 @@ pub(crate) async fn list_public_tags() -> Result<TagListResponse, ApiError> {
     })
 }
 
-pub(crate) fn ranked_tags(
-    mut tags: Vec<crate::models::post::Tag>,
-) -> Vec<crate::models::post::Tag> {
+#[cfg(feature = "server")]
+fn ranked_tags(mut tags: Vec<crate::models::post::Tag>) -> Vec<crate::models::post::Tag> {
     tags.retain(|tag| tag.post_count > 0);
     tags.sort_by(|a, b| {
         b.post_count

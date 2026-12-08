@@ -15,6 +15,7 @@ mod list;
 pub(crate) mod queries;
 mod read;
 mod rebuild;
+#[cfg(feature = "server")]
 mod search;
 #[cfg(feature = "server")]
 pub(crate) mod service;
@@ -36,7 +37,6 @@ pub use batch::batch_posts;
 pub use editor::{check_markdown_roundtrip, render_mermaid_preview};
 #[cfg(feature = "server")]
 pub(crate) use list::list_public_tags;
-pub(crate) use list::ranked_tags;
 #[cfg(feature = "server")]
 pub use list::{get_posts_by_tag, list_published_posts};
 /// 文章列表与标签云查询。
@@ -48,7 +48,6 @@ pub use read::{get_post_by_id, get_post_by_slug, get_post_preview, get_public_po
 /// 重新渲染文章的 Markdown HTML 与目录（批量 / 单篇）。
 pub use rebuild::{rebuild_content_html, rebuild_post_content_html};
 /// 全文搜索已发布文章。
-pub use search::search_posts;
 #[cfg(feature = "server")]
 pub(crate) use search::search_posts_request;
 /// 获取文章统计信息。
