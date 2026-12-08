@@ -9,6 +9,7 @@ mod changelog;
 mod friends;
 mod home;
 pub(crate) mod not_found;
+mod note_reader;
 mod notebook;
 mod public;
 mod search;
@@ -22,7 +23,7 @@ use axum::Router;
 use crate::static_assets;
 
 pub(crate) const DOCUMENT_ROUTES: &str =
-    "/ /about /about/writing /archives /changelog /friends /login /notes/book/* /page/* /post/* /register /search /tags /tags/*";
+    "/ /about /about/writing /archives /changelog /friends /login /notes/* /notes/book/* /page/* /post/* /register /search /tags /tags/*";
 pub(crate) const DOCUMENT_TRANSITION_STYLE: &str =
     "@media (prefers-reduced-motion:no-preference){@view-transition{navigation:auto}}";
 
@@ -37,6 +38,7 @@ pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .merge(friends::routes())
         .merge(home::routes())
         .merge(article::routes())
+        .merge(note_reader::routes())
         .merge(notebook::routes())
         .merge(search::routes())
 }

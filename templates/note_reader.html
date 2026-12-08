@@ -1,0 +1,31 @@
+{% extends "public.html" %}
+{% import "note_inline_editor.html" as inline %}
+{% import "note_editor_settings.html" as settings %}
+{% import "note_asset_picker.html" as assets_picker %}
+
+{% block public_head %}
+{% if let Some(highlight) = assets.highlight %}<link rel="stylesheet" href="{{ highlight }}">{% endif %}
+{% if let Some(katex) = assets.katex %}<link rel="stylesheet" href="{{ katex }}">{% endif %}
+{% if let Some(admin) = assets.editor_css %}<link id="ygg-admin-css" rel="stylesheet" href="{{ admin }}">{% endif %}
+<link rel="stylesheet" href="{{ assets.lightbox_css }}">
+<script defer src="{{ assets.enhance }}"></script>
+<script defer src="{{ assets.lightbox_js }}"></script>
+{% if let Some(versions) = assets.versions %}<script id="ygg-asset-versions" type="application/json">{{ versions|safe }}</script>{% endif %}
+{% if let Some(runner) = assets.runner %}<script defer src="{{ runner }}"></script>{% endif %}
+{% if let Some(owner) = assets.editor %}<script defer src="{{ owner }}"></script>{% endif %}
+{% endblock %}
+
+{% block main %}
+<div class="notes" data-note-reader-page>
+    <div class="notes-layout note-reader">
+        {{ reading|safe }}
+        {% if reading.owner.is_some() %}<div data-note-editor-host style="display:contents"></div>{% endif %}
+    </div>
+    {% if reading.owner.is_some() %}
+    {{ inline::editor("document") }}
+    {{ settings::settings() }}
+    {{ settings::toasts() }}
+    {{ assets_picker::picker() }}
+    {% endif %}
+</div>
+{% endblock %}

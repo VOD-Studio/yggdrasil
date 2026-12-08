@@ -20,7 +20,7 @@ import {
   openPage,
   runCli,
   spaPush,
-  waitHydrated,
+  waitPageReady,
   withPage,
 } from './lib/pw.ts';
 import { runPsqlSync } from './lib/test-env.ts';
@@ -66,9 +66,9 @@ async function setView(page: Playwright.Page, preset: keyof typeof VIEW_PRESETS)
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: motion });
 }
 
-async function gotoHydrated(page: Playwright.Page, route: string) {
+async function gotoReady(page: Playwright.Page, route: string) {
   await page.goto(`${base}${route}`);
-  await waitHydrated(page);
+  await waitPageReady(page);
 }
 
 async function verifyFrontSourceToggle(page: Playwright.Page) {
@@ -129,14 +129,14 @@ async function frontEditing(
   try {
     await withPage(browser, {}, async ({ page: visitor }) => {
       visitor.on('pageerror', (e) => report.errors.push(`visitor: ${e.message}`));
-      await gotoHydrated(visitor, '/notes');
+      await gotoReady(visitor, '/notes');
       assert.equal(await visitor.locator('.notes-compose').count(), 0);
       assert.equal(await visitor.locator('.note-moment-edit, .note-document-actions').count(), 0);
       assert.equal(await visitor.locator('link[href*="admin.css"]').count(), 0);
       pass('visitors get no front-end editing controls or admin styles');
 
       await setView(page, 'desktop-light');
-      await gotoHydrated(page, '/notes');
+      await gotoReady(page, '/notes');
       const box = page.getByLabel('写一条随记');
       await box.fill(`${prefix} 第一条随记`);
       await page.getByLabel('随记标签').fill('回归, 前台');
@@ -176,7 +176,7 @@ async function frontEditing(
 
       const slug = sql(`SELECT slug FROM notes WHERE id=${republished.id}`);
       const retitled = `${prefix} 改过的标题`;
-      await gotoHydrated(page, `/notes/${slug}`);
+      await gotoReady(page, `/notes/${slug}`);
       await btn(page, '编辑').click();
       const title = page.getByLabel('笔记标题');
       await title.waitFor();
@@ -187,7 +187,7 @@ async function frontEditing(
       await editClosed();
       await page.getByText('有未发布的修改', { exact: true }).waitFor();
       assert.notEqual(await page.locator('.note-document-title').textContent(), retitled);
-      await gotoHydrated(visitor, `/notes/${slug}`);
+      await gotoReady(visitor, `/notes/${slug}`);
       assert.notEqual(await visitor.locator('.note-document-title').textContent(), retitled);
       await btn(page, '编辑').click();
       await btn(page, '发布更新').click();
@@ -199,7 +199,7 @@ async function frontEditing(
       await visitor.getByRole('heading', { name: retitled }).waitFor();
       pass('reading page keeps the public version until the in-place edit is published');
 
-      await gotoHydrated(page, '/notes');
+      await gotoReady(page, '/notes');
       await box.fill(`${prefix} 展开的正文`);
       await page.getByRole('button', { name: '展开完整编辑器' }).click();
       const card = page.locator('.note-edit-card');
@@ -261,7 +261,7 @@ async function frontEditing(
         async ({ page: mobile }) => {
           mobile.on('pageerror', (e) => report.errors.push(`mobile: ${e.message}`));
           await setView(mobile, 'mobile-dark');
-          await gotoHydrated(mobile, new URL(page.url()).pathname);
+          await gotoReady(mobile, new URL(page.url()).pathname);
           await btn(mobile, '编辑').tap();
           await verifyFrontSourceToggle(mobile);
           pass('手机前台编辑按钮完整显示，能在富文本和源码之间切换');

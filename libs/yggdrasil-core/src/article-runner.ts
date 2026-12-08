@@ -1,4 +1,5 @@
 import type { ThemeName } from '@yggdrasil/shared';
+import { loadBrowserLibrary } from './browser-library';
 import { execute, type Phase, type RunOutcome } from './runner-transport';
 
 interface Editor {
@@ -18,6 +19,8 @@ interface Terminal {
 
 declare global {
   interface Window {
+    __mountNativeRunners(scope: ParentNode): void;
+    __disposeNativeRunners(scope: ParentNode): void;
     CodeMirrorEditor: {
       create(
         host: HTMLElement,
@@ -177,7 +180,7 @@ function mountRunner(root: HTMLElement) {
     editorError.hidden = true;
     if (pendingRun) busy(true);
     try {
-      await window.__loadBrowserLibrary('codemirror');
+      await (window.__loadBrowserLibrary ?? loadBrowserLibrary)('codemirror');
     } catch {
       showError(editorError, '加载失败，请检查网络后重试。', '重新加载');
       busy(false);
@@ -258,7 +261,7 @@ function mountRunner(root: HTMLElement) {
     displayPhase('preparing');
     if (!terminal) {
       try {
-        await window.__loadBrowserLibrary('xterm');
+        await (window.__loadBrowserLibrary ?? loadBrowserLibrary)('xterm');
       } catch {
         showError(terminalError, '加载失败，请检查网络后重试。', '重新加载');
         running = false;
@@ -440,19 +443,30 @@ function mountRunner(root: HTMLElement) {
   );
   observer.observe(editorHost);
 
-  window.addEventListener(
-    'pagehide',
-    (event) => {
-      if (event.persisted) return;
-      life.abort();
-      observer.disconnect();
-      clearTimeout(copyTimer);
-      editor?.destroy();
-      terminal?.destroy();
-    },
-    { signal },
-  );
+  return () => {
+    life.abort();
+    observer.disconnect();
+    clearTimeout(copyTimer);
+    editor?.destroy();
+    terminal?.destroy();
+  };
 }
 
-for (const runner of document.querySelectorAll<HTMLElement>('[data-runner-language]'))
-  mountRunner(runner);
+const mounted = new WeakMap<HTMLElement, () => void>();
+const runners = (scope: ParentNode) =>
+  scope.querySelectorAll<HTMLElement>('[data-runner-language]');
+window.__mountNativeRunners = (scope) => {
+  for (const runner of runners(scope)) {
+    if (!mounted.has(runner)) mounted.set(runner, mountRunner(runner));
+  }
+};
+window.__disposeNativeRunners = (scope) => {
+  for (const runner of runners(scope)) {
+    mounted.get(runner)?.();
+    mounted.delete(runner);
+  }
+};
+window.__mountNativeRunners(document);
+window.addEventListener('pagehide', (event) => {
+  if (!event.persisted) window.__disposeNativeRunners(document);
+});

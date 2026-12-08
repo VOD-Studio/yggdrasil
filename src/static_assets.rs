@@ -50,6 +50,10 @@ pub const ARTICLE_JS: &str = "/yggdrasil-core/yggdrasil-article.js";
 pub const ARTICLE_RUNNER_JS: &str = "/yggdrasil-core/yggdrasil-article-runner.js";
 /// 笔记本目录的分页与原地重试。
 pub const NOTEBOOK_JS: &str = "/yggdrasil-core/yggdrasil-notebook.js";
+/// 阅读页站长一侧的编辑入口。
+pub const NOTE_READER_JS: &str = "/yggdrasil-core/yggdrasil-note-reader.js";
+/// 笔记就地编辑器，由编辑入口在需要时加载。
+pub const NOTE_INLINE_EDITOR_JS: &str = "/yggdrasil-core/yggdrasil-note-inline-editor.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -79,6 +83,8 @@ pub const ALL: &[&str] = &[
     ARTICLE_JS,
     ARTICLE_RUNNER_JS,
     NOTEBOOK_JS,
+    NOTE_READER_JS,
+    NOTE_INLINE_EDITOR_JS,
     LIGHTBOX_JS,
     LIGHTBOX_CSS,
     "/tiptap/editor.js",

@@ -13,10 +13,10 @@ use crate::routes::{AdminPage, RouteTarget};
 pub fn route_view_names(target: &RouteTarget) -> &'static [&'static str] {
     match target {
         RouteTarget::Notes => &["notes"],
-        RouteTarget::Note { .. } => &["note"],
         RouteTarget::Showcase => &["showcase"],
         RouteTarget::ShowcaseDetail => &["showcase_detail"],
         RouteTarget::Home { .. }
+        | RouteTarget::Note { .. }
         | RouteTarget::Notebook { .. }
         | RouteTarget::Post { .. }
         | RouteTarget::Archives
@@ -87,7 +87,7 @@ mod wasm {
     use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
     use crate::pages::admin::AdminShellRoute;
     use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
-    use crate::pages::notes::{NoteRoute, NotesRoute};
+    use crate::pages::notes::NotesRoute;
     use crate::routes::{AdminPage, RouteTarget};
     use leptos::task::spawn_local;
     use leptos_router::LazyRoute;
@@ -96,10 +96,10 @@ mod wasm {
     pub(super) fn preload(target: &RouteTarget, is_admin: bool) {
         match target {
             RouteTarget::Notes => spawn_local(NotesRoute::preload()),
-            RouteTarget::Note { .. } => spawn_local(NoteRoute::preload()),
             RouteTarget::Showcase => spawn_local(ShowcaseRoute::preload()),
             RouteTarget::ShowcaseDetail => spawn_local(ShowcaseDetailRoute::preload()),
             RouteTarget::Home { .. }
+            | RouteTarget::Note { .. }
             | RouteTarget::Notebook { .. }
             | RouteTarget::Post { .. }
             | RouteTarget::Archives
@@ -144,8 +144,8 @@ mod wasm {
     pub(super) fn prefetch_data(target: RouteTarget) {
         match target {
             RouteTarget::Notes => NotesRoute::prefetch_data(),
-            RouteTarget::Note { slug, book } => NoteRoute::prefetch_data(slug, book.as_deref()),
             RouteTarget::Search
+            | RouteTarget::Note { .. }
             | RouteTarget::Notebook { .. }
             | RouteTarget::Post { .. }
             | RouteTarget::Home { .. }

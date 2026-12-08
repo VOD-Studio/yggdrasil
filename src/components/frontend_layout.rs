@@ -22,7 +22,7 @@ use crate::components::palette::use_search_palette_provider;
 use crate::components::search_palette::SearchPalette;
 use crate::components::share_meta::SiteShareMeta;
 use crate::components::skeletons::delayed_skeleton::DelayedSkeleton;
-use crate::components::skeletons::public::NotesRouteSkeleton;
+use crate::components::skeletons::public::NotesPageSkeleton;
 use crate::hooks::ssr_resource::{route_data, unit, PageJson};
 use crate::models::settings::SiteSettings;
 use crate::navigation::use_rendered_route;
@@ -37,7 +37,7 @@ use crate::utils::error::is_not_found;
 /// 纯数据分类，与渲染分离以便单测；渲染见 [`route_skeleton`]。
 #[derive(Debug, Clone, PartialEq)]
 enum SkeletonKind {
-    /// 笔记索引与单篇笔记。
+    /// 笔记索引。
     Notes,
     /// 组件图鉴及其详情。
     Showcase,
@@ -51,7 +51,7 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
         "" => "/",
         trimmed => trimmed,
     };
-    if path == "/notes" || path.starts_with("/notes/") {
+    if path == "/notes" {
         return SkeletonKind::Notes;
     }
     if is_showcase_path(path) {
@@ -63,7 +63,7 @@ fn skeleton_kind(path: &str) -> SkeletonKind {
 /// 路径对应的骨架屏，立即渲染。
 fn skeleton_view(path: &str) -> AnyView {
     match skeleton_kind(path) {
-        SkeletonKind::Notes => view! { <NotesRouteSkeleton path=path.to_string()/> }.into_any(),
+        SkeletonKind::Notes => view! { <NotesPageSkeleton/> }.into_any(),
         SkeletonKind::Showcase => {
             view! { <div class="showcase-loading" role="status">"正在翻开组件图鉴…"</div> }
                 .into_any()
@@ -93,6 +93,7 @@ fn pending_target(target: &str, rendered: &str) -> Option<String> {
         RouteTarget::Login
         | RouteTarget::Register
         | RouteTarget::Notebook { .. }
+        | RouteTarget::Note { .. }
         | RouteTarget::Admin(_) => None,
         _ => Some(target.to_string()),
     }
@@ -279,8 +280,8 @@ mod tests {
     #[test]
     fn skeleton_kind_matches_base_route_mapping() {
         assert_eq!(skeleton_kind("/notes"), SkeletonKind::Notes);
-        assert_eq!(skeleton_kind("/notes/book/3"), SkeletonKind::Notes);
-        assert_eq!(skeleton_kind("/notes/some-note"), SkeletonKind::Notes);
+        assert_eq!(skeleton_kind("/notes/book/3"), SkeletonKind::Fallback);
+        assert_eq!(skeleton_kind("/notes/some-note"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/post/hello"), SkeletonKind::Fallback);
         assert_eq!(skeleton_kind("/about/components"), SkeletonKind::Showcase);
         assert_eq!(

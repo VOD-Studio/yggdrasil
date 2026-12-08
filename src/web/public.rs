@@ -1,11 +1,32 @@
 //! 公共页面共用的页头、页脚、搜索面板和分享元信息。
 
+use askama::Template;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+
 use crate::components::nav::build_nav_items;
 use crate::components::ui::IconName;
 use crate::models::share::ShareContext;
 use crate::static_assets;
 
-use super::Document;
+use super::{render, Document};
+
+#[derive(Template)]
+#[template(path = "article_failed.html")]
+struct ReadingFailed<'a> {
+    doc: Document<'a>,
+    shell: PublicShell,
+}
+
+pub(super) fn load_failed(route: &str, share: ShareContext, github: String) -> Response {
+    let doc = Document::new("Yggdrasil Blog", route);
+    let shell = PublicShell::new(&doc, share, github);
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        render(&ReadingFailed { doc, shell }),
+    )
+        .into_response()
+}
 
 pub(super) struct PublicShell {
     pub(super) nav: Vec<crate::components::header::NavItemConfig>,

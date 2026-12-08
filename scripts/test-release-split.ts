@@ -28,6 +28,7 @@ const DOCUMENT_ROUTES = new Set([
   '/changelog',
   '/friends',
   '/notes/book/1',
+  '/notes/split-moment-1?book=1',
   '/page/2',
   '/post/split-a',
   '/search',
@@ -41,6 +42,7 @@ const SIZE_ROUTES = [
   '/tags/split',
   '/notes',
   '/notes/book/1',
+  '/notes/split-moment-1?book=1',
   '/about',
   '/about/writing',
   '/friends',
@@ -676,6 +678,17 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         notebookBody.includes('href="/notes/split-moment-1?book=1"') &&
         !notebookBody.includes('yggdrasil-notebook.js') &&
         !notebookBody.includes('__RESOLVED_RESOURCES'),
+    );
+    const reader = await fetch(`${base}/notes/split-moment-1?book=1`);
+    const readerBody = await reader.text();
+    check(
+      '3 公开笔记正文仅输出一次，带笔记本目录且不缓存读者页面',
+      reader.ok &&
+        reader.headers.get('cache-control') === 'no-store' &&
+        readerBody.split('<p>随记水合正文 1</p>').length === 2 &&
+        readerBody.includes('id="note-directory-sheet"') &&
+        !readerBody.includes('yggdrasil-note-reader.js') &&
+        !readerBody.includes('__RESOLVED_RESOURCES'),
     );
     check(
       '3 笔记 SSR：head 含正文增强脚本与灯箱资源',

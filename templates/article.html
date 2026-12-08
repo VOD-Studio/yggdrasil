@@ -1,7 +1,6 @@
 {% extends "public.html" %}
 {% import "article_header.html" as parts %}
 {% import "article_comments.html" as comments %}
-{% import "article_runner.html" as runner %}
 {% import "article_toc.html" as toc %}
 
 {% block share_meta %}
@@ -43,7 +42,7 @@
                 {% for part in sections %}
                     {% match part %}
                     {% when BodySection::Html(html) %}<div>{{ html|safe }}</div>
-                    {% when BodySection::Runnable(block) %}{{ runner::block(block) }}
+                    {% when BodySection::Runnable(block) %}{{ block|safe }}
                     {% endmatch %}
                 {% endfor %}
             {% else if !body.trim().is_empty() %}<div>{{ body|safe }}</div>{% endif %}

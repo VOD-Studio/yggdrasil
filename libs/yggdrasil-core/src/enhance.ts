@@ -30,6 +30,7 @@ declare global {
 if (!window.__initPostContent) {
   window.__initPostContent = initPostContent;
   initPostContent('article.post-single .post-content');
+  initPostContent('[data-note-reader-page] article.note-document .post-content');
   // SSR 直达：文章目录与笔记左栏的本篇小节已在 HTML 里，增强脚本一加载就接管 scroll-spy、
   // 阅读进度与悬浮条开合，不等 WASM 水合；组件挂载后的同一调用遇到同一个 nav 直接返回。
   initPageTocs();

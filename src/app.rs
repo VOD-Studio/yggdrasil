@@ -37,7 +37,7 @@ use crate::pages::admin::write::{WriteEditRoute, WriteRoute};
 use crate::pages::admin::AdminShellRoute;
 use crate::pages::components_showcase::{ShowcaseDetailRoute, ShowcaseRoute};
 use crate::pages::not_found::NotFound;
-use crate::pages::notes::{NoteRoute, NotesRoute};
+use crate::pages::notes::NotesRoute;
 use crate::theme::provide_theme;
 
 /// 服务端渲染的 HTML 文档外壳。
@@ -208,11 +208,6 @@ pub fn App() -> impl IntoView {
                         <Route
                             path=path!("notes")
                             view={Lazy::<NotesRoute>::new()}
-                            ssr=SsrMode::Async
-                        />
-                        <Route
-                            path=path!("notes/:slug")
-                            view={Lazy::<NoteRoute>::new()}
                             ssr=SsrMode::Async
                         />
                         <Route

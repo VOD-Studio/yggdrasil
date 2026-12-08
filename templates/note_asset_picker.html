@@ -1,0 +1,48 @@
+{% import "icons.html" as icons %}
+
+{% macro picker() %}
+<template data-note-asset-picker>
+    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-responsive">
+    <div class="dialog-panel modal-panel animate-modal-panel-enter asset-modal asset-picker" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="note-asset-picker-title">
+        <div class="asset-modal-head">
+            <h2 id="note-asset-picker-title">选择公开素材</h2>
+            <span class="tooltip-wrap">
+                <button type="button" class="btn btn-sm btn-ghost btn-icon" aria-label="关闭" data-picker="close">{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button>
+                <span class="tooltip" role="tooltip" data-placement="top" data-align="center">关闭</span>
+            </span>
+        </div>
+        <div class="asset-modal-bar">
+            <label class="field field-sm admin-filter-search asset-modal-search">
+                {{ icons::icon(crate::components::ui::IconName::Search, 14) }}<span class="sr-only">搜索素材</span>
+                <input type="search" placeholder="文件名或替代文本" data-picker-search>
+            </label>
+            <label class="btn btn-sm btn-secondary asset-modal-upload">
+                {{ icons::icon(crate::components::ui::IconName::Upload, 14) }}<span data-picker-upload-label>上传新图片</span>
+                <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" class="sr-only" data-picker-file>
+            </label>
+        </div>
+        <div class="asset-modal-body" data-picker-body>
+            <p class="asset-modal-empty" data-picker-status></p>
+            <ul class="asset-pick-grid" data-picker-grid></ul>
+        </div>
+        <div class="asset-modal-pager" data-picker-pager hidden>
+            <nav class="table-pager" aria-label="分页导航">
+                <span class="table-pager-range" data-picker-range></span>
+                <div class="table-pager-controls">
+                    <button type="button" class="btn btn-sm btn-ghost btn-icon" aria-label="上一页" data-picker="previous">{{ icons::icon(crate::components::ui::IconName::ChevronLeft, 14) }}</button>
+                    <span class="table-pager-page" aria-current="page" data-picker-page></span>
+                    <button type="button" class="btn btn-sm btn-ghost btn-icon" aria-label="下一页" data-picker="next">{{ icons::icon(crate::components::ui::IconName::ChevronRight, 14) }}</button>
+                </div>
+            </nav>
+        </div>
+        <div class="asset-modal-foot">
+            <span data-picker-count>可以多选，插入顺序与勾选顺序一致</span>
+            <div class="asset-modal-foot-actions">
+                <button type="button" class="btn btn-ghost" data-picker="clear" disabled>清空</button>
+                <button type="button" class="btn btn-primary" data-picker="insert" disabled>插入</button>
+            </div>
+        </div>
+    </div>
+    </div>
+</template>
+{% endmacro %}

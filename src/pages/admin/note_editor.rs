@@ -7,6 +7,7 @@
 //! 笔记专属部分在 admin-notes.css。数据只在浏览器鉴权后读取。
 use crate::api::notes::get_owned_note;
 use crate::components::empty_state::{EmptyState, EmptyStateAction};
+use crate::components::post::post_content::PostContent;
 use crate::components::skeletons::admin::WriteSkeleton;
 use crate::components::ui::{
     button_class, use_toast, ButtonSize, ButtonVariant, Icon, IconName, LoadError,
@@ -14,6 +15,7 @@ use crate::components::ui::{
 };
 use crate::hooks::query::use_client_query;
 use crate::models::note::*;
+use crate::models::public_note::PublicNote;
 use crate::pages::note_editor::composer::{self, NoteComposer};
 use crate::pages::note_editor::controls::{
     DraftRecoveryBanner, NoteSaveStatus, NOTE_RECOVERY_DESCRIPTION,
@@ -24,6 +26,7 @@ use crate::pages::note_editor::save::{self, persist};
 use crate::pages::note_editor::state::{self, SaveStatus};
 use crate::routes::Route;
 use crate::utils::error::is_not_found;
+use crate::utils::time::{md, ymd};
 use leptos::ev::KeyboardEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -346,8 +349,7 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
                         }}
                         {move || {
                             if preview.get() {
-                                // 预览复用公开渲染路径：完整 Note 转为 PublicNote（编辑器的工作稿
-                                // 版本号保留展示），显示字段不变，Markdown 不会进入公开渲染组件。
+                                // 预览只取正文和元信息，沿用公开阅读样式。
                                 view! {
                                     {move || {
                                         state
@@ -355,10 +357,7 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
                                             .get()
                                             .map(|note| {
                                                 view! {
-                                                    <crate::pages::notes::NoteDocument
-                                                        note=crate::models::public_note::PublicNote::from(note)
-                                                        preview=true
-                                                    />
+                                                    <NotePreview note=PublicNote::from(note)/>
                                                 }
                                             })
                                     }}
@@ -459,5 +458,35 @@ fn NoteEditor(initial: Option<Note>) -> impl IntoView {
                 }}
             </div>
         </div>
+    }
+}
+
+#[component]
+fn NotePreview(note: PublicNote) -> impl IntoView {
+    let title = note.display_title();
+    let recorded = ymd(&note.created_at, '.');
+    let updated = (note.updated_at.date_naive() != note.created_at.date_naive())
+        .then(|| format!("更新于 {}", md(&note.updated_at, '.')));
+    let sections = (note.sections > 0).then(|| format!("{} 节", note.sections));
+    view! {
+        <article class="note-document">
+            <div class="note-document-kicker">
+                <span class="badge">{note.kind.label()}</span>
+            </div>
+            <h1 class="note-document-title">{title}</h1>
+            <p class="note-document-meta tabular-nums">
+                <span>{format!("记录于 {recorded}")}</span>
+                {updated.map(|label| view! { <span>{label}</span> })}
+                {sections.map(|label| view! { <span>{label}</span> })}
+            </p>
+            {(!note.tags.is_empty()).then(|| view! {
+                <p class="note-document-tags">
+                    {note.tags.into_iter().map(|tag| view! { <span>{format!("#{tag}")}</span> }).collect_view()}
+                </p>
+            })}
+            <div id="note-content" class="note-document-body">
+                <PostContent content_html=note.content_html/>
+            </div>
+        </article>
     }
 }

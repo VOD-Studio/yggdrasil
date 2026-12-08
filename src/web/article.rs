@@ -60,15 +60,7 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
         Err(err) if crate::utils::error::is_not_found(&err) => {
             not_found::page(route, Some(share)).await
         }
-        Err(_) => {
-            let doc = Document::new("Yggdrasil Blog", route);
-            let shell = PublicShell::new(&doc, share, github);
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                render(&ReadingFailed { doc, shell }),
-            )
-                .into_response()
-        }
+        Err(_) => super::public::load_failed(route, share, github),
     }
 }
 
@@ -78,13 +70,6 @@ async fn comment_rows(Path(id): Path<i32>) -> Response {
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     ([(header::CACHE_CONTROL, "no-store")], response).into_response()
-}
-
-#[derive(Template)]
-#[template(path = "article_failed.html")]
-struct ReadingFailed<'a> {
-    doc: Document<'a>,
-    shell: PublicShell,
 }
 
 #[derive(Template)]
@@ -245,12 +230,14 @@ impl ReadingAssets {
     }
 }
 
-enum BodySection<'a> {
+pub(super) enum BodySection<'a> {
     Html(&'a str),
     Runnable(Runnable<'a>),
 }
 
-struct Runnable<'a> {
+#[derive(Template)]
+#[template(path = "runner_block.html")]
+pub(super) struct Runnable<'a> {
     index: usize,
     language: &'a str,
     source_json: String,
@@ -261,7 +248,7 @@ struct Runnable<'a> {
     gutter: String,
 }
 
-fn body_sections(fragments: &[ContentFragment]) -> Vec<BodySection<'_>> {
+pub(super) fn body_sections(fragments: &[ContentFragment]) -> Vec<BodySection<'_>> {
     fragments
         .iter()
         .enumerate()
