@@ -541,7 +541,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       styleStale.headers.get('cache-control') === 'public, no-cache',
       `cache-control=${styleStale.headers.get('cache-control')}`,
     );
-    const versions = homeBody.match(
+    const versions = body.match(
       /<script[^>]*id="ygg-asset-versions"[^>]*>([^<]*)<\/script>/,
     )?.[1];
     check(
