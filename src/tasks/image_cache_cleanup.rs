@@ -144,19 +144,19 @@ async fn collect_files(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, UNIX_EPOCH};
-    use tokio::time::sleep;
+    use std::io::Write;
 
     fn temp_cache_dir() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
         std::env::temp_dir().join(format!(
-            "yggdrasil_image_cache_test_{}_{}",
-            nanos,
-            std::process::id()
+            "yggdrasil_image_cache_test_{}",
+            uuid::Uuid::new_v4()
         ))
+    }
+
+    fn write_with_mtime(path: &Path, content: &[u8], modified: SystemTime) {
+        let mut file = std::fs::File::create_new(path).unwrap();
+        file.write_all(content).unwrap();
+        file.set_modified(modified).unwrap();
     }
 
     #[tokio::test]
@@ -173,9 +173,7 @@ mod tests {
         tokio::fs::create_dir_all(&dir).await.unwrap();
 
         let old = dir.join("old.dat");
-        tokio::fs::write(&old, b"old content").await.unwrap();
-        // 确保文件的修改时间严格早于清理时计算的截止时间。
-        sleep(Duration::from_millis(1100)).await;
+        write_with_mtime(&old, b"old content", SystemTime::UNIX_EPOCH);
 
         let (deleted, freed) = cleanup_image_cache_at(&dir, 1024, 0).await.unwrap();
         assert_eq!(deleted.len(), 1);
@@ -207,15 +205,13 @@ mod tests {
         tokio::fs::create_dir_all(&dir).await.unwrap();
 
         let f1 = dir.join("oldest.dat");
-        tokio::fs::write(&f1, vec![0u8; 1024 * 1024]).await.unwrap();
-        sleep(Duration::from_millis(1100)).await;
-
         let f2 = dir.join("middle.dat");
-        tokio::fs::write(&f2, vec![0u8; 1024 * 1024]).await.unwrap();
-        sleep(Duration::from_millis(1100)).await;
-
         let f3 = dir.join("newest.dat");
-        tokio::fs::write(&f3, vec![0u8; 1024 * 1024]).await.unwrap();
+        let content = vec![0u8; 1024 * 1024];
+        let now = SystemTime::now();
+        for (path, seconds_ago) in [(&f1, 90), (&f2, 60), (&f3, 30)] {
+            write_with_mtime(path, &content, now - Duration::from_secs(seconds_ago));
+        }
 
         // 上限 2 MB，当前 3 MB，应删除最旧的一个文件。
         let (deleted, freed) = cleanup_image_cache_at(&dir, 2, 1000).await.unwrap();
@@ -235,8 +231,7 @@ mod tests {
         tokio::fs::create_dir_all(&sub).await.unwrap();
 
         let nested = sub.join("nested.dat");
-        tokio::fs::write(&nested, b"nested content").await.unwrap();
-        sleep(Duration::from_millis(1100)).await;
+        write_with_mtime(&nested, b"nested content", SystemTime::UNIX_EPOCH);
 
         let (deleted, _freed) = cleanup_image_cache_at(&dir, 1024, 0).await.unwrap();
         assert_eq!(deleted.len(), 1);
