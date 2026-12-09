@@ -46,7 +46,6 @@
 
     <template data-post-loading>{{ placeholders::loading(table.trash) }}</template>
     <template data-post-load-error>
-        <span hidden data-vt-list="true"></span>
         {% if table.trash %}{{ error::load_error("回收站加载失败", "") }}{% else %}{{ error::load_error("文章列表加载失败", "") }}{% endif %}
     </template>
 

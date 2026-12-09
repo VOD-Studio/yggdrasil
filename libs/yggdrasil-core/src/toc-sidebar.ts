@@ -5,12 +5,10 @@
  * （`[data-toc-root]`，没有时为 nav）的 `--toc-progress`（0–1）上，百分比与当前小节名
  * 写进根内的 `[data-toc-percent]` / `[data-toc-current]`；这两类元素在 Rust 端不渲染
  * 子节点，由这里独占文本。悬浮条开合的状态只放在 DOM 上（根的 `is-open`、悬浮条的
- * `aria-expanded`），Rust 端只输出静态初值，水合不改写。
+ * `aria-expanded`），模板输出初值。
  *
- * 文章页 SSR 直达时，增强脚本一加载就接管页面目录，不等 WASM 水合；PostToc 挂载后的
- * 同一调用遇到已接管的同一个 nav 直接返回，水合前的激活项、进度与打开的浮层原样保留。
- * 换文章时 PostToc 随文章重建，nav 是新节点：先 dispose 上一次的 observer、监听与
- * 激活态，再重新扫描。
+ * 增强脚本加载后初始化目录。同一 nav 重复初始化时保留激活项、进度与浮层。
+ * 预览和笔记局部替换目录时，先释放原节点的观察器、监听器和激活态，再扫描新目录。
  */
 
 const BAND_ROOT_MARGIN = '-80px 0px -70% 0px'; // 带：视口顶 80px（避开 64px sticky header）~ 30vh
@@ -24,13 +22,10 @@ export function disposeTocSidebar(navSelector = DEFAULT_NAV): void {
   instance?.dispose();
 }
 
-/** 笔记阅读页左栏的「本篇小节」，与 `pages::notes::NoteSections` 的初始化参数一致。 */
+/** 笔记阅读页左栏的「本篇小节」与对应的正文。 */
 const NOTE_RAIL: [nav: string, content: string] = ['#note-rail-toc', '#note-content'];
 
-/**
- * SSR 直达时接管 HTML 里已有的页面级目录：文章目录与笔记左栏的本篇小节。参数与组件
- * 挂载后的调用一致，组件再调时遇到同一个 nav 直接返回；页面上没有的直接跳过。
- */
+/** 初始化直达文档中的文章目录或笔记左栏小节。 */
 export function initPageTocs(): void {
   initTocSidebar();
   initTocSidebar(...NOTE_RAIL);
@@ -42,7 +37,6 @@ export function initTocSidebar(
   scrollSelector?: string,
 ): void {
   const nav = document.querySelector<HTMLElement>(navSelector);
-  // 同一个 nav 已接管（SSR 直达时增强脚本先初始化，水合后组件再调一次）：保留现有状态。
   if (nav && instances.get(navSelector)?.nav === nav) return;
   disposeTocSidebar(navSelector);
 

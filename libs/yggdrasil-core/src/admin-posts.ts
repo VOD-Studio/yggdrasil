@@ -117,7 +117,6 @@ async function load(restoreScroll?: number) {
   pending = request;
   const panel = table.querySelector('.admin-table-wrap');
   let skeletonTimer: number | undefined;
-  table.querySelector('[data-vt-list]')?.remove();
   panel?.setAttribute('aria-busy', 'true');
   if (!table.querySelector('[data-post-id]')) {
     table.replaceChildren();

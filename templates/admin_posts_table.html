@@ -4,7 +4,6 @@
 
 <div data-post-table data-page="{{ page }}" data-total="{{ total }}" style="display:contents">
     <template data-post-summary-value>{{ ui::summary(self) }}</template>
-    <span hidden data-vt-list="true"></span>
     {% if failed %}
         {% if trash %}{{ error::load_error("回收站加载失败", "") }}{% else %}{{ error::load_error("文章列表加载失败", "") }}{% endif %}
     {% else if rows.is_empty() %}

@@ -51,7 +51,7 @@ html[data-vt-document-section]::view-transition-group(vt-section-pill) {
 /* 只裁掉页头区域。旧正文可能比新 main 宽（文章 1240px → 归档 880px）或长，左右与底部不裁。 */
 html[data-vt-section]::view-transition-group(vt-section-content) {
   animation: none;
-  clip-path: inset(var(--vt-section-clip-top, 0px) -100vw -100vh);
+  clip-path: inset(0px -100vw -100vh);
 }
 
 html[data-vt-section]::view-transition-old(vt-section-content),
@@ -76,14 +76,11 @@ html[data-vt-section]::view-transition-new(vt-section-content) {
 
 @keyframes vt-section-out {
   from {
-    transform: translate(var(--vt-section-old-x, 0px), var(--vt-section-old-y, 0px));
+    transform: translateX(0px);
   }
   to {
     opacity: 0;
-    transform: translate(
-      calc(var(--vt-section-old-x, 0px) + var(--vt-section-offset) * -0.5),
-      var(--vt-section-old-y, 0px)
-    );
+    transform: translateX(calc(var(--vt-section-offset) * -0.5));
   }
 }
 
