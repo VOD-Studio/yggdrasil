@@ -1,8 +1,6 @@
-//! 构建脚本:采集 git / rustc / 编译时刻信息,通过 cargo:rustc-env 注入,
-//! 供 src/build_info.rs 在编译期内联读取(env! 宏,零运行时开销)。
+//! 生成页面脚本登记，并采集 Git、Rust 和编译时间供服务端读取。
 //!
 //! 设计取舍见 src/build_info.rs 顶部注释。要点:
-//! - 只用 std，构建信息采集无需额外依赖。
 //! - git 不可用(非仓库 / tarball 构建)时降级为 "unknown",不 fail the build。
 //! - 声明 rerun-if-changed=.git/HEAD,否则 cargo 默认仅在 build.rs 自身变化时
 //!   重跑,会导致打印的还是旧 hash。
@@ -10,7 +8,7 @@
 //!   → 本地 `git` 命令 → `"unknown"`。Docker 构建时 `.git/` 不进构建上下文
 //!   (`.dockerignore` 排除),靠 Makefile 在宿主采集后用 `--build-arg` 透传。
 
-use std::process::Command;
+use std::{collections::HashSet, env, fmt::Write, fs, path::PathBuf, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
@@ -18,6 +16,8 @@ fn main() {
     println!("cargo:rerun-if-changed=.git/HEAD");
     // 工作区脏状态变化时 describe 的 --dirty 后缀也会变,重跑一次。
     println!("cargo:rerun-if-changed=.git/index");
+
+    generate_page_scripts();
 
     set_env(
         "YGG_BUILD_GIT_DESCRIBE",
@@ -40,6 +40,42 @@ fn main() {
     set_env("YGG_BUILD_RUSTC_VERSION", rustc_version());
     // 编译时刻(Unix 秒)。std 无 ISO 8601 格式化,存秒数由运行时 chrono 解析。
     set_env("YGG_BUILD_TIME", build_time_unix());
+}
+
+#[derive(serde::Deserialize)]
+struct PageScript {
+    file: String,
+    description: Option<String>,
+}
+
+fn generate_page_scripts() {
+    const MANIFEST: &str = "libs/yggdrasil-core/entries.json";
+    println!("cargo:rerun-if-changed={MANIFEST}");
+    let contents = fs::read_to_string(MANIFEST).expect("读取页面脚本清单");
+    let entries: Vec<PageScript> = serde_json::from_str(&contents).expect("解析页面脚本清单");
+    let mut names = HashSet::with_capacity(entries.len());
+    let mut result = String::from("page_scripts! {\n");
+    for entry in entries {
+        let file = &entry.file;
+        assert!(
+            file.split('-').all(|part| !part.is_empty()
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit()))
+                && file.as_bytes()[0].is_ascii_lowercase()
+                && names.insert(file.clone()),
+            "页面脚本名称无效或重复：{file}"
+        );
+        if let Some(description) = entry.description {
+            writeln!(result, "    #[doc = {description:?}]").unwrap();
+        }
+        let name = file.replace('-', "_").to_ascii_uppercase();
+        let path = format!("/yggdrasil-core/yggdrasil-{file}.js");
+        writeln!(result, "    {name}_JS => {path:?},").unwrap();
+    }
+    result.push_str("}\n");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo 输出目录"));
+    fs::write(out.join("page_scripts.rs"), result).expect("写入页面脚本登记");
 }
 
 /// 注入一个编译期环境变量。

@@ -132,7 +132,7 @@ docker/                    代码运行器镜像
 docs/                      设计、开发与部署文档
 ```
 
-`public/` 是 `make dev` 使用的资源根。仓库跟踪其中的图标、图片和公开技能文档，构建生成的 JS、CSS、字体副本和 rustdoc 由 Git 忽略。站点脚本的源码路径与发布文件名在 [Vite 入口清单](libs/yggdrasil-core/vite.config.ts) 中对应。
+`public/` 是 `make dev` 使用的资源根。仓库跟踪其中的图标、图片和公开技能文档，构建生成的 JS、CSS、字体副本和 rustdoc 由 Git 忽略。[页面脚本清单](libs/yggdrasil-core/entries.json) 由 Vite 构建与 Rust 静态资源登记共用。
 
 `make build` 将配套的 `server`、`public/`、资源清单和 Brotli 旁车装配到 `target/release-dist/`。运行时上传原文件存放在独立的 `uploads/`，由部署配置单独持久化。
 

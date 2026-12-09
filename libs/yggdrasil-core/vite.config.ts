@@ -2,53 +2,23 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { type IconNode, iconBody, iconNode } from '../shared/src/icons.ts';
 import { type IifeLib, iifeLib } from '../vite-iife.ts';
+import manifest from './entries.json' with { type: 'json' };
 
-const publicEntry = ['public', 'shell/public'] as const;
+interface PageScript {
+  file: string;
+  source: string;
+  format?: IifeLib['format'];
+}
 
-export const entries: readonly (readonly [
-  file: string,
-  source: string,
-  format?: IifeLib['format'],
-])[] = [
-  ['enhance', 'shared/reading/enhance'],
-  ['auth', 'pages/auth/auth'],
-  publicEntry,
-  ['palette', 'shell/search-palette', 'es'],
-  ['changelog', 'pages/changelog/changelog-page'],
-  ['writing', 'pages/about/writing-guide'],
-  ['friends', 'pages/friends/friends-page'],
-  ['archives', 'pages/archives/archive-page'],
-  ['home', 'pages/home/home-page'],
-  ['search-page', 'pages/search/search-page'],
-  ['article', 'pages/article/article'],
-  ['article-runner', 'pages/article/article-runner'],
-  ['notebook', 'pages/notes/notebook'],
-  ['note-reader', 'pages/notes/note-reader'],
-  ['note-inline-editor', 'pages/notes/notes-inline-editor', 'es'],
-  ['notes-stream', 'pages/notes/notes-stream'],
-  ['notes-stream-owner', 'pages/notes/notes-stream-owner'],
-  ['admin-shell', 'admin/shell/admin-shell'],
-  ['admin-palette', 'admin/shell/admin-palette', 'es'],
-  ['dashboard', 'admin/dashboard/dashboard'],
-  ['admin-friends', 'admin/friends/admin-friends'],
-  ['asset-picker', 'shared/assets/notes-asset-picker', 'es'],
-  ['friend-write-feedback', 'shared/friends/friend-write-feedback', 'es'],
-  ['admin-runner', 'admin/runner/admin-runner'],
-  ['admin-profile', 'admin/profile/admin-profile'],
-  ['admin-logs', 'admin/logs/admin-logs'],
-  ['admin-posts', 'admin/posts/admin-posts'],
-  ['admin-comments', 'admin/comments/admin-comments'],
-  ['admin-mcp', 'admin/mcp/admin-mcp'],
-  ['admin-preview', 'admin/posts/admin-preview'],
-  ['admin-write', 'admin/posts/admin-write'],
-  ['admin-notes', 'admin/notes/admin-notes'],
-  ['admin-note-editor', 'admin/notes/admin-note-editor'],
-  ['admin-notebooks', 'admin/notes/admin-notebooks'],
-  ['admin-assets', 'admin/assets/admin-assets'],
-  ['admin-system', 'admin/system/admin-system'],
-  ['admin-settings', 'admin/settings/admin-settings'],
-  ['showcase', 'pages/showcase/showcase'],
-];
+export const entries = manifest.map<PageScript>(({ file, source, format }) => {
+  if (format !== undefined && format !== 'iife' && format !== 'es') {
+    throw new Error(`页面脚本 ${file} 的模块格式无效：${format}`);
+  }
+  return { file, source, format };
+});
+
+const publicEntry = entries.find(({ file }) => file === 'public');
+if (!publicEntry) throw new Error('页面脚本清单缺少公开外壳入口');
 
 function searchPaletteMarkup(): string {
   const require = createRequire(import.meta.url);
@@ -63,7 +33,7 @@ function searchPaletteMarkup(): string {
   );
 }
 
-export function entryConfig(file: string, source: string, format?: IifeLib['format']) {
+export function entryConfig({ file, source, format }: PageScript) {
   const suffix = file
     .split('-')
     .map((part) => part[0].toUpperCase() + part.slice(1))
@@ -75,7 +45,7 @@ export function entryConfig(file: string, source: string, format?: IifeLib['form
     file: `yggdrasil-${file}`,
     entry: `src/${source}.ts`,
     // 首个入口清空上一轮产物，后续入口依次追加。
-    emptyOutDir: file === entries[0][0],
+    emptyOutDir: file === entries[0].file,
     format,
     define:
       file === 'palette'
@@ -84,4 +54,4 @@ export function entryConfig(file: string, source: string, format?: IifeLib['form
   });
 }
 
-export default entryConfig(...publicEntry);
+export default entryConfig(publicEntry);

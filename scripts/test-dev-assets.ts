@@ -75,6 +75,7 @@ async function main() {
     'libs/bunfig.toml',
     'libs/tsconfig.base.json',
     'libs/vite-iife.ts',
+    'libs/yggdrasil-core/entries.json',
     'libs/shared/scripts/generate-code-themes.ts',
     'libs/shared/src/code-palette.ts',
     'libs/patches/example.patch',
@@ -137,6 +138,8 @@ if (command === 'bun' && args[0] === 'install') {
   step([]); // Imported CSS refreshes without rebuilding JavaScript packages.
   await edit('libs/tiptap-editor/src/index.ts');
   step(['tiptap-editor']);
+  await edit('libs/yggdrasil-core/entries.json');
+  step(['yggdrasil-core']);
   await edit('libs/shared/src/index.ts');
   step(packages);
   fs.unlinkSync(path.join(root, 'public/codemirror/editor-module.js'));

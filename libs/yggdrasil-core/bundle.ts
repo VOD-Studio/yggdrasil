@@ -4,13 +4,13 @@ import { build } from 'vite';
 import { entries, entryConfig } from './vite.config.ts';
 
 for (const entry of entries) {
-  await build({ ...entryConfig(...entry), configFile: false });
+  await build({ ...entryConfig(entry), configFile: false });
 }
 
 if (process.env.YGG_RELEASE_ASSETS !== '1') {
   const directory = resolve(import.meta.dirname, '../../target/dev-assets');
   mkdirSync(directory, { recursive: true });
-  const files = entries.flatMap(([file]) => {
+  const files = entries.flatMap(({ file }) => {
     const script = `public/yggdrasil-core/yggdrasil-${file}.js`;
     return [script, `${script}.map`];
   });

@@ -20,74 +20,6 @@ pub const ADMIN_CSS: &str = "/admin.css";
 pub const HIGHLIGHT_CSS: &str = "/highlight.css";
 /// KaTeX 样式。
 pub const KATEX_CSS: &str = "/katex/katex.min.css";
-/// 正文增强脚本（mermaid、目录、changelog、瀑布流）。
-pub const ENHANCE_JS: &str = "/yggdrasil-core/yggdrasil-enhance.js";
-/// 登录与注册页的表单交互。
-pub const AUTH_JS: &str = "/yggdrasil-core/yggdrasil-auth.js";
-/// 原生公共页面的外壳。
-pub const PUBLIC_JS: &str = "/yggdrasil-core/yggdrasil-public.js";
-/// 全站搜索面板，首次打开时加载。
-pub const PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-palette.js";
-/// 更新日志版本目录。
-pub const CHANGELOG_JS: &str = "/yggdrasil-core/yggdrasil-changelog.js";
-/// 写作指南的配置切换、复制和展开。
-pub const WRITING_JS: &str = "/yggdrasil-core/yggdrasil-writing.js";
-/// 友链头像、复制与列表重试。
-pub const FRIENDS_JS: &str = "/yggdrasil-core/yggdrasil-friends.js";
-/// 归档与标签详情的展开、分页和重试。
-pub const ARCHIVES_JS: &str = "/yggdrasil-core/yggdrasil-archives.js";
-/// 首页的搜索提交、历史位置和文章区重试。
-pub const HOME_JS: &str = "/yggdrasil-core/yggdrasil-home.js";
-/// 全文搜索的输入与结果交互。
-pub const SEARCH_PAGE_JS: &str = "/yggdrasil-core/yggdrasil-search-page.js";
-/// 阅读页评论和历史位置。
-pub const ARTICLE_JS: &str = "/yggdrasil-core/yggdrasil-article.js";
-/// 阅读页中的可运行代码块。
-pub const ARTICLE_RUNNER_JS: &str = "/yggdrasil-core/yggdrasil-article-runner.js";
-/// 笔记本目录的分页与原地重试。
-pub const NOTEBOOK_JS: &str = "/yggdrasil-core/yggdrasil-notebook.js";
-/// 阅读页站长一侧的编辑入口。
-pub const NOTE_READER_JS: &str = "/yggdrasil-core/yggdrasil-note-reader.js";
-/// 笔记就地编辑器，由编辑入口在需要时加载。
-pub const NOTE_INLINE_EDITOR_JS: &str = "/yggdrasil-core/yggdrasil-note-inline-editor.js";
-/// 笔记流的类型、标签、查询和加载更多。
-pub const NOTES_STREAM_JS: &str = "/yggdrasil-core/yggdrasil-notes-stream.js";
-/// 笔记流的站长发布与原地编辑入口。
-pub const NOTES_STREAM_OWNER_JS: &str = "/yggdrasil-core/yggdrasil-notes-stream-owner.js";
-/// 后台外壳、抽屉和导航。
-pub const ADMIN_SHELL_JS: &str = "/yggdrasil-core/yggdrasil-admin-shell.js";
-/// 后台命令面板，打开时加载。
-pub const ADMIN_PALETTE_JS: &str = "/yggdrasil-core/yggdrasil-admin-palette.js";
-/// 仪表盘柱图、浏览器时区和原地重试。
-pub const DASHBOARD_JS: &str = "/yggdrasil-core/yggdrasil-dashboard.js";
-/// 友链后台表单与排序。
-pub const ADMIN_FRIENDS_JS: &str = "/yggdrasil-core/yggdrasil-admin-friends.js";
-/// 后台单选素材窗口，打开后才下载。
-pub const ASSET_PICKER_JS: &str = "/yggdrasil-core/yggdrasil-asset-picker.js";
-/// 换页时仍未收到友链提交结果，才读取反馈。
-pub const FRIEND_WRITE_FEEDBACK_JS: &str = "/yggdrasil-core/yggdrasil-friend-write-feedback.js";
-/// 后台试运行的语言切换和资源覆盖。
-pub const ADMIN_RUNNER_JS: &str = "/yggdrasil-core/yggdrasil-admin-runner.js";
-/// 个人资料的保存、上传和密码表单。
-pub const ADMIN_PROFILE_JS: &str = "/yggdrasil-core/yggdrasil-admin-profile.js";
-/// 日志筛选、历史分页与实时流。
-pub const ADMIN_LOGS_JS: &str = "/yggdrasil-core/yggdrasil-admin-logs.js";
-/// 文章分页、筛选、行菜单与回收站操作。
-pub const ADMIN_POSTS_JS: &str = "/yggdrasil-core/yggdrasil-admin-posts.js";
-/// 后台评论筛选、审核与回复。
-pub const ADMIN_COMMENTS_JS: &str = "/yggdrasil-core/yggdrasil-admin-comments.js";
-/// 后台令牌、权限与客户端配置。
-pub const ADMIN_MCP_JS: &str = "/yggdrasil-core/yggdrasil-admin-mcp.js";
-/// 文章预览宽度切换与发布。
-pub const ADMIN_PREVIEW_JS: &str = "/yggdrasil-core/yggdrasil-admin-preview.js";
-pub const ADMIN_WRITE_JS: &str = "/yggdrasil-core/yggdrasil-admin-write.js";
-pub const ADMIN_NOTES_JS: &str = "/yggdrasil-core/yggdrasil-admin-notes.js";
-pub const ADMIN_NOTE_EDITOR_JS: &str = "/yggdrasil-core/yggdrasil-admin-note-editor.js";
-pub const ADMIN_NOTEBOOKS_JS: &str = "/yggdrasil-core/yggdrasil-admin-notebooks.js";
-pub const ADMIN_ASSETS_JS: &str = "/yggdrasil-core/yggdrasil-admin-assets.js";
-pub const ADMIN_SYSTEM_JS: &str = "/yggdrasil-core/yggdrasil-admin-system.js";
-pub const SHOWCASE_JS: &str = "/yggdrasil-core/yggdrasil-showcase.js";
-pub const ADMIN_SETTINGS_JS: &str = "/yggdrasil-core/yggdrasil-admin-settings.js";
 /// 灯箱脚本。
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
@@ -96,63 +28,34 @@ pub const LIGHTBOX_CSS: &str = "/lightbox/lightbox.css";
 /// 下发版本表的 `<script type="application/json">` 元素 id，libs 里同名常量须保持一致。
 pub const VERSIONS_ELEMENT_ID: &str = "ygg-asset-versions";
 
-/// 参与版本化的全部资源。编辑器和终端由 libs 按需加载，地址写在
-/// `libs/yggdrasil-core/src/shared/browser-library.ts`。
-pub const ALL: &[&str] = &[
-    STYLE_CSS,
-    ADMIN_CSS,
-    HIGHLIGHT_CSS,
-    KATEX_CSS,
-    ENHANCE_JS,
-    AUTH_JS,
-    PUBLIC_JS,
-    PALETTE_JS,
-    CHANGELOG_JS,
-    WRITING_JS,
-    FRIENDS_JS,
-    ARCHIVES_JS,
-    HOME_JS,
-    SEARCH_PAGE_JS,
-    ARTICLE_JS,
-    ARTICLE_RUNNER_JS,
-    NOTEBOOK_JS,
-    NOTE_READER_JS,
-    NOTE_INLINE_EDITOR_JS,
-    NOTES_STREAM_JS,
-    NOTES_STREAM_OWNER_JS,
-    ADMIN_SHELL_JS,
-    ADMIN_PALETTE_JS,
-    DASHBOARD_JS,
-    ADMIN_FRIENDS_JS,
-    ASSET_PICKER_JS,
-    FRIEND_WRITE_FEEDBACK_JS,
-    ADMIN_RUNNER_JS,
-    ADMIN_PROFILE_JS,
-    ADMIN_LOGS_JS,
-    ADMIN_POSTS_JS,
-    ADMIN_COMMENTS_JS,
-    ADMIN_MCP_JS,
-    ADMIN_PREVIEW_JS,
-    ADMIN_WRITE_JS,
-    ADMIN_NOTES_JS,
-    ADMIN_NOTE_EDITOR_JS,
-    ADMIN_NOTEBOOKS_JS,
-    ADMIN_ASSETS_JS,
-    ADMIN_SYSTEM_JS,
-    ADMIN_SETTINGS_JS,
-    SHOWCASE_JS,
-    LIGHTBOX_JS,
-    LIGHTBOX_CSS,
-    "/tiptap/editor.js",
-    "/tiptap/editor.css",
-    "/tiptap/comment.js",
-    "/tiptap/comment.css",
-    "/tiptap/math-renderer.js",
-    "/tiptap/code-highlighter.js",
-    "/codemirror/editor-module.js",
-    "/xterm/terminal.js",
-    "/xterm/terminal.css",
-];
+macro_rules! page_scripts {
+    ($($(#[$doc:meta])* $name:ident => $path:literal,)*) => {
+        $($(#[$doc])* pub const $name: &str = $path;)*
+
+        /// 参与版本化的全部资源。编辑器和终端由 libs 按需加载，地址写在
+        /// `libs/yggdrasil-core/src/shared/browser-library.ts`。
+        pub const ALL: &[&str] = &[
+            STYLE_CSS,
+            ADMIN_CSS,
+            HIGHLIGHT_CSS,
+            KATEX_CSS,
+            $($name,)*
+            LIGHTBOX_JS,
+            LIGHTBOX_CSS,
+            "/tiptap/editor.js",
+            "/tiptap/editor.css",
+            "/tiptap/comment.js",
+            "/tiptap/comment.css",
+            "/tiptap/math-renderer.js",
+            "/tiptap/code-highlighter.js",
+            "/codemirror/editor-module.js",
+            "/xterm/terminal.js",
+            "/xterm/terminal.css",
+        ];
+    };
+}
+
+include!(concat!(env!("OUT_DIR"), "/page_scripts.rs"));
 
 pub(crate) fn requested_version(query: Option<&str>) -> Option<&str> {
     query?.split('&').find_map(|pair| pair.strip_prefix("v="))

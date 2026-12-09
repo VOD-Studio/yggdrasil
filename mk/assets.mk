@@ -88,6 +88,7 @@ $(DEV_ASSET_DIR)/$(1).stamp: $(call dev_lib_inputs,$(1)) $(DEV_COMMON_INPUTS)
 $(if $(filter-out $(wildcard $(DEV_OUTPUTS_$(1))),$(DEV_OUTPUTS_$(1))),$(DEV_ASSET_DIR)/$(1).stamp: dev-assets-force)
 endef
 $(foreach lib,$(DEV_LIBS),$(eval $(call dev_lib_rule,$(lib))))
+$(DEV_ASSET_DIR)/yggdrasil-core.stamp: libs/yggdrasil-core/entries.json
 
 # 引用 shared 的库在其源码变化后重建。
 $(addprefix $(DEV_ASSET_DIR)/,$(addsuffix .stamp,$(filter-out shared,$(DEV_LIBS)))): $(DEV_ASSET_DIR)/shared.stamp

@@ -18,7 +18,7 @@ Yggdrasil 是自托管博客、内容管理后台和知识笔记站。服务端�
 - 资源根为 YGG_SITE_ROOT，默认是可执行文件旁的 public/。正式包使用 public/release-manifest.json 中的内容摘要和尺寸。公共脚本、样式及按需库的新入口应登记在 src/static_assets.rs 的 ALL。模板用 static_assets::url，TS 用 @yggdrasil/shared 的 assetUrl。当前版本的固定地址可以 immutable，其他地址按缓存策略校验。可设置 YGG_PREVIOUS_PUBLIC_DIR 让上一份原生发布的页面继续按原摘要加载资源。
 - 站点样式由 input.css 生成，后台和图鉴使用 input-admin.css 生成的第二份样式。站长在公开笔记就地编辑时按需声明后台样式。保持 CSS 导入顺序、text-autospace 和动态数字的 tabular-nums。
 - Markdown 经 pulldown-cmark 和清理器生成已渲染的 HTML 和目录。KaTeX/mhchem 和 Mermaid 在服务端渲染。修改 physics 宏时同步 src/api/katex.rs 和 libs/tiptap-editor/src/math.ts，并运行两端现有用例。
-- libs/ 是 Bun workspace。站点脚本位于 libs/yggdrasil-core/src/，按公开页面、后台功能、公开外壳和共享交互组织。vite.config.ts 登记独立脚本的输出名和源码路径。浏览器编辑器、评论编辑器、终端和灯箱按需下载。图鉴服务端清单在 src/web/showcase/，预览脚本在 libs/yggdrasil-core/src/pages/showcase/，使用本地状态并在离页时清理实例。public/ 中的图标、图片等静态文件随源码跟踪，生成的 JS、CSS、源映射、字体副本、rustdoc、清单与 .br 不提交。图标和动效的生成命令见 libs/shared/package.json。
+- libs/ 是 Bun workspace。站点脚本位于 libs/yggdrasil-core/src/，按公开页面、后台功能、公开外壳和共享交互组织。libs/yggdrasil-core/entries.json 登记独立脚本的输出名和源码路径，供 Vite 和 Rust 共用。浏览器编辑器、评论编辑器、终端和灯箱按需下载。图鉴服务端清单在 src/web/showcase/，预览脚本在 libs/yggdrasil-core/src/pages/showcase/，使用本地状态并在离页时清理实例。public/ 中的图标、图片等静态文件随源码跟踪，生成的 JS、CSS、源映射、字体副本、rustdoc、清单与 .br 不提交。图标和动效的生成命令见 libs/shared/package.json。
 
 ## 开发与验收
 
