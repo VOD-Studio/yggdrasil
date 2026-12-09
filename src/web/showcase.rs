@@ -210,7 +210,8 @@ pub(super) async fn detail(
             "api" => "Rust 接口",
             "router" => "路由配置",
             "browser" => "TypeScript",
-            _ => "Leptos view!",
+            "html" => "HTML",
+            _ => "组件示例",
         },
     })
 }

@@ -409,20 +409,17 @@
       "states": "确认 · 关闭",
       "description": "点击触发的浮层，承载确认框或轻量表单。以弹簧从 0.98 放大淡入；点外部、按 Esc 或面板内按钮关闭。",
       "props": [
-        ["open", "Signal<bool>", "必填", "是否显示面板。"],
-        ["anchor_x / anchor_y", "Signal<i32>", "必填", "视口内的锚点坐标。"],
-        ["children", "ChildrenFn", "必填", "浮层内容。"],
-        ["on_close", "Callback<()>", "必填", "请求关闭浮层。"],
-        ["placement", "String", "top", "top 或 bottom。"],
-        ["align", "String", "center", "center、start 或 end。"]
+        ["content", "HTMLElement", "必填", "包含触发按钮的预览容器。"],
+        ["fixture", "(key: string) => DocumentFragment | undefined", "必填", "按名称复制浮层内容，使用 dialog 样例。"],
+        ["signal", "AbortSignal", "必填", "预览销毁时关闭浮层并清理事件。"]
       ],
       "keys": [
         ["Escape", "关闭浮层"]
       ],
-      "source": "src/components/ui.rs",
-      "code": "let open = RwSignal::new(false);\nlet anchor_x = RwSignal::new(0_i32);\nlet anchor_y = RwSignal::new(0_i32);\n\nview! {\n    <div>\n        <button on:click=move |event: leptos::ev::MouseEvent| {\n            anchor_x.set(event.client_x());\n            anchor_y.set(event.client_y());\n            open.set(true);\n        }>\"\\u6253\\u5F00\\u6D6E\\u5C42\"</button>\n        <Popover\n            open=open\n            anchor_x=anchor_x\n            anchor_y=anchor_y\n            on_close=move |_| open.set(false)\n        >\n            <p>\"\\u4FDD\\u7559\\u8FD9\\u7247\\u7075\\u611F\\uFF1F\"</p>\n        </Popover>\n    </div>\n}",
+      "source": "libs/yggdrasil-core/src/showcase-preview.ts",
+      "code": "const fixture: Fixture = (key) =>\n  root\n    .querySelector<HTMLTemplateElement>(`[data-preview-fixture=\"${key}\"]`)\n    ?.content.cloneNode(true) as DocumentFragment | undefined;\n\nbindShowcaseOverlay(content, 'popover', fixture, signal);",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "browser"
     },
     {
       "name": "ModalShell",
@@ -1011,7 +1008,7 @@
       "states": "最近搜索 · 分组结果 · 无结果 · 加载中",
       "description": "页头「搜索 ⌘K」与全局快捷键打开同一个面板。文章来自建议接口（标题、摘要、标签，最多 8 条），标签与页面在浏览器内过滤；按「文章 · 标签 · 跳转」分组，命中词高亮。空查询显示最近搜索与常用跳转；没有命中时引导去全文搜索。640px 以下全屏。",
       "props": [
-        ["shortcut", "bool", "true", "是否注册全局 ⌘K / Ctrl+K。"]
+        ["data-open-search", "HTML 属性", "必填", "在公共页面的触发元素上声明，由站点脚本按需打开搜索面板。"]
       ],
       "keys": [
         ["⌘K / Ctrl+K", "打开面板（焦点在输入框等可编辑区域时不拦截）"],
@@ -1019,10 +1016,10 @@
         ["↵", "打开当前项；⌘↵ 在新标签页打开文章"],
         ["Esc", "有内容时清空，再按一次关闭"]
       ],
-      "source": "src/components/search_palette.rs",
-      "code": "// \\u524D\\u53F0\\u5E03\\u5C40\\u91CC\\u63D0\\u4F9B\\u53E5\\u67C4\\u5E76\\u6302\\u8F7D\\u4E00\\u6B21\nlet palette = use_search_palette_provider();\n\nview! {\n    <SearchIconLink on_click=move |_: leptos::ev::MouseEvent| palette.open()/>\n    <SearchPalette/>\n}",
+      "source": "templates/public.html",
+      "code": "<a href=\"/search\" data-open-search aria-keyshortcuts=\"Meta+K Control+K\">\n  搜索\n</a>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "SideSheet",
