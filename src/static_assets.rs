@@ -93,6 +93,25 @@ mod server {
         assets: Vec<ManifestAsset>,
     }
 
+    impl Manifest {
+        fn read(root: &Path) -> Result<Option<Self>, String> {
+            match std::fs::read(root.join("release-manifest.json")) {
+                Ok(bytes) => serde_json::from_slice(&bytes)
+                    .map(Some)
+                    .map_err(|error| error.to_string()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+                Err(error) => Err(error.to_string()),
+            }
+        }
+
+        fn assets_by_path(&self) -> HashMap<&str, &ManifestAsset> {
+            self.assets
+                .iter()
+                .map(|entry| (entry.path.as_str(), entry))
+                .collect()
+        }
+    }
+
     #[derive(Deserialize)]
     struct ManifestAsset {
         path: String,
@@ -111,21 +130,13 @@ mod server {
     pub(crate) fn read_previous_versions(
         root: &Path,
     ) -> Result<Option<HashMap<&'static str, String>>, String> {
-        let bytes = match std::fs::read(root.join("release-manifest.json")) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.to_string()),
+        let Some(manifest) = Manifest::read(root)? else {
+            return Ok(None);
         };
-        let manifest: Manifest =
-            serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         if manifest.format_version != Some(2) {
             return Ok(None);
         }
-        let entries: HashMap<_, _> = manifest
-            .assets
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry))
-            .collect();
+        let entries = manifest.assets_by_path();
         Ok(Some(
             ALL.iter()
                 .copied()
@@ -145,21 +156,13 @@ mod server {
                 return Err(format!("缺少 {path}，开发环境请先运行 make build-assets"));
             }
         }
-        let contents = match std::fs::read(root.join("release-manifest.json")) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error.to_string()),
+        let Some(manifest) = Manifest::read(root)? else {
+            return Ok(());
         };
-        let manifest: Manifest =
-            serde_json::from_slice(&contents).map_err(|error| error.to_string())?;
         if manifest.format_version != Some(2) {
             return Err("无法识别发布清单版本".into());
         }
-        let entries: HashMap<_, _> = manifest
-            .assets
-            .iter()
-            .map(|entry| (entry.path.as_str(), entry))
-            .collect();
+        let entries = manifest.assets_by_path();
         let mut versions = HashMap::with_capacity(ALL.len());
         for &path in ALL {
             let entry = entries
@@ -254,10 +257,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn previous_window_requires_a_native_release_manifest() {
+    fn release_manifest_version_has_distinct_startup_and_previous_window_policies() {
         let root = std::env::temp_dir().join(format!("ygg-prev-assets-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
+        for asset in [STYLE_CSS, ADMIN_CSS, PUBLIC_JS] {
+            let path = root.join(asset.trim_start_matches('/'));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x").unwrap();
+        }
         assert!(read_previous_versions(&root).unwrap().is_none());
+        load_release(&root).unwrap();
 
         let asset = serde_json::json!({
             "path": PUBLIC_JS,
@@ -271,6 +280,7 @@ mod tests {
         )
         .unwrap();
         assert!(read_previous_versions(&root).unwrap().is_none());
+        assert_eq!(load_release(&root).unwrap_err(), "无法识别发布清单版本");
 
         std::fs::write(
             &manifest,
