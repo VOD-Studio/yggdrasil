@@ -401,33 +401,17 @@ mod tests {
 
         let mut saver = get_conn().await.unwrap();
         let save = saver.transaction().await.unwrap();
-        save.execute(
+        let blocker: i32 = save.query_one(
             "INSERT INTO asset_refs(asset_id,post_id) \
-             SELECT id, 1 FROM assets WHERE path = 'purge-race-kept.webp'",
+             SELECT id, 1 FROM assets WHERE path = 'purge-race-kept.webp' RETURNING pg_backend_pid()",
             &[],
         )
         .await
-        .unwrap();
+        .unwrap()
+        .get(0);
 
         let purge = tokio::spawn(purge_orphan_assets_impl(7));
-        let mut waited = false;
-        for _ in 0..200 {
-            let blocked: i64 = client
-                .query_one(
-                    "SELECT count(*) FROM pg_stat_activity \
-                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                    &[],
-                )
-                .await
-                .unwrap()
-                .get(0);
-            if blocked > 0 {
-                waited = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert!(waited, "清理应在被引用素材的行锁上等待");
+        crate::db::wait_for_db_lock(&client, blocker).await;
         save.commit().await.unwrap();
 
         let res = purge.await.unwrap().unwrap();

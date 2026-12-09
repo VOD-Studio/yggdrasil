@@ -255,10 +255,14 @@ mod tests {
 
         let mut deleter = get_conn().await.unwrap();
         let delete = deleter.transaction().await.unwrap();
-        delete
-            .query_one("SELECT id FROM assets WHERE path = $1 FOR UPDATE", &[&PATH])
+        let blocker: i32 = delete
+            .query_one(
+                "SELECT pg_backend_pid() FROM assets WHERE path = $1 FOR UPDATE",
+                &[&PATH],
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .get(0);
 
         let writer = tokio::spawn(async {
             let mut conn = get_conn().await.unwrap();
@@ -266,24 +270,7 @@ mod tests {
             let locked = lock_assets_by_path(&tx, &[PATH.to_string()]).await.unwrap();
             (locked.ids.len(), locked.missing)
         });
-        let mut waited = false;
-        for _ in 0..200 {
-            let blocked: i64 = client
-                .query_one(
-                    "SELECT count(*) FROM pg_stat_activity \
-                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                    &[],
-                )
-                .await
-                .unwrap()
-                .get(0);
-            if blocked > 0 {
-                waited = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert!(waited, "写入方应在素材行锁上等待");
+        crate::db::wait_for_db_lock(&client, blocker).await;
         delete
             .execute("DELETE FROM assets WHERE path = $1", &[&PATH])
             .await
