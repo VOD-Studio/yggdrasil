@@ -3,6 +3,7 @@
 use crate::api::error::ApiError;
 
 use crate::api::error::AppError;
+use crate::api::markdown::renders_identically;
 
 /// Mermaid 预览源码长度上限（字节）。
 const MAX_MERMAID_SOURCE_LEN: usize = 20_000;
@@ -37,11 +38,6 @@ pub(crate) async fn check_markdown_roundtrip_request(
     Ok(same)
 }
 
-fn renders_identically(original: &str, roundtrip: &str) -> bool {
-    use crate::api::markdown::render_markdown_enhanced as render;
-    render(original).html == render(roundtrip).html
-}
-
 #[cfg(test)]
 mod tests {
     use super::renders_identically;
@@ -57,6 +53,14 @@ mod tests {
             "| a | b |\n| --- | --- |\n| 1 | 2 |",
             "| a   | b   |\n| --- | --- |\n| 1   | 2   |"
         ));
+    }
+
+    #[test]
+    fn trailing_blank_lines_preserve_math_and_diagrams() {
+        let original = include_str!("../../../benches/fixtures/all-features.md");
+        let roundtrip = format!("{}\n\n\n", original.trim_end());
+        assert_ne!(original, roundtrip);
+        assert!(renders_identically(original, &roundtrip));
     }
 
     #[test]
