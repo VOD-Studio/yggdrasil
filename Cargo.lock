@@ -5116,7 +5116,7 @@ dependencies = [
 
 [[package]]
 name = "yggdrasil"
-version = "1.5.2"
+version = "2.0.0"
 dependencies = [
  "aes-gcm",
  "argon2",

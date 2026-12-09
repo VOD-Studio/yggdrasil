@@ -1,6 +1,6 @@
 [package]
 name = "yggdrasil"
-version = "1.5.2"
+version = "2.0.0"
 edition = "2021"
 
 # doctest 关闭：大量中文文档注释里的代码块不是可编译示例。
