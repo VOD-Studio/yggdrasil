@@ -968,20 +968,6 @@
 }
 
 @layer components {
-  .admin-head-skeleton-subtitle {
-    max-width: 100%;
-    margin-top: 0.5rem;
-  }
-}
-
-@layer components {
-  .admin-pending-body {
-    display: flex;
-    flex: 1;
-    min-height: 0;
-    flex-direction: column;
-  }
-
   .admin-user-avatar {
     width: 1.75rem;
     height: 1.75rem;

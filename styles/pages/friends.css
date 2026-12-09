@@ -219,5 +219,3 @@ a.friend-card:focus-visible .friend-go {
   .friends-swap-grid { grid-template-columns: minmax(0, 1fr); }
   .friends-swap { padding: 1.25rem; }
 }
-
-.friend-skeleton-copy { flex: 1; }

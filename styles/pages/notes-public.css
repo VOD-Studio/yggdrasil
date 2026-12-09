@@ -672,11 +672,6 @@ a.notebook-entry:hover .notebook-entry-arrow {
 .note-sheet .note-sections .toc-sidebar-body > ul { margin-left: 0.625rem; }
 .note-sheet .note-sections a { padding-block: 0.5rem; }
 
-.note-missing { display: flex; flex-direction: column; gap: 1.5rem; }
-
-/* ---- 骨架 ---- */
-.notes-stream-skeleton { display: flex; flex-direction: column; }
-
 @media (max-width: 767px) {
   .notes-title,
   .note-document-title,
@@ -702,5 +697,3 @@ a.notebook-entry:hover .notebook-entry-arrow {
   .notebook-entry { grid-template-columns: 2.25rem minmax(0, 1fr); }
   .notebook-entry-arrow { display: none; }
 }
-
-.note-body-skeleton-lines { display: flex; flex-direction: column; gap: 0.75rem; margin-top: 2.5rem; }
