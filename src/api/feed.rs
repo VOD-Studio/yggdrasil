@@ -29,6 +29,7 @@ use crate::compression::{self, CompressionAlgorithms, Effort, Encoding};
 use crate::db::pool::get_conn;
 use crate::models::post::FeedItem;
 use crate::utils::html::escape_html;
+use crate::utils::server::matches_if_none_match;
 
 /// Feed channel 标题。站点无标题配置，与首页 `HomeInfo` 硬编码保持一致。
 const CHANNEL_TITLE: &str = "Yggdrasil";
@@ -286,22 +287,7 @@ impl FeedDocument {
         request: &HeaderMap,
         algorithms: Option<CompressionAlgorithms>,
     ) -> Response {
-        let self_opaque = self
-            .etag
-            .to_str()
-            .ok()
-            .map(|s| s.strip_prefix("W/").unwrap_or(s))
-            .unwrap_or("");
-        let unchanged = request
-            .get(header::IF_NONE_MATCH)
-            .and_then(|h| h.to_str().ok())
-            .is_some_and(|value| {
-                value.split(',').any(|tag| {
-                    let trimmed = tag.trim();
-                    let opaque = trimmed.strip_prefix("W/").unwrap_or(trimmed);
-                    trimmed == "*" || opaque == self_opaque
-                })
-            });
+        let unchanged = matches_if_none_match(request, &self.etag);
         let variant = algorithms
             .and_then(|algorithms| compression::negotiate(request, algorithms))
             .and_then(|encoding| self.encoded.iter().find(|(e, _)| *e == encoding))
