@@ -154,13 +154,6 @@ pub const ALL: &[&str] = &[
     "/xterm/terminal.css",
 ];
 
-/// 已删除的旧浏览器入口，只经上一发布保留窗口提供。
-pub(crate) const LEGACY: &[&str] = &[
-    "/codemirror/editor.js",
-    "/yggdrasil-core/yggdrasil-core.css",
-    "/yggdrasil-core/yggdrasil-core.js",
-];
-
 pub(crate) fn requested_version(query: Option<&str>) -> Option<&str> {
     query?.split('&').find_map(|pair| pair.strip_prefix("v="))
 }
@@ -214,28 +207,33 @@ mod server {
     /// 从上一发布清单读取允许回退的固定路径及其内容版本。
     pub(crate) fn read_previous_versions(
         root: &Path,
-    ) -> Result<HashMap<&'static str, String>, String> {
+    ) -> Result<Option<HashMap<&'static str, String>>, String> {
         let bytes = match std::fs::read(root.join("release-manifest.json")) {
             Ok(bytes) => bytes,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(HashMap::new()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };
         let manifest: Manifest =
             serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
-        let known = ALL.iter().copied().chain(super::LEGACY.iter().copied());
+        if manifest.format_version != Some(2) {
+            return Ok(None);
+        }
         let entries: HashMap<_, _> = manifest
             .assets
             .iter()
             .map(|entry| (entry.path.as_str(), entry))
             .collect();
-        Ok(known
-            .filter_map(|path| {
-                let hash = entries.get(path)?.sha256.get(..16)?;
-                hash.bytes()
-                    .all(|byte| byte.is_ascii_hexdigit())
-                    .then(|| (path, hash.to_owned()))
-            })
-            .collect())
+        Ok(Some(
+            ALL.iter()
+                .copied()
+                .filter_map(|path| {
+                    let hash = entries.get(path)?.sha256.get(..16)?;
+                    hash.bytes()
+                        .all(|byte| byte.is_ascii_hexdigit())
+                        .then(|| (path, hash.to_owned()))
+                })
+                .collect(),
+        ))
     }
 
     pub(crate) fn load_release(root: &Path) -> Result<(), String> {
@@ -249,13 +247,8 @@ mod server {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.to_string()),
         };
-        let header: serde_json::Value =
-            serde_json::from_slice(&contents).map_err(|error| error.to_string())?;
-        if header.get("format_version").is_none() {
-            return Ok(());
-        }
         let manifest: Manifest =
-            serde_json::from_value(header).map_err(|error| error.to_string())?;
+            serde_json::from_slice(&contents).map_err(|error| error.to_string())?;
         if manifest.format_version != Some(2) {
             return Err("无法识别发布清单版本".into());
         }
@@ -357,14 +350,46 @@ mod server {
 mod tests {
     use super::*;
 
+    #[test]
+    fn previous_window_requires_a_native_release_manifest() {
+        let root = std::env::temp_dir().join(format!("ygg-prev-assets-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(read_previous_versions(&root).unwrap().is_none());
+
+        let asset = serde_json::json!({
+            "path": PUBLIC_JS,
+            "sha256": "01".repeat(32),
+            "bytes": 1,
+        });
+        let manifest = root.join("release-manifest.json");
+        std::fs::write(
+            &manifest,
+            serde_json::json!({ "assets": [asset] }).to_string(),
+        )
+        .unwrap();
+        assert!(read_previous_versions(&root).unwrap().is_none());
+
+        std::fs::write(
+            &manifest,
+            serde_json::json!({ "format_version": 2, "assets": [asset] }).to_string(),
+        )
+        .unwrap();
+        let versions = read_previous_versions(&root).unwrap().unwrap();
+        assert_eq!(
+            versions.get(PUBLIC_JS).map(String::as_str),
+            Some("0101010101010101")
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// 在临时站点目录里写文件，验证版本号跟随内容变化、只认当前版本。
     #[test]
     #[serial_test::serial]
     fn version_follows_content_and_only_current_is_immutable() {
         let root = std::env::temp_dir().join(format!("ygg-static-assets-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
-        let previous = std::env::var_os("LEPTOS_SITE_ROOT");
-        std::env::set_var("LEPTOS_SITE_ROOT", &root);
+        let previous = std::env::var_os("YGG_SITE_ROOT");
+        std::env::set_var("YGG_SITE_ROOT", &root);
 
         assert_eq!(url(HIGHLIGHT_CSS), HIGHLIGHT_CSS, "文件缺失时不带版本号");
         assert!(!is_current(HIGHLIGHT_CSS, Some("v=anything")));
@@ -393,8 +418,8 @@ mod tests {
         assert!(!is_current("/other.css", Some("v=x")));
 
         match previous {
-            Some(value) => std::env::set_var("LEPTOS_SITE_ROOT", value),
-            None => std::env::remove_var("LEPTOS_SITE_ROOT"),
+            Some(value) => std::env::set_var("YGG_SITE_ROOT", value),
+            None => std::env::remove_var("YGG_SITE_ROOT"),
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

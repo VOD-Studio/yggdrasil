@@ -10,11 +10,9 @@
 //! 3. 失败按 `RETRY_DELAYS` 重试，最终失败记 error，陈旧上限退回到 `s-maxage`。
 //!
 //! 清除范围是 `ssr_cache` 的白名单：前缀按目录清除，固定页面按 URL 清除。不用 Hostname 或
-//! 全站清除，否则会连带 `/pkg/` 与静态资源，节点重新回源时可能缓存 EdgeOne 自己压缩的
-//! 更大的 br（见 `docs/首屏性能实测-2026-10-28.md`）。
+//! 全站清除，避免影响命中中的静态资源。
 //!
-//! 每次发版或重启都会请求清除：边缘不会留下引用已删除
-//! `/pkg/` 分包的旧 HTML（`YGG_PREVIOUS_PUBLIC_DIR` 只保留上一版）。
+//! 每次发版或重启都会请求清除，让后续读取使用当前版的 HTML。
 //!
 //! 凭据只读环境变量（`EDGEONE_ZONE_ID`、`TENCENTCLOUD_SECRET_ID`、`TENCENTCLOUD_SECRET_KEY`），
 //! 缺任一项时任务不启动，信号只是空操作。建议用只授权该站点 `teo:CreatePurgeTask` 的 CAM 子账号。

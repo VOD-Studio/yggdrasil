@@ -30,39 +30,57 @@ INSERT INTO notebook_notes(notebook_id,note_id,position) VALUES (1,1,1),(1,2,2);
 `,
 );
 
+const removed = [
+  'get_site_settings',
+  'get_site_card',
+  'list_friend_links',
+  'list_archive_posts',
+  'list_published_posts',
+  'get_posts_by_tag',
+  'get_post_by_slug',
+  'get_public_post_by_slug',
+  'latest_post_outline',
+  'recommend_for_path',
+  'search_posts',
+  'posts_per_year',
+  'get_changelog',
+  'latest_release',
+  'get_writing_guide',
+  'get_showcase_data',
+  'list_notes',
+  'list_notebook_entries',
+  'recent_public_notes',
+  'get_note',
+  'note_stats',
+  'get_note_context',
+  'list_notebooks',
+  'get_comments',
+  'list_owned_notes',
+  'get_post_by_id',
+  'list_mcp_tokens',
+];
+for (const endpoint of removed) {
+  const response: Response = await fetch(`${base}/api/${endpoint}`, {
+    method: 'POST',
+    headers: { Origin: base, 'Content-Type': 'application/json', Cookie: 'session=regression-admin' },
+    body: '{}',
+  });
+  assert.equal(response.status, 404, endpoint);
+}
+
+const comments = await (await fetch(`${base}/api/article/comments/2`)).text();
+assert(comments.includes('公开评论'));
+assert(!comments.includes('待审正文'));
+const entries = await (await fetch(`${base}/api/notes/book/1/entries-html`)).text();
+assert(entries.includes('公开笔记'));
+assert(!entries.includes('私密笔记'));
+assert.equal((await fetch(`${base}/notes/rpc-private`)).status, 404);
+
 const endpoints: [name: string, payload?: object, status?: number][] = [
-  ['get_site_settings'],
-  ['get_site_card'],
-  ['list_friend_links'],
-  ['list_archive_posts', { page: 1 }],
-  ['list_published_posts', { page: 1, per_page: 12 }],
-  ['get_posts_by_tag', { tag_name: '协议' }],
-  ['get_post_by_slug', { slug: 'rpc-post' }],
-  ['get_public_post_by_slug', { slug: 'rpc-post' }],
-  ['latest_post_outline'],
-  ['recommend_for_path', { path: '/post/rpc' }],
-  ['search_posts', { query: '  公开文章  ' }],
-  ['search_posts', { query: ' ' }],
-  ['search_posts', { query: '长'.repeat(201) }],
   ['suggest_posts', { query: '协议' }],
   ['suggest_posts', { query: '%' }],
   ['suggest_posts', { query: '长'.repeat(101) }],
-  ['posts_per_year'],
   ['list_tags'],
-  ['get_changelog'],
-  ['latest_release'],
-  ['get_writing_guide'],
-  ['get_showcase_data'],
-  ['list_notes', { filter: {} }],
-  ['list_notebook_entries', { id: 1, page: 1 }],
-  ['recent_public_notes'],
-  ['get_note', { slug: 'rpc-note' }],
-  ['get_note', { slug: 'rpc-private' }, 500],
-  ['note_stats'],
-  ['get_note_context', { slug: 'rpc-note', book: 1 }],
-  ['list_notebooks'],
-  ['get_comments', { post_id: 2 }],
-  ['get_comments', { post_id: 1 }],
   ['check_pending_status', { ids: [2, 1, 999, 2] }],
   ['check_pending_status', { ids: [] }],
   [
@@ -78,8 +96,7 @@ const endpoints: [name: string, payload?: object, status?: number][] = [
     },
   ],
 ];
-const headers = ['allow', 'cache-control', 'content-type', 'location', 'serverfnerror', 'vary'];
-const referer = `${base}/friends?keep=1&__path=old&__err=old`;
+const headers = ['allow', 'cache-control', 'content-type', 'vary'];
 const report = [];
 for (const [endpoint, payload = {}, status = 200] of endpoints) {
   const body = JSON.stringify(payload);
@@ -88,12 +105,10 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
     { name: 'malformed', status: 500, body: '{' },
     { name: 'wrong-shape', status: 500, body: 'null' },
     { name: 'without-json-content-type', status, body, contentType: 'text/plain' },
-    { name: 'form', status: 302, body, accept: 'text/html', referer },
-    { name: 'form-error', status: 302, body: '{', accept: 'text/html', referer },
-    { name: 'form-no-referer', status: 302, body, accept: 'text/html' },
+    { name: 'json-with-html-accept', status, body, accept: 'text/html' },
     { name: 'wrong-method', status: 405, method: 'GET' },
   ];
-  if (endpoint === 'get_site_settings') {
+  if (endpoint === 'list_tags') {
     cases.push({ name: 'body-limit', status: 500, body: ' '.repeat(2 * 1024 * 1024 + 1) });
   }
   for (const entry of cases) {
@@ -103,7 +118,6 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
       Accept: entry.accept ?? 'application/json',
       'X-Real-IP': `192.0.2.${(report.length % 250) + 1}`,
     });
-    if (entry.referer) requestHeaders.set('Referer', entry.referer);
     const response: Response = await fetch(`${base}/api/${endpoint}`, {
       method: entry.method ?? 'POST',
       body: entry.body,
@@ -113,6 +127,8 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
     const id = `${endpoint} ${body} ${entry.name}`;
     const payload = await response.text();
     assert.equal(response.status, entry.status, `${id}: ${payload.slice(0, 160)}`);
+    assert(!response.headers.has('serverfnerror'));
+    assert(!response.headers.has('location'));
     assert(!payload.includes('私密正文'), id);
     assert(!payload.includes('待审正文'), id);
     report.push({
@@ -131,28 +147,29 @@ for (const [endpoint, payload = {}, status = 200] of endpoints) {
   }
 }
 
-// 使用测试环境配置的可信代理和独立地址，分别验证两个限流桶的空响应。
+// 搜索页面片段和建议接口各自验证可信代理限流。
 for (const [endpoint, client, burst] of [
-  ['search_posts', '198.51.100.2', 5],
-  ['suggest_posts', '198.51.100.3', 30],
+  ['/api/search/results-html?q=公开文章', '198.51.100.2', 5],
+  ['/api/suggest_posts', '198.51.100.3', 30],
 ] as const) {
-  const query = async (ip: string): Promise<string[]> => {
-    const response: Response = await fetch(`${base}/api/${endpoint}`, {
-      method: 'POST',
+  const query = async (ip: string): Promise<boolean> => {
+    const suggest = endpoint === '/api/suggest_posts';
+    const response = await fetch(base + endpoint, {
+      method: suggest ? 'POST' : 'GET',
       headers: { Origin: base, 'Content-Type': 'application/json', 'X-Real-IP': ip },
-      body: JSON.stringify({ query: '公开文章' }),
+      body: suggest ? JSON.stringify({ query: '公开文章' }) : undefined,
     });
     assert.equal(response.status, 200, endpoint);
-    const result: { posts: { slug: string }[] } = await response.json();
-    return result.posts.map((post) => post.slug);
+    if (suggest) {
+      const result: { posts: { slug: string }[] } = await response.json();
+      return result.posts.some((post) => post.slug === 'rpc-post');
+    }
+    return (await response.text()).includes('href="/post/rpc-post"');
   };
-  assert.deepEqual(await query(client), ['rpc-post'], endpoint);
+  assert(await query(client), endpoint);
   const responses = await Promise.all(Array.from({ length: burst * 2 }, () => query(client)));
-  assert(
-    responses.some((posts) => !posts.length),
-    `${endpoint}: 同地址的突发请求未受限流`,
-  );
-  assert.deepEqual(await query('198.51.100.4'), ['rpc-post'], endpoint);
+  assert(responses.some((found) => !found), `${endpoint}: 同地址的突发请求未受限流`);
+  assert(await query('198.51.100.4'), endpoint);
 }
 
 const submit = async (cookie?: string): Promise<Response> => {
@@ -198,10 +215,6 @@ assert.equal(
   `${guestReply.comment_id}|pending|0|198.51.100.10|Yggdrasil public RPC regression\n${ownerReply.comment_id}|approved|1|198.51.100.10|Yggdrasil public RPC regression`,
 );
 
-if (process.env.REGRESSION_RPC_REFERENCE) {
-  const expected = await Bun.file(process.env.REGRESSION_RPC_REFERENCE).json();
-  assert.deepEqual(report, expected, '公开接口与正式发布包的响应不一致');
-}
 const output = join(artifacts, 'public-rpc.json');
 await Bun.write(output, JSON.stringify(report, null, 2));
-console.log(`公开接口 ${report.length} 个协议场景及搜索限流、评论提交通过：${output}`);
+console.log(`公开接口 ${report.length} 个协议场景、${removed.length} 个退役接口及搜索限流、评论提交通过：${output}`);

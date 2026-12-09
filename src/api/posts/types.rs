@@ -1,7 +1,7 @@
 //! 文章 API 的请求与响应数据结构。
 
 use crate::api::error::ApiError;
-use crate::models::post::{Post, PostListItem, PostStats, PostStatus, Tag};
+use crate::models::post::{PostListItem, PostStats, PostStatus, Tag};
 
 /// 创建/更新/删除文章的统一响应结构。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -160,14 +160,7 @@ pub struct PostStatsResponse {
     pub stats: PostStats,
 }
 
-/// 单篇文章详情响应。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct SinglePostResponse {
-    /// 文章详情，不存在时为 None。
-    pub post: Option<Post>,
-}
-
-/// 阅读页详情不携带原始 Markdown；完整响应保留给编辑、预览和旧客户端。
+/// 公开阅读页详情所需的数据。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct PublicPostResponse {
     pub post: Option<crate::models::public_post::PublicPost>,

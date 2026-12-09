@@ -128,19 +128,6 @@ pub(crate) async fn load_admin_posts(
     Ok(PostListResponse { posts, total })
 }
 
-/// 获取回收站中已软删除的文章列表。
-///
-/// 需要 admin 权限；按删除时间降序，不走缓存。
-pub(crate) async fn list_deleted_posts_request(
-    headers: Option<&http::HeaderMap>,
-    page: i32,
-    per_page: i32,
-) -> Result<PostListResponse, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-
-    load_deleted_posts(page, per_page).await
-}
-
 pub(crate) async fn load_deleted_posts(
     page: i32,
     per_page: i32,

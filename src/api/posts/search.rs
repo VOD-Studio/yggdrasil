@@ -4,7 +4,7 @@
 //! trigram GIN 索引（gin_trgm_ops，见 migrations/019）加速；<3 字符的查询 trigram 不足，
 //! 可能退回顺序扫，靠 LIMIT 50 与搜索限流兜底。结果按 pg_trgm 的 `word_similarity`
 //! 相似度与发布时间降序返回最多 50 篇已发布文章。
-//! Axum 提供 `/api/search_posts`，旧浏览器继续调用同一端点。
+//! 搜索文档和结果片段共用查询与限流。
 
 use crate::api::error::ApiError;
 

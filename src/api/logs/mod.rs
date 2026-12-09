@@ -92,25 +92,6 @@ fn where_clause(conditions: &[String]) -> String {
     }
 }
 
-/// 分页查询运行日志（id DESC 游标分页）。
-///
-/// - `levels`：级别白名单过滤，空 vec = 全部；
-/// - `target`：精确匹配 tracing target；
-/// - `query`：message 子串匹配（参数化 ILIKE）；
-/// - `before_id`：游标（`WHERE id < before_id`），None = 从最新开始；
-/// - `limit`：clamp 到 1..=500。
-pub(crate) async fn get_logs_request(
-    headers: Option<&http::HeaderMap>,
-    levels: Vec<String>,
-    target: Option<String>,
-    query: Option<String>,
-    before_id: Option<i64>,
-    limit: i32,
-) -> Result<LogsPage, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    load_history(levels, target, query, before_id, limit).await
-}
-
 pub(crate) async fn load_history(
     levels: Vec<String>,
     target: Option<String>,
@@ -207,14 +188,6 @@ pub(crate) async fn export_logs_request(
         );
     }
     Ok(out)
-}
-
-/// 日志 target 去重列表（moka 缓存 60s TTL）。
-pub(crate) async fn get_log_targets_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<Vec<String>, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    load_targets().await
 }
 
 pub(crate) async fn load_targets() -> Result<Vec<String>, ApiError> {

@@ -1,38 +1,19 @@
 //! 文章详情与首页目录预览查询接口。
 //!
-//! 提供按 id（管理员）、按 slug（公开，含上下篇导航）、管理员预览（含草稿）以及
-//! 首页最新一篇目录预览四种读接口。
+//! 读取公开文章与首页最新目录。
 
 use crate::api::error::ApiError;
 use std::sync::Arc;
 
 use super::helpers::row_to_post_full;
-use super::queries::{self, POST_TAGS_AGG, POST_TAGS_FROM};
+use super::queries::{POST_TAGS_AGG, POST_TAGS_FROM};
+use super::types::PublicPostResponse;
 use super::types::{PostOutline, OUTLINE_PREVIEW_LIMIT};
-use super::types::{PublicPostResponse, SinglePostResponse};
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
 use crate::models::{post::Post, public_post::PublicPost};
 
-/// 根据文章 id 获取详情（admin 权限，不缓存）。
-pub(crate) async fn get_post_by_id_request(
-    headers: Option<&http::HeaderMap>,
-    post_id: i32,
-) -> Result<SinglePostResponse, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let post = queries::fetch_post_by_id(&client, post_id, None).await?;
-    Ok(SinglePostResponse { post })
-}
-
-/// 旧客户端的公开文章详情接口，返回包含 Markdown 的完整响应。
-pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiError> {
-    Ok(SinglePostResponse {
-        post: read_published_post(&slug, true).await?,
-    })
-}
-
-/// 阅读页使用独立协议，避免新部署破坏已打开页面的旧客户端。
+/// 读取公开文章的投影。
 pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
     Ok(PublicPostResponse {
         post: load_public_post(&slug).await?.as_deref().cloned(),
@@ -45,7 +26,7 @@ pub(crate) async fn load_public_post(slug: &str) -> Result<Option<Arc<PublicPost
     if let Some(post) = cached {
         return Ok(Some(post));
     }
-    let post = read_published_post(slug, false)
+    let post = read_published_post(slug)
         .await?
         .map(|post| Arc::new(PublicPost::from(post)));
     if let Some(post) = &post {
@@ -54,7 +35,7 @@ pub(crate) async fn load_public_post(slug: &str) -> Result<Option<Arc<PublicPost
     Ok(post)
 }
 
-async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Option<Post>, AppError> {
+async fn read_published_post(slug: &str) -> Result<Option<Post>, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
     // 阅读页只在旧数据缺少渲染结果或阅读统计时读取 Markdown。
@@ -63,7 +44,7 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
             &format!(
                 "SELECT
                     p.id, p.author_id, p.title, p.slug, p.summary,
-                    CASE WHEN $2 OR p.content_html IS NULL OR p.word_count <= 0 OR p.reading_time <= 0
+                    CASE WHEN p.content_html IS NULL OR p.word_count <= 0 OR p.reading_time <= 0
                          THEN p.content_md END AS content_md,
                     p.content_html, p.toc_html,
                     p.status, p.published_at, p.created_at, p.updated_at, p.cover_image,
@@ -93,7 +74,7 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
                  WHERE p.slug = $1 AND p.status = 'published' AND p.deleted_at IS NULL
                  GROUP BY p.id, prev.title, prev.slug, next.title, next.slug"
             ),
-            &[&slug, &include_markdown],
+            &[&slug],
         )
         .await
         .map_err(AppError::query)?;
@@ -102,17 +83,6 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
         Some(row) => Ok(Some(row_to_post_full(&row).await?)),
         None => Ok(None),
     }
-}
-
-/// 管理员按 slug 预览文章（含草稿），不缓存、不带上下篇导航。
-pub(crate) async fn get_post_preview_request(
-    headers: Option<&http::HeaderMap>,
-    slug: String,
-) -> Result<SinglePostResponse, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let post = queries::fetch_post_by_slug(&client, &slug, false).await?;
-    Ok(SinglePostResponse { post })
 }
 
 /// 获取最新一篇已发布文章的目录预览；没有文章或文章没有小节时返回 `None`。
@@ -216,7 +186,7 @@ mod tests {
             let mut cur = Some("latest-d".to_string());
             while let Some(slug) = cur {
                 forward.push(slug.clone());
-                let post = read_published_post(&slug, false).await.unwrap().unwrap();
+                let post = read_published_post(&slug).await.unwrap().unwrap();
                 cur = post.prev_post.map(|n| n.slug);
             }
             assert_eq!(forward, expected);
@@ -226,7 +196,7 @@ mod tests {
             let mut cur = Some("null-c".to_string());
             while let Some(slug) = cur {
                 backward.push(slug.clone());
-                let post = read_published_post(&slug, false).await.unwrap().unwrap();
+                let post = read_published_post(&slug).await.unwrap().unwrap();
                 cur = post.next_post.map(|n| n.slug);
             }
             backward.reverse();

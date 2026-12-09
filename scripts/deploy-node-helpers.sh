@@ -44,8 +44,8 @@ retain_previous_public() (
         container=$("$engine" create "$previous" </dev/null)
         mkdir -m 0755 "$staging/public"
         "$engine" cp "$container:/app/public/." "$staging/public" </dev/null
-        # rustdoc 使用当前镜像的版本，保留目录只供上一版页面的资源请求。
-        rm -rf -- "$staging/public/doc"
+        # 原生发布资源窗口只需要上一版的 JS、CSS 和编辑器分包。
+        rm -rf -- "$staging/public/doc" "$staging/public/pkg"
         chmod 0755 "$staging/public"
         mv -T "$staging/public" "$root/$previous"
     fi

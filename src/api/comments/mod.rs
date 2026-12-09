@@ -12,10 +12,7 @@ mod types;
 mod update;
 
 pub(crate) use list::get_all_comments_request;
-pub(crate) use update::{
-    approve_comment_request, batch_update_comment_status_request, restore_comments_request,
-    spam_comment_request, trash_comment_request,
-};
+pub(crate) use update::{batch_update_comment_status_request, restore_comments_request};
 
 /// 查询一组评论的当前审核状态。
 #[cfg(test)]

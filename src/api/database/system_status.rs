@@ -46,14 +46,6 @@ pub struct ServerStatus {
 static STARTED_AT: std::sync::LazyLock<std::time::Instant> =
     std::sync::LazyLock::new(std::time::Instant::now);
 
-/// 获取服务器状态（只读，管理员）。
-pub(crate) async fn get_server_status_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<ServerStatus, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    load_server_status().await
-}
-
 pub(crate) async fn load_server_status() -> Result<ServerStatus, ApiError> {
     let pool_status = DB_POOL.status();
     let client = get_conn().await.map_err(AppError::db_conn)?;

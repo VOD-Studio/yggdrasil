@@ -1,13 +1,4 @@
-use crate::api::error::ApiError;
 use crate::models::settings::SystemInfo;
-
-/// 读取系统启动配置的只读快照（面板展示用，密钥类仅展示是否已设置）。
-pub(crate) async fn get_system_info_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<SystemInfo, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    Ok(read_system_info())
-}
 
 pub(crate) fn read_system_info() -> SystemInfo {
     fn env_parsed<T: std::str::FromStr>(key: &str, default: T) -> T {

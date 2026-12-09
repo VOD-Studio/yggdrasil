@@ -19,14 +19,6 @@ pub struct AdminNavCounts {
     pub pending_comments: i64,
 }
 
-/// 获取侧栏数量。需要 admin 权限。
-pub(crate) async fn get_admin_nav_counts_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<AdminNavCounts, ApiError> {
-    crate::api::auth::admin_user_request(headers).await?;
-    load_admin_nav_counts().await
-}
-
 pub(crate) async fn load_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
     let stats = crate::api::posts::load_post_stats().await?;
     load_admin_nav_counts_for(stats.total).await

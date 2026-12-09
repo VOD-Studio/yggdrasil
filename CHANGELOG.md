@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- 2.0 移除旧版页面的 WASM 资源与专用 JSON 接口。从 1.x 升级后请刷新原标签页。
+
 ## [1.5.2] - 2026-12-08
 
 xun 继续作为主站，热备迁至 lxq，并新增可在 rua 部署的独立监控与加密备份。修复独立 musl 下载包无法启动的问题，并更新 JSON 解析依赖。

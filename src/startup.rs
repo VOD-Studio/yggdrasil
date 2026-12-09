@@ -317,11 +317,10 @@ fn previous_public_dir() -> Option<PathBuf> {
     }
 }
 
-/// 站点根目录。旧部署使用的 LEPTOS_SITE_ROOT 继续作为兼容别名。
+/// 站点根目录。
 pub(crate) fn site_root() -> PathBuf {
-    ["YGG_SITE_ROOT", "LEPTOS_SITE_ROOT"]
-        .into_iter()
-        .find_map(|key| std::env::var_os(key).filter(|value| !value.is_empty()))
+    std::env::var_os("YGG_SITE_ROOT")
+        .filter(|value| !value.is_empty())
         .map_or_else(|| exe_dir().join("public"), PathBuf::from)
 }
 
@@ -356,13 +355,13 @@ fn server_addr() -> std::net::SocketAddr {
 }
 
 /// 未匹配任何路由的请求：先查站点目录里的静态文件（带 `.br` 预压缩协商），
-/// 其余返回原生 404 文档。`/pkg/` 下缺失的文件
-/// 直接返回空 404，不渲染页面。
+/// 缺失的静态脚本返回空 404，其余返回原生 404 文档。
 async fn site_fallback(site: tower_http::services::ServeDir, req: Request) -> Response {
     use axum::http::{Method, StatusCode};
     use tower::ServiceExt;
 
-    if req.method() != Method::GET && req.method() != Method::HEAD {
+    let path = req.uri().path();
+    if (req.method() != Method::GET && req.method() != Method::HEAD) || path.starts_with("/pkg/") {
         return StatusCode::NOT_FOUND.into_response();
     }
 
@@ -381,11 +380,7 @@ async fn site_fallback(site: tower_http::services::ServeDir, req: Request) -> Re
         }
     }
 
-    let path = req.uri().path();
-    if path.starts_with("/pkg/")
-        || path.starts_with("/codemirror/")
-        || crate::middleware::is_legacy_browser_asset(path)
-    {
+    if path.starts_with("/codemirror/") || path.starts_with("/yggdrasil-core/") {
         return StatusCode::NOT_FOUND.into_response();
     }
 
@@ -418,25 +413,25 @@ fn build_router(options: ServerOptions) -> axum::Router {
         .merge(crate::web::routes())
         .fallback(move |req| site_fallback(site, req));
 
-    // 旧发布资源保留窗口（plan §6.7）：滚动更新后，已打开标签页与缓存 HTML
-    // 仍引用上一发布的带 hash 资源（含按路由懒加载的 WASM 分包）；当前发布未收录时
-    // 按 404 回退到 YGG_PREVIOUS_PUBLIC_DIR，保留窗口覆盖部署、HTML 缓存、回滚与长开标签页。
-    let app = match previous_public_dir() {
-        Some(previous_root) => {
-            tracing::info!(
-                dir = %previous_root.display(),
-                "旧发布资源保留窗口已启用（分包与旧版浏览器资源缺失时回退）"
-            );
-            let previous =
-                std::sync::Arc::new(crate::middleware::PreviousAssets::new(previous_root));
-            app.layer(axum::middleware::from_fn(
-                move |req: axum::extract::Request, next: axum::middleware::Next| {
+    // 原生发布之间按原版本号或 CodeMirror 分包哈希回退。
+    let app = if let Some(root) = previous_public_dir() {
+        match crate::middleware::PreviousAssets::new(root.clone()) {
+            Ok(Some(previous)) => {
+                tracing::info!(dir = %root.display(), "上一版原生发布资源保留窗口已启用");
+                let previous = std::sync::Arc::new(previous);
+                app.layer(axum::middleware::from_fn(move |req, next| {
                     let previous = previous.clone();
                     async move { previous.serve(req, next).await }
-                },
-            ))
+                }))
+            }
+            Ok(None) => app,
+            Err(error) => {
+                tracing::warn!(dir = %root.display(), %error, "无法读取上一版发布清单");
+                app
+            }
         }
-        None => app,
+    } else {
+        app
     };
 
     let upload_route = axum::Router::new()

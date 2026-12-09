@@ -127,6 +127,7 @@ interface Target {
   dir: string;
   bin: string;
   releaseId: string;
+  native: boolean;
   gitHash: string;
   dirty: boolean;
   database: string;
@@ -222,6 +223,7 @@ async function main() {
       dir: abs,
       bin,
       releaseId: String(manifest.release_id),
+      native: manifest.format_version === 2,
       gitHash: String(manifest.source?.git_hash),
       dirty: Boolean(manifest.source?.dirty),
       database: `ygg_bench_${label.toLowerCase()}`,
@@ -605,7 +607,7 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
       for (const t of roundOrder(w.name)) {
         workloadRuns[w.name][t.label].push(
           await measureWorkload(
-            { base: t.base, token: ADMIN_TOKEN, sql: (src) => sqlFor(t, src) },
+            { base: t.base, native: t.native, token: ADMIN_TOKEN, sql: (src) => sqlFor(t, src) },
             w,
             round + 1,
           ),

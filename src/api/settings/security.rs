@@ -97,18 +97,6 @@ pub(crate) async fn runtime_security_settings() -> SecuritySettings {
     .await
 }
 
-/// 读取安全配置（面板用）。
-pub(crate) async fn get_security_settings_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<SecuritySettings, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let cache_gen = crate::cache::security_settings_generation();
-    let s = load_security_settings(&client).await?;
-    crate::cache::set_security_settings(cache_gen, s.clone()).await;
-    Ok(s)
-}
-
 /// 更新安全配置，写入后失效缓存并同步跨节点状态。
 pub(crate) async fn update_security_settings_request(
     headers: Option<&http::HeaderMap>,

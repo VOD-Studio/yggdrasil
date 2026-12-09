@@ -6,41 +6,6 @@ use crate::api::error::ApiError;
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
 
-/// 通过指定评论，同时递归通过其 pending 父评论确保嵌套链可见。
-pub(crate) async fn approve_comment_request(
-    headers: Option<&http::HeaderMap>,
-    id: i64,
-) -> Result<CommentResponse, ApiError> {
-    let _admin = crate::api::auth::admin_user_request(headers).await?;
-    if !approve_comment_impl(id).await? {
-        return Ok(CommentResponse::error(
-            "not_found",
-            "评论不存在".to_string(),
-        ));
-    }
-    Ok(CommentResponse::ok("已通过".to_string()))
-}
-
-/// 将指定评论标记为垃圾评论。
-pub(crate) async fn spam_comment_request(
-    headers: Option<&http::HeaderMap>,
-    id: i64,
-) -> Result<CommentResponse, ApiError> {
-    let _admin = crate::api::auth::admin_user_request(headers).await?;
-    spam_comment_impl(id).await?;
-    Ok(CommentResponse::ok("已标记为垃圾".to_string()))
-}
-
-/// 将指定评论移入回收站（软删除）。
-pub(crate) async fn trash_comment_request(
-    headers: Option<&http::HeaderMap>,
-    id: i64,
-) -> Result<CommentResponse, ApiError> {
-    let _admin = crate::api::auth::admin_user_request(headers).await?;
-    trash_comment_impl(id).await?;
-    Ok(CommentResponse::ok("已删除".to_string()))
-}
-
 /// 批量更新评论状态（仅接受 approved / spam / trash）。
 pub(crate) async fn batch_update_comment_status_request(
     headers: Option<&http::HeaderMap>,

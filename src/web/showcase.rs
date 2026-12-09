@@ -9,9 +9,8 @@ use axum::extract::{OriginalUri, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::Deserialize;
 
-use crate::api::error::ApiError;
 use crate::api::settings;
 use crate::models::share::ShareContext;
 use crate::static_assets;
@@ -32,13 +31,13 @@ const SECTIONS: [(&str, &str); 4] = [
 const MASONRY: &str =
     include_str!("../../libs/yggdrasil-core/src/pages/showcase/showcase-preload.js");
 
-#[derive(Deserialize, Serialize)]
-pub(crate) struct Catalogue {
+#[derive(Deserialize)]
+struct Catalogue {
     groups: Vec<[String; 2]>,
     components: Vec<Component>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize)]
 struct Component {
     name: String,
     slug: String,
@@ -52,16 +51,7 @@ struct Component {
     source: String,
     code: String,
     preview_mode: String,
-    #[serde(serialize_with = "serialize_legacy_usage_kind")]
     usage_kind: String,
-}
-
-// 图鉴清单的序列化只用于旧 RPC，v1.5.2 将用法类型解码成固定枚举。
-fn serialize_legacy_usage_kind<S: Serializer>(
-    kind: &str,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.serialize_str(if kind == "html" { "browser" } else { kind })
 }
 
 #[derive(Deserialize)]
@@ -92,10 +82,6 @@ static CARDS: LazyLock<Vec<Card<'static>>> = LazyLock::new(|| {
         })
         .collect()
 });
-
-pub(crate) async fn get_showcase_data() -> Result<&'static Catalogue, ApiError> {
-    Ok(&CATALOGUE)
-}
 
 struct Card<'a> {
     spec: &'a Component,

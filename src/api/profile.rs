@@ -16,8 +16,7 @@ use crate::api::error::ApiError;
 
 use crate::api::assets::refs::{self, AvatarLock, AvatarOwner};
 use crate::api::auth::{
-    admin_env_active, hash_password_blocking, validate_email, validate_password,
-    verify_password_blocking,
+    hash_password_blocking, validate_email, validate_password, verify_password_blocking,
 };
 use crate::api::error::AppError;
 use crate::auth::session;
@@ -84,17 +83,6 @@ fn normalize_avatar_url(input: Option<String>) -> Result<Option<String>, String>
         return Err("头像 URL 过长（上限 512 字符）".to_string());
     }
     Ok(Some(trimmed))
-}
-
-/// 获取当前登录用户的资料。
-pub(crate) async fn get_profile_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<GetProfileResponse, ApiError> {
-    let user = crate::api::auth::admin_user_request(headers).await?;
-    Ok(GetProfileResponse {
-        admin_env_active: admin_env_active(),
-        user: user.into(),
-    })
 }
 
 /// 更新当前登录用户的资料（邮箱 / 显示名称 / 头像）。

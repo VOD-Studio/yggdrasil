@@ -136,15 +136,6 @@ async fn load_backup_settings_view(
     })
 }
 
-/// 读取自动备份配置（面板用）。
-pub(crate) async fn get_backup_settings_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<BackupSettingsView, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    Ok(load_backup_settings_view(&client).await?)
-}
-
 /// 更新自动备份配置，写入后立即唤醒调度任务重排。
 pub(crate) async fn update_backup_settings_request(
     headers: Option<&http::HeaderMap>,

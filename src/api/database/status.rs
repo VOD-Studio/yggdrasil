@@ -70,14 +70,6 @@ pub struct ConnInfo {
     pub query_duration_secs: Option<f64>,
 }
 
-/// 获取数据库运行状态（只读，管理员）。
-pub(crate) async fn get_db_status_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<DbStatus, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    load_db_status().await
-}
-
 pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
 

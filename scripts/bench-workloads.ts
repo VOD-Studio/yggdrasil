@@ -3,9 +3,11 @@ import { median, summarize } from './bench-statistics';
 
 export const NOTES_ROUTE = '/notes';
 export const NOTEBOOK_ROUTE = '/notes/book/1';
-const NOTEBOOK_PAGE = '/api/list_notebook_entries';
+const NOTEBOOK_PAGE = '/api/notes/book/1/entries-html?page=2';
+const LEGACY_NOTEBOOK_PAGE = '/api/list_notebook_entries';
 const REORDER_ROUTE = '/api/reorder_notebook';
-const SEARCH_ROUTE = '/api/search_posts';
+const SEARCH_ROUTE = '/api/search/results-html';
+const LEGACY_SEARCH_ROUTE = '/api/search_posts';
 const UPDATE_ROUTE = '/api/update_post';
 const REFILL_ROUTE = '/post/bench-refill';
 const SEARCH_GROUPS = 9;
@@ -25,7 +27,7 @@ const NOTE_MARKER = '基准公开笔记本';
 export const WORKLOADS = [
   { name: 'notes /notes', kind: 'notes', route: NOTES_ROUTE },
   { name: 'notes /notes/book/1', kind: 'notes', route: NOTEBOOK_ROUTE },
-  { name: 'notes /api/list_notebook_entries', kind: 'notes', route: NOTEBOOK_PAGE },
+  { name: 'notes 笔记本下一页', kind: 'notes', route: NOTEBOOK_PAGE },
   {
     name: 'reorder 100 swap',
     kind: 'reorder',
@@ -58,8 +60,8 @@ export const WORKLOADS = [
     size: REORDER_LARGEST,
     reverse: false,
   },
-  { name: 'search /api/search_posts', kind: 'search', route: SEARCH_ROUTE },
-  { name: 'search burst /api/search_posts', kind: 'search-burst', route: SEARCH_ROUTE },
+  { name: 'search 搜索结果', kind: 'search', route: SEARCH_ROUTE },
+  { name: 'search burst 搜索结果', kind: 'search-burst', route: SEARCH_ROUTE },
   { name: 'markdown edit /api/update_post', kind: 'markdown', route: UPDATE_ROUTE },
   { name: 'write /api/update_post unchanged', kind: 'write', route: UPDATE_ROUTE, changed: false },
   { name: 'write /api/update_post changed', kind: 'write', route: UPDATE_ROUTE, changed: true },
@@ -154,6 +156,7 @@ export interface WorkloadRun {
 }
 
 interface Target {
+  native: boolean;
   base: string;
   sql: (source: string) => Promise<string>;
   token: string;
@@ -217,26 +220,26 @@ async function saveTags(target: Target, tags: string[]) {
 async function sampleNotes(target: Target, workload: Workload, samples: Sample[]) {
   const route = workload.route;
   const entries = route === NOTEBOOK_PAGE;
-  const requestEntries = (endpoint: string) =>
-    request(
-      target,
-      endpoint,
-      endpoint === NOTEBOOK_PAGE
-        ? { id: 1, page: 2 }
-        : {
-            filter: { notebook_id: 1, page: 2 },
-          },
-    );
-  // 旧版本使用通用笔记列表接口。探测在计数前完成，并记录实际测量的接口。
-  const legacy = entries && [404, 405].includes((await requestEntries(route)).status);
-  const endpoint = legacy ? '/api/list_notes' : route;
-  if (legacy) await requestEntries(endpoint);
+  let endpoint: string = route;
+  if (entries && !target.native) {
+    const probe = await request(target, LEGACY_NOTEBOOK_PAGE, { id: 1, page: 2 });
+    endpoint = [404, 405].includes(probe.status) ? '/api/list_notes' : LEGACY_NOTEBOOK_PAGE;
+  }
+  const input =
+    endpoint === LEGACY_NOTEBOOK_PAGE
+      ? { id: 1, page: 2 }
+      : endpoint === '/api/list_notes'
+        ? { filter: { notebook_id: 1, page: 2 } }
+        : undefined;
   const pattern = 'FROM (notes n|notebooks b|notebook_notes bn)';
   const before = await countQueries(target, pattern);
   for (let i = 0; i < 4; i++) {
-    const response = entries ? await requestEntries(endpoint) : await request(target, route);
+    const response = await request(target, endpoint, input);
     assert.equal(response.status, 200, endpoint);
-    if (entries) {
+    if (entries && target.native) {
+      assert.equal(response.text().match(/class="notebook-entry"/g)?.length, 20, endpoint);
+      assert(response.text().includes(`data-total="${NOTE_COUNT}"`), endpoint);
+    } else if (entries) {
       const body = JSON.parse(response.text());
       assert.equal(body.notes.length, 20, endpoint);
       assert.equal(body.total, NOTE_COUNT, endpoint);
@@ -248,19 +251,33 @@ async function sampleNotes(target: Target, workload: Workload, samples: Sample[]
   return { endpoint, sqlCalls: (await countQueries(target, pattern)) - before };
 }
 
+function searchRequest(target: Target, query: string) {
+  return target.native
+    ? request(target, `${SEARCH_ROUTE}?q=${encodeURIComponent(query)}`)
+    : request(target, LEGACY_SEARCH_ROUTE, { query });
+}
+
+function verifySearch(target: Target, text: string) {
+  if (target.native) {
+    assert.equal(text.match(/href="\/post\/bench-search-[^"]+"/g)?.length, 50, SEARCH_ROUTE);
+    return;
+  }
+  const body = JSON.parse(text);
+  assert.equal(body.posts.length, 50, LEGACY_SEARCH_ROUTE);
+  assert(
+    body.posts.every(
+      (post: { slug: string; tags: string[] }) =>
+        post.slug.startsWith('bench-search-') && post.tags.length === 8,
+    ),
+    LEGACY_SEARCH_ROUTE,
+  );
+}
+
 async function sampleSearch(target: Target, samples: Sample[]) {
   const search = async (group: number) => {
-    const response = await request(target, SEARCH_ROUTE, { query: `benchsearch${group}` });
-    assert.equal(response.status, 200, SEARCH_ROUTE);
-    const body = JSON.parse(response.text());
-    assert.equal(body.posts.length, 50, SEARCH_ROUTE);
-    assert(
-      body.posts.every(
-        (post: { slug: string; tags: string[] }) =>
-          post.slug.startsWith('bench-search-') && post.tags.length === 8,
-      ),
-      SEARCH_ROUTE,
-    );
+    const response = await searchRequest(target, `benchsearch${group}`);
+    assert.equal(response.status, 200);
+    verifySearch(target, response.text());
     return response.sample;
   };
   await search(0);
@@ -278,18 +295,14 @@ async function sampleSearchBurst(target: Target, samples: Sample[]) {
   const before = await countQueries(target, pattern);
   const start = performance.now();
   const responses = await Promise.all(
-    Array.from({ length: BURST_SIZE }, () =>
-      request(target, SEARCH_ROUTE, { query: 'benchsearch' }),
-    ),
+    Array.from({ length: BURST_SIZE }, () => searchRequest(target, 'benchsearch')),
   );
   const burstMs = performance.now() - start;
   const calls = (await countQueries(target, pattern)) - before;
   const payload = responses[0].text();
-  const body = JSON.parse(payload);
-  assert.equal(body.total, 50, SEARCH_ROUTE);
-  assert.equal(body.posts.length, body.total, SEARCH_ROUTE);
+  verifySearch(target, payload);
   for (const response of responses) {
-    assert.equal(response.status, 200, SEARCH_ROUTE);
+    assert.equal(response.status, 200);
     assert.equal(response.text(), payload, '并发搜索结果应一致');
     samples.push(response.sample);
   }
@@ -434,6 +447,7 @@ export async function measureWorkload(
 ): Promise<WorkloadRun> {
   const samples: Sample[] = [];
   let endpoint: string = workload.route;
+  if (!target.native && endpoint === SEARCH_ROUTE) endpoint = LEGACY_SEARCH_ROUTE;
   let sqlCalls: number;
   let cacheMisses = null;
   let burstMs = null;

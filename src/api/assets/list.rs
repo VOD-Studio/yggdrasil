@@ -16,18 +16,6 @@ use crate::models::asset::{AssetFilter, AssetSort};
 /// （保护尚未首次保存的草稿引用）。
 pub(crate) const PURGE_GRACE_DAYS: i32 = 7;
 
-/// 获取素材分页列表。
-pub(crate) async fn list_assets_request(
-    headers: Option<&http::HeaderMap>,
-    filter: AssetFilter,
-    query: String,
-    sort: AssetSort,
-    page: i32,
-) -> Result<AssetListResponse, ApiError> {
-    crate::api::auth::admin_user_request(headers).await?;
-    list_assets_impl(filter, query, sort, page).await
-}
-
 /// 获取素材选择器使用的列表与分页总数。
 pub(crate) async fn list_picker_assets_request(
     headers: Option<&http::HeaderMap>,

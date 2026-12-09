@@ -15,8 +15,9 @@ image_fixture() {
     case "$1" in
         create) printf '%s\n' "$2" ;;
         cp)
-            mkdir -p "$3/pkg" "$3/doc"
-            printf '%s\n' "${2%%:*}" > "$3/pkg/test.wasm"
+            mkdir -p "$3/pkg" "$3/doc" "$3/yggdrasil-core"
+            printf '%s\n' "${2%%:*}" > "$3/yggdrasil-core/yggdrasil-public.js"
+            touch "$3/pkg/test.wasm"
             touch "$3/doc/index.html"
             ;;
         rm) ;;
@@ -26,8 +27,8 @@ image_fixture() {
 
 retain_previous_public image_fixture "sha256:$old" "$next" test-1
 [[ "$(readlink previous-public/current)" == "$old" ]]
-[[ "$(cat previous-public/current/pkg/test.wasm)" == "$old" ]]
-[[ ! -d previous-public/current/doc ]]
+[[ "$(cat previous-public/current/yggdrasil-core/yggdrasil-public.js)" == "$old" ]]
+[[ ! -d previous-public/current/doc && ! -d previous-public/current/pkg ]]
 retain_previous_public image_fixture "$next" "sha256:$next" test-retry
 [[ "$(readlink previous-public/current)" == "$old" ]]
 restore_previous_public test-retry
@@ -36,7 +37,7 @@ restore_previous_public test-retry
 mkdir "previous-public/$unrelated"
 retain_previous_public image_fixture "$next" "$latest" test-2
 [[ "$(readlink previous-public/current)" == "$next" ]]
-[[ -f "previous-public/$old/pkg/test.wasm" && ! -e "previous-public/$unrelated" ]]
+[[ -f "previous-public/$old/yggdrasil-core/yggdrasil-public.js" && ! -e "previous-public/$unrelated" ]]
 restore_previous_public test-2
 [[ "$(readlink previous-public/current)" == "$old" ]]
 restore_previous_public test-2

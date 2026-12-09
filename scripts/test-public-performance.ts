@@ -344,7 +344,10 @@ async function verifyCommentLifecycle(page: Page, base: string) {
   await child.getByText('审核中', { exact: true }).waitFor();
   assert.deepEqual(await (await checked).json(), [{ id: result.comment_id, status: 'pending' }]);
 
-  const approved = await apiPost(base, 'approve_comment', { id: result.comment_id });
+  const approved = await apiPost(base, 'batch_update_comment_status', {
+    ids: [result.comment_id],
+    status: 'approved',
+  });
   assert.equal(approved.success, true);
   await page.clock.fastForward(31_000);
   await child.getByRole('button', { name: '回复 回归访客 的评论', exact: true }).waitFor();
@@ -535,17 +538,6 @@ async function verifyRecentNoteCache(bases: string[]) {
   }
 }
 
-async function verifyPostProtocols(base: string) {
-  const reading = (await apiPost(base, 'get_public_post_by_slug', { slug: 'perf-151' }, false))
-    .post;
-  assert.match(reading.content_html, /NOT_FOR_PUBLIC_PAYLOAD/);
-  assert(reading.word_count > 0 && reading.reading_time > 0);
-  assert(!Object.hasOwn(reading, 'content_md'));
-  const legacy = (await apiPost(base, 'get_post_by_slug', { slug: 'perf-151' }, false)).post;
-  assert.match(legacy.content_md, /NOT_FOR_PUBLIC_PAYLOAD/);
-  assert.equal(legacy.content_html, reading.content_html);
-}
-
 async function verifyLocalCacheWrite(browser: Browser, bases: string[]) {
   const route = '/post/perf-002';
   const before = await Promise.all(bases.map(async (b) => (await hit(b, route)).headers));
@@ -570,18 +562,12 @@ async function verifyLocalCacheWrite(browser: Browser, bases: string[]) {
         return { status: r.status, result: await r.json() };
       }, status);
     const commentCount = () =>
-      page.evaluate(
-        async () =>
-          (
-            await (
-              await fetch('/api/get_comments', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ post_id: 2 }),
-              })
-            ).json()
-          ).count,
-      );
+      page.evaluate(async () => {
+        const response = await fetch('/api/article/comments/2');
+        if (!response.ok) throw new Error(`评论片段请求失败：${response.status}`);
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        return Number(doc.querySelector<HTMLElement>('[data-comment-response]')?.dataset.count);
+      });
     assert.equal(await commentCount(), 1);
     const update = await edit('published');
     assert.equal(update.status, 200);
@@ -687,7 +673,6 @@ SELECT g,1,CASE WHEN g=1 THEN 'topic' ELSE 'moment' END,'最近笔记 '||g,'正�
 INSERT INTO notebooks(id,owner_id,title,is_public) VALUES(1,1,'公开笔记本回归',TRUE);
 INSERT INTO notebook_notes(notebook_id,note_id,position) SELECT 1,g,g FROM generate_series(1,23) g;
 COMMIT;`);
-  await verifyPostProtocols(bases[0]);
   const route = '/post/perf-001';
   await until(
     async () => (await read(bases[0], route)).body.includes('归档文章 1'),

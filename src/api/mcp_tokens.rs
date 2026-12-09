@@ -330,14 +330,6 @@ mod permission_tests {
     }
 }
 
-/// 列出当前管理员名下的全部令牌（按 `created_at DESC` 排序，不含密钥材料）。仅 admin。
-pub(crate) async fn list_mcp_tokens_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<Vec<McpTokenSummary>, ApiError> {
-    let admin = crate::api::auth::admin_user_request(headers).await?;
-    load_token_summaries(admin.id).await
-}
-
 pub(crate) async fn load_token_summaries(user_id: i32) -> Result<Vec<McpTokenSummary>, ApiError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
@@ -358,15 +350,6 @@ pub(crate) async fn load_token_summaries(user_id: i32) -> Result<Vec<McpTokenSum
         .map(row_to_mcp_token_meta)
         .map(McpTokenSummary::from)
         .collect())
-}
-
-/// 重新查看令牌明文；找不到、非本人或不可解密均返回 `None`（不区分原因防探测）。仅 admin。
-pub(crate) async fn reveal_mcp_token_request(
-    headers: Option<&http::HeaderMap>,
-    id: String,
-) -> Result<Option<String>, ApiError> {
-    let admin = crate::api::auth::admin_user_request(headers).await?;
-    load_token_secret(admin.id, &id).await
 }
 
 pub(crate) async fn load_token_secret(user_id: i32, id: &str) -> Result<Option<String>, ApiError> {
@@ -474,23 +457,13 @@ impl McpConfigSnippet {
 
 /// 各客户端 MCP 配置片段集合。
 ///
-/// 由 `get_mcp_client_configs` server fn 返回。`ClientConfigs`（在 `src/mcp/config.rs`）
-/// 这里把每个片段的原始文本与高亮 HTML 一并返回，查看与复制共用同一次请求。
+/// 令牌查看面板用同一份配置片段输出原文和高亮 HTML。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct McpClientConfigs {
     /// 携带端点与令牌、适配当前 Agent 所用客户端的一句话指令。
     pub agent_prompt: String,
     /// 有序配置片段（标题、原始文本、高亮 HTML）。
     pub snippets: Vec<McpConfigSnippet>,
-}
-
-/// 根据明文令牌生成各客户端配置片段（含 syntect 高亮 HTML）。仅 admin。
-pub(crate) async fn get_mcp_client_configs_request(
-    headers: Option<&http::HeaderMap>,
-    token: String,
-) -> Result<McpClientConfigs, ApiError> {
-    let _admin = crate::api::auth::admin_user_request(headers).await?;
-    Ok(render_client_configs(&token).await)
 }
 
 pub(crate) async fn render_client_configs(token: &str) -> McpClientConfigs {

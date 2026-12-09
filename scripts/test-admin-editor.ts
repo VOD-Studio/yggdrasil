@@ -441,12 +441,17 @@ async function verifyNativeAuth(browser: Playwright.Browser) {
 }
 
 async function postFixture(page: Playwright.Page) {
-  const response = await page.request.post(`${BASE}/api/get_post_by_id`, {
-    headers: { Origin: BASE_ORIGIN },
-    data: { post_id: POST_ID },
-  });
-  assert(response.ok());
-  return ((await response.json()) as { post: PostFixture | null }).post;
+  const json = await page.locator('template[data-write-initial]').evaluate((el: HTMLTemplateElement) =>
+    el.content.textContent,
+  );
+  const { draft } = JSON.parse(json!) as {
+    draft: Omit<PostFixture, 'content_md' | 'tags'> & { content: string; tags: string };
+  };
+  return {
+    ...draft,
+    content_md: draft.content,
+    tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+  };
 }
 
 async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {

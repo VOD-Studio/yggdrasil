@@ -329,22 +329,15 @@ jobs:
           cd libs
           bun install --frozen-lockfile
           bun run playwright install --with-deps chromium
-      - name: Extract candidate and v1.5.2 baseline
+      - name: Extract release candidate
         run: |
-          mkdir -p "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/v1.5.2"
+          mkdir -p "$RUNNER_TEMP/candidate"
           tar -xzf "$RUNNER_TEMP/musl/yggdrasil-x86_64-musl.tar.gz" -C "$RUNNER_TEMP/candidate"
           mv "$RUNNER_TEMP/candidate/yggdrasil" "$RUNNER_TEMP/candidate/server"
-          cd "$RUNNER_TEMP/v1.5.2"
-          curl -fsSLo baseline.tar.gz --retry 3 --max-time 180 \
-            https://github.com/VOD-Studio/yggdrasil/releases/download/v1.5.2/yggdrasil-x86_64-musl.tar.gz
-          echo '178b9da066541ecd2fbcec0d9efdfbd66b71b294bc22f52ee2f00cff97a9c375  baseline.tar.gz' | sha256sum -c -
-          tar -xzf baseline.tar.gz
-      - name: Release acceptance and v1.5.2 upgrade
+      - name: Release acceptance
         env:
           RELEASE_OUT: ${{ runner.temp }}/candidate
-        run: |
-          bun scripts/test-release.ts
-          bun scripts/test-release-upgrade.ts "$RUNNER_TEMP/v1.5.2"
+        run: bun scripts/test-release.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

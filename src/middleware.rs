@@ -17,10 +17,6 @@ fn is_hashed_codemirror_file(path: &str) -> bool {
     !name.is_empty() && valid(name) && hash.len() == 12 && valid(hash)
 }
 
-pub(crate) fn is_legacy_browser_asset(path: &str) -> bool {
-    crate::static_assets::LEGACY.contains(&path)
-}
-
 /// rustdoc 产物里文件名带内容哈希、内容永不变化的文件：
 /// - `/doc/static.files/<名字>-<8 位十六进制>.<扩展名>`（样式、脚本、字体，如
 ///   `rustdoc-0c87338a.css`、`SourceSerif4-Regular-6b053e98.ttf.woff2`）；
@@ -120,11 +116,6 @@ pub(crate) fn cache_control_for_path(
     // 管理后台和认证页面：不缓存
     if crate::routes::is_admin_path(path) || path == "/login" || path == "/register" {
         return None;
-    }
-
-    // 前一发布的分包由保留窗口服务并自带缓存策略。
-    if path.starts_with("/pkg/") {
-        return Some(HeaderValue::from_static("public, no-cache"));
     }
 
     // rustdoc 与 CodeMirror 的哈希命名产物内容永不变化。
@@ -375,44 +366,16 @@ pub(crate) async fn version_headers_middleware(
     response
 }
 
-/// 解析旧发布目录中可能命中的分包和已移除的固定路径资源。URI path 保持百分号编码原样映射，
-/// 任何非常规组件（`..`、
-/// 根/父目录引用）都不是 Normal 分量，直接拒绝；文件不存在返回 None。
-fn previous_asset_file(previous_root: &std::path::Path, path: &str) -> Option<std::path::PathBuf> {
-    use std::path::Component;
-    use std::path::Path;
-
-    let rel = path.strip_prefix('/')?;
-    let top = rel.split('/').next()?;
-    if top != "pkg" && !is_legacy_browser_asset(path) && !is_hashed_codemirror_file(path) {
-        return None;
-    }
-    let rel_path = Path::new(rel);
-    if rel_path
-        .components()
-        .any(|component| !matches!(component, Component::Normal(_)))
-    {
-        return None;
-    }
-    let file = previous_root.join(rel_path);
-    file.is_file().then_some(file)
-}
-
-/// 上一发布资源保留窗口。版本参数匹配时取旧文件，已下线的分包则在当前站点
-/// 返回 404 后回退。两种情况都支持静态 Brotli 协商。
+/// 上一份原生发布的资源窗口。固定文件按版本号查找，CodeMirror 分包按哈希文件名回退。
 pub(crate) struct PreviousAssets {
     root: std::path::PathBuf,
     versions: std::collections::HashMap<&'static str, String>,
 }
 
 impl PreviousAssets {
-    pub(crate) fn new(root: std::path::PathBuf) -> Self {
-        let versions =
-            crate::static_assets::read_previous_versions(&root).unwrap_or_else(|error| {
-                tracing::warn!(dir = %root.display(), %error, "无法读取上一发布的版本表");
-                Default::default()
-            });
-        Self { root, versions }
+    pub(crate) fn new(root: std::path::PathBuf) -> Result<Option<Self>, String> {
+        Ok(crate::static_assets::read_previous_versions(&root)?
+            .map(|versions| Self { root, versions }))
     }
 
     pub(crate) async fn serve(
@@ -437,29 +400,22 @@ impl PreviousAssets {
             {
                 let file = self.root.join(path.trim_start_matches('/'));
                 if let Some(response) =
-                    serve_previous(&file, req.method().clone(), req.headers().clone(), true).await
+                    serve_previous(&file, req.method().clone(), req.headers().clone()).await
                 {
                     return response;
                 }
             }
         }
-        if !(path.starts_with("/pkg/")
-            || is_legacy_browser_asset(path)
-            || is_hashed_codemirror_file(path))
-        {
+        if !is_hashed_codemirror_file(path) {
             return next.run(req).await;
         }
-        let path = path.to_owned();
+        let file = self.root.join(path.trim_start_matches('/'));
         let method = req.method().clone();
         let headers = req.headers().clone();
         let response = next.run(req).await;
         if response.status() == StatusCode::NOT_FOUND {
-            if let Some(file) = previous_asset_file(&self.root, &path) {
-                if let Some(asset) =
-                    serve_previous(&file, method, headers, !is_legacy_browser_asset(&path)).await
-                {
-                    return asset;
-                }
+            if let Some(asset) = serve_previous(&file, method, headers).await {
+                return asset;
             }
         }
         response
@@ -470,7 +426,6 @@ async fn serve_previous(
     file: &std::path::Path,
     method: axum::http::Method,
     headers: axum::http::HeaderMap,
-    immutable: bool,
 ) -> Option<axum::response::Response> {
     use axum::body::Body;
     use axum::http::{header, HeaderValue, Request, StatusCode};
@@ -489,19 +444,14 @@ async fn serve_previous(
         return None;
     }
     let headers = response.headers_mut();
-    let cache = if immutable {
-        IMMUTABLE
-    } else {
-        "public, no-cache"
-    };
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static(IMMUTABLE));
     headers.insert("x-previous-release", HeaderValue::from_static("1"));
     Some(response)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cache_control_for_path, previous_asset_file};
+    use super::{cache_control_for_path, is_hashed_codemirror_file};
     use axum::http::{header, Method, Request, StatusCode};
     use tower::ServiceExt;
 
@@ -533,34 +483,20 @@ mod tests {
     }
 
     #[test]
-    fn previous_asset_window_only_serves_hashed_dirs_inside_root() {
-        let root = std::env::temp_dir().join("ygg-prev-asset-test");
-        let pkg = root.join("pkg");
-        std::fs::create_dir_all(&pkg).unwrap();
-        std::fs::write(
-            pkg.join("legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"),
-            b"wasm",
-        )
-        .unwrap();
-        std::fs::create_dir_all(root.join("uploads")).unwrap();
-        std::fs::write(root.join("uploads").join("secret.txt"), b"secret").unwrap();
-
-        assert_eq!(
-            previous_asset_file(&root, "/pkg/legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"),
-            Some(pkg.join("legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm"))
-        );
-        for blocked in [
-            "/pkg/missing.js",
-            "/pkg/",
-            "/assets/legacy_chunk.AbCdEfGhIjKlMnOpQrStUv.wasm",
-            "/uploads/secret.txt",
-            "/api/posts",
-            "/pkg/../uploads/secret.txt",
-            "/pkg/%2e%2e/uploads/secret.txt",
+    fn codemirror_fallback_recognizes_only_hashed_chunks() {
+        assert!(is_hashed_codemirror_file(
+            "/codemirror/chunks/python.oldChunk1234.js"
+        ));
+        for path in [
+            "/pkg/chunk.AbCdEfGhIjKlMnOpQrStUv.wasm",
+            "/codemirror/editor.js",
+            "/codemirror/chunks/python.nohash.js",
+            "/codemirror/chunks/../python.oldChunk1234.js",
+            "/codemirror/chunks/%2e%2e/python.oldChunk1234.js",
+            "/codemirror/chunks/python.oldChunk1234.js.br",
         ] {
-            assert_eq!(previous_asset_file(&root, blocked), None, "path: {blocked}");
+            assert!(!is_hashed_codemirror_file(path), "path: {path}");
         }
-        std::fs::remove_dir_all(&root).ok();
     }
 
     #[test]
@@ -608,7 +544,6 @@ mod tests {
                     "/yggdrasil-core/yggdrasil-enhance.js",
                     "/pkg/yggdrasil.AbCdEfGhIjKlMnOpQrStUv.js",
                     "/pkg/chunk_12.AbCdEfGhIjKlMnOpQrStUv.wasm",
-                    "/pkg/__wasm_split_manifest.json",
                 ],
                 get_head,
                 Some(NO_CACHE),
@@ -674,8 +609,8 @@ mod tests {
         let path = crate::static_assets::PUBLIC_JS;
         std::fs::create_dir_all(root.join("yggdrasil-core")).unwrap();
         std::fs::write(root.join(path.trim_start_matches('/')), "1").unwrap();
-        let previous = std::env::var_os("LEPTOS_SITE_ROOT");
-        std::env::set_var("LEPTOS_SITE_ROOT", &root);
+        let previous = std::env::var_os("YGG_SITE_ROOT");
+        std::env::set_var("YGG_SITE_ROOT", &root);
 
         let url = crate::static_assets::url(path);
         let (_, current) = url.split_once('?').unwrap();
@@ -691,8 +626,8 @@ mod tests {
         }
 
         match previous {
-            Some(value) => std::env::set_var("LEPTOS_SITE_ROOT", value),
-            None => std::env::remove_var("LEPTOS_SITE_ROOT"),
+            Some(value) => std::env::set_var("YGG_SITE_ROOT", value),
+            None => std::env::remove_var("YGG_SITE_ROOT"),
         }
         std::fs::remove_dir_all(&root).unwrap();
     }

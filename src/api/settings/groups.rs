@@ -41,9 +41,7 @@ macro_rules! define_settings_group {
         log: $log_label:literal,
         seed: $seed_fn:ident,
         load: $load_fn:ident,
-        get: $get_request:ident,
         update: $update_request:ident,
-        $( cache_set: ($cache_gen:path, $cache_set:path), )?
         $( after_write: $after_write:path, )?
         fields: [
             $(
@@ -86,15 +84,6 @@ macro_rules! define_settings_group {
             })
         }
 
-        pub(crate) async fn $get_request(headers: Option<&http::HeaderMap>) -> Result<$ty, ApiError> {
-            let _user = crate::api::auth::admin_user_request(headers).await?;
-            let client = get_conn().await.map_err(AppError::db_conn)?;
-            $( let cache_gen = $cache_gen(); )?
-            let settings = $load_fn(&client).await?;
-            $( $cache_set(cache_gen, settings.clone()).await; )?
-            Ok(settings)
-        }
-
         #[allow(clippy::too_many_arguments)]
         pub(crate) async fn $update_request(headers: Option<&http::HeaderMap>, $( $field: $fty ),+) -> Result<$ty, ApiError> {
             let _user = crate::api::auth::admin_user_request(headers).await?;
@@ -120,7 +109,6 @@ define_settings_group! {
     log: "Asset purge settings updated",
     seed: seed_asset_purge_settings_from_env,
     load: load_asset_purge_settings,
-    get: get_asset_purge_settings_request,
     update: update_asset_purge_settings_request,
     fields: [
         (auto_purge_enabled: bool, db: "asset_orphan_purge_enabled", env: "ASSET_ORPHAN_PURGE_ENABLED", default: m::DEFAULT_ASSET_ORPHAN_PURGE_ENABLED, expected: "true/false"),
@@ -133,7 +121,6 @@ define_settings_group! {
     log: "Upload settings updated",
     seed: seed_upload_settings_from_env,
     load: load_upload_settings,
-    get: get_upload_settings_request,
     update: update_upload_settings_request,
     fields: [
         (concurrency: i32, db: "upload_concurrency", env: "UPLOAD_CONCURRENCY", default: m::DEFAULT_UPLOAD_CONCURRENCY, expected: "整数", clamp: UploadSettings::clamp_concurrency),
@@ -145,7 +132,6 @@ define_settings_group! {
     log: "WebP settings updated (需重启生效)",
     seed: seed_webp_settings_from_env,
     load: load_webp_settings,
-    get: get_webp_settings_request,
     update: update_webp_settings_request,
     fields: [
         (quality: f32, db: "webp_quality", env: "WEBP_QUALITY", default: m::DEFAULT_WEBP_QUALITY, expected: "浮点数", clamp: WebpSettings::clamp_quality),
@@ -158,7 +144,6 @@ define_settings_group! {
     log: "Image limit settings updated (需重启生效)",
     seed: seed_image_limit_settings_from_env,
     load: load_image_limit_settings,
-    get: get_image_limit_settings_request,
     update: update_image_limit_settings_request,
     fields: [
         (max_dimension: u32, db: "image_max_dimension", env: "MAX_IMAGE_DIMENSION", default: m::DEFAULT_IMAGE_MAX_DIMENSION, expected: "正整数", clamp: ImageLimitSettings::clamp_max_dimension),
@@ -172,7 +157,6 @@ define_settings_group! {
     log: "SSR cache settings updated (需重启生效)",
     seed: seed_ssr_cache_settings_from_env,
     load: load_ssr_cache_settings,
-    get: get_ssr_cache_settings_request,
     update: update_ssr_cache_settings_request,
     fields: [
         (max_page_bytes: u64, db: "ssr_cache_max_page_bytes", env: "SSR_CACHE_MAX_PAGE_BYTES", default: m::DEFAULT_SSR_CACHE_MAX_PAGE_BYTES, expected: "正整数", clamp: SsrCacheSettings::clamp_max_page_bytes),
@@ -185,12 +169,7 @@ define_settings_group! {
     log: "Image cache settings updated",
     seed: seed_image_cache_settings_from_env,
     load: load_image_cache_settings,
-    get: get_image_cache_settings_request,
     update: update_image_cache_settings_request,
-    cache_set: (
-        crate::cache::image_cache_settings_generation,
-        crate::cache::set_image_cache_settings
-    ),
     after_write: crate::tasks::cache_sync::sync_after_write,
     fields: [
         (disk_cache_max_mb: u32, db: "image_disk_cache_max_mb", env: "IMAGE_DISK_CACHE_MAX_MB", default: m::DEFAULT_IMAGE_DISK_CACHE_MAX_MB, expected: "正整数", clamp: ImageCacheSettings::clamp_max_mb),
@@ -214,7 +193,6 @@ define_settings_group! {
     log: "Rate limit settings updated (需重启生效)",
     seed: seed_rate_limit_from_env,
     load: load_rate_limit_settings,
-    get: get_rate_limit_settings_request,
     update: update_rate_limit_settings_request,
     fields: [
         (strict_per_sec: u32, db: "ratelimit_strict_per_sec", env: "RATE_LIMIT_STRICT_PER_SEC", default: m::DEFAULT_RATE_LIMIT_STRICT_PER_SEC, expected: "正整数", clamp: RateLimitSettings::clamp_per_sec),

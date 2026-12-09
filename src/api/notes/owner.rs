@@ -18,8 +18,6 @@ macro_rules! owner_endpoints {
 }
 
 owner_endpoints! {
-    list_owned_notes(filter: NoteFilter) -> NotePage
-        => |owner| store::list(store::Access::Owner(owner), filter);
     get_owned_note(id: i32, version: Option<i32>) -> Note
         => |owner| store::get(store::Access::Owner(owner), Some(id), None, version);
     save_note(draft: NoteDraft, before_notebooks: Option<Vec<i32>>) -> Note

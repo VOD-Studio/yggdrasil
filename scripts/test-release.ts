@@ -136,6 +136,7 @@ async function main() {
   fs.writeFileSync(
     path.join(previous, 'release-manifest.json'),
     JSON.stringify({
+      format_version: 2,
       assets: [{ path: oldEnhance, sha256: oldEnhanceDigest, bytes: oldEnhanceSource.length }],
     }),
   );
@@ -521,24 +522,14 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
           !/(?:\/pkg\/|application\/wasm)/.test(markup),
       );
     }
-    const showcaseData = await fetch(`${base}/api/get_showcase_data`, {
+    const oldCatalogue = await fetch(`${base}/api/get_showcase_data`, {
       method: 'POST',
       headers: { Origin: base, 'Content-Type': 'application/json' },
       body: '{}',
     });
-    const { components } = (await showcaseData.json()) as {
-      components: { slug: string; usage_kind: string }[];
-    };
+    check('3 退役的图鉴 JSON 接口返回 404', oldCatalogue.status === 404);
     const searchPalette = await (await fetch(`${base}/about/components/search-palette`)).text();
-    check(
-      '3 旧标签页可解码图鉴类型，原生搜索面板示例显示 HTML',
-      showcaseData.ok &&
-        components?.find(({ slug }) => slug === 'search-palette')?.usage_kind === 'browser' &&
-        components.every(({ usage_kind }) =>
-          ['rust', 'api', 'router', 'browser'].includes(usage_kind),
-        ) &&
-        searchPalette.includes('>HTML</'),
-    );
+    check('3 原生搜索面板示例显示 HTML', searchPalette.includes('>HTML</'));
     const style = homeBody.match(
       /<link rel="stylesheet" href="(\/style\.css\?v=[0-9a-f]{16})"/,
     )?.[1];
@@ -1039,30 +1030,29 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     `status=${anonymous.status} location=${anonymous.headers.get('location')}`,
   );
 
-  // 5. 滚动发布旧资源兜底
-  for (const [asset, cacheControl, checkImmutable] of [
-    [`/pkg/${legacy}`, 'immutable', true],
-    [oldParser, 'public, max-age=31536000, immutable', false],
-    ['/codemirror/editor.js', 'public, no-cache', false],
-    [oldCoreStyle, 'public, no-cache', false],
-    [oldCoreScript, 'public, no-cache', false],
-  ] as const) {
-    const r = await fetch(`${base}${asset}`);
-    await r.arrayBuffer();
-    const cc = r.headers.get('cache-control') || '';
+  // 5. 原生发布资源按版本回退，已经退役的浏览器入口返回 404。
+  const parser = await fetch(base + oldParser);
+  check(
+    '5 上一份原生发布的 CodeMirror 分包可以按哈希加载',
+    parser.ok &&
+      parser.headers.get('x-previous-release') === '1' &&
+      parser.headers.get('cache-control')?.includes('immutable') === true &&
+      (await parser.text()) === 'export {};',
+  );
+  for (const asset of [`/pkg/${legacy}`, '/codemirror/editor.js', oldCoreStyle, oldCoreScript]) {
+    const response = await fetch(base + asset);
     check(
-      checkImmutable ? '5 旧分包由 previous-public 兜底' : `5 早先页面可加载 ${asset}`,
-      r.ok &&
-        r.headers.get('x-previous-release') === '1' &&
-        (checkImmutable ? cc.includes(cacheControl) : cc === cacheControl),
-      `status=${r.status} x-previous-release=${r.headers.get('x-previous-release')} cache-control=${cc}`,
+      `5 退役入口 ${asset} 返回 404`,
+      response.status === 404 &&
+        !response.headers.has('x-previous-release') &&
+        (await response.text()) === '',
     );
   }
 
   const previousUrl = `${base}${oldEnhance}?v=${oldEnhanceDigest.slice(0, 16)}`;
   const oldVersion = await fetch(previousUrl);
   check(
-    '5 旧版固定路径按原内容摘要返回旧字节',
+    '5 上一份原生发布的固定路径按内容摘要返回原始字节',
     oldVersion.ok &&
       oldVersion.headers.get('x-previous-release') === '1' &&
       oldVersion.headers.get('cache-control')?.includes('immutable') === true &&
@@ -1077,7 +1067,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
   );
   const missingChunk = await fetch(base + '/pkg/missing.wasm');
   check(
-    '5 两版皆不存在的分包为可重新校验的空 404',
+    '5 旧分包路径为空 404',
     missingChunk.status === 404 &&
       !missingChunk.headers.get('cache-control')?.includes('immutable') &&
       (await missingChunk.text()) === '',

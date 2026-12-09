@@ -9,7 +9,6 @@ use chrono::{DateTime, Datelike, Utc};
 use serde::Deserialize;
 
 use crate::api::{
-    notes::recent_public_notes,
     posts::{self, PostListResponse, PostOutline},
     settings,
 };
@@ -56,7 +55,7 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
                 let (tags, outline, notes) = tokio::join!(
                     posts::list_public_tags(),
                     posts::latest_post_outline(),
-                    recent_public_notes(),
+                    crate::notes::store::recent_public(),
                 );
                 Some(DeskData {
                     tags: tags.map(|response| response.tags).unwrap_or_default(),

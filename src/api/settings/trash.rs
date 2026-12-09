@@ -52,15 +52,6 @@ pub(crate) async fn save_trash_settings(
     })
 }
 
-/// 读取回收站配置。
-pub(crate) async fn get_trash_settings_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<TrashSettings, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    Ok(load_trash_settings(&client).await?)
-}
-
 /// 更新回收站配置（retention_days 会被 clamp 到合法范围后写入）。
 pub(crate) async fn update_trash_settings_request(
     headers: Option<&http::HeaderMap>,
