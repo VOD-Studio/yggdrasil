@@ -1,7 +1,7 @@
-import { assetUrl } from '@yggdrasil/shared';
 import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { loadLightbox } from '../../shared/reading/lightbox-loader';
 import { mountModal } from '../../shared/ui/modal';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
@@ -46,7 +46,6 @@ let listRequest: AbortController | undefined;
 let detailRequest: AbortController | undefined;
 let closeMenu: ((focus?: boolean) => void) | undefined;
 let closeConfirm: (() => void) | undefined;
-let lightbox: Promise<void> | undefined;
 
 const upload = assetUploader(root, signal, () => void load());
 const sort = bindSelect(
@@ -128,25 +127,9 @@ function bindLightbox() {
     window.__initLightbox('.assets-lightbox');
     return;
   }
-  lightbox ??= new Promise<void>((resolve, reject) => {
-    const css = document.createElement('link');
-    css.rel = 'stylesheet';
-    css.href = assetUrl('/lightbox/lightbox.css');
-    const script = document.createElement('script');
-    script.src = assetUrl('/lightbox/lightbox.js');
-    script.onload = () => resolve();
-    script.onerror = () => {
-      css.remove();
-      script.remove();
-      reject();
-    };
-    document.head.append(css, script);
-  });
-  void lightbox.then(
+  void loadLightbox().then(
     () => window.__initLightbox?.('.assets-lightbox'),
-    () => {
-      lightbox = undefined;
-    },
+    () => {},
   );
 }
 

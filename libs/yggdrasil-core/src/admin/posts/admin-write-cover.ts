@@ -1,6 +1,6 @@
-import { assetUrl } from '@yggdrasil/shared';
 import type { pickAssets } from '../../shared/assets/notes-asset-picker';
 import { editorFailure, uploadNoteEditorImage } from '../../shared/editor/notes-editor-transport';
+import { loadLightbox } from '../../shared/reading/lightbox-loader';
 
 export function bindWriteCover(
   root: HTMLElement,
@@ -30,7 +30,6 @@ export function bindWriteCover(
   let uploading = false;
   let selecting = false;
   let linkOpen = false;
-  let lightbox: Promise<void> | undefined;
 
   function setError(message: string) {
     error.textContent = message;
@@ -63,25 +62,9 @@ export function bindWriteCover(
       window.__initLightbox('.cover-preview');
       return;
     }
-    lightbox ??= new Promise<void>((resolve, reject) => {
-      const css = document.createElement('link');
-      css.rel = 'stylesheet';
-      css.href = assetUrl('/lightbox/lightbox.css');
-      const script = document.createElement('script');
-      script.src = assetUrl('/lightbox/lightbox.js');
-      script.onload = () => resolve();
-      script.onerror = () => {
-        css.remove();
-        script.remove();
-        reject();
-      };
-      document.head.append(css, script);
-    });
-    void lightbox.then(
+    void loadLightbox().then(
       () => window.__initLightbox?.('.cover-preview'),
-      () => {
-        lightbox = undefined;
-      },
+      () => {},
     );
   }
 

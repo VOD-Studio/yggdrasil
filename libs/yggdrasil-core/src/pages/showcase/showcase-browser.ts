@@ -1,5 +1,6 @@
-import { assetUrl, type ThemeName } from '@yggdrasil/shared';
+import type { ThemeName } from '@yggdrasil/shared';
 import { type BrowserLibrary, loadBrowserLibrary } from '../../shared/browser-library';
+import { loadLightbox } from '../../shared/reading/lightbox-loader';
 import { initPostContent } from '../../shared/reading/post-content';
 
 const markdown =
@@ -219,34 +220,14 @@ function bindTerminal(
   signal.addEventListener('abort', () => clearTimeout(timer), { once: true });
 }
 
-let lightbox: Promise<void> | undefined;
 let nextOwner = 0;
-function prepareLightbox() {
-  if (Reflect.get(window, '__initLightbox')) return Promise.resolve();
-  lightbox ??= new Promise<void>((resolve, reject) => {
-    const css = document.createElement('link');
-    css.rel = 'stylesheet';
-    css.href = assetUrl('/lightbox/lightbox.css');
-    const script = document.createElement('script');
-    script.src = assetUrl('/lightbox/lightbox.js');
-    script.onload = () => resolve();
-    script.onerror = () => {
-      css.remove();
-      script.remove();
-      reject();
-      lightbox = undefined;
-    };
-    document.head.append(css, script);
-  });
-  return lightbox;
-}
 
 export function bindShowcaseLightbox(selector: string, owner: HTMLElement, signal: AbortSignal) {
   owner.dataset.previewOwner ??= `showcase-${++nextOwner}`;
   const selectorId = owner.dataset.previewOwner;
   const fullSelector = `[data-preview-owner="${selectorId}"] ${selector}`;
   if (selector === '.post-content') initPostContent(fullSelector);
-  void prepareLightbox().then(
+  void loadLightbox().then(
     () => {
       if (!signal.aborted) window.__initLightbox?.(fullSelector);
     },
