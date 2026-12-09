@@ -4,8 +4,6 @@
 //! 分别提供文章正文（`clean_html`）与评论（`clean_comment_html`）两套白名单策略。
 //! 仅在 `feature = "server"` 时执行。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use std::collections::{HashMap, HashSet};
 
 use std::sync::LazyLock;

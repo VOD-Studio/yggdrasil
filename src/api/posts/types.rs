@@ -56,8 +56,6 @@ pub struct BatchPostResult {
     pub failed: usize,
 }
 
-/// 这些构造器只在 server function body 内调用，WASM 端因 cfg gate 剥离了调用点，
-/// 故对非 server 构建允许 dead_code。
 impl CreatePostResponse {
     /// 构造失败响应（post_id / slug 均为 None）。
     pub fn err(message: impl Into<String>) -> Self {

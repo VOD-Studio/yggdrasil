@@ -1,5 +1,4 @@
 //! 笔记的浏览器入口。认证适配后，统一调用 store 的版本与发布规则。
-#![allow(clippy::unused_unit, deprecated)]
 use crate::api::error::ApiError;
 use crate::models::note::*;
 use crate::models::public_note::PublicNote;

@@ -2,8 +2,6 @@
 //!
 //! 对评论内容做轻量 Markdown 解析，限制标签白名单并转义危险字符。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 /// 清洗评论 HTML，移除危险标签与属性。
 ///
 /// 实际委托给 `crate::api::sanitizer::clean_comment_html` 实现。

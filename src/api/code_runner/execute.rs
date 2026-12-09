@@ -7,24 +7,16 @@
 //! 错误脱敏：匿名可见错误（不支持的语言、超限、限流）返回中文消息；系统内部
 //! 异常（容器拉起失败等）记服务端日志，对前端返回统一「系统暂时不可用」。
 //!
-//! Axum 注册公开端点，尚未迁移的客户端继续使用原有请求与响应协议。
+//! Axum 端点沿用原有请求与响应协议。
 
-#![allow(clippy::unused_unit, deprecated)]
-
-use crate::api::error::ApiError;
-
-// 共享数据类型在函数签名中出现，双目标可见，不 gate。
-use crate::api::code_runner::{ExecRequest, ExecTask};
-// ExecResult/ExecStatus 仅在 server function body（被宏剥离到 WASM 之外）内使用。
-use crate::api::code_runner::{ExecResult, ExecStatus};
-
-// server-only 辅助模块与依赖：仅在 server function body（被宏剥离到 WASM 之外）内使用。
 use crate::api::auth::require_admin_from_headers;
 use crate::api::code_runner::languages::{is_supported_lang, normalize_lang, LANGUAGES};
 use crate::api::code_runner::progress::{
     gc_old_tasks, insert_task, update_task_result, update_task_stage, StreamEntry, EXEC_STREAMS,
     EXEC_TASKS,
 };
+use crate::api::code_runner::{ExecRequest, ExecResult, ExecStatus, ExecTask};
+use crate::api::error::ApiError;
 use crate::api::rate_limit::{check_code_exec_limit, get_client_ip};
 use crate::infra::docker::{run_in_container, run_in_container_stream, OutputChunk};
 use crate::infra::runner_config::{clamp_limits, RUNNER_CONFIG};

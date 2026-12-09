@@ -1,5 +1,3 @@
-#![allow(clippy::unused_unit, deprecated)]
-
 //! 数据库运行状态聚合查询（只读）。
 //!
 //! 全部查询走 `pg_catalog` / `pg_stat_*` / `schema_migrations`，零写、零风险。

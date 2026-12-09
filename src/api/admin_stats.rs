@@ -1,7 +1,5 @@
 //! 后台统计接口：侧栏导航项右侧的数量。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 use serde::{Deserialize, Serialize};
 

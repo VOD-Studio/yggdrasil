@@ -1,5 +1,3 @@
-#![allow(clippy::unused_unit, deprecated)]
-
 //! SQL 补全用 schema 拉取（供 CodeMirror lang-sql 表/列补全）。
 
 use crate::api::error::ApiError;

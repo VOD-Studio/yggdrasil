@@ -4,8 +4,6 @@
 //! 首个注册用户自动成为 admin。也可通过 `ADMIN_*` 环境变量在启动时同步初始管理员
 //! （见 `sync_admin_from_env`）。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 use http::{HeaderMap, HeaderValue};
 

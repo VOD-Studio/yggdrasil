@@ -7,8 +7,6 @@
 //! 排序用整数 `sort_order`（越小越靠前）；删除为物理删除（无回收站/软删除，
 //! 友链无审计需求）。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 use crate::models::friend_link::FriendLink;
 

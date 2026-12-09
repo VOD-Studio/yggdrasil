@@ -6,8 +6,6 @@
 //! 最终经 sanitizer 清理 HTML，再把图表占位符换成服务端渲染的 SVG。
 //! 仅在 `feature = "server"` 时执行实际渲染。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 mod code_block;
 mod footnote;
 mod heading;

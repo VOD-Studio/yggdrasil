@@ -1,5 +1,3 @@
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
 use crate::api::error::ApiError;
 use crate::models::settings::SecuritySettings;
 

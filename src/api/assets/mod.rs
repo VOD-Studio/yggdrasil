@@ -3,8 +3,6 @@
 //! 管理 `uploads/` 图片的注册表（assets 表）与引用关系（asset_refs 表）：
 //! 分页列表、删除保护、孤儿清理、全量重建索引。
 //! 全部为 JSON 接口，仅 admin 可用。
-#![allow(clippy::unused_unit, deprecated, unused_imports)]
-
 /// 素材引用判定 SQL 片段（表别名固定为 `a`，即 assets）。
 ///
 /// 五类引用都是外键引用表：文章（`asset_refs`）、笔记（`note_asset_refs`）、

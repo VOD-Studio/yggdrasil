@@ -1,5 +1,3 @@
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
 use crate::api::error::ApiError;
 use crate::models::settings::RunnerSettings;
 
@@ -53,6 +51,7 @@ macro_rules! runner_numeric_ops {
             })
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn save_runner_settings(
             client: &tokio_postgres::Client,
             allow_network: bool,

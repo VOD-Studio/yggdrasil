@@ -1,8 +1,6 @@
 //! 评论模块的辅助函数：数据转换、校验、哈希与头像生成。
 //!
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::models::comment::{AdminComment, CommentStatus, PublicComment};
 
 /// 计算字符串的 MD5 哈希，用于 Gravatar。

@@ -1,5 +1,3 @@
-#![allow(clippy::unused_unit, deprecated)]
-
 //! SQL 控制台执行（全读写 + 4 道护栏）。
 //!
 //! 护栏：

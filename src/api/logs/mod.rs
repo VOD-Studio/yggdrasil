@@ -1,14 +1,11 @@
 //! 运行日志查看器接口。
 //!
-//! - 本文件：5 个 JSON 接口（查询 / 导出 / target 列表 / 设置读写），
-//!   双目标编译，DB 逻辑 gate 在 `#[cfg(feature = "server")]` 块内。
-//! - [`crate::api::logs::capture`]：进程内 tracing Layer（日志捕获 mpsc/broadcast），server-only。
-//! - [`crate::api::logs::sse`]：`GET /api/logs/stream` 实时流 axum handler，server-only。
+//! - 本文件提供查询、导出、target 列表和设置读写。
+//! - [`crate::api::logs::capture`] 通过 tracing Layer 捕获进程内日志。
+//! - [`crate::api::logs::sse`] 提供 `GET /api/logs/stream` 实时流。
 //!
 //! 数据源：logs 表（迁移 025），由 [`crate::tasks::log_writer`] 批量写入、
 //! [`crate::tasks::log_purge`] 按保留策略裁剪。
-
-#![allow(clippy::unused_unit, deprecated)]
 
 use crate::api::error::ApiError;
 use crate::models::log::{LogSettings, LogsPage};

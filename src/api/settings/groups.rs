@@ -1,8 +1,6 @@
 //! 标准键值配置组：孤儿素材清理、上传并发、WebP、图片尺寸限制、SSR 页面缓存、
 //! 图片磁盘缓存与限流配置。
 
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
 use crate::api::error::ApiError;
 use crate::models::settings::{
     AssetPurgeSettings, ImageCacheSettings, ImageLimitSettings, RateLimitSettings,
@@ -97,6 +95,7 @@ macro_rules! define_settings_group {
             Ok(settings)
         }
 
+        #[allow(clippy::too_many_arguments)]
         pub(crate) async fn $update_request(headers: Option<&http::HeaderMap>, $( $field: $fty ),+) -> Result<$ty, ApiError> {
             let _user = crate::api::auth::admin_user_request(headers).await?;
             $(

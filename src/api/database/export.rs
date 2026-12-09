@@ -4,8 +4,6 @@
 //! 两种来源：按表导出（表名白名单）/ 按查询导出（强制只读，AST 校验）。
 //! 两种格式：CSV（COPY TO STDOUT 流式）/ SQL（逐行拼 INSERT）。
 
-#![allow(clippy::unused_unit)]
-
 use axum::body::Body;
 use axum::extract::Query;
 use axum::http::{header, HeaderMap, StatusCode};

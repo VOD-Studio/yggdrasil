@@ -1,5 +1,3 @@
-#![allow(clippy::unused_unit, deprecated)]
-
 //! 备份与恢复（读写，最高风险）。
 //!
 //! 备份：pg_dump 成功后才发布带签名的完整、角色无关的 .sql

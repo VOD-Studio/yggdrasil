@@ -8,8 +8,6 @@
 //! 鉴权走 cookie session（`get_current_admin_user`），与其它后台 server-fn 一致；
 //! MCP 工具路径（bearer）无法调用这些 server-fn——那是 `src/mcp/tools/*` 的职责。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 use crate::models::mcp_token::{CreateTokenResponse, McpTokenSummary, NoteGrant, TokenScope};
 

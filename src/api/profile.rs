@@ -12,8 +12,6 @@
 //! SessionUser 里，故写操作成功后必须同步刷新当前 token 的缓存项，
 //! 否则 `get_current_user` 会持续返回旧值直到缓存 TTL 过期。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 
 use crate::api::assets::refs::{self, AvatarLock, AvatarOwner};

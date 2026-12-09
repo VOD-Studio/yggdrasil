@@ -4,8 +4,6 @@
 //! 并检测数据库中是否已存在，必要时追加数字后缀。
 //! 仅在 `feature = "server"` 时访问数据库。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use pinyin::ToPinyin;
 
 /// 将标题转换为 URL 友好的 slug。

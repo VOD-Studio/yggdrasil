@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::post::Post;
 
-/// 写分享元信息所需的站点信息，由中间件放进请求扩展；应用根组件经 `SharedValue` 序列化进页面，浏览器水合时读回。
+/// 分享元信息的站点数据，由中间件放入请求扩展，供 HTML 模板渲染。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ShareContext {
     /// APP_BASE_URL，无尾斜杠；未配置时为空，地址退回站内相对路径。

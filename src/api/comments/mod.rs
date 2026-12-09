@@ -2,8 +2,6 @@
 //!
 //! `/api` 下的公开提交和读取接口由 Axum 处理，后台接口迁移期间保留旧注册方式。
 
-#![allow(clippy::unused_unit, deprecated, unused_imports)]
-
 mod check;
 mod create;
 mod helpers;

@@ -101,10 +101,7 @@ skrifa = { version = "0.49" }
 [dev-dependencies]
 # 微基准：只要命令行输出与 baseline 对比，不要 plotters / html_reports。
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support", "rayon"] }
-tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "fs", "time", "sync"] }
 serial_test = "4"
-# 中间件测试：直接驱动 axum Router。
-tower = { version = "0.5", features = ["util"] }
 
 # dev 构建只保留行表 debuginfo：默认 full debuginfo 对每个 crate（含全部依赖）
 # 都生成完整类型/局部变量信息，显著拖慢 rustc emit 与链接、撑大 target/。
