@@ -43,7 +43,6 @@ pub(crate) async fn batch_posts_request(
 mod tests {
     use super::*;
     use crate::api::posts::{list_posts_request, AdminPostQuery};
-    use crate::db::pool::get_conn;
     use crate::models::post::PostStatus;
 
     fn web_context() -> http::request::Parts {
@@ -62,15 +61,7 @@ mod tests {
     }
 
     async fn admin_post_list_and_batch_database_impl() {
-        let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-        let mut client = get_conn().await.unwrap();
-        let database: String = client
-            .query_one("SELECT current_database()", &[])
-            .await
-            .unwrap()
-            .get(0);
-        assert_eq!(database, "ygg_mcp_test", "requires isolated test database");
-        crate::db::migrate::run_on_conn(&mut client).await.unwrap();
+        let (_guard, client) = crate::db::fresh_db("ygg_mcp_test", "").await;
         client
             .batch_execute(
                 "TRUNCATE users RESTART IDENTITY CASCADE;
