@@ -1,6 +1,6 @@
 //! PostgreSQL 连接池实现。
 //!
-//! 仅在启用 `server` feature 时编译，使用 deadpool-postgres 管理连接池，
+//! 使用 deadpool-postgres 管理连接池，
 //! 并通过 `std::sync::LazyLock` 在首次访问时延迟初始化全局连接池。
 //! `get_conn` 失败时按指数退避 + jitter 重试（见 `retry` 模块），以应对瞬时连接失败。
 //!

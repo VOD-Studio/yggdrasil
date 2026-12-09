@@ -9,8 +9,6 @@
 //! 连同各启用算法的压缩结果（按内容世代失效，无周期 TTL），命中时按
 //! `Accept-Encoding` 直接返回，并支持 `If-None-Match`。
 //! 渲染函数均为纯函数并接受 `now`/`base` 参数注入，便于单元测试固定输出。
-//!
-//! 仅在 `server` feature 启用时编译。
 
 use std::borrow::Cow;
 use std::sync::Arc;

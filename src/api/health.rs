@@ -5,8 +5,6 @@
 //! - `GET /healthz` — liveness 存活探针。只要进程在跑就返回 200，不查 DB。
 //! - `GET /readyz` — readiness 就绪探针。执行 `SELECT 1` 检测 DB 连通性，
 //!   不可达时返回 503，附带连接池指标。
-//!
-//! 仅在 `server` feature 启用时编译。
 
 use axum::http::StatusCode;
 use axum::Json;

@@ -1,4 +1,4 @@
-//! 基于 governor 的多级限流（仅 `feature = "server"` 生效）。
+//! 基于 governor 的多级限流。
 //!
 //! 支持按 `TRUSTED_PROXY_COUNT` 从 `X-Forwarded-For` / `X-Real-IP` 提取客户端 IP；
 //! 未配置可信代理时 Axum handler 回退到 TCP 对端地址，server function 无对端地址时

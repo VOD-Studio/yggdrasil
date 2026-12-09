@@ -2,8 +2,6 @@
 //!
 //! 委托 `src/api/comments` 的 `_impl`，仅鉴权方式不同（bearer token，不走 cookie）。
 //! 状态变更后的评论缓存失效在 `_impl` 内完成，与 web 后台一致。
-//!
-//! 本模块仅 `feature = "server"` 编译。
 
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;

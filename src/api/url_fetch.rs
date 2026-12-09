@@ -20,7 +20,6 @@
 //!    Content-Type 不被信任。
 //!
 //! 抓取在异步 reqwest 中执行（不阻塞 worker；转码/校验仍走 spawn_blocking）。
-//! 仅 `feature = "server"` 编译。
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;

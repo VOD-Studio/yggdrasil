@@ -3,7 +3,6 @@
 //! 流水线：magic bytes 检 MIME → 大小/尺寸校验 → SHA-256 精确去重（CAS，复用已有行与文件，
 //! 并发由唯一索引 + ON CONFLICT 兜底）→ GIF/WebP 解码校验 → `spawn_blocking` 转码
 //! （JPEG/PNG 仅在 WebP 更小时转）→ 按日期落盘 `uploads/` → assets 登记。
-//! 手动注册的 Axum 路由，仅 `feature = "server"` 可用。
 
 use axum::extract::{ConnectInfo, Extension, Multipart};
 use axum::http::{HeaderMap, StatusCode};

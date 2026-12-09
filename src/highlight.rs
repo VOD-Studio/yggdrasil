@@ -1,6 +1,6 @@
 //! 语法高亮模块。
 //!
-//! 仅在 `server` feature 启用时可用，使用 `syntect` 将代码块转换为带 CSS class 的 HTML，
+//! 使用 `syntect` 将代码块转换为带 CSS class 的 HTML，
 //! 配合 `public/highlight.css` 中生成的主题规则实现亮/暗主题高亮。
 
 pub mod server {

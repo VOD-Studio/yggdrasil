@@ -4,7 +4,6 @@
 //! 第二遍分派输出。标题/TOC 见 `heading`，脚注见 `footnote`，围栏代码块见
 //! `code_block`（Mermaid 图表见 `mermaid`），图片与表格后处理见 `post_process`；
 //! 最终经 sanitizer 清理 HTML，再把图表占位符换成服务端渲染的 SVG。
-//! 仅在 `feature = "server"` 时执行实际渲染。
 
 mod code_block;
 mod footnote;

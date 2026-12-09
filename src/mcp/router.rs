@@ -22,8 +22,6 @@ use crate::mcp::auth::mcp_auth_middleware;
 use crate::mcp::server::YggMcpServer;
 
 /// 构建 `/mcp` 子路由（供 main.rs 的 `.merge(mcp_route)` 合并）。
-///
-/// 仅在 server feature 下有意义；WASM 构建不会调用本函数。
 pub fn mcp_route() -> Router {
     // 读取 APP_BASE_URL：同时用于 Origin 白名单（整串含 scheme）与 Host 白名单（仅 host）。
     let base_url = std::env::var("APP_BASE_URL")

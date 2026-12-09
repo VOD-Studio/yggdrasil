@@ -6,7 +6,6 @@
 //! 2. 顶级 GET 导航时 Lax 会带 cookie，GET 下载类接口（数据导出）可被跨站触发。
 //! 因此对所有写请求叠加 Origin 校验作为纵深防御；GET 下载类接口另挂
 //! [`crate::api::csrf::same_origin_read_middleware`]。
-//! 仅在 `feature = "server"` 时编译。
 
 use axum::http::{HeaderMap, Method, Request};
 

@@ -2,7 +2,6 @@
 //!
 //! 取代 pool.rs 中固定 2s 间隔的重试：每次重试间隔 = base * 2^attempt，
 //! 再叠加 [0, base) 的随机 jitter，避免多请求同步重试形成惊群。
-//! 仅在 `feature = "server"` 时编译。
 
 use std::time::Duration;
 

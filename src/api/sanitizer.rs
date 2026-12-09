@@ -2,7 +2,6 @@
 //!
 //! 基于 lol_html 清理不受信任的 HTML，限制允许的 tag/attribute/URL scheme，
 //! 分别提供文章正文（`clean_html`）与评论（`clean_comment_html`）两套白名单策略。
-//! 仅在 `feature = "server"` 时执行。
 
 use std::collections::{HashMap, HashSet};
 

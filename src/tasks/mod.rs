@@ -1,6 +1,6 @@
 //! 后台任务调度入口。
 //!
-//! 所有任务仅在 `server` feature 启用时编译，运行在服务端独立的 tokio 任务中。
+//! 后台任务各自运行在独立的 Tokio 任务中。
 
 use std::future::Future;
 

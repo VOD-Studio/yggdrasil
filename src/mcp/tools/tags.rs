@@ -2,8 +2,6 @@
 //!
 //! `create_tag` 与 `rename_tag` 没有独立的 web 后台 server-fn（标签在文章
 //! 保存时由 `sync_tags` 隐式创建）。标签写入后同步文章缓存版本。
-//!
-//! 本模块仅 `feature = "server"` 编译。
 
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;

@@ -1,6 +1,6 @@
 //! 自动定时备份后台任务。
 //!
-//! 仅在 `server` feature 启用时编译。每天定点（UTC，见 settings 表 `backup_time_utc`）
+//! 每天定点（UTC，见 settings 表 `backup_time_utc`）
 //! 执行一次应用内备份（pg_dump + uploads 打包 + 自动轮转，见
 //! [`crate::api::database::backup::run_auto_backup`]），执行结果落库
 //! `backup_last_run_*` 键供面板展示。

@@ -2,7 +2,6 @@
 //!
 //! 用纯 Rust 的 [`katex`](https://crates.io/crates/katex-rs) crate 把 TeX 公式
 //! 渲染成 HTML span，供 pulldown-cmark 的 `InlineMath` / `DisplayMath` 事件调用。
-//! 仅在 `feature = "server"` 时编译——前端 WASM 不参与公式渲染（SSR 即终态）。
 //!
 //! 渲染策略：
 //! - `OutputFormat::Html`：只产出视觉层 `<span class="katex">…</span>`，不含 MathML

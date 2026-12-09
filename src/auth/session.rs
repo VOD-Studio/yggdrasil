@@ -2,7 +2,6 @@
 //!
 //! token 使用 UUID，存储时使用 SHA-256 哈希，
 //! Cookie 包含 HttpOnly、SameSite=Lax 与可选 Secure 标志。
-//! 服务端上下文解析函数仅在 `feature = "server"` 时可用。
 
 use chrono::{DateTime, Duration, Utc};
 use uuid::Uuid;

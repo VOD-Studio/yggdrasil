@@ -1,6 +1,4 @@
 //! 数据库连接模块。
-//!
-//! 连接池、重试和迁移仅在 `server` feature 下编译；WASM 前端无需数据库占位实现。
 
 /// 展开 `std::error::Error` 的 source 链为 `e: cause: ...`。
 ///

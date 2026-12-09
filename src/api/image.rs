@@ -3,7 +3,6 @@
 //! 支持按宽度/高度、缩略图、旋转角度、输出格式/质量动态处理图片，
 //! 使用内存（moka）+ 磁盘两级缓存加速响应。
 //! WebP 编解码走 `zenwebp`（`image` crate 未启用 WebP feature）。
-//! 本模块属于手动注册的 Axum 路由，仅在 `feature = "server"` 时可用。
 
 use axum::{
     extract::{ConnectInfo, Extension, Path, Query},

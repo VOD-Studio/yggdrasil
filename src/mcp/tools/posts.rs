@@ -3,7 +3,7 @@
 //! bearer-token 鉴权后调用文章业务模块；协议参数与错误在此转换。
 //! 每个写操作后执行与 web 后台完全一致的缓存失效（moka + SSR）。
 //!
-//! 本模块仅 `feature = "server"` 编译；`server.rs` 在最终装配时把 `posts_router`
+//! `server.rs` 在装配时把 `posts_router`
 //! 组合进单一 `ServerHandler`。
 
 #![allow(clippy::too_many_arguments)]

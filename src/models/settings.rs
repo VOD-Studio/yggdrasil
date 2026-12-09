@@ -54,7 +54,7 @@ macro_rules! define_settings {
     };
 }
 
-/// 为配置结构声明 `#[cfg(feature = "server")]` 的上下界常量与对应钳制方法。
+/// 为配置结构声明上下界常量与对应钳制方法。
 macro_rules! impl_clamps {
     ($ty:ident { $($item:tt)* }) => {
         impl_clamps!(@consts $($item)*);

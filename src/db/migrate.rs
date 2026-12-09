@@ -10,8 +10,6 @@
 //! 前置条件：目标数据库的存在性由 [`crate::db::pool::ensure_database`] 在本模块
 //! 被调用前保证（它先连 `postgres` 维护库做 `CREATE DATABASE IF NOT EXISTS` 等价逻辑）。
 //! 本模块负责 schema 与一次性存储格式迁移，不再关心"库不存在"。
-//!
-//! 仅在 `feature = "server"` 时编译。
 
 use std::collections::HashSet;
 
@@ -593,7 +591,6 @@ mod tests {
 
     /// 防止"新建了 .sql 但忘记在 MIGRATIONS 加行"的脚枪。
     /// 扫描 migrations/ 目录，断言每个 .sql 文件都在 MIGRATIONS 里有对应版本行。
-    /// 仅在 server feature + test 下运行（WASM 无文件系统）。
     #[test]
     fn migrations_match_files_on_disk() {
         use std::collections::HashSet;

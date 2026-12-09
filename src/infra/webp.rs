@@ -1,7 +1,5 @@
 //! WebP 编解码模块。
 //!
-//! 本模块仅在 `server` feature 启用时编译。
-//!
 //! ## `zenwebp` 与 `image` crate 的分工
 //!
 //! - `image` crate：负责通用图像格式（JPEG、PNG、GIF 等）的解码、缩放、旋转以及
