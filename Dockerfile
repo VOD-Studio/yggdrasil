@@ -177,6 +177,9 @@ RUN cd libs && bun install --frozen-lockfile --omit=dev
 # 此后的 cargo build/doc 只增量编译 app 代码。
 COPY . .
 
+# 先生成前端文件，再注入每次提交都会变化的元数据。发布清单仍记录准确版本。
+RUN bun scripts/check-build.ts make build-assets RELEASE_LIBS_READY=1
+
 # Build-time git info, injected by the caller via --build-arg. `.dockerignore`
 # excludes `.git/`, so build.rs can't run `git` inside the container — these
 # ARGs are the only channel for git metadata to reach build.rs (it reads them
@@ -196,13 +199,6 @@ ARG YGG_BUILD_GIT_COMMIT_DATE=""
 ENV YGG_BUILD_GIT_DESCRIBE=${YGG_BUILD_GIT_DESCRIBE}
 ENV YGG_BUILD_GIT_HASH=${YGG_BUILD_GIT_HASH}
 ENV YGG_BUILD_GIT_COMMIT_DATE=${YGG_BUILD_GIT_COMMIT_DATE}
-
-# Build the JS libs, syntax-highlight CSS, KaTeX CSS + fonts and site CSS
-# stylesheet. These steps produce the contents of the public/ directory.
-# Shared with make build / build-linux via the build-assets target, so the
-# pipeline cannot drift (katex-css was once missing here, which left math
-# rendering as bare spans without KaTeX fonts).
-RUN make build-assets RELEASE_LIBS_READY=1
 
 RUN bun scripts/build-release.ts --out /build/dist
 
@@ -230,7 +226,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     && export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     && export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     && export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" \
-    && cargo build --release --locked --target "$MUSL_TARGET" --bin yggdrasil
+    && bun scripts/check-build.ts cargo build --release --locked --target "$MUSL_TARGET" --bin yggdrasil
 
 # Ensure the uploads/backups directories exist for runtime. backups/ holds DB
 # dump files written by the backup feature; without a nobody-owned dir here the
@@ -255,7 +251,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=rustdoc-target-${TARGETARCH},target=/build/doc-target,sharing=locked \
     --mount=type=cache,id=ygg-precompress,target=/build/target/precompress-cache \
-    make doc-release DOC_TARGET_DIR=doc-target DOC_OUT=dist-doc/doc
+    bun scripts/check-build.ts make doc-release DOC_TARGET_DIR=doc-target DOC_OUT=dist-doc/doc
 
 FROM scratch AS rustdoc
 COPY --from=doc-builder /build/dist-doc/doc /doc

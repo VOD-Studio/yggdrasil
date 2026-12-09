@@ -51,6 +51,7 @@ scripts/
 # 容器内的发布流程需要前端构建、装配、校验和静态预压缩脚本。
 !scripts/build-release.ts
 !scripts/precompress.ts
+!scripts/check-build.ts
 
 # ---------------------------------------------------------------------------
 # Agent / IDE / CI tooling — never needed by the build.
@@ -59,6 +60,7 @@ scripts/
 .superpowers/
 .agents/
 .gitea/
+.github/
 .claude/
 .vscode/
 .idea/

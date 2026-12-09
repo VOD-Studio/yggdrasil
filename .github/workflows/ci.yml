@@ -1,26 +1,12 @@
 name: CI
 
-# 流水线（2026 runner fallback + 原生多 runner 构建，零 QEMU）：
-# - 触发范围：pull_request、master push、v* tag、手动触发；其余分支 push 不触发（靠 PR 检查）。
-# - 受信任的 master push、tag 和 master 上的手动触发：x64 检查/amd64 构建优先尝试组织 self-hosted；
-#   runner 不可用、API 无权限或 runner group 未允许公开仓库时自动回退 ubuntu-latest。
-#   仓库变量 CI_RUNNER_MODE 可手动控制（Settings → Secrets and variables → Actions → Variables）：
-#     auto（默认/未设置）按上述探测；github 强制 GitHub-hosted；self-hosted 跳过探测直接用组织 runner。
-#     无论取值，PR 和非 master 的手动触发都不会使用 self-hosted。
-# - pull_request 和非 master 的手动触发始终使用 GitHub-hosted runner：本仓库公开，避免不受信任代码污染持久 runner。
-# - release/publish/deploy 保持 GitHub-hosted：这些 job 使用写权限或部署密钥，不把 secrets 带到持久 runner。
-# - arm64 构建保持 ubuntu-24.04-arm（组织 runner-1 是 X64，不能替代）。
-# - tag 推送：快速检查 → build-amd64（与 browser、release-check 并行）→ checks 全部通过后
-#   publish-amd64-ghcr + publish-runners → deploy-gate → deploy-xun/deploy-rua；
-#   同时 build-arm64 → release + publish-ghcr（同样需 checks）。
-# - master 上的 dispatch：快速检查 → build-amd64（与 browser、release-check 并行）→ checks 通过后
-#   publish-amd64-ghcr + publish-runners → deploy
-#   （不发 Release，不更新 latest 多架构清单）。
-# - 非 master 的 dispatch：只跑检查和 build-amd64。
-# - PR：只跑检查，不构建镜像。
+# master、2.0、PR 和手动触发都检查实际 amd64 发布包。镜像构建与源码检查并行。
+# v* tag 另做原生 arm64 构建，全部检查通过后才发 Release 和多架构镜像。
+# v* tag 或 master 手动触发也可以在 amd64 验收后部署。
+# 仅默认分支 push、tag 和默认分支手动触发可用组织 self-hosted。发布与部署使用 GitHub-hosted。
 on:
   push:
-    branches: [master]
+    branches: [master, '2.0']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -33,7 +19,7 @@ env:
   # 与 Dockerfile、Dockerfile.cross、Dockerfile.tools 的稳定版 Rust 镜像保持一致。
   RUST_TOOLCHAIN: '1.100'
 
-# tag 和 dispatch 的运行永不被取消；dispatch 与 master push 分到不同组，互不取消。
+# 新 push/PR 取消同分支旧检查，tag 与手动发布保留正在运行的作业。
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
@@ -231,6 +217,11 @@ jobs:
       - name: Frontend tests
         run: cd libs && bun run test
 
+      - name: Release tooling regressions
+        run: |
+          bun test scripts/check-build.test.ts scripts/precompress.test.ts scripts/bench-statistics.test.ts
+          bun scripts/test-dev-assets.ts
+
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -314,22 +305,19 @@ jobs:
 
   # 真实发布包在临时 PostgreSQL 和 Chromium 中验证路由、缓存和滚动兼容。
   release-check:
+    needs: build-amd64
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          prefix-key: release-check
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          name: yggdrasil-x86_64-musl
+          path: ${{ runner.temp }}/musl
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: libs/package.json
-      - name: Install release build tools
+      - name: Install browser acceptance tools
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-common
@@ -339,27 +327,28 @@ jobs:
           cd libs
           bun install --frozen-lockfile
           bun run playwright install --with-deps chromium
-      - name: Release tooling regressions
+      - name: Extract candidate and v1.5.2 baseline
         run: |
-          bun test scripts/check-build.test.ts scripts/precompress.test.ts scripts/bench-statistics.test.ts
-          bun scripts/test-dev-assets.ts
-      - name: Release build (no warnings or errors)
-        run: bun scripts/check-build.ts
-      - name: Release acceptance
-        run: bun scripts/test-release.ts
+          mkdir -p "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/v1.5.2"
+          tar -xzf "$RUNNER_TEMP/musl/yggdrasil-x86_64-musl.tar.gz" -C "$RUNNER_TEMP/candidate"
+          mv "$RUNNER_TEMP/candidate/yggdrasil" "$RUNNER_TEMP/candidate/server"
+          cd "$RUNNER_TEMP/v1.5.2"
+          curl -fsSLo baseline.tar.gz --retry 3 --max-time 180 \
+            https://github.com/VOD-Studio/yggdrasil/releases/download/v1.5.2/yggdrasil-x86_64-musl.tar.gz
+          echo '178b9da066541ecd2fbcec0d9efdfbd66b71b294bc22f52ee2f00cff97a9c375  baseline.tar.gz' | sha256sum -c -
+          tar -xzf baseline.tar.gz
+      - name: Release acceptance and v1.5.2 upgrade
+        env:
+          RELEASE_OUT: ${{ runner.temp }}/candidate
+        run: |
+          bun scripts/test-release.ts
+          bun scripts/test-release-upgrade.ts "$RUNNER_TEMP/v1.5.2"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
           name: release-check-regressions
           path: target/regressions/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: release-build-log
-          path: target/build.log
-
   # ── checks：汇总全部检查，所有发布类 job 只经它放行 ──
-  # 镜像构建只等 5 分钟内的快速检查，与 browser/release-check 并行。
   # !cancelled()：有检查失败时本 job 仍然运行并明确失败，而不是被跳过；
   # 被跳过的 job 在分支保护里会被视为通过。
   checks:
@@ -381,17 +370,11 @@ jobs:
 
   # ── build-amd64：Docker in-container 全量构建（静态资源、rustdoc 与 musl 程序）──
   # GitHub x86_64 runner，原生 Dockerfile（非 Dockerfile.cross），宿主仅需 Docker。
-  # PR 之外的每次运行都跑（= 编译验证）。只等快速检查，与 browser/release-check 并行；
-  # 它不是发布门禁，门禁是 checks。用 cargo-chef + GHA 层缓存（只由 master 写入）：
-  # 依赖不变时 cooker 层 cache-hit(秒级),cargo build 只编 app(~2min)。
+  # 各事件都编译一次，再从同一镜像提取发布包。只在可发布的事件上保留镜像归档。
   build-amd64:
     runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
-    needs: [select_runner, test, test-db, lint-js, audit, lint-workflows]
+    needs: select_runner
     timeout-minutes: 60
-    # PR 不构建完整镜像，仅靠检查 job 做门槛，省下 CI 分钟与 GHA 缓存配额。
-    # master push、tag、任意分支手动触发都构建（= 编译验证）；
-    # tag/master 手动触发时此 job 是 release/publish/deploy 的必需前置（与 checks 一起），一定运行。
-    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -409,11 +392,9 @@ jobs:
 
       # build-push-action 会把 ACTIONS_RUNTIME_TOKEN / ACTIONS_RESULTS_URL 交给 BuildKit，
       # type=gha 层缓存才生效；在 run: 里直调 buildx 拿不到这两个变量，缓存参数会被静默忽略。
-      # 只在 master 写缓存：tag 和其他分支写入的缓存，别的 ref 读不到，只会占用 10 GB 配额。
+      # master 与迁移分支 2.0 的 push 填充缓存。PR 和 tag 只读取可见缓存。
       # ignore-error：缓存服务限流时不让镜像构建失败。
-      # provenance/sbom 关闭：--load 进 docker 镜像库需要单架构镜像，来源证明由
-      # publish 阶段的 attest-build-provenance 生成。不上传构建记录 artifact（release
-      # job 会下载全部 artifact）。
+      # --load 需要单架构镜像，来源证明由 publish 阶段生成。
       - name: Build amd64 image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
@@ -430,7 +411,7 @@ jobs:
             YGG_BUILD_GIT_HASH=${{ steps.git.outputs.hash }}
             YGG_BUILD_GIT_COMMIT_DATE=${{ steps.git.outputs.date }}
           cache-from: type=gha,scope=amd64
-          cache-to: ${{ github.ref == 'refs/heads/master' && 'type=gha,scope=amd64,mode=max,ignore-error=true' || '' }}
+          cache-to: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/2.0') && 'type=gha,scope=amd64,mode=max,ignore-error=true' || '' }}
 
       - name: Verify image architecture
         run: |
@@ -443,39 +424,45 @@ jobs:
 
       # tag 成 localhost/yggdrasil:latest 后导出（服务器 load 后即此名）。
       - name: Save amd64 image artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+        shell: bash
         run: |
           docker tag yggdrasil:amd64 localhost/yggdrasil:latest
           mkdir -p /tmp/out
-          docker save localhost/yggdrasil:latest | gzip > /tmp/out/yggdrasil-amd64.tar.gz
+          docker save localhost/yggdrasil:latest | gzip -1 > /tmp/out/yggdrasil-amd64.tar.gz
           ls -lh /tmp/out/yggdrasil-amd64.tar.gz
 
       - name: Upload amd64 image artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: yggdrasil-amd64-image
           path: /tmp/out/yggdrasil-amd64.tar.gz
+          compression-level: 0
+          overwrite: true
           retention-days: 3
           if-no-files-found: error
 
-      # tag 推送时提取 x86_64 musl 静态二进制及配套的 public/（供 release 发布）。
+      # 此归档用于 Chromium 验收，也作为 tag 的 Linux 下载包原样发布。
       # docker create + docker cp 不必启动容器即可拷贝这些文件。
       - name: Extract x86_64 musl binary
-        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
         run: |
           mkdir -p /tmp/musl
           id=$(docker create yggdrasil:amd64)
           trap 'docker rm "$id" >/dev/null' EXIT
           docker cp "$id:/app/server" /tmp/musl/yggdrasil
           docker cp "$id:/app/public" /tmp/musl/public
-          tar czf /tmp/musl/yggdrasil-x86_64-musl.tar.gz -C /tmp/musl yggdrasil public
+          tar -cf - -C /tmp/musl yggdrasil public | gzip -1 > /tmp/musl/yggdrasil-x86_64-musl.tar.gz
           ls -lh /tmp/musl/yggdrasil-x86_64-musl.tar.gz
 
       - name: Upload musl binary artifact
-        if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: yggdrasil-x86_64-musl
           path: /tmp/musl/yggdrasil-x86_64-musl.tar.gz
+          compression-level: 0
+          overwrite: true
           retention-days: 3
           if-no-files-found: error
 
@@ -489,6 +476,8 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     permissions:
       packages: write
       attestations: write
@@ -512,6 +501,7 @@ jobs:
 
       - name: Push amd64 deployment tag
         id: push
+        shell: bash
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -521,11 +511,12 @@ jobs:
           TAG="sha-${SHA}-amd64"
           docker tag localhost/yggdrasil:latest "${IMAGE}:${TAG}"
           docker image inspect "${IMAGE}:${TAG}" --format '{{.Architecture}}' | grep -qx amd64
-          docker push "${IMAGE}:${TAG}"
+          docker push "${IMAGE}:${TAG}" | tee "$RUNNER_TEMP/amd64-push.log"
           echo "==> pushed ${IMAGE}:${TAG} (amd64 deployment image)"
-          digest="$(docker image inspect "${IMAGE}:${TAG}" --format '{{index .RepoDigests 0}}')"
+          digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p' "$RUNNER_TEMP/amd64-push.log")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法读取已发布镜像摘要"; exit 1; }
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -539,7 +530,6 @@ jobs:
   # 比 QEMU 交叉编译快 4-8 倍。仅 tag 推送时运行（省 CI 分钟）。
   build-arm64:
     runs-on: ubuntu-24.04-arm
-    needs: [test, test-db, lint-js, audit, lint-workflows]
     timeout-minutes: 60
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -569,28 +559,14 @@ jobs:
           echo "image arch: $arch"
           [ "$arch" = "arm64" ] || { echo "expected arm64"; exit 1; }
 
-      # 镜像启动冒烟测试（同 build-amd64）：arm64 runner 原生执行，不需要 QEMU。
       - name: Smoke test (container boot)
-        run: |
-          docker run -d --name smoke -e MIGRATE_STARTUP_TIMEOUT_SECS=2 yggdrasil:arm64
-          # 轮询容器退出(已设 2s 超时，最多再等 10s 兜底网络/调度延迟)
-          for _ in $(seq 1 10); do
-            [ "$(docker inspect -f '{{.State.Status}}' smoke 2>/dev/null)" = "exited" ] && break
-            sleep 1
-          done
-          docker logs smoke 2>&1 | tee /tmp/smoke.log
-          echo "container exit code: $(docker inspect -f '{{.State.ExitCode}}' smoke)"
-          docker rm -f smoke >/dev/null
-          grep -q "running database migrations" /tmp/smoke.log \
-            || { echo "::error::启动横幅缺失，二进制可能无法启动或架构不匹配"; exit 1; }
-          grep -q "failed to ensure target database exists" /tmp/smoke.log \
-            || { echo "::error::未到达 DB 连接阶段，可能存在更早的配置 panic"; exit 1; }
-          echo "smoke: 镜像可启动，初始化流程完整(无 Postgres 时 exit 1 属预期)"
+        run: bash scripts/test-container-boot.sh yggdrasil:arm64
 
       - name: Save arm64 image artifact
+        shell: bash
         run: |
           mkdir -p /tmp/out
-          docker save yggdrasil:arm64 | gzip > /tmp/out/yggdrasil-arm64.tar.gz
+          docker save yggdrasil:arm64 | gzip -1 > /tmp/out/yggdrasil-arm64.tar.gz
           ls -lh /tmp/out/yggdrasil-arm64.tar.gz
 
       - name: Upload arm64 image artifact
@@ -598,6 +574,8 @@ jobs:
         with:
           name: yggdrasil-arm64-image
           path: /tmp/out/yggdrasil-arm64.tar.gz
+          compression-level: 0
+          overwrite: true
           retention-days: 3
           if-no-files-found: error
 
@@ -616,9 +594,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download all artifacts
+      - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: yggdrasil-*
           path: /tmp/assets
 
       # 整理产物到统一目录 + 打印清单。
@@ -674,41 +653,29 @@ jobs:
 
   # ── publish-ghcr：合并 amd64 + arm64 为多架构 manifest 推 GHCR（归档）──
   # 每次 tag 归档一个多架构 manifest，tag 命名 latest(最新) / vX.Y.Z(git tag) /
-  # sha-xxxxxxx(可追溯某次构建)。部署不等待本 job，而使用 publish-amd64-ghcr
-  # 已发布的 commit 专属 amd64 tag；本 job 仅负责多架构镜像归档。
+  # sha-xxxxxxx(可追溯某次构建)。部署使用 publish-amd64-ghcr 输出的 amd64 摘要。
   # buildx imagetools create 合并(从 registry 引用，同时打全部 tag) 并附加来源证明。
   # latest 只在本 tag 是最新 v* tag 时更新；运行期间新推了更新的 tag 也能识别。
   publish-ghcr:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [build-amd64, build-arm64, checks]
+    needs: [publish-amd64-ghcr, build-arm64]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       packages: write
       attestations: write
       id-token: write
     steps:
-      - name: Download image artifacts
+      - name: Download arm64 image artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: yggdrasil-*-image
+          name: yggdrasil-arm64-image
           path: /tmp/img
 
-      # amd64 artifact 内 tag 为 localhost/yggdrasil:latest(服务器 load 后即此名)，
-      # arm64 artifact 内 tag 为 yggdrasil:arm64。load 后统一 retag 成 yggdrasil:<arch>，
-      # 便于后续 manifest create 引用。
-      - name: Load and retag per-arch images
+      - name: Load arm64 image
         run: |
-          docker load --input /tmp/img/yggdrasil-amd64-image/yggdrasil-amd64.tar.gz
-          docker load --input /tmp/img/yggdrasil-arm64-image/yggdrasil-arm64.tar.gz
-          docker tag localhost/yggdrasil:latest yggdrasil:amd64
-          echo "--- loaded images ---"
-          docker image ls --format 'table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}'
-          # .Architecture 属镜像 config 字段，docker image ls 的 imageContext 无此字段，
-          # 必须用 docker image inspect 取（与 build job 的 Verify image architecture 一致）。
-          echo "--- arch verification ---"
-          docker image inspect yggdrasil:amd64 --format 'yggdrasil:amd64 -> {{.Architecture}}'
-          docker image inspect yggdrasil:arm64 --format 'yggdrasil:arm64 -> {{.Architecture}}'
+          docker load --input /tmp/img/yggdrasil-arm64.tar.gz
+          [[ "$(docker image inspect yggdrasil:arm64 --format '{{.Architecture}}')" == arm64 ]]
 
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -718,18 +685,18 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # GHCR 镜像名必须全小写(owner DefectingCat → defectingcat)，否则 push 被拒。
-      # 推送顺序：先 push 两个单架构(sha 后缀唯一可追溯) → imagetools create 合并并打全部 tag。
+      # 复用部署作业已发布的 amd64 摘要，只推 arm64 层，再合并两种架构。
       - name: Push multi-arch manifest to GHCR
         id: push
         env:
           OWNER: ${{ github.repository_owner }}
+          AMD64_DIGEST: ${{ needs.publish-amd64-ghcr.outputs.digest }}
         run: |
           OWNER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${OWNER}/yggdrasil"
           SHA="${GITHUB_SHA::7}"
-          docker tag yggdrasil:amd64 "${IMAGE}:sha-${SHA}-amd64"
+          [[ "$AMD64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker tag yggdrasil:arm64 "${IMAGE}:sha-${SHA}-arm64"
-          docker push "${IMAGE}:sha-${SHA}-amd64"
           docker push "${IMAGE}:sha-${SHA}-arm64"
           tags=(-t "${IMAGE}:sha-${SHA}" -t "${IMAGE}:${GITHUB_REF_NAME}")
           newest="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*' \
@@ -741,7 +708,7 @@ jobs:
             echo "::warning::${GITHUB_REF_NAME} 不是最新 tag（${newest}），不更新 latest"
           fi
           docker buildx imagetools create "${tags[@]}" \
-            "${IMAGE}:sha-${SHA}-amd64" "${IMAGE}:sha-${SHA}-arm64"
+            "${IMAGE}@${AMD64_DIGEST}" "${IMAGE}:sha-${SHA}-arm64"
           digest="$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_REF_NAME}" --format '{{json .Manifest}}' | jq -r .digest)"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
