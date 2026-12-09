@@ -16,31 +16,55 @@ use serde::Deserialize;
 use std::net::SocketAddr;
 use std::sync::LazyLock;
 
-fn etag_for(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(data);
-    format!("\"{}\"", hex::encode(&hash[..16]))
-}
-
-fn etag_matches(if_none_match: &str, etag: &str) -> bool {
-    let trimmed = if_none_match.trim();
-    if trimmed == "*" {
-        return true;
-    }
-    trimmed
-        .split(',')
-        .map(|s| s.trim().trim_start_matches("W/"))
-        .any(|candidate| candidate == etag)
-}
-
 use crate::config::{MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
+use crate::utils::server::matches_if_none_match;
 const DEFAULT_JPEG_QUALITY: u8 = 85;
 
 #[derive(Debug, Clone)]
-/// 缓存条目，保存处理后的图片字节与 Content-Type。
+/// 图片字节与对应的响应头。派生图复用同一份内容摘要，命中内存时无需读取正文。
 struct CachedImage {
     data: Bytes,
     content_type: HeaderValue,
+    etag: HeaderValue,
+}
+
+impl CachedImage {
+    fn new(data: Bytes, content_type: HeaderValue) -> Self {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(&data);
+        let etag = HeaderValue::from_str(&format!("\"{}\"", hex::encode(&hash[..16])))
+            .expect("图片 ETag 仅含十六进制字符和双引号");
+        Self {
+            data,
+            content_type,
+            etag,
+        }
+    }
+
+    fn response(self, cache_control: &'static str, headers: &HeaderMap) -> Response {
+        let (status, body) = if matches_if_none_match(headers, &self.etag) {
+            (StatusCode::NOT_MODIFIED, Bytes::new())
+        } else {
+            (StatusCode::OK, self.data)
+        };
+        (
+            status,
+            [
+                (header::CONTENT_TYPE, self.content_type),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static(cache_control),
+                ),
+                (header::ETAG, self.etag),
+                (
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+            ],
+            body,
+        )
+            .into_response()
+    }
 }
 
 static IMAGE_CACHE: LazyLock<Cache<String, CachedImage>> = LazyLock::new(|| {
@@ -195,60 +219,6 @@ fn content_type(format: image::ImageFormat) -> HeaderValue {
         image::ImageFormat::Gif => HeaderValue::from_static("image/gif"),
         _ => HeaderValue::from_static("application/octet-stream"),
     }
-}
-
-fn image_response(
-    data: Bytes,
-    content_type: HeaderValue,
-    cache_control: &'static str,
-    headers: &HeaderMap,
-) -> Response {
-    let etag = etag_for(&data);
-    let etag_value = HeaderValue::from_str(&etag)
-        .expect("etag 仅含 ASCII hex 与双引号，必然是合法的 HeaderValue");
-
-    if let Some(if_none_match) = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-    {
-        if etag_matches(if_none_match, &etag) {
-            return (
-                StatusCode::NOT_MODIFIED,
-                [
-                    (header::ETAG, etag_value.clone()),
-                    (
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static(cache_control),
-                    ),
-                    (header::CONTENT_TYPE, content_type),
-                    // nosniff 防止浏览器对 content-type 错配的图片字节做 MIME sniff（M2）。
-                    (
-                        header::X_CONTENT_TYPE_OPTIONS,
-                        HeaderValue::from_static("nosniff"),
-                    ),
-                ],
-            )
-                .into_response();
-        }
-    }
-
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, content_type),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static(cache_control),
-            ),
-            (header::ETAG, etag_value),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-        ],
-        data,
-    )
-        .into_response()
 }
 
 fn check_image_dimensions(width: u32, height: u32) -> Result<(), StatusCode> {
@@ -532,14 +502,16 @@ async fn is_path_safe(path: &str) -> bool {
         return false;
     }
     let candidate = std::path::Path::new("uploads").join(path);
-    let uploads_root = match tokio::fs::canonicalize("uploads").await {
-        Ok(p) => p,
-        Err(_) => return true, // uploads 目录不存在（测试环境），只靠第一层校验。
-    };
-    match tokio::fs::canonicalize(&candidate).await {
-        Ok(resolved) => resolved.starts_with(&uploads_root),
-        Err(_) => true, // 文件不存在，交由后续读取报 404。
-    }
+    tokio::task::spawn_blocking(move || {
+        let Ok(uploads_root) = std::fs::canonicalize("uploads") else {
+            // uploads 目录不存在时，只靠第一层校验。
+            return true;
+        };
+        // 文件不存在时，交由后续读取报 404。
+        std::fs::canonicalize(candidate).map_or(true, |resolved| resolved.starts_with(uploads_root))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 use axum::http::HeaderMap;
@@ -592,10 +564,7 @@ async fn read_disk_cache(cache_key: &str) -> Option<CachedImage> {
         .ok()
         .unwrap_or_else(|| "application/octet-stream".to_string());
     let content_type = HeaderValue::from_str(&ct_str).ok()?;
-    Some(CachedImage {
-        data: Bytes::from(data),
-        content_type,
-    })
+    Some(CachedImage::new(Bytes::from(data), content_type))
 }
 
 async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
@@ -653,19 +622,16 @@ async fn load_processed_image(
                 .await
                 .map_err(|_| StatusCode::NOT_FOUND)?;
             // 许可随阻塞任务存活；取消请求不能提前释放仍在处理 CPU 工作的额度。
-            let (processed, content_type) = tokio::task::spawn_blocking(move || {
+            let cached = tokio::task::spawn_blocking(move || -> Result<_, StatusCode> {
                 let _permit = permit;
-                process_image_blocking(data, params, path)
+                let (processed, content_type) = process_image_blocking(data, params, path)?;
+                Ok(CachedImage::new(Bytes::from(processed), content_type))
             })
             .await
             .map_err(|_| {
                 tracing::error!("Image processing task panicked");
                 StatusCode::INTERNAL_SERVER_ERROR
             })??;
-            let cached = CachedImage {
-                data: Bytes::from(processed),
-                content_type,
-            };
             write_disk_cache(cache_key, &cached).await;
             Ok(cached)
         })
@@ -684,7 +650,7 @@ pub async fn serve_image(
     headers: HeaderMap,
 ) -> Response {
     let peer = connect_info.map(|Extension(ConnectInfo(addr))| addr);
-    let ip = crate::api::rate_limit::get_client_ip_with_peer(&headers, peer).await;
+    let request_ip = || crate::api::rate_limit::get_client_ip_with_peer(&headers, peer);
 
     if !is_path_safe(&path).await {
         return StatusCode::FORBIDDEN.into_response();
@@ -700,7 +666,7 @@ pub async fn serve_image(
     // No processing params: return raw file with long-lived cache headers.
     if params.is_empty() {
         // 原图直返不经过任何缓存层（每次真实读盘），保留限流防带宽滥用。
-        if let Err(resp) = crate::api::rate_limit::check_image_limit(&ip) {
+        if let Err(resp) = crate::api::rate_limit::check_image_limit(&request_ip().await) {
             return *resp;
         }
         // 原始分支也限制大小，避免读取超大文件撑爆内存（M3）。上限 20MB
@@ -711,12 +677,8 @@ pub async fn serve_image(
             Ok(_) => match tokio::fs::read(&file_path).await {
                 Ok(data) => {
                     let ct = content_type(detect_format(&path));
-                    image_response(
-                        Bytes::from(data),
-                        ct,
-                        "public, max-age=31536000, immutable",
-                        &headers,
-                    )
+                    CachedImage::new(Bytes::from(data), ct)
+                        .response("public, max-age=31536000, immutable", &headers)
                 }
                 Err(_) => StatusCode::NOT_FOUND.into_response(),
             },
@@ -725,34 +687,23 @@ pub async fn serve_image(
     }
 
     let cache_key = params.cache_key(&path);
+    const PROCESSED_CACHE_CONTROL: &str = "public, max-age=86400";
     if let Some(cached) = IMAGE_CACHE.get(&cache_key).await {
-        return image_response(
-            cached.data.clone(),
-            cached.content_type,
-            "public, max-age=86400",
-            &headers,
-        );
+        return cached.response(PROCESSED_CACHE_CONTROL, &headers);
     }
 
     if let Some(cached) = read_disk_cache(&cache_key).await {
-        let data = cached.data.clone();
-        let content_type = cached.content_type.clone();
-        let _ = IMAGE_CACHE.insert(cache_key.clone(), cached).await;
-        return image_response(data, content_type, "public, max-age=86400", &headers);
+        IMAGE_CACHE.insert(cache_key, cached.clone()).await;
+        return cached.response(PROCESSED_CACHE_CONTROL, &headers);
     }
 
     // 两层缓存均未命中的每个请求按各自 IP 计费；只合并后续生成，不共享限流错误。
-    if let Err(resp) = crate::api::rate_limit::check_image_limit(&ip) {
+    if let Err(resp) = crate::api::rate_limit::check_image_limit(&request_ip().await) {
         return *resp;
     }
 
     match load_processed_image(&IMAGE_CACHE, &cache_key, path, params).await {
-        Ok(cached) => image_response(
-            cached.data,
-            cached.content_type,
-            "public, max-age=86400",
-            &headers,
-        ),
+        Ok(cached) => cached.response(PROCESSED_CACHE_CONTROL, &headers),
         Err(status) => status.into_response(),
     }
 }
@@ -1141,60 +1092,49 @@ mod tests {
     fn image_response_and_etag_cases() {
         let data = Bytes::from_static(&[1, 2, 3]);
         let webp = HeaderValue::from_static("image/webp");
-        let ok = image_response(
-            data.clone(),
-            webp.clone(),
-            "public, max-age=86400",
-            &HeaderMap::new(),
-        );
+        let image = CachedImage::new(data.clone(), webp);
+        let ok = image
+            .clone()
+            .response("public, max-age=86400", &HeaderMap::new());
         assert_eq!(ok.status(), StatusCode::OK);
         assert_eq!(ok.headers()[header::CONTENT_TYPE], "image/webp");
         assert_eq!(ok.headers()[header::CACHE_CONTROL], "public, max-age=86400");
-        assert!(ok.headers()[header::ETAG]
-            .to_str()
-            .unwrap()
-            .starts_with('"'));
+        let etag = "\"039058c6f2c0cb492c533b0a4d14ef77\"";
+        assert_eq!(ok.headers()[header::ETAG], etag);
 
-        let etag = etag_for(&data);
         let mut req_headers = HeaderMap::new();
-        req_headers.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap());
-        let not_mod = image_response(data.clone(), webp, "public, max-age=86400", &req_headers);
-        assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
-        assert_eq!(not_mod.headers()[header::ETAG], etag.as_str());
-        assert_eq!(not_mod.headers()[header::CONTENT_TYPE], "image/webp");
+        for value in [etag.to_owned(), format!("\"old\", W/{etag}"), "*".into()] {
+            req_headers.insert(
+                header::IF_NONE_MATCH,
+                HeaderValue::from_str(&value).unwrap(),
+            );
+            let not_mod = image
+                .clone()
+                .response("public, max-age=86400", &req_headers);
+            assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(not_mod.headers()[header::ETAG], etag);
+            assert_eq!(not_mod.headers()[header::CONTENT_TYPE], "image/webp");
+            assert_eq!(
+                not_mod.headers()[header::CACHE_CONTROL],
+                "public, max-age=86400"
+            );
+            assert_eq!(not_mod.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        }
+        req_headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
         assert_eq!(
-            not_mod.headers()[header::CACHE_CONTROL],
-            "public, max-age=86400"
+            image
+                .response("public, max-age=86400", &req_headers)
+                .status(),
+            StatusCode::OK
         );
 
-        let raw = image_response(
-            data,
-            HeaderValue::from_static("image/jpeg"),
-            "public, max-age=31536000, immutable",
-            &HeaderMap::new(),
-        );
+        let raw = CachedImage::new(data, HeaderValue::from_static("image/jpeg"))
+            .response("public, max-age=31536000, immutable", &HeaderMap::new());
         assert_eq!(raw.status(), StatusCode::OK);
         assert!(raw.headers()[header::CACHE_CONTROL]
             .to_str()
             .unwrap()
             .contains("immutable"));
-
-        assert_eq!(etag_for(b"hello"), etag_for(b"hello"));
-        assert_ne!(etag_for(b"hello"), etag_for(b"world"));
-        for (if_none_match, tag, expected) in [
-            ("\"abc\"", "\"abc\"", true),
-            ("\"abc\"", "\"def\"", false),
-            ("\"abc\", \"def\"", "\"def\"", true),
-            ("\"abc\", \"def\"", "\"ghi\"", false),
-            ("W/\"abc\"", "\"abc\"", true),
-            ("*", "\"anything\"", true),
-        ] {
-            assert_eq!(
-                etag_matches(if_none_match, tag),
-                expected,
-                "{if_none_match} vs {tag}"
-            );
-        }
     }
 
     /// 每个测试用独立的 TEST-NET-3 地址：governor 按 IP 分桶，互不影响，无需 serial。
@@ -1223,10 +1163,10 @@ mod tests {
         IMAGE_CACHE
             .insert(
                 key.clone(),
-                CachedImage {
-                    data: Bytes::from_static(b"cached"),
-                    content_type: HeaderValue::from_static("image/webp"),
-                },
+                CachedImage::new(
+                    Bytes::from_static(b"cached"),
+                    HeaderValue::from_static("image/webp"),
+                ),
             )
             .await;
 
