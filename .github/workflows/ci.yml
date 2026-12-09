@@ -952,28 +952,7 @@ jobs:
             || { echo "::error::app image pull failed: $APP_REF"; exit 1; }
 
           echo "==> [2/3] pull + tag runner images (required; missing images block deploy)"
-          missing=()
-          for img in base python node go rust bun; do
-            target="yggdrasil-runner-$img:latest"
-            if pull_release_image docker "$REG/yggdrasil:runner-$img" "$pull_deadline"; then
-              if docker tag "$REG/yggdrasil:runner-$img" "$target"; then
-                echo "  updated $target"
-              else
-                echo "  WARN: tag failed $target，检查远端已有 tag"
-              fi
-            else
-              echo "  WARN: pull failed yggdrasil:runner-$img，检查远端已有 tag"
-            fi
-
-            if ! docker image inspect "$target" >/dev/null 2>&1; then
-              missing+=("$target")
-              echo "  ERROR: runner image unavailable: $target"
-            fi
-          done
-          if ((${#missing[@]} > 0)); then
-            echo "::error::runner 镜像不可用：${missing[*]}；已阻止 app 重启"
-            exit 1
-          fi
+          pull_release_runners docker "$REG" "" "$pull_deadline"
 
           [[ "$(cat ROLE)" == "$ROLE" ]]
           expected_id="$(docker image inspect "$APP_REF" --format '{{.Id}}')"
@@ -1192,28 +1171,7 @@ jobs:
             || { echo "::error::lxq app image pull failed: $APP_REF"; exit 1; }
 
           echo "==> [lxq] pull + tag runner images (required; missing images block deploy)"
-          missing=()
-          for img in base python node go rust bun; do
-            target="localhost/yggdrasil-runner-$img:latest"
-            if pull_release_image podman "$REG/yggdrasil:runner-$img" "$pull_deadline"; then
-              if podman tag "$REG/yggdrasil:runner-$img" "$target"; then
-                echo "  updated $target"
-              else
-                echo "  WARN: tag failed $target，检查远端已有 tag"
-              fi
-            else
-              echo "  WARN: pull failed yggdrasil:runner-$img，检查远端已有 tag"
-            fi
-
-            if ! podman image inspect "$target" >/dev/null 2>&1; then
-              missing+=("$target")
-              echo "  ERROR: runner image unavailable: $target"
-            fi
-          done
-          if ((${#missing[@]} > 0)); then
-            echo "::error::runner 镜像不可用：${missing[*]}；已阻止 app 重启"
-            exit 1
-          fi
+          pull_release_runners podman "$REG" "localhost/" "$pull_deadline"
 
           [[ "$(cat ROLE)" == "$ROLE" ]]
           expected_id="$(podman image inspect "$APP_REF" --format '{{.Id}}')"

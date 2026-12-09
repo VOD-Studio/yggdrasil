@@ -57,3 +57,45 @@ fi
 grep -q '退出码 124' pull.log
 [[ $((SECONDS - started)) -lt 10 ]]
 echo 'PASS 旧资源切换、回滚、重试和卡住的镜像拉取'
+
+(
+    pull_release_image() { "$1" pull "$2"; }
+    runner_fixture() {
+        local prefix=$1
+        shift
+        case "$1" in
+            pull) [[ "$2" != registry.test/yggdrasil:runner-python ]] ;;
+            tag)
+                [[ "$2" == registry.test/yggdrasil:runner-* &&
+                   "$2" != *:runner-node &&
+                   "$3" == "${prefix}yggdrasil-runner-${2##*:runner-}:latest" ]]
+                ;;
+            image)
+                [[ "$2" == inspect && "$3" == "${prefix}yggdrasil-runner-"*:latest &&
+                   "$3" != "${missing_tag:-}" ]]
+                ;;
+            *) return 1 ;;
+        esac
+    }
+    fake_docker() { runner_fixture "" "$@"; }
+    fake_podman() { runner_fixture "localhost/" "$@"; }
+
+    check_release_runners() {
+        local engine=$1 prefix=$2 image missing_tag
+        pull_release_runners "$engine" registry.test "$prefix" 0 >runner.log
+        for image in base go rust bun; do
+            grep -Fxq "  updated ${prefix}yggdrasil-runner-$image:latest" runner.log
+        done
+        grep -Fq 'pull failed yggdrasil:runner-python' runner.log
+        grep -Fq "tag failed ${prefix}yggdrasil-runner-node:latest" runner.log
+        missing_tag="${prefix}yggdrasil-runner-python:latest"
+        if pull_release_runners "$engine" registry.test "$prefix" 0 >runner.log; then
+            echo "缺少 $missing_tag 时应阻止应用重启" >&2
+            return 1
+        fi
+        grep -Fq "runner 镜像不可用：$missing_tag" runner.log
+    }
+    check_release_runners fake_docker ""
+    check_release_runners fake_podman "localhost/"
+    echo 'PASS Docker 和 Podman 的运行器标签、已有镜像复用与缺失拦截'
+)

@@ -29,6 +29,34 @@ pull_release_image() {
     return 1
 }
 
+# 拉取或复用节点上的运行器镜像；缺少任何必需标签时阻止应用重启。
+pull_release_runners() {
+    local engine=$1 registry=$2 tag_prefix=$3 deadline=$4 image source target
+    local -a missing=()
+    for image in base python node go rust bun; do
+        source="$registry/yggdrasil:runner-$image"
+        target="${tag_prefix}yggdrasil-runner-$image:latest"
+        if pull_release_image "$engine" "$source" "$deadline"; then
+            if "$engine" tag "$source" "$target"; then
+                echo "  updated $target"
+            else
+                echo "  WARN: tag failed $target，检查远端已有 tag"
+            fi
+        else
+            echo "  WARN: pull failed yggdrasil:runner-$image，检查远端已有 tag"
+        fi
+
+        if ! "$engine" image inspect "$target" >/dev/null 2>&1; then
+            missing+=("$target")
+            echo "  ERROR: runner image unavailable: $target"
+        fi
+    done
+    if ((${#missing[@]} > 0)); then
+        echo "::error::runner 镜像不可用：${missing[*]}；已阻止 app 重启"
+        return 1
+    fi
+}
+
 retain_previous_public() (
     set -euo pipefail
     local engine=$1 previous=${2#sha256:} candidate=${3#sha256:} ticket=$4
