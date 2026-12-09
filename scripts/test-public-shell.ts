@@ -203,7 +203,7 @@ try {
     }
     await page.getByRole('link', { name: '组件图鉴', exact: false }).click();
     await page.waitForURL(`${base}/about/components`);
-    await waitHydrated(page);
+    await ready(page);
     assert.equal(await page.locator('link#ygg-admin-css').count(), 1);
   });
 } finally {
