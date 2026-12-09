@@ -67,7 +67,7 @@ DEV_ASSET_DIR := target/dev-assets
 DEV_ASSET_JOBS ?= 4
 DEV_LIBS := $(patsubst libs/%/package.json,%,$(wildcard libs/*/package.json))
 DEV_COMMON_INPUTS := mk/assets.mk libs/package.json libs/bun.lock libs/bunfig.toml libs/tsconfig.base.json $(wildcard libs/patches/*) libs/patches $(wildcard libs/*.ts) $(wildcard libs/node_modules/.bun)
-dev_lib_inputs = libs/$(1) $(shell find libs/$(1)/src -type f -o -type d) $(wildcard libs/$(1)/*config*.ts) libs/$(1)/tsconfig.json libs/$(1)/package.json
+dev_lib_inputs = libs/$(1) $(shell find libs/$(1)/src -type f -o -type d) $(wildcard libs/$(1)/*.ts) libs/$(1)/tsconfig.json libs/$(1)/package.json
 
 CODEMIRROR_MANIFEST := public/codemirror/.vite/manifest.json
 CODEMIRROR_JS := $(addprefix public/codemirror/,$(shell if [ -f $(CODEMIRROR_MANIFEST) ]; then sed -n 's/.*"file": "\(.*\.js\)",\{0,1\}$$/\1/p' $(CODEMIRROR_MANIFEST); fi))

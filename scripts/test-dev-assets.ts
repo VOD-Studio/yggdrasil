@@ -144,6 +144,8 @@ if (command === 'bun' && args[0] === 'install') {
   step(['lightbox']);
   await edit('libs/lightbox/vite.config.ts');
   step(['lightbox']);
+  await edit('libs/yggdrasil-core/bundle.ts');
+  step(['yggdrasil-core']);
   await new Promise((resolve) => setTimeout(resolve, 1100));
   fs.unlinkSync(path.join(root, 'libs/lightbox/vite.config.ts'));
   step(['lightbox']);
