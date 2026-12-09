@@ -21,18 +21,18 @@
       "states": "默认 · 已选 · 危险态",
       "description": "在多个选项中自由选择，或确认一项操作。勾选时，以轻巧的描边动画给予回应。",
       "props": [
-        ["checked", "Signal<bool>", "必填", "当前是否选中，由父组件控制。"],
-        ["onchange", "Callback<bool>", "必填", "选择发生变化时，返回新的布尔值。"],
-        ["danger", "Signal<bool>", "false", "使用红色强调，适合需要谨慎确认的操作。"]
+        ["checked", "HTML 布尔属性", "未选中", "由原生复选框的 checked 属性表示初始状态。"],
+        ["disabled", "HTML 布尔属性", "可操作", "禁用复选框。"],
+        ["ygg-cb-danger", "CSS 类", "普通", "加在 .ygg-cb 容器上，使用危险态配色。"]
       ],
       "keys": [
         ["Tab", "移动焦点"],
         ["Space", "切换选中状态"]
       ],
-      "source": "src/components/ui.rs",
-      "code": "let checked = RwSignal::new(false);\n\nview! {\n    <Checkbox\n        checked=checked\n        onchange=move |value: bool| checked.set(value)\n    />\n}",
+      "source": "styles/components/controls.css",
+      "code": "{% import \"components/icons.html\" as icons %}\n{% let checked = false %}\n{% let danger = false %}\n\n<label>\n  <span class=\"ygg-cb{% if danger %} ygg-cb-danger{% endif %}\">\n    <input type=\"checkbox\" name=\"remember\"{% if checked %} checked{% endif %}>\n    <span class=\"ygg-cb-mark\" aria-hidden=\"true\"></span>\n    {{ icons::with_class(crate::components::ui::IconName::Check, 14, \"ygg-cb-check\") }}\n  </span>\n  记住这个小小的选择\n</label>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "ToggleSwitch",
@@ -43,19 +43,18 @@
       "states": "关闭 · 开启",
       "description": "直接开启或关闭一项设置。开启时轨道变为陶土色，圆点以弹簧滑到右侧。",
       "props": [
-        ["checked", "Signal<bool>", "必填", "当前开关状态。"],
-        ["ontoggle", "Callback<()>", "必填", "点击后通知父组件切换状态。"],
-        ["aria_label", "MaybeProp<String>", "None", "开关的无障碍名称。"],
-        ["disabled", "Signal<bool>", "false", "禁用。"]
+        ["aria-checked", "布尔字符串", "false", "点击后由页面脚本更新，辅助技术据此读取开关状态。"],
+        ["aria-label", "字符串", "必填", "给没有可见文字的开关提供名称。"],
+        ["disabled", "HTML 布尔属性", "可操作", "禁止切换。"]
       ],
       "keys": [
         ["Tab", "移动焦点"],
         ["Space / Enter", "切换开关"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let enabled = RwSignal::new(true);\n\nview! {\n    <ToggleSwitch\n        checked=enabled\n        aria_label=\"\\u63A5\\u6536\\u66F4\\u65B0\"\n        ontoggle=move |()| enabled.update(|on| *on = !*on)\n    />\n}",
+      "source": "templates/admin/settings/admin_settings_fields.html",
+      "code": "<button class=\"switch\" type=\"button\" role=\"switch\"\n        aria-label=\"接收更新\" aria-checked=\"false\">\n  <span class=\"switch-thumb\"></span>\n</button>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "FormSelect",
@@ -66,23 +65,20 @@
       "states": "展开 · 键盘导航",
       "description": "触发器下方展开选项面板，键盘上下移动、回车确认、Esc 关闭并把焦点还给触发器。选项多于 8 个时顶部出现筛选框；不可用的项保留但变淡并说明原因。",
       "props": [
-        ["value", "Signal<T>", "必填", "当前选中的值。"],
-        ["options", "Signal<Vec<(T, L)>>", "必填", "选项值与显示文本。"],
-        ["disabled_options", "Signal<Vec<(T, &'static str)>>", "空", "不可用的项及原因，变淡并写明原因，键盘与点击都跳过。"],
-        ["onchange", "Callback<T>", "必填", "返回选择的新值。"],
-        ["id", "MaybeProp<String>", "自动生成", "关联表单标签。"],
-        ["trigger_class", "Option<&'static str>", "默认样式", "覆盖触发器样式。"],
-        ["aria_label", "Option<&'static str>", "None", "触发器的无障碍名称。"]
+        ["id", "字符串", "必填", "触发器 ID，同一页面内唯一。"],
+        ["label", "字符串", "必填", "触发器的无障碍名称。"],
+        ["current", "字符串", "必填", "触发器初始显示的选项文字。"],
+        ["options", "值与文字的二元组列表", "必填", "首项初始选中，超过八项时显示筛选。页面脚本用 bindSelect 读取选中的值。"]
       ],
       "keys": [
         ["↑ ↓", "移动选项"],
         ["Enter", "确认选择"],
         ["Escape", "关闭面板"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let topic = RwSignal::new(\"all\".to_string());\n\nview! {\n    <FormSelect\n        value=topic\n        options=vec![(\"all\".to_string(), \"\\u5168\\u90E8\"), (\"design\".to_string(), \"\\u8BBE\\u8BA1\")]\n        onchange=move |value: String| topic.set(value)\n    />\n}",
+      "source": "templates/admin/shared/admin_controls.html",
+      "code": "{% import \"templates/admin/shared/admin_controls.html\" as controls %}\n{{ controls::select(\"posts-sort\", \"排序\", \"最新发布\",\n    [(\"published\", \"最新发布\"), (\"created\", \"最新创建\")]) }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "Radio",
@@ -93,20 +89,18 @@
       "states": "未选 · 已选 · 禁用",
       "description": "从一组互斥选项中选择一项。相同 name 连接同组控件，并保留原生键盘行为。",
       "props": [
-        ["name", "String", "必填", "同一组单选框共用的名称。"],
-        ["value", "String", "必填", "当前选项的值。"],
-        ["checked", "Signal<bool>", "必填", "是否选中当前选项。"],
-        ["onchange", "Callback<String>", "必填", "返回被选中选项的值。"],
-        ["disabled", "Signal<bool>", "false", "禁止选择此项。"]
+        ["name", "字符串", "必填", "同组选择共享同一个字段名。"],
+        ["value", "字符串", "必填", "该选项提交时的值。"],
+        ["checked", "HTML 布尔属性", "未选中", "同组最多为一项设置默认选中。"]
       ],
       "keys": [
         ["Tab", "进入选项组"],
         ["↑ ↓ ← →", "切换选项"]
       ],
-      "source": "src/components/ui.rs",
-      "code": "let visibility = RwSignal::new(\"public\".to_string());\n\nview! {\n    <label>\n        <Radio\n            name=\"visibility\"\n            value=\"public\"\n            checked=move || visibility.get() == \"public\"\n            onchange=move |value: String| visibility.set(value)\n        />\n        \"\\u516C\\u5F00\\u5206\\u4EAB\"\n    </label>\n}",
+      "source": "styles/components/controls.css",
+      "code": "<fieldset>\n  <legend>可见性</legend>\n  <label><input class=\"ygg-radio\" type=\"radio\" name=\"visibility\" value=\"public\" checked>公开</label>\n  <label><input class=\"ygg-radio\" type=\"radio\" name=\"visibility\" value=\"draft\">草稿</label>\n</fieldset>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "FormInput",
@@ -117,26 +111,18 @@
       "states": "文本 · 密码 · 禁用",
       "description": "浅底加发丝线环的输入框，聚焦换成陶土双环，校验未通过时红环。支持文本、密码等原生输入类型。",
       "props": [
-        ["value", "Signal<String>", "必填", "当前输入内容。"],
-        ["oninput", "Option<Callback<String>>", "无", "输入时返回新内容。"],
-        ["r#type", "&'static str", "text", "例如 text、email 或 password。"],
-        ["placeholder", "Option<&'static str>", "无", "空内容时的提示。"],
-        ["disabled", "Signal<bool>", "false", "禁止编辑。"],
-        ["invalid", "Signal<bool>", "false", "校验未通过：红环并输出 aria-invalid。"],
-        ["mono", "bool", "false", "使用等宽字体。"],
-        ["maxlength", "Option<i32>", "无", "最大字符数。"],
-        ["required", "bool", "false", "必填。"],
-        ["readonly", "bool", "false", "只读，可选中复制。"],
-        ["autocomplete", "Option<&'static str>", "无", "浏览器自动填充提示，如 new-password。"]
+        ["type", "字符串", "text", "用原生输入类型声明内容和校验规则。"],
+        ["name", "字符串", "按表单定义", "表单提交时的字段名。"],
+        ["required", "HTML 布尔属性", "选填", "启用原生必填校验。"]
       ],
       "keys": [
         ["Tab", "移动焦点"],
         ["← →", "移动光标"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let title = RwSignal::new(String::new());\n\nview! {\n    <FormInput\n        r#type=\"text\"\n        placeholder=\"\\u4E00\\u4E2A\\u65B0\\u7684\\u5F00\\u59CB\\u2026\"\n        value=title\n        oninput=move |value: String| title.set(value)\n    />\n}",
+      "source": "templates/pages/auth/auth.html",
+      "code": "<label class=\"field-label\" for=\"email\">邮箱</label>\n<input class=\"field field-block field-input\" id=\"email\" name=\"email\"\n       type=\"email\" autocomplete=\"email\" required>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "FormTextarea",
@@ -147,22 +133,18 @@
       "states": "空 · 有内容 · 校验失败",
       "description": "外观同输入框的多行版本，随内容长高；rows 是不支持自动长高时的初始行数。",
       "props": [
-        ["value", "Signal<String>", "必填", "当前内容。"],
-        ["oninput", "Callback<String>", "必填", "输入时返回新内容。"],
-        ["rows", "u32", "3", "初始行数。"],
-        ["placeholder", "Option<&'static str>", "无", "空内容时的提示。"],
-        ["maxlength", "Option<i32>", "无", "最大字符数。"],
-        ["invalid", "Signal<bool>", "false", "校验未通过：红环并输出 aria-invalid。"],
-        ["class", "Option<&'static str>", "field field-textarea", "替换默认类。"]
+        ["rows", "整数", "浏览器默认", "输入区初始可见行数。"],
+        ["placeholder", "字符串", "空", "内容为空时显示的提示。"],
+        ["id", "字符串", "必填", "供对应的 label 关联。"]
       ],
       "keys": [
         ["Tab", "移动焦点"],
         ["Enter", "换行"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let summary = RwSignal::new(String::new());\n\nview! {\n    <FormTextarea\n        rows=4\n        placeholder=\"\\u5199\\u4E0B\\u8FD9\\u7BC7\\u6587\\u7AE0\\u60F3\\u8BF4\\u7684\\u4E8B\\u2026\"\n        value=summary\n        oninput=move |value: String| summary.set(value)\n    />\n}",
+      "source": "templates/admin/runner/admin_runner.html",
+      "code": "<label class=\"field-label\" for=\"runner-overrides\">临时覆盖</label>\n<textarea class=\"field field-block field-textarea\" id=\"runner-overrides\"\n          rows=\"4\" placeholder=\"可选的 JSON 配置\"></textarea>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "TimePicker",
@@ -173,18 +155,18 @@
       "states": "小时 · 分钟",
       "description": "小时、分钟两列的浮层，按浏览器本地时间显示与选择，底部给出对应的 UTC 时间。",
       "props": [
-        ["value", "Signal<String>", "必填", "HH:MM 格式的当前值。"],
-        ["onchange", "Callback<String>", "必填", "时间改变时返回新的 HH:MM。"],
-        ["id", "MaybeProp<String>", "自动生成", "触发器的标签关联 ID。"]
+        ["root", "HTMLElement", "必填", "包含触发器和时间面板模板。"],
+        ["signal", "AbortSignal", "必填", "页面离开时释放事件并关闭面板。"],
+        ["change", "(local: string) => void", "必填", "选择后收到浏览器本地时间。保存前可转换成 UTC。"]
       ],
       "keys": [
         ["Tab", "切换小时与分钟"],
         ["↑ ↓", "选择时间"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let time = RwSignal::new(\"08:30\".to_string());\n\nview! {\n    <TimePicker\n        value=time\n        onchange=move |value: String| time.set(value)\n    />\n}",
+      "source": "libs/yggdrasil-core/src/admin/settings/admin-settings-time.ts",
+      "code": "// root 使用后台设置页的时间选择器标记。\nconst time = bindBackupTime(root, signal, (local) => {\n  console.log(backupTimeUtc(local));\n});\ntime.set(displayBackupTime('03:00'));",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "browser"
     },
     {
       "name": "FormLabel",
@@ -195,16 +177,15 @@
       "states": "标签关联",
       "description": "为输入框提供明确的名称，通过 html_for 关联输入元素。",
       "props": [
-        ["label", "Signal<String>", "必填", "标签显示的文本。"],
-        ["html_for", "MaybeProp<String>", "None", "关联 input 的 id。"]
+        ["for", "字符串", "必填", "等于对应控件的 id，点击标签可聚焦控件。"]
       ],
       "keys": [
         ["点击标签", "聚焦关联输入框"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let title = RwSignal::new(String::new());\n\nview! {\n    <div>\n        <FormLabel label=\"\\u6587\\u7AE0\\u6807\\u9898\" html_for=\"post-title\"/>\n        <FormInput\n            id=\"post-title\"\n            r#type=\"text\"\n            placeholder=\"\\u70B9\\u51FB\\u6807\\u7B7E\\u4E5F\\u80FD\\u805A\\u7126\\u8FD9\\u91CC\"\n            value=title\n            oninput=move |value: String| title.set(value)\n        />\n    </div>\n}",
+      "source": "templates/admin/runner/admin_runner.html",
+      "code": "<label class=\"field-label\" for=\"runner-overrides\">临时覆盖（JSON，可选）</label>\n<textarea id=\"runner-overrides\" class=\"field field-block field-textarea\" rows=\"4\"></textarea>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "Composer",
@@ -215,18 +196,16 @@
       "states": "单行 · 多行 · 聚焦",
       "description": "圆角输入栏外壳：surface-3 底、发丝线与柔和投影，聚焦时出现陶土双环。里面放输入框与发送键；stacked 用于评论框、快速记录这类块级排列，Sm 为紧凑尺寸。",
       "props": [
-        ["size", "ComposerSize", "Md", "尺寸：Md（20px 圆角）或 Sm（14px 圆角、紧凑内边距）。"],
-        ["stacked", "bool", "false", "块级排列：不做横排，也不加内边距。"],
-        ["class", "String", "\"\"", "外层附加类。"],
-        ["children", "Children", "必填", "栏内内容：图标、输入框、发送键等。"]
+        ["composer", "CSS 类", "必填", "输入区域的共同容器。"],
+        ["composer-stacked", "CSS 类", "可省略", "把输入与操作区上下排列。"]
       ],
       "keys": [
         ["Tab", "在栏内的控件之间移动焦点"]
       ],
-      "source": "src/components/ui/composer.rs",
-      "code": "let query = RwSignal::new(String::new());\n\nview! {\n    <form action=\"/search\" method=\"get\">\n        <Composer>\n            <Icon name=IconName::Search size=18/>\n            <ComposerInput\n                search=true\n                placeholder=\"\\u641C\\u7D22\\u6587\\u7AE0\\u2026\"\n                value=query\n                oninput=move |value: String| query.set(value)\n            />\n            <ComposerSend label=\"\\u641C\\u7D22\"/>\n        </Composer>\n    </form>\n}",
+      "source": "templates/pages/notes/notes_stream_compose.html",
+      "code": "{% import \"templates/pages/notes/notes_stream_compose.html\" as compose %}\n{{ compose::form() }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "ComposerInput",
@@ -237,36 +216,18 @@
       "states": "单行 · 多行 · 输入法组合",
       "description": "输入栏里的输入框：单行 input 或随内容长高的多行 textarea（field-sizing: content）。自带输入法守卫：组合输入、Process 键与 keyCode 229（Safari 确认候选的回车）期间既不提交也不转发按键。",
       "props": [
-        ["value", "Signal<String>", "必填", "当前文本，由父组件控制。"],
-        ["oninput", "Callback<String>", "必填", "文本变化时返回新值。"],
-        ["placeholder", "String", "必填", "占位文字。"],
-        ["id", "Option<String>", "None", "input 的 id，用于与 label 关联。"],
-        ["aria_label", "Option<String>", "None", "无障碍名称。"],
-        ["multiline", "bool", "false", "多行 textarea；否则单行 input。"],
-        ["search", "bool", "false", "单行搜索框：type=search、name=q、enterkeyhint=search，无脚本时随表单 GET 提交。"],
-        ["maxlength", "Option<u32>", "None", "最大字符数。"],
-        ["autofocus", "bool", "false", "挂载时聚焦。"],
-        ["disabled", "Signal<bool>", "false", "禁用输入。"],
-        [
-          "on_submit",
-          "Option<Callback<()>>",
-          "None",
-          "多行：⌘/Ctrl+Enter 调用；单行：给了就由 Enter 调用并阻止默认，否则交给所在表单原生提交。"
-        ],
-        ["onkeydown", "Option<Callback<KeyboardEvent>>", "None", "调用方的其余按键（Escape、↓ 等）；输入法组合期间不转发。"],
-        ["oncomposition", "Option<Callback<bool>>", "None", "组合输入开始（true）/ 结束（false）。"],
-        ["input_ref", "Option<NodeRef<html::Input>>", "None", "单行模式下 input 元素的引用，供调用方聚焦或测量。"],
-        ["textarea_ref", "Option<NodeRef<html::Textarea>>", "None", "多行模式下 textarea 元素的引用，供调用方聚焦或测量。"]
+        ["composer-input", "CSS 类", "必填", "应用 Composer 输入样式。"],
+        ["aria-label", "字符串", "必填", "在没有可见标签的输入区声明名称。"]
       ],
       "keys": [
         ["Enter", "单行输入提交（给了 on_submit 时）"],
         ["⌘ / Ctrl + Enter", "多行输入提交"],
         ["输入法组合中", "不提交，也不转发按键"]
       ],
-      "source": "src/components/ui/composer.rs",
-      "code": "let text = RwSignal::new(String::new());\n\nview! {\n    <Composer size=ComposerSize::Sm>\n        <ComposerInput\n            multiline=true\n            placeholder=\"\\u5199\\u70B9\\u4EC0\\u4E48\\u2026\\uFF08\\u2318\\u21B5 \\u53D1\\u9001\\uFF09\"\n            value=text\n            oninput=move |value: String| text.set(value)\n            on_submit=move |()| send()\n        />\n        <ComposerSend label=\"\\u53D1\\u9001\" onclick=move |_| send()/>\n    </Composer>\n}",
+      "source": "templates/pages/notes/notes_stream_compose.html",
+      "code": "<div class=\"composer composer-stacked\">\n  <textarea class=\"composer-input\" rows=\"2\" aria-label=\"写一条随记\"\n            placeholder=\"此刻有什么发现？\"></textarea>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "ComposerSend",
@@ -277,19 +238,17 @@
       "states": "可用 · 不可用",
       "description": "输入栏右侧的陶土色发送键。不给 onclick 时是 type=submit，随所在表单提交；disabled 时底色退为中性灰。",
       "props": [
-        ["label", "Signal<String>", "必填", "无障碍名称（aria-label）。"],
-        ["icon", "IconName", "ArrowRight", "按钮图标。"],
-        ["disabled", "Signal<bool>", "false", "不可用状态。"],
-        ["onclick", "Option<Callback<MouseEvent>>", "None", "点击回调；不给则为提交按钮。"]
+        ["type", "字符串", "submit", "用表单的提交事件统一处理发布。"],
+        ["disabled", "HTML 布尔属性", "按表单状态决定", "内容为空或提交期间禁用，页面脚本在可提交时启用。"]
       ],
       "keys": [
         ["Enter / Space", "触发发送"],
         ["Tab", "移动焦点"]
       ],
-      "source": "src/components/ui/composer.rs",
-      "code": "view! {\n    <ComposerSend\n        label=\"\\u53D1\\u9001\\u56DE\\u590D\"\n        icon=IconName::Send\n        disabled=move || text.get().trim().is_empty()\n        onclick=move |_| send()\n    />\n}",
+      "source": "templates/pages/notes/notes_stream_compose.html",
+      "code": "<button class=\"btn btn-sm btn-primary\" type=\"submit\" disabled>发布</button>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "SegmentedControl",
@@ -300,34 +259,20 @@
       "states": "当前 · 切换 · 窄宽只留图标",
       "description": "胶囊轨道里的一组选项，当前项下是弹簧滑块，切换时滑到新位置。Tabs 与 Radio 两种语义：Tabs 用于切换视图、筛选，Radio 用于设置取值。选项带图标时，容器窄于 16rem 自动只留图标（文字仍供读屏）；icon_only 则固定只显示图标。",
       "props": [
-        [
-          "items",
-          "Signal<Vec<SegmentedItem<T>>>",
-          "必填",
-          "选项列表；SegmentedItem::new(value, label) 可链式 .icon(..)、.count(..)。"
-        ],
-        ["value", "Signal<T>", "必填", "当前选中的值；没有匹配项时没有当前项。"],
-        ["on_change", "Callback<T>", "必填", "切换后返回新值（点击与键盘都会触发）。"],
-        ["aria_label", "String", "必填", "控件组的无障碍名称。"],
-        [
-          "kind",
-          "SegmentedKind",
-          "Tabs",
-          "语义：Tabs（tablist / aria-selected）或 Radio（radiogroup / aria-checked）。"
-        ],
-        ["size", "SegmentedSize", "Md", "尺寸：Md 或 Sm。"],
-        ["icon_only", "bool", "false", "只显示图标，文字作为 aria-label 与 title。"],
-        ["class", "String", "\"\"", "外层容器附加类（间距、页面变体）。"]
+        ["label", "字符串", "必填", "分段组的无障碍名称。"],
+        ["items", "值与文字的二元组列表", "必填", "首项初始选中，每项都有稳定的值。"],
+        ["radio", "布尔值", "必填", "true 渲染为 radiogroup，false 渲染为 tablist。"],
+        ["extra / name", "字符串", "可用空串", "附加外壳类名与可信的模板标记。交互由 bindSegmented 接管。"]
       ],
       "keys": [
         ["← / →", "切换到相邻选项（首尾循环）"],
         ["Home / End", "切换到首个或末个选项"],
         ["Tab", "进入或离开控件组"]
       ],
-      "source": "src/components/ui/segmented.rs",
-      "code": "let mode = RwSignal::new(\"light\".to_string());\n\nview! {\n    <SegmentedControl\n        items=vec![\n            SegmentedItem::new(\"light\".to_string(), \"\\u6D45\\u8272\").icon(IconName::Sun),\n            SegmentedItem::new(\"dark\".to_string(), \"\\u6DF1\\u8272\"),\n        ]\n        value=mode\n        kind=SegmentedKind::Radio\n        aria_label=\"\\u5916\\u89C2\"\n        on_change=move |value: String| mode.set(value)\n    />\n}",
+      "source": "templates/admin/system/admin_system_parts.html",
+      "code": "{% import \"templates/admin/system/admin_system_parts.html\" as parts %}\n{{ parts::segmented(\"统计范围\", [(\"day\", \"今天\"), (\"week\", \"本周\")], \"\", true, \"\") }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "Pagination",
@@ -338,20 +283,17 @@
       "states": "首页 · 中间页 · 末页",
       "description": "前台文章列表的分页：上一页、下一页为小号描边按钮，中间是「当前 / 总」页码；首页不显示上一页，末页不显示下一页。翻页走路由。",
       "props": [
-        ["current_page", "Signal<i32>", "必填", "当前页码，从 1 开始。"],
-        ["total", "Signal<i64>", "必填", "全部记录数。"],
-        ["per_page", "i32", "必填", "每页记录数，必须大于 0。"],
-        ["prev_route", "Signal<String>", "必填", "上一页的目标路径，用 Route::..to_string() 生成。"],
-        ["next_route", "Signal<String>", "必填", "下一页的目标路径，用 Route::..to_string() 生成。"]
+        ["previous_url / next_url", "Option<String>", "按页数生成", "首页和末页省略不可用的方向。"],
+        ["current / page_count", "整数", "必填", "当前页码和总页数，页码从 1 开始。"]
       ],
       "keys": [
         ["Tab", "在上一页与下一页之间移动"],
         ["Enter", "翻页"]
       ],
-      "source": "src/components/ui/navigation.rs",
-      "code": "let prev_route = Route::Home.to_string();\nlet next_route = Route::HomePage { page: 3 }.to_string();\n\nview! {\n    <Pagination\n        current_page=2\n        total=80_i64\n        per_page=10\n        prev_route=prev_route\n        next_route=next_route\n    />\n}",
+      "source": "templates/pages/home/home_listing.html",
+      "code": "<nav class=\"frontend-pagination\" aria-label=\"分页导航\">\n  {% if let Some(url) = data.previous_url %}\n    <a class=\"btn btn-sm btn-outline\" href=\"{{ url }}\">上一页</a>\n  {% endif %}\n  <span class=\"frontend-pagination-count tabular-nums\" aria-current=\"page\">\n    {{ current }} / {{ data.page_count }}\n  </span>\n  {% if let Some(url) = data.next_url %}\n    <a class=\"btn btn-sm btn-outline frontend-pagination-next\" href=\"{{ url }}\">下一页</a>\n  {% endif %}\n</nav>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "TablePager",
@@ -362,20 +304,18 @@
       "states": "首页 · 中间页 · 末页 · 只有一页",
       "description": "后台表格的底栏：左侧是「第 21–40 篇，共 57 篇」，右侧是上一页、当前页 / 总页数与下一页图标按钮，到头时按钮不可用。只有一页时只显示总数。",
       "props": [
-        ["page", "Signal<i32>", "必填", "当前页，从 1 开始；超出范围时按首页或末页显示。"],
-        ["total", "Signal<i64>", "必填", "全部条数。"],
-        ["per_page", "i32", "必填", "每页条数，必须大于 0。"],
-        ["unit", "String", "必填", "计数单位，如「篇」「条」。"],
-        ["on_change", "Callback<i32>", "必填", "翻到的页码。"]
+        ["table-pager-range", "CSS 类", "可省略", "显示当前数据范围。"],
+        ["aria-current", "HTML 属性", "page", "标记当前页。"],
+        ["disabled", "HTML 布尔属性", "按页码决定", "在边界禁用相应按钮。示例使用素材页的翻页事件。"]
       ],
       "keys": [
         ["Tab", "在上一页与下一页之间移动"],
         ["Enter / Space", "翻页"]
       ],
-      "source": "src/components/ui/navigation.rs",
-      "code": "let page = RwSignal::new(1_i32);\n\nview! {\n    <TablePager\n        page=page\n        total=57_i64\n        per_page=20\n        unit=\"\\u7BC7\"\n        on_change=move |p: i32| page.set(p)\n    />\n}",
+      "source": "templates/admin/assets/admin_assets_grid.html",
+      "code": "<nav class=\"table-pager\" aria-label=\"分页导航\">\n  <span class=\"table-pager-range\">第 1–24 项，共 48 项</span>\n  <div class=\"table-pager-controls\">\n    <button class=\"btn btn-sm btn-ghost\" type=\"button\" data-asset-action=\"previous\" disabled>上一页</button>\n    <span class=\"table-pager-page\" aria-current=\"page\">1 / 2</span>\n    <button class=\"btn btn-sm btn-ghost\" type=\"button\" data-asset-action=\"next\">下一页</button>\n  </div>\n</nav>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "Tooltip",
@@ -386,19 +326,17 @@
       "states": "悬停延迟 · 聚焦即现 · 快捷键",
       "description": "深色小气泡，只给图标按钮补名称或快捷键。悬停 300ms 后出现，键盘聚焦立即出现；不放可点击内容。",
       "props": [
-        ["tip", "Signal<String>", "必填", "提示内容。"],
-        ["shortcut", "MaybeProp<&'static str>", "None", "快捷键，显示在提示文字右侧。"],
-        ["children", "Children", "必填", "触发提示的元素。"],
-        ["placement", "Signal<String>", "top", "top 或 bottom。"],
-        ["align", "Signal<String>", "center", "center、start 或 end。"]
+        ["data-placement", "字符串", "按位置选择", "控制提示出现的方向。"],
+        ["data-align", "字符串", "center", "控制提示与触发器的对齐。"],
+        ["aria-label", "字符串", "按需设置", "图标按钮仍应有独立的无障碍名称。"]
       ],
       "keys": [
         ["鼠标停留", "显示提示"]
       ],
-      "source": "src/components/ui.rs",
-      "code": "view! {\n    <Tooltip tip=\"\\u641C\\u7D22\" shortcut=\"\\u2318K\">\n        <button aria-label=\"\\u641C\\u7D22\">\n            <Icon name=IconName::Search/>\n        </button>\n    </Tooltip>\n}",
+      "source": "templates/admin/assets/admin_assets_grid.html",
+      "code": "<span class=\"tooltip-wrap\">\n  <button class=\"btn btn-sm btn-ghost\" type=\"button\" aria-label=\"上一页\">←</button>\n  <span class=\"tooltip\" role=\"tooltip\" data-placement=\"top\" data-align=\"center\">上一页</span>\n</span>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "Popover",
@@ -409,15 +347,15 @@
       "states": "确认 · 关闭",
       "description": "点击触发的浮层，承载确认框或轻量表单。以弹簧从 0.98 放大淡入；点外部、按 Esc 或面板内按钮关闭。",
       "props": [
-        ["content", "HTMLElement", "必填", "包含触发按钮的预览容器。"],
-        ["fixture", "(key: string) => DocumentFragment | undefined", "必填", "按名称复制浮层内容，使用 dialog 样例。"],
-        ["signal", "AbortSignal", "必填", "预览销毁时关闭浮层并清理事件。"]
+        ["content", "HTMLElement", "必填", "包含预览触发按钮的容器。"],
+        ["fixture", "(key: string) => DocumentFragment | undefined", "必填", "由预览模板提供浮层标记。"],
+        ["signal", "AbortSignal", "必填", "离开预览时清理事件与浮层。"]
       ],
       "keys": [
         ["Escape", "关闭浮层"]
       ],
-      "source": "libs/yggdrasil-core/src/pages/showcase/showcase-preview.ts",
-      "code": "const fixture: Fixture = (key) =>\n  root\n    .querySelector<HTMLTemplateElement>(`[data-preview-fixture=\"${key}\"]`)\n    ?.content.cloneNode(true) as DocumentFragment | undefined;\n\nbindShowcaseOverlay(content, 'popover', fixture, signal);",
+      "source": "libs/yggdrasil-core/src/pages/showcase/showcase-overlays.ts",
+      "code": "// root 包含预览和状态模板，content 是预览容器。\nconst fixture: Fixture = (key) =>\n  root.querySelector<HTMLTemplateElement>('[data-preview-fixture=\"' + key + '\"]')\n    ?.content.cloneNode(true) as DocumentFragment | undefined;\nbindShowcaseOverlay(content, 'popover', fixture, signal);",
       "preview_mode": "interactive",
       "usage_kind": "browser"
     },
@@ -430,20 +368,18 @@
       "states": "打开 · 关闭",
       "description": "对话框外壳：遮罩、面板与开合动画。打开时接管焦点，Tab 只在弹窗内循环，Esc 或点遮罩关闭后把焦点还给触发器。",
       "props": [
-        ["visible", "RwSignal<bool>", "必填", "弹窗显隐状态。"],
-        ["closing", "RwSignal<bool>", "必填", "共享关闭动画状态。"],
-        ["title", "String", "必填", "弹窗无障碍名称。"],
-        ["children", "ChildrenFn", "必填", "弹窗内部内容。"],
-        ["panel_class", "String", "dialog-panel-default", "面板宽度等布局样式。"],
-        ["role", "String", "dialog", "面板角色；危险确认传 alertdialog。"]
+        ["overlay", "HTMLElement", "必填", "遮罩根节点，其首个子元素是对话框面板。"],
+        ["parent", "HTMLElement", "必填", "挂载遮罩的父元素。"],
+        ["lifetime", "AbortSignal", "必填", "中止后立即卸载遮罩和监听。"],
+        ["onClose", "() => void", "必填", "交互关闭后执行的回调。"]
       ],
       "keys": [
         ["演示关闭按钮", "关闭示例弹窗"]
       ],
-      "source": "src/components/ui.rs",
-      "code": "let visible = RwSignal::new(false);\nlet closing = RwSignal::new(false);\n\nview! {\n    <div>\n        <button on:click=move |_| visible.set(true)>\"\\u6253\\u5F00\\u5F39\\u7A97\"</button>\n        <ModalShell visible=visible closing=closing title=\"\\u7559\\u4F4F\\u4E00\\u7247\\u7075\\u611F\">\n            <h2>\"\\u7559\\u4F4F\\u4E00\\u7247\\u7075\\u611F\\u3002\"</h2>\n            <button on:click=move |_| {\n                closing.set(true);\n                visible.set(false);\n            }>\"\\u6536\\u597D\\u4E86\"</button>\n        </ModalShell>\n    </div>\n}",
+      "source": "libs/yggdrasil-core/src/shared/ui/modal.ts",
+      "code": "// overlay 内的第一个元素是带 role=\"dialog\" 的面板。\nconst close = mountModal(overlay, document.body, signal, onClose);",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "browser"
     },
     {
       "name": "ConfirmDialog",
@@ -454,21 +390,18 @@
       "states": "打开 · 关闭",
       "description": "危险操作的确认对话框（alertdialog），基于弹窗外壳：左侧 danger 图标、标题与说明，底栏「取消」与 danger 主按钮。点确认先关闭再回调，执行与结果提示由调用方负责。",
       "props": [
-        ["visible", "RwSignal<bool>", "必填", "对话框显隐状态。"],
-        ["title", "String", "必填", "标题，同时作为无障碍名称。"],
-        ["description", "Signal<String>", "必填", "后果说明，如影响篇数与能否恢复。"],
-        ["confirm_label", "String", "必填", "危险主按钮文字。"],
-        ["icon", "IconName", "Trash", "左侧图标。"],
-        ["on_confirm", "Callback<()>", "必填", "点确认后回调。"]
+        ["role", "HTML 属性", "alertdialog", "确认操作用 alertdialog 语义。"],
+        ["aria-labelledby", "元素 ID", "必填", "指向有明确操作名称的对话框标题。"],
+        ["data-backup-cancel / data-backup-confirmed", "HTML 属性", "必填", "备份管理页用这两个钩子绑定取消与确认。"]
       ],
       "keys": [
         ["Tab", "在取消与确认之间循环"],
         ["Esc", "关闭，不执行"]
       ],
-      "source": "src/components/ui/surfaces.rs",
-      "code": "let open = RwSignal::new(false);\n\nview! {\n    <button on:click=move |_| open.set(true)>\"\\u6E05\\u7A7A\\u56DE\\u6536\\u7AD9\"</button>\n    <ConfirmDialog\n        visible=open\n        title=\"\\u6E05\\u7A7A\\u56DE\\u6536\\u7AD9\\uFF1F\"\n        description=\"3 \\u7BC7\\u6587\\u7AE0\\u4F1A\\u88AB\\u5F7B\\u5E95\\u5220\\u9664\\uFF0C\\u65E0\\u6CD5\\u6062\\u590D\\u3002\"\n        confirm_label=\"\\u5F7B\\u5E95\\u5220\\u9664\"\n        on_confirm=move |_| empty_trash()\n    />\n}",
+      "source": "templates/admin/system/admin_system_backup.html",
+      "code": "<div class=\"dialog-overlay modal-overlay dialog-overlay-compact\">\n  <div class=\"dialog-panel modal-panel confirm-dialog\" role=\"alertdialog\"\n       aria-modal=\"true\" aria-labelledby=\"delete-title\" tabindex=\"-1\">\n    <div class=\"confirm-dialog-body\">\n      <div><h2 id=\"delete-title\">删除备份</h2><p>确认删除这份备份？</p></div>\n    </div>\n    <div class=\"confirm-dialog-actions\">\n      <button class=\"btn btn-ghost\" type=\"button\" data-backup-cancel>取消</button>\n      <button class=\"btn btn-danger\" type=\"button\" data-backup-confirmed>删除</button>\n    </div>\n  </div>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "AlertBox",
@@ -479,14 +412,15 @@
       "states": "成功 · 错误 · 普通",
       "description": "带图标的提示条：错误用红、成功用绿、其余为中性说明，出现在操作附近。",
       "props": [
-        ["message", "Signal<String>", "必填", "需要显示的消息。"],
-        ["variant", "Signal<&'static str>", "必填", "error、success 或默认普通样式。"]
+        ["data-tone", "字符串", "普通", "success 用于成功，danger 用于错误。"],
+        ["role", "HTML 属性", "status", "错误用 alert，让辅助技术及时读出。"],
+        ["消息", "字符串", "必填", "传入文本，由 Askama 转义。"]
       ],
       "keys": [],
-      "source": "src/components/forms.rs",
-      "code": "view! {\n    <AlertBox\n        message=\"\\u5DF2\\u4FDD\\u5B58\\uFF0C\\u65B0\\u7684\\u60F3\\u6CD5\\u6B63\\u5728\\u751F\\u957F\\u3002\"\n        variant=\"success\"\n    />\n}",
+      "source": "templates/pages/article/article_comments.html",
+      "code": "<div class=\"alert\" data-tone=\"success\" role=\"status\">\n  <span>{{ \"已保存，新的想法正在生长。\" }}</span>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "StatusBadge",
@@ -497,20 +431,14 @@
       "states": "颜色 · 文案",
       "description": "以紧凑的胶囊标记表达状态，语气由调用方按具体含义选择。",
       "props": [
-        ["label", "Signal<String>", "必填", "徽章文字。"],
-        [
-          "color_class",
-          "Signal<String>",
-          "必填",
-          "语气类：badge-success、badge-warning、badge-danger、badge-clay，空串为中性。"
-        ],
-        ["class", "Signal<String>", "\"\"", "附加类，用于所在位置的间距与对齐。"]
+        ["badge", "CSS 类", "必填", "状态徽标的基础样式。"],
+        ["badge-warning", "CSS 类", "可省略", "标注草稿等需要留意的状态，文字同时提供含义。"]
       ],
       "keys": [],
-      "source": "src/components/ui/display.rs",
-      "code": "view! {\n    <StatusBadge color_class=\"badge-success\" label=\"\\u5DF2\\u53D1\\u5E03\"/>\n}",
+      "source": "templates/components/reading/article_header.html",
+      "code": "<span class=\"badge badge-warning post-draft\">草稿</span>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "StatusDot",
@@ -521,15 +449,14 @@
       "states": "陶土 · 成功 · 警告 · 危险 · 灰",
       "description": "圆点加文字，用在后台表格列、元信息行这类状态反复出现的位置；比状态徽章更安静。",
       "props": [
-        ["label", "Signal<String>", "必填", "状态文字。"],
-        ["tone", "Signal<String>", "muted", "圆点语气：clay、success、warning、danger，muted 为灰。"],
-        ["class", "Signal<String>", "\"\"", "附加类，用于所在位置的变体。"]
+        ["data-tone", "字符串", "默认色", "按实际状态使用 success、danger 等颜色。"],
+        ["文字", "字符串", "必填", "用文字说明状态。"]
       ],
       "keys": [],
-      "source": "src/components/ui/display.rs",
-      "code": "view! {\n    <StatusDot label=post.status.label() tone=post.status.tone()/>\n}",
+      "source": "templates/admin/runner/admin_runner.html",
+      "code": "<span class=\"status-dot\" data-tone=\"success\">Docker 沙箱</span>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "TagChip",
@@ -540,20 +467,17 @@
       "states": "描边 · 软底 · 文字",
       "description": "将标签展示为可跳转的胶囊或文字：默认浅灰胶囊，solid 为陶土浅底，适配文章卡片、归档与标签列表。",
       "props": [
-        ["label", "String", "必填", "标签名称。"],
-        ["to", "String", "必填", "点击后的目标路径，用 Route::..to_string() 生成。"],
-        ["variant", "String", "outline", "solid、outline 或 text。"],
-        ["count", "Option<i64>", "None", "可选的文章数量。"],
-        ["stop_propagation", "bool", "false", "阻止点击事件冒泡。"]
+        ["href", "URL", "必填", "已生成的标签页链接。"],
+        ["文字", "字符串", "必填", "显示的标签名。"]
       ],
       "keys": [
         ["Tab", "聚焦标签"],
         ["Enter", "打开标签页"]
       ],
-      "source": "src/components/ui.rs",
-      "code": "let to = Route::TagDetail { tag: \"\\u8BBE\\u8BA1\".to_string() }.to_string();\n\nview! {\n    <TagChip label=\"\\u8BBE\\u8BA1\" to=to variant=\"outline\" count=12/>\n}",
+      "source": "templates/components/reading/article_header.html",
+      "code": "{% for tag in article.tags %}\n  <a class=\"chip\" href=\"{{ tag.href }}\">{{ tag.title }}</a>\n{% endfor %}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "UserAvatar",
@@ -564,15 +488,14 @@
       "states": "图片 · 首字 · 树芽",
       "description": "显示用户头像，无图片时回退为名字首字（陶土浅底），图片加载失败时显示图片占位。",
       "props": [
-        ["name", "Signal<String>", "必填", "显示名与图片替代文本。"],
-        ["avatar_url", "Signal<Option<String>>", "必填", "头像图片地址；没有头像时传 None。"],
-        ["class", "String", "必填", "尺寸、形状与字号。"]
+        ["avatar", "头像展示对象", "必填", "提供 url、name 和 initial。无 URL 时显示首字。"],
+        ["class", "字符串", "按调用处填写", "调用页面的尺寸及布局类。"]
       ],
       "keys": [],
-      "source": "src/components/ui.rs",
-      "code": "view! {\n    <UserAvatar\n        name=\"\\u53F6\\u5B50\"\n        avatar_url=None::<String>\n        class=\"showcase-avatar-small\"\n    />\n}",
+      "source": "templates/admin/shared/admin_avatar.html",
+      "code": "{% import \"templates/admin/shared/admin_avatar.html\" as avatars %}\n{{ avatars::render(avatar, \"dash-comment-avatar\") }}",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "ImagePlaceholder",
@@ -583,13 +506,13 @@
       "states": "封面 · 头像",
       "description": "封面与头像加载失败时显示的图片图标，保持版面不塌陷。",
       "props": [
-        ["class", "String", "必填", "图标的尺寸与颜色样式。"]
+        ["aria-label", "字符串", "按用途填写", "提供占位图的无障碍名称。"]
       ],
       "keys": [],
-      "source": "src/components/ui/display.rs",
-      "code": "view! {\n    <ImagePlaceholder class=\"showcase-image-placeholder\"/>\n}",
+      "source": "templates/admin/shared/admin_avatar.html",
+      "code": "{% import \"components/icons.html\" as icons %}\n<span class=\"avatar-placeholder\" role=\"img\" aria-label=\"头像不可用\">\n  {{ icons::with_class(crate::components::ui::IconName::ImageOff, 24, \"avatar-placeholder-icon\") }}\n</span>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "EmptyState",
@@ -600,17 +523,15 @@
       "states": "图标或吉祥物 · 标题 · 说明 · 行动",
       "description": "用一个线条图标、标题和说明呈现空列表或无结果，可提供一个明确的下一步操作。",
       "props": [
-        ["title", "String", "还没有文章", "空状态标题。"],
-        ["description", "String", "空字符串", "补充说明。"],
-        ["icon", "IconName", "Inbox", "线条图标；无搜索结果用 SearchX，加载失败用 CircleAlert。"],
-        ["action", "Option<EmptyStateAction>", "None", "可选操作按钮的文案与回调。"],
-        ["mascot", "Option<Mascot>", "None", "像素吉祥物贴图；传入时替换线条图标。"]
+        ["empty-state-icon", "CSS 类", "可省略", "可用装饰图标。"],
+        ["empty-state-title", "CSS 类", "必填", "说明列表为空。"],
+        ["empty-state-description", "CSS 类", "可省略", "告诉读者下一步可以做什么。"]
       ],
       "keys": [],
-      "source": "src/components/empty_state.rs",
-      "code": "view! {\n    <EmptyState\n        title=\"\\u8FD9\\u91CC\\uFF0C\\u7B49\\u5F85\\u7B2C\\u4E00\\u9897\\u79CD\\u5B50\\u3002\"\n        description=\"\\u5199\\u4E0B\\u4E00\\u4E2A\\u65B0\\u7684\\u5F00\\u59CB\\u3002\"\n    />\n}",
+      "source": "templates/pages/home/home_listing.html",
+      "code": "{% import \"components/icons.html\" as icons %}\n<section class=\"empty-state\">\n  <span class=\"empty-state-icon\">\n    {{ icons::icon(crate::components::ui::IconName::Inbox, 20) }}\n  </span>\n  <h2 class=\"empty-state-title\">还没有文章</h2>\n  <p class=\"empty-state-description\">写下第一篇后，它会出现在这里。</p>\n</section>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "LoadError",
@@ -621,17 +542,14 @@
       "states": "失败 · 重试中 · 再次失败",
       "description": "页面其余部分照常显示，只有出错的区块换成这张卡片；重试在原位完成，不整页刷新。重试中按钮转圈，再次失败时换一句说明。",
       "props": [
-        ["title", "Signal<String>", "必填", "说明哪块内容没能加载。"],
-        ["retrying", "Signal<bool>", "false", "重试进行中：按钮转圈且不再响应点击。"],
-        ["retry_failed", "Signal<bool>", "false", "上一次重试仍然失败。"],
-        ["class", "Signal<String>", "空字符串", "追加类，用于外边距。"],
-        ["on_retry", "Callback<()>", "必填", "点击「重新加载」。"]
+        ["title", "字符串", "必填", "描述哪个区域加载失败。"],
+        ["class", "字符串", "可用空串", "附加类名。页面脚本监听 data-retry 并执行重试。"]
       ],
       "keys": [],
-      "source": "src/components/ui/feedback.rs",
-      "code": "let retrying = RwSignal::new(false);\nlet retry_failed = RwSignal::new(false);\n\nview! {\n    <LoadError\n        title=\"\\u6587\\u7AE0\\u6682\\u65F6\\u6CA1\\u80FD\\u52A0\\u8F7D\"\n        retrying=retrying\n        retry_failed=retry_failed\n        on_retry=move |_| retry()\n    />\n}",
+      "source": "templates/components/feedback/load_error.html",
+      "code": "{% import \"templates/components/feedback/load_error.html\" as feedback %}\n{{ feedback::load_error(\"文章列表加载失败\", \"\") }}",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "AssetPickerModal",
@@ -642,17 +560,13 @@
       "states": "单选 · 多选 · 搜索 · 跨页选择",
       "description": "图鉴使用仓库图片与局部状态；正式弹窗继续分页读取素材库、上传新图，并按 URL 去重返回单项或勾选顺序的多项。",
       "props": [
-        ["visible", "RwSignal<bool>", "由调用方提供", "素材选择弹窗的 visible 参数。"],
-        ["on_select", "Callback<Vec<AssetSelection>>", "由调用方提供", "素材选择弹窗的 on_select 参数。"],
-        ["cover_uploading", "RwSignal<bool>", "由调用方提供", "素材选择弹窗的 cover_uploading 参数。"],
-        ["title", "String", "选择封面图", "素材选择弹窗的 title 参数。"],
-        ["multi", "bool", "false", "素材选择弹窗的 multi 参数。"]
+        ["data-note-asset-picker", "模板标记", "由宏提供", "笔记编辑器按需载入选择器，克隆局部模板，并返回按勾选顺序排列的素材。"]
       ],
       "keys": [],
-      "source": "src/components/assets/asset_picker.rs",
-      "code": "let visible = RwSignal::new(false);\nlet uploading = RwSignal::new(false);\nlet picked = RwSignal::new(Vec::<AssetSelection>::new());\n\nview! {\n    <button on:click=move |_| visible.set(true)>\"\\u4ECE\\u7D20\\u6750\\u5E93\\u9009\\u62E9\"</button>\n    <AssetPickerModal\n        visible=visible\n        cover_uploading=uploading\n        title=\"\\u9009\\u62E9\\u6587\\u7AE0\\u56FE\\u7247\"\n        multi=true\n        on_select=move |items: Vec<AssetSelection>| picked.set(items)\n    />\n}",
+      "source": "templates/components/assets/note_asset_picker.html",
+      "code": "{% import \"templates/components/assets/note_asset_picker.html\" as assets %}\n{{ assets::picker() }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "AssetUploadModal",
@@ -663,14 +577,13 @@
       "states": "空列表 · 排队 · 上传中 · 完成 · 失败",
       "description": "图鉴只切换预置 UploadItem 状态；正式素材页仍使用 UploadPool 校验、并发上传、失败重试及完成回调。",
       "props": [
-        ["visible", "RwSignal<bool>", "由调用方提供", "素材上传弹窗的 visible 参数。"],
-        ["on_uploaded", "Callback<()>", "由调用方提供", "素材上传弹窗的 on_uploaded 参数。"]
+        ["上传入口", "页面脚本", "由素材后台绑定", "共享宏提供上传面板，素材页处理文件、进度和重试。"]
       ],
       "keys": [],
-      "source": "src/components/assets/asset_upload.rs",
-      "code": "let visible = RwSignal::new(false);\nlet refresh = RwSignal::new(0_u32);\n\nview! {\n    <button on:click=move |_| visible.set(true)>\"\\u4E0A\\u4F20\\u7D20\\u6750\"</button>\n    <AssetUploadModal\n        visible=visible\n        on_uploaded=move |()| refresh.update(|n| *n = n.wrapping_add(1))\n    />\n    // \\u7D20\\u6750\\u5217\\u8868\\u8BA2\\u9605 refresh\\uFF0C\\u5728\\u6210\\u529F\\u56DE\\u8C03\\u540E\\u91CD\\u65B0\\u8BFB\\u53D6\\u3002\n}",
+      "source": "templates/components/assets/asset_upload.html",
+      "code": "{% import \"templates/components/assets/asset_upload.html\" as assets %}\n{{ assets::uploader() }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "CodeRunner",
@@ -681,18 +594,13 @@
       "states": "可编辑 · 已修改与还原 · 圆点状态 · Vim 状态条 · 输出与重试",
       "description": "标题栏以「圆点 + 文字」显示排队中、准备中、运行中、成功、运行错误、超时、内存超限、请求过频、系统失败与连接中断；可重试的错误在输出区给出重试。代码可直接修改，改过后出现「已修改」与「还原」，⌘↵ 在任何 Vim 模式下运行；编辑器挂载前显示服务端高亮的同尺寸代码。图鉴播放固定输出示例，不执行程序。",
       "props": [
-        ["source", "String", "必填", "首次挂载时填入 CodeMirror 的源码。"],
-        ["language", "String", "必填", "执行语言，例 python。"],
-        ["overrides", "MaybeProp<ResourceLimits>", "None", "正式执行任务的资源覆盖。"],
-        ["instance_id", "usize", "必填", "SSR 与水合一致的实例编号。"],
-        ["highlighted", "MaybeProp<String>", "None", "服务端高亮好的代码 HTML，编辑器挂载前显示；缺省时显示纯文本源码。"],
-        ["example_output", "MaybeProp<RunnerExample>", "None", "仅本地展示使用的固定输出；正式入口不传。"]
+        ["run", "运行块展示对象", "必填", "包含实例编号、语言、源码和运行配置，由服务端构造。"]
       ],
       "keys": [],
-      "source": "src/components/code_runner/runner.rs",
-      "code": "view! {\n    <CodeRunner\n        source=\"print('Hello, Yggdrasil')\\n\"\n        language=\"python\"\n        instance_id=0 // \\u540C\\u4E00\\u9875\\u9762\\u4E0A\\u7A33\\u5B9A\\u4E14\\u552F\\u4E00\n    />\n}",
+      "source": "templates/components/reading/article_runner.html",
+      "code": "{% import \"templates/components/reading/article_runner.html\" as runner %}\n{{ runner::block(run) }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "CommentCardShell",
@@ -703,23 +611,13 @@
       "states": "全部形态 · 顶层评论 · 嵌套回复 · 深层缩进 · 待审核",
       "description": "CommentCardShell 抽离了已审核与待审核评论卡片的共享布局：头像与内容两栏布局、作者名与时间头部行、深度嵌套左侧引导线与阶梯缩进、以及待审核半透明淡化与状态徽章。",
       "props": [
-        ["depth", "i32", "由调用方提供", "归一化后的嵌套深度。depth > 0 显示左侧引导线，depth > 1 产生 margin-left 阶梯缩进。"],
-        ["muted", "bool", "false", "是否降低整体透明度（opacity-75），用于待审核评论。"],
-        ["avatar_url", "String", "由调用方提供", "作者头像图片 URL，为空时由 UserAvatar 显示首字缩略图。"],
-        ["author_name", "String", "由调用方提供", "作者昵称与无障碍 alt 文本。"],
-        ["author_element", "AnyView", "由调用方提供", "作者名展示节点，可为纯文本或指向主页的超链接。"],
-        ["author_badge", "AnyView", "由调用方提供", "作者名右侧的身份徽章（如博主专属'作者'徽章）；没有时传 ().into_any()。"],
-        ["timestamp", "AnyView", "由调用方提供", "时间展示节点（如绝对时间或实时相对时间）。"],
-        ["status_badge", "AnyView", "由调用方提供", "时间右侧的状态徽章（如待审核评论的'审核中'徽章）；没有时传 ().into_any()。"],
-        ["content_html", "String", "由调用方提供", "经过消毒安全渲染的 HTML 评论正文。"],
-        ["content_extra_class", "&'static str", "\"\"", "正文容器附加类名（如 md-content 用于 Markdown 排版与代码高亮）。"],
-        ["children", "Option<Children>", "None", "正文下方的附加操作区（如回复按钮或回复编辑器容器）。"]
+        ["id", "整数", "必填", "文章 ID，供评论区按需加载与提交使用。"]
       ],
       "keys": [],
-      "source": "src/components/comments/card.rs",
-      "code": "let author_element = view! { <span class=\"comment-author\">{author_name.clone()}</span> }.into_any();\nlet author_badge = view! {\n    <span class=\"comment-badge\">\"\\u4F5C\\u8005\"</span>\n}\n.into_any();\nlet timestamp = view! { <time class=\"comment-time\">\"\\u6628\\u5929 17:30\"</time> }.into_any();\n\nview! {\n    <CommentCardShell\n        depth=0\n        muted=false\n        avatar_url=author_avatar.clone()\n        author_name=author_name.clone()\n        author_element=author_element\n        author_badge=author_badge\n        timestamp=timestamp\n        status_badge=().into_any()\n        content_html=\"<p>\\u6625\\u5929\\u7684\\u7B2C\\u4E00\\u7247\\u53F6\\u5B50\\uFF0C\\u603B\\u4F1A\\u8BB0\\u5F97\\u6765\\u65F6\\u7684\\u98CE\\u3002</p>\"\n        content_extra_class=\"md-content\"\n    >\n        <div class=\"comment-actions\">\n            <button class=\"comment-reply\">\"\\u56DE\\u590D\"</button>\n        </div>\n    </CommentCardShell>\n}",
+      "source": "templates/pages/article/article_comments.html",
+      "code": "{% import \"templates/pages/article/article_comments.html\" as comments %}\n{{ comments::section(article.id) }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "CommentForm",
@@ -730,15 +628,14 @@
       "states": "匿名填写 · 本地提交 · 校验提示",
       "description": "正式文章由 CommentSection 提供上下文，表单提交到评论接口；这里复用同一表单与编辑器，以本地样例显示校验和提交结果，不读取作者资料，也不会上传图片或保存评论。",
       "props": [
-        ["post_id", "i32", "由调用方提供", "所属文章 ID，由评论区传入。"],
-        ["parent_id", "Option<i64>", "必填（可传 None）", "None 发表顶层评论；Some(id) 回复指定评论。"],
-        ["parent_indent", "Option<i32>", "必填（可传 None）", "回复时抵消父评论缩进的像素值。"]
+        ["reply", "布尔值", "必填", "普通评论为 false，回复表单为 true。"],
+        ["suffix", "字符串", "必填", "区别表单内的 DOM ID。"]
       ],
       "keys": [],
-      "source": "src/components/comments/form.rs",
-      "code": "// \\u4F4D\\u4E8E CommentSection \\u63D0\\u4F9B\\u7684 CommentContext \\u4E2D\nview! {\n    <CommentForm post_id=post_id parent_id=None parent_indent=None/>\n}",
+      "source": "templates/pages/article/article_comment_form.html",
+      "code": "{% import \"templates/pages/article/article_comment_form.html\" as comments %}\n{{ comments::form(false, \"root\") }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "CommentItem",
@@ -749,14 +646,14 @@
       "states": "标准回复链 · 展开回复与草稿 · 身份与外链 · 深层缩进 (depth=20)",
       "description": "CommentItem 负责渲染单条已审核评论：展示作者头像、昵称（支持外部网站跳转）、专属作者徽章与格式化时间；支持点击展开内嵌回复表单，表单自动使用负 margin 抵消嵌套缩进对齐左边缘，且折叠取消后依然保留输入草稿；当嵌套深度达 20 层时自动隐藏回复按钮防止版面破坏。",
       "props": [
-        ["comment", "PublicComment", "由调用方提供", "已审核的评论数据，包含评论 ID、父评论 ID、嵌套深度、作者信息、发布时间与安全 HTML 正文。"],
-        ["post_id", "i32", "由调用方提供", "所属文章 ID，传给下方的内嵌 CommentForm 回复表单。"]
+        ["row", "评论展示行", "必填", "服务端提供已审核评论的显示名、时间、ID 等字段。"],
+        ["rendered_comment_html", "已清理的 HTML", "必填", "只对服务端清理后的正文使用 safe。"]
       ],
       "keys": [],
-      "source": "src/components/comments/item.rs",
-      "code": "// \\u4F4D\\u4E8E CommentContext \\u4F5C\\u7528\\u57DF\\u4E2D\nlet comment = PublicComment {\n    id: 101,\n    parent_id: None,\n    depth: 0,\n    author_name: \"\\u9752\\u79BE\".to_string(),\n    author_url: None,\n    avatar_url: String::new(),\n    is_author: true,\n    content_html: Some(\"<p>\\u6625\\u5929\\u7684\\u7B2C\\u4E00\\u7247\\u53F6\\u5B50\\uFF0C\\u603B\\u4F1A\\u8BB0\\u5F97\\u6765\\u65F6\\u7684\\u98CE\\u3002</p>\".to_string()),\n    created_at: \"\\u6628\\u5929 17:30\".to_string(),\n    created_at_iso: \"2026-09-22T10:00:00Z\".to_string(),\n};\n\nview! {\n    <CommentItem comment=comment post_id=1/>\n}",
+      "source": "templates/pages/article/article_comment_rows.html",
+      "code": "<div class=\"comment\" data-comment-id=\"{{ row.comment.id }}\" data-indent=\"0\">\n  <div class=\"comment-main\">\n    <div class=\"comment-head\">\n      <span class=\"comment-author\">{{ row.comment.author_name }}</span>\n      <time class=\"comment-time\" datetime=\"{{ row.comment.created_at_iso }}\">{{ row.comment.created_at }}</time>\n    </div>\n    <div class=\"comment-body md-content\">{{ rendered_comment_html|safe }}</div>\n    <button class=\"comment-reply\" type=\"button\" aria-expanded=\"false\">回复</button>\n    <div data-comment-reply-slot hidden></div>\n  </div>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "CommentList",
@@ -767,15 +664,15 @@
       "states": "评论与待审核 · 仅已审核 · 空列表 · 多分支与孤儿容错",
       "description": "CommentList 将服务端已审核评论与本地待审核评论统一合并为树形结构（merge_and_treeify）：同父子评论按时间戳升序排序，采用深度优先前序遍历展开；待审核评论展示为带审核中呼吸灯的半透明卡片；若父评论不存在则自动作为顶层孤儿评论容错渲染。",
       "props": [
-        ["comments", "Signal<Vec<PublicComment>>", "由调用方提供", "服务端返回的已审核评论列表。"],
-        ["pending", "Signal<Vec<PendingComment>>", "由调用方提供", "本地存储的待审核评论列表，与已审核评论混合组装为树形展示。"],
-        ["post_id", "i32", "由调用方提供", "所属文章 ID，供子级每条评论的回复表单使用。"]
+        ["rows", "评论展示行列表", "必填", "按展示顺序提供评论与缩进。"],
+        ["count", "整数", "必填", "可见评论数，写入响应模板的 data-count。"],
+        ["highlight / katex", "Option<String>", "None", "按正文需要加载高亮和公式样式。"]
       ],
       "keys": [],
-      "source": "src/components/comments/list.rs",
-      "code": "// \\u4F4D\\u4E8E CommentContext \\u4F5C\\u7528\\u57DF\\u4E2D\nview! {\n    <CommentList\n        comments=approved_comments\n        pending=pending_comments\n        post_id=1\n    />\n}",
+      "source": "templates/pages/article/article_comment_rows.html",
+      "code": "{% include \"pages/article/article_comment_rows.html\" %}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "PendingCommentItem",
@@ -786,14 +683,13 @@
       "states": "审核中 · 固定样例",
       "description": "使用固定的本地访客身份与正文展示正式 PendingCommentItem。徽章和正文渲染来自生产组件，此条目只用于阅读，无提交操作。",
       "props": [
-        ["comment", "PendingComment", "由调用方提供", "包含作者、Markdown 内容及待审核时间的评论。"],
-        ["post_id", "i32", "由调用方提供", "所属文章 ID；当前展示未读取它。"]
+        ["is-pending", "CSS 类", "由浏览器添加", "文章评论脚本根据本地待审核记录渲染。通过审核后由服务端评论行替换。"]
       ],
       "keys": [],
-      "source": "src/components/comments/pending_item.rs",
-      "code": "view! {\n    <PendingCommentItem comment=pending.clone() post_id=post_id/>\n}",
+      "source": "libs/yggdrasil-core/src/pages/article/article-comments.ts",
+      "code": "<div class=\"comment is-pending\">\n  <div class=\"comment-main\">\n    <div class=\"comment-head\">\n      <span class=\"comment-author\">你的昵称</span>\n      <span class=\"comment-badge is-pending\">待审核</span>\n    </div>\n    <div class=\"comment-body md-content\">刚刚提交的评论</div>\n  </div>\n</div>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "CommentSection",
@@ -804,13 +700,13 @@
       "states": "本地提交 · 回复 · 空状态",
       "description": "正式 CommentSection 负责认证探测、评论取数与待审核轮询；预览复用区段展示、表单和列表，只用固定样例及局部状态。提交或回复会出现在预览中，不会写入服务端或浏览器存储。",
       "props": [
-        ["post_id", "i32", "由调用方提供", "所属文章 ID，正式入口据此读取和提交评论。"]
+        ["id", "整数", "必填", "评论所属文章 ID。文章脚本绑定评论列表、表单、回复和待审核状态。"]
       ],
       "keys": [],
-      "source": "src/components/comments/section.rs",
-      "code": "// \\u6587\\u7AE0\\u8BE6\\u60C5\\u9875\\u4E2D\\uFF0C\\u4F20\\u5165\\u5F53\\u524D\\u6587\\u7AE0 ID\nview! {\n    <CommentSection post_id=post.id/>\n}",
+      "source": "templates/pages/article/article_comments.html",
+      "code": "{% import \"templates/pages/article/article_comments.html\" as comments %}\n{{ comments::section(article.id) }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "Icon",
@@ -821,16 +717,14 @@
       "states": "装饰 · 朗读 · 尺寸",
       "description": "Lucide 线性图标，统一 1.5 线宽并跟随文字颜色。默认作为装饰对读屏隐藏；独立使用、没有旁边文字时传入 label。",
       "props": [
-        ["name", "IconName", "必填", "图标名，如 IconName::Search。"],
-        ["size", "u32", "16", "边长，单位像素。"],
-        ["class", "String", "空", "附加类名；行内图标可加 icon-inline 做光学对齐。"],
-        ["label", "Option<String>", "None", "读屏朗读的名称；不传则 aria-hidden。"]
+        ["name", "IconName", "必填", "站点图标清单中的 Rust 枚举。"],
+        ["size", "整数", "必填", "图标宽高，单位为像素。宏渲染装饰图标，操作语义由外层元素提供。"]
       ],
       "keys": [],
-      "source": "src/components/ui/icons.rs",
-      "code": "view! {\n    <Icon name=IconName::Search/>\n    <Icon name=IconName::X size=20 label=\"\\u5173\\u95ED\"/>\n}",
+      "source": "templates/components/icons.html",
+      "code": "{% import \"templates/components/icons.html\" as icons %}\n{{ icons::icon(crate::components::ui::IconName::Search, 16) }}",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "Button",
@@ -841,22 +735,17 @@
       "states": "五种样式 · 四种尺寸 · 加载 · 禁用",
       "description": "陶土底的主按钮一屏只放一个；次要、描边与透明按钮承担其余操作，红色只留给删除。按下时缩到 0.98 并以弹簧回弹；加载时文字隐去、转圈居中，按钮宽度不变。",
       "props": [
-        ["variant", "Signal<ButtonVariant>", "Primary", "Primary / Secondary / Ghost / Outline / Danger / DangerSoft。"],
-        ["size", "ButtonSize", "Md", "Xs 26px、Sm 30px、Md 34px、Lg 40px。"],
-        ["icon", "MaybeProp<IconName>", "None", "文字前的图标。"],
-        ["loading", "Signal<bool>", "false", "加载中：不响应点击，标 aria-busy。"],
-        ["disabled", "Signal<bool>", "false", "禁用。"],
-        ["type", "&'static str", "\"button\"", "表单内提交时传 \"submit\"。"],
-        ["class", "Signal<String>", "空", "附加类名。"],
-        ["onclick", "Option<Callback<MouseEvent>>", "None", "点击回调。"]
+        ["class", "CSS 类", "btn", "用 btn-primary、btn-secondary、btn-ghost、btn-outline 或 btn-danger 等类声明外观。"],
+        ["type", "HTML 属性", "显式设置", "提交表单用 submit，普通操作用 button。"],
+        ["disabled / aria-busy", "HTML 属性", "按交互状态决定", "禁用用 disabled。加载中的按钮设置 aria-busy，并按需要渲染 btn-label 和 btn-spinner。"]
       ],
       "keys": [
         ["Enter / Space", "触发按钮。"]
       ],
-      "source": "src/components/ui/controls.rs",
-      "code": "let deleting = RwSignal::new(false);\n\nview! {\n    <Button onclick=move |_| publish()>\"\\u53D1\\u5E03\\u6587\\u7AE0\"</Button>\n    <Button variant=ButtonVariant::Secondary icon=IconName::Save>\"\\u4FDD\\u5B58\\u8349\\u7A3F\"</Button>\n    <Button variant=ButtonVariant::Danger loading=deleting>\"\\u6C38\\u4E45\\u5220\\u9664\"</Button>\n}",
+      "source": "templates/pages/notes/notes_stream_compose.html",
+      "code": "<button class=\"btn btn-sm btn-primary\" type=\"submit\">发布</button>\n<button class=\"btn btn-sm btn-ghost\" type=\"button\">放弃</button>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "IconButton",
@@ -867,25 +756,18 @@
       "states": "透明 · 次要 · 按下 · 禁用",
       "description": "只有图标的方形按钮，默认透明底。label 必填，作为读屏名称并显示为悬浮提示；切换类按钮可传 pressed 表示开合状态。",
       "props": [
-        ["icon", "Signal<IconName>", "必填", "图标。"],
-        ["label", "Signal<String>", "必填", "读屏名称与悬浮提示。"],
-        ["variant", "Signal<ButtonVariant>", "Ghost", "按钮样式。"],
-        ["size", "ButtonSize", "Md", "尺寸，按钮为正方形。"],
-        ["pressed", "Signal<Option<bool>>", "None", "切换按钮的按下状态，输出 aria-pressed。"],
-        ["shortcut", "MaybeProp<&'static str>", "None", "快捷键，显示在悬浮提示里。"],
-        ["tooltip_placement", "Signal<String>", "\"top\"", "提示出现在上方或下方。"],
-        ["tooltip_align", "Signal<String>", "\"center\"", "贴边时让提示朝内侧对齐。"],
-        ["disabled", "Signal<bool>", "false", "禁用。"],
-        ["class", "Signal<String>", "空", "附加类名。"],
-        ["onclick", "Option<Callback<MouseEvent>>", "None", "点击回调。"]
+        ["icon", "IconName", "必填", "按钮使用的装饰图标。"],
+        ["label", "字符串", "必填", "按钮的无障碍名称与提示。"],
+        ["action", "字符串", "必填", "笔记编辑器识别的操作值。"],
+        ["placement / align", "字符串", "必填", "提示的位置和对齐。"]
       ],
       "keys": [
         ["Enter / Space", "触发按钮。"]
       ],
-      "source": "src/components/ui/controls.rs",
-      "code": "view! {\n    <IconButton icon=IconName::Copy label=\"\\u590D\\u5236\\u94FE\\u63A5\" onclick=move |_| copy()/>\n}",
+      "source": "templates/components/editor/note_editor_settings.html",
+      "code": "{% import \"templates/components/editor/note_editor_settings.html\" as editor %}\n{{ editor::icon_button(crate::components::ui::IconName::X, \"关闭设置\", \"close\", \"top\", \"center\") }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "NumberInput",
@@ -896,21 +778,17 @@
       "states": "范围内 · 越界 · 到达边界",
       "description": "接口限流、保留天数等设置都用它。单位写在框内右侧，两侧步进；超出范围时边框和说明一起变红，只有范围内的整数才回传。",
       "props": [
-        ["value", "Signal<i64>", "必填", "当前值，由父组件控制。"],
-        ["min", "i64", "必填", "最小值（含）。"],
-        ["max", "i64", "必填", "最大值（含）。"],
-        ["step", "i64", "1", "步进与方向键的增量。"],
-        ["unit", "Option<&'static str>", "None", "单位，写在框内右侧。"],
-        ["hint", "MaybeProp<String>", "None", "范围内时显示的说明。"],
-        ["onchange", "Callback<i64>", "必填", "合法新值回调。"]
+        ["id", "字符串", "必填", "输入框 ID。"],
+        ["value / min / max / step", "整数", "必填", "初始值、上下界和步长。页面脚本用 bindNumber 绑定交互。"],
+        ["unit", "字符串", "必填", "显示在输入框旁的单位，可传空串。"]
       ],
       "keys": [
         ["↑ / ↓", "按步进增减。"]
       ],
-      "source": "src/components/forms.rs",
-      "code": "let days = RwSignal::new(30_i64);\n\nview! {\n    <NumberInput\n        value=days\n        min=1\n        max=90\n        unit=\"\\u5929\"\n        hint=\"\\u8D85\\u8FC7\\u4FDD\\u7559\\u671F\\u7684\\u65E5\\u5FD7\\u7531\\u540E\\u53F0\\u4EFB\\u52A1\\u81EA\\u52A8\\u6E05\\u7406\\u3002\"\n        onchange=move |v: i64| days.set(v)\n    />\n}",
+      "source": "templates/admin/shared/admin_controls.html",
+      "code": "{% import \"templates/admin/shared/admin_controls.html\" as controls %}\n{{ controls::number(\"page-size\", 20, 1, 100, 1, \"条\") }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "Menu",
@@ -921,13 +799,9 @@
       "states": "展开 · 键盘移动 · 危险项 · 不可用项",
       "description": "「⋯」等图标按钮触发的一列操作。打开后焦点落在第一项，↑/↓ 在可用项间移动，回车选中，Esc 关闭并把焦点还给触发按钮；删除类操作用红色，不可用项变淡并写明原因。手机上替代只在悬停时出现的操作。",
       "props": [
-        ["label", "String", "必填", "触发按钮的读屏名称与悬浮提示。"],
-        ["items", "Signal<Vec<MenuItem>>", "必填", "菜单项，用 MenuItem::new(id, 标签) 构造，可链式加 icon、danger、disabled、shortcut、separated。"],
-        ["on_select", "Callback<&'static str>", "必填", "选中某项时回传其 id。"],
-        ["icon", "IconName", "Ellipsis", "触发按钮图标。"],
-        ["size", "ButtonSize", "Sm", "触发按钮尺寸。"],
-        ["placement", "String", "\"bottom\"", "菜单在下方或上方展开。"],
-        ["align", "String", "\"end\"", "右对齐（end）或左对齐（start）。"]
+        ["role", "HTML 属性", "menu / menuitem", "分别设置在菜单与操作项上。"],
+        ["aria-labelledby", "元素 ID", "必填", "指向用于打开菜单的按钮。"],
+        ["hidden", "HTML 布尔属性", "隐藏", "页面脚本打开菜单时移除 hidden，并处理焦点与键盘。"]
       ],
       "keys": [
         ["↓ / ↑", "打开菜单，或在可用项间移动"],
@@ -935,10 +809,10 @@
         ["Enter / Space", "执行当前项"],
         ["Esc", "关闭并回到触发按钮"]
       ],
-      "source": "src/components/ui/menu.rs",
-      "code": "view! {\n    <Menu\n        label=\"\\u66F4\\u591A\\u64CD\\u4F5C\"\n        items=vec![\n            MenuItem::new(\"edit\", \"\\u7F16\\u8F91\").icon(IconName::Pencil),\n            MenuItem::new(\"copy\", \"\\u590D\\u5236\\u94FE\\u63A5\").icon(IconName::Link),\n            MenuItem::new(\"trash\", \"\\u79FB\\u5165\\u56DE\\u6536\\u7AD9\").icon(IconName::Trash).danger().separated(),\n        ]\n        on_select=move |id: &'static str| handle(id)\n    />\n}",
+      "source": "templates/components/reading/article_runner.html",
+      "code": "<div id=\"code-menu-1\" class=\"menu\" role=\"menu\" aria-labelledby=\"code-menu-trigger-1\"\n     data-placement=\"bottom\" data-align=\"end\" hidden>\n  <button type=\"button\" class=\"menu-item\" role=\"menuitem\" tabindex=\"-1\">复制源码</button>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "ToastRegion",
@@ -948,14 +822,17 @@
       "summary": "做完一件事，轻声告诉你结果。",
       "states": "说明 · 成功 · 错误 · 自动消失",
       "description": "操作结果的短暂反馈，出现在屏幕底部居中，最多同时三条。成功与说明约 3.6 秒后消失，错误停留 6 秒；读屏软件会播报新提示。ToastRegion 已挂在应用根部，页面里用 use_toast() 发提示。",
-      "props": [],
+      "props": [
+        ["data-note-toasts", "HTML 属性", "由宏提供", "通知挂载区域，使用 aria-live。"],
+        ["data-note-toast", "字符串", "由宏提供", "各通知级别的模板，编辑器脚本负责挂载和关闭。"]
+      ],
       "keys": [
         ["Tab", "聚焦提示上的关闭按钮"]
       ],
-      "source": "src/components/ui/feedback.rs",
-      "code": "let toast = use_toast();\n\nview! {\n    <button on:click=move |_| toast.success(\"\\u5DF2\\u4FDD\\u5B58\")>\"\\u4FDD\\u5B58\"</button>\n}",
+      "source": "templates/components/editor/note_editor_settings.html",
+      "code": "{% import \"templates/components/editor/note_editor_settings.html\" as editor %}\n{{ editor::toasts() }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "BottomSheet",
@@ -966,19 +843,17 @@
       "states": "打开 · 拖拽 · 关闭",
       "description": "手机上的导航与目录面板，基于原生 popover：随页面 SSR，触发按钮写 popovertarget，水合前也能打开。以 heavy 弹簧从底部升起；点遮罩、按 Esc、点按或向下拖过 80px 把手关闭，拖拽有 4px 死区；选中抽屉里的链接后收起。打开时聚焦当前项，关闭后焦点回到触发按钮，期间锁住页面滚动。抽屉内的子组件用 use_sheet_close() 关闭它。",
       "props": [
-        ["id", "String", "必填", "抽屉的 DOM id，触发按钮用 popovertarget 与 aria-controls 引用。"],
-        ["label", "String", "必填", "对话框的无障碍名称。"],
-        ["open", "RwSignal<bool>", "可选", "开合状态的镜像：写入会打开或关闭抽屉，关闭动画结束后才置为 false。"],
-        ["children", "Children", "必填", "抽屉内容，随抽屉一起渲染；只该在打开期间存在的内容按 open 切换。"]
+        ["popovertarget", "元素 ID", "必填", "触发器等于底部面板的 id。"],
+        ["popover", "HTML 属性", "auto", "用原生 Popover 处理开关，站点脚本为 .sheet 提供下拉手势。"]
       ],
       "keys": [
         ["Esc", "关闭抽屉"],
         ["Tab", "在抽屉内容间移动"]
       ],
-      "source": "src/components/ui/sheet.rs",
-      "code": "view! {\n    <button popovertarget=\"toc-sheet\" aria-controls=\"toc-sheet\">\"\\u76EE\\u5F55\"</button>\n    <BottomSheet id=\"toc-sheet\" label=\"\\u76EE\\u5F55\">\n        <TocLinks/>\n    </BottomSheet>\n}",
+      "source": "templates/layouts/public.html",
+      "code": "<button type=\"button\" popovertarget=\"mobile-nav-menu\" aria-label=\"打开导航\">菜单</button>\n<div id=\"mobile-nav-menu\" class=\"sheet\" popover=\"auto\" role=\"dialog\"\n     aria-modal=\"true\" aria-label=\"导航\">\n  <button class=\"sheet-handle\" type=\"button\" aria-label=\"向下拖动或点按关闭\"></button>\n  <div class=\"sheet-body\">\n    <nav aria-label=\"栏目\"><a class=\"sheet-nav-item\" href=\"/\">首页</a></nav>\n  </div>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "Breadcrumb",
@@ -989,15 +864,16 @@
       "states": "链接 · 当前页 · 截断",
       "description": "用斜线分隔的层级路径。前几级是链接，最后一级是当前页，过长时截断。",
       "props": [
-        ["items", "Signal<Vec<Crumb>>", "必填", "层级列表，用 Crumb::link(标签, 路由) 与 Crumb::current(标签) 构造。"]
+        ["href", "URL", "按层级填写", "可回退的层级用普通链接。"],
+        ["aria-current", "HTML 属性", "page", "标记当前页面。"]
       ],
       "keys": [
         ["Tab", "在链接之间移动"]
       ],
-      "source": "src/components/ui/navigation.rs",
-      "code": "view! {\n    <Breadcrumb items=vec![\n        Crumb::link(\"\\u5173\\u4E8E\", Route::About),\n        Crumb::link(\"\\u7EC4\\u4EF6\\u56FE\\u9274\", Route::ComponentShowcase),\n        Crumb::current(\"\\u590D\\u9009\\u6846\"),\n    ]/>\n}",
+      "source": "templates/pages/showcase/showcase_detail.html",
+      "code": "<nav class=\"breadcrumb\" aria-label=\"面包屑\">\n  <a href=\"/about\">关于</a>\n  <span aria-hidden=\"true\">/</span>\n  <span aria-current=\"page\">组件图鉴</span>\n</nav>",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "SearchPalette",
@@ -1008,7 +884,8 @@
       "states": "最近搜索 · 分组结果 · 无结果 · 加载中",
       "description": "页头「搜索 ⌘K」与全局快捷键打开同一个面板。文章来自建议接口（标题、摘要、标签，最多 8 条），标签与页面在浏览器内过滤；按「文章 · 标签 · 跳转」分组，命中词高亮。空查询显示最近搜索与常用跳转；没有命中时引导去全文搜索。640px 以下全屏。",
       "props": [
-        ["data-open-search", "HTML 属性", "必填", "在公共页面的触发元素上声明，由站点脚本按需打开搜索面板。"]
+        ["data-open-search", "HTML 属性", "必填", "公开外壳按需打开搜索面板。"],
+        ["href", "URL", "/search", "保留独立搜索页的链接。"]
       ],
       "keys": [
         ["⌘K / Ctrl+K", "打开面板（焦点在输入框等可编辑区域时不拦截）"],
@@ -1017,7 +894,7 @@
         ["Esc", "有内容时清空，再按一次关闭"]
       ],
       "source": "templates/layouts/public.html",
-      "code": "<a href=\"/search\" data-open-search aria-keyshortcuts=\"Meta+K Control+K\">\n  搜索\n</a>",
+      "code": "<a href=\"/search\" data-open-search aria-keyshortcuts=\"Meta+K Control+K\">搜索</a>",
       "preview_mode": "interactive",
       "usage_kind": "html"
     },
@@ -1030,20 +907,17 @@
       "states": "打开 · 拖拽 · 关闭",
       "description": "手机上的后台导航。以 heavy 弹簧从左侧滑出；点遮罩、按 Esc 或向左拖过 80px 关闭，拖拽有 4px 死区，竖直拖动留给内容滚动。打开时聚焦当前项，没有时聚焦第一个链接或按钮；关闭后焦点回到触发按钮，期间锁住页面滚动。抽屉内的子组件用 use_sheet_close() 关闭它。",
       "props": [
-        ["open", "RwSignal<bool>", "必填", "是否打开；关闭动画结束后才置为 false。"],
-        ["id", "String", "必填", "抽屉的 DOM id，供触发按钮的 aria-controls 引用。"],
-        ["trigger_id", "String", "必填", "触发按钮的 id，关闭后焦点回到这里。"],
-        ["label", "String", "必填", "对话框的无障碍名称。"],
-        ["children", "ChildrenFn", "必填", "抽屉内容。"]
+        ["id", "元素 ID", "admin-nav-drawer", "外壳脚本用它找到后台导航抽屉。"],
+        ["hidden", "HTML 布尔属性", "隐藏", "由后台外壳脚本管理开合、焦点和键盘。"]
       ],
       "keys": [
         ["Esc", "关闭抽屉"],
         ["Tab", "在抽屉内容间移动"]
       ],
-      "source": "src/components/ui/sheet.rs",
-      "code": "let open = RwSignal::new(false);\n\nview! {\n    <button id=\"menu-trigger\" on:click=move |_| open.set(true)>\"\\u83DC\\u5355\"</button>\n    <SideSheet open=open id=\"menu-sheet\" trigger_id=\"menu-trigger\" label=\"\\u540E\\u53F0\\u5BFC\\u822A\">\n        <AdminNav/>\n    </SideSheet>\n}",
+      "source": "templates/layouts/admin_shell.html",
+      "code": "<div id=\"admin-nav-drawer\" class=\"side-sheet\" role=\"dialog\"\n     aria-modal=\"true\" aria-label=\"后台导航\" hidden>\n  <nav aria-label=\"后台导航\"><a href=\"/admin\">概览</a></nav>\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "html"
     },
     {
       "name": "AdminPalette",
@@ -1054,7 +928,7 @@
       "states": "常用操作 · 分组结果 · 无结果 · 加载中",
       "description": "后台布局里挂载一次，与前台搜索面板共用打开句柄、快捷键、高亮与样式。空查询列出常用操作与全部栏目；有查询时按「文章 · 操作 · 跳转」分组，文章来自后台列表接口（含草稿，按标题匹配，最多 6 篇），回车进入编辑。图鉴直接渲染同一面板视图 AdminPaletteView：固定文章在浏览器内过滤，选中项只在预览里回显，不请求、不跳转，也不注册全局快捷键。",
       "props": [
-        ["on_logout", "Callback<()>", "必填", "「退出登录」命令，与侧栏退出按钮同一处理。"]
+        ["菜单模板", "HTML template", "由宏提供", "后台外壳按需加载面板脚本并克隆模板。"]
       ],
       "keys": [
         ["⌘K / Ctrl+K", "打开面板（焦点在编辑器里时留给编辑器）"],
@@ -1062,10 +936,10 @@
         ["↵", "执行当前项"],
         ["Esc", "有内容时清空，再按一次关闭"]
       ],
-      "source": "src/components/admin_palette.rs",
-      "code": "// \\u540E\\u53F0\\u5E03\\u5C40\\u91CC\\u63D0\\u4F9B\\u53E5\\u67C4\\u5E76\\u6302\\u8F7D\\u4E00\\u6B21\nlet palette = use_search_palette_provider();\n\nview! {\n    <button on:click=move |_| palette.open()>\"\\u641C\\u7D22\\u6216\\u6267\\u884C\\u547D\\u4EE4\"</button>\n    <AdminPalette on_logout=move |_| logout()/>\n}",
+      "source": "templates/admin/shared/admin_palette.html",
+      "code": "{% import \"templates/admin/shared/admin_palette.html\" as admin_palette %}\n{{ admin_palette::palette() }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "PostContent",
@@ -1076,14 +950,14 @@
       "states": "固定文章 · 切换样例 · 代码复制 · 图片灯箱",
       "description": "固定文章直接交给正式 PostContent 渲染；切换样例会重新挂载正文并只初始化该演示范围内的复制与灯箱增强。样例不包含可执行代码块。",
       "props": [
-        ["content_html", "String", "由调用方提供", "经服务端处理后的正文 HTML；可包含普通代码和图片。"],
-        ["scope_id", "Option<&'static str>", "None", "可选的正文增强作用域；正式文章使用默认值。"]
+        ["body", "已渲染的 HTML", "必填", "使用服务端渲染和清理过的文章正文。"],
+        ["md-content", "CSS 类", "必填", "启用 Markdown 正文样式和浏览器端的正文增强。"]
       ],
       "keys": [],
-      "source": "src/components/post/post_content.rs",
-      "code": "let content_html = post.content_html.clone().unwrap_or_default();\n\n// \\u7EC4\\u4EF6\\u53EA\\u5728\\u9996\\u6B21\\u8FD0\\u884C\\u65F6\\u8BFB\\u53D6 content_html\\uFF1B\\u5207\\u6362\\u6587\\u7AE0\\u65F6\\u7531\\u8DEF\\u7531\\u6309 slug \\u91CD\\u5EFA\\u672C\\u7EC4\\u4EF6\\u3002\nview! {\n    <PostContent content_html=content_html/>\n}",
+      "source": "templates/pages/article/article.html",
+      "code": "<div class=\"post-content md-content\">\n  {{ body|safe }}\n</div>",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "PostCover",
@@ -1094,14 +968,14 @@
       "states": "真实组件 · 本地样例",
       "description": "文章封面使用固定的本地样例资料渲染项目里的真实组件。预览不会请求或修改业务数据；详情同时列出组件接口与源码位置。",
       "props": [
-        ["src", "String", "由调用方提供", "封面原图 URL。"],
-        ["post_id", "MaybeProp<i32>", "None", "参与文章共享过渡的文章 ID，可省略。"]
+        ["image", "封面展示对象", "必填", "提供原图、占位图、比例及响应式图片地址。"],
+        ["id", "整数", "必填", "文章 ID，供列表和正文的封面共享转场使用。"]
       ],
       "keys": [],
-      "source": "src/components/post/post_cover.rs",
-      "code": "pub fn PostCover(#[prop(into)] src: String, #[prop(optional, into)] post_id: MaybeProp<i32>, #[prop(optional)] eager: bool) -> impl IntoView",
+      "source": "templates/components/reading/article_header.html",
+      "code": "{% import \"templates/components/reading/article_header.html\" as post %}\n{% if let Some(image) = article.cover %}\n  {{ post::cover(image, article.id) }}\n{% endif %}",
       "preview_mode": "static",
-      "usage_kind": "api"
+      "usage_kind": "askama"
     },
     {
       "name": "PostFooter",
@@ -1112,17 +986,16 @@
       "states": "双侧 · 单侧 · 无相邻文章 · 键盘聚焦",
       "description": "标签已移到文章页眉，页脚只放上一篇与下一篇：卡片随可用宽度并排或纵向排列，长标题自然换行；只有一侧时空着的那格换成吉祥物，两侧都没有时整个页脚不渲染。图鉴样例链接停留在本页。",
       "props": [
-        ["post", "PostFooterData", "由调用方提供", "页脚所需的最小字段集（前后篇导航），用 PostFooterData::from(&post) 构造。"],
-        ["sample", "bool", "false", "图鉴中的非跳转样例链接；正式文章使用默认值。"]
+        ["article", "文章展示对象", "必填", "读取 previous 和 next，两个方向均缺失时省略页脚。"]
       ],
       "keys": [
         ["Tab / Shift + Tab", "依次聚焦可用的文章入口。"],
         ["Enter", "打开聚焦的文章；本页样例不跳转。"]
       ],
-      "source": "src/components/post/post_footer.rs",
-      "code": "let footer = PostFooterData::from(&post);\n\nview! {\n    <PostFooter post=footer/>\n}",
+      "source": "templates/components/reading/article_header.html",
+      "code": "{% import \"templates/components/reading/article_header.html\" as post %}\n{{ post::footer(article) }}",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "PostHeader",
@@ -1133,19 +1006,14 @@
       "states": "已发布 · 草稿 · 长标题 · 无摘要 · 无标签",
       "description": "复用真实 PostHeader，以自然宽度展示文章的开场。面包屑「文章 / 所在栏目」中「文章」回到首页，栏目取第一个标签，没有标签时只显示「文章」；元信息行的日期优先取发布时间、未发布时回退到创建时间，用标题字体的旧式数字，阅读时长与字数用等宽数字，字数带千位分隔，窄屏下整体换行。下方呈现草稿标记，以及长标题、无摘要、无标签的布局；所有内容均为本地样例。",
       "props": [
-        [
-          "post",
-          "PostHeaderData",
-          "由调用方提供",
-          "页眉所需的最小字段集（标题、可选摘要、发布状态、标签、日期、阅读时长与字数），用 PostHeaderData::from(&post) 构造。"
-        ],
-        ["sample", "bool", "false", "图鉴中的非跳转样例链接；正式文章使用默认值。"]
+        ["article", "文章展示对象", "必填", "标题、标签、摘要、日期、阅读时间和字数。"],
+        ["draft", "布尔值", "必填", "后台草稿预览传 true，以显示草稿徽标。"]
       ],
       "keys": [],
-      "source": "src/components/post/post_header.rs",
-      "code": "let header = PostHeaderData::from(&post);\n\nview! {\n    <PostHeader post=header/>\n}",
+      "source": "templates/components/reading/article_header.html",
+      "code": "{% import \"templates/components/reading/article_header.html\" as post %}\n{{ post::header(article, false) }}",
       "preview_mode": "static",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "PostToc",
@@ -1156,15 +1024,13 @@
       "states": "右侧吸顶 · 当前小节 · 阅读进度 · 窄屏悬浮条",
       "description": "宽屏在正文右侧吸顶，当前小节以圆点标示，底部显示已读百分比；窄屏收成底部「目录 · 当前小节 · 百分比」悬浮条，点开后浮起（手机为底部抽屉），选中小节后收起。演示目录只观察、滚动自己的正文。",
       "props": [
-        ["toc_html", "String", "由调用方提供", "文章目录的 toc_html 参数。"],
-        ["title", "&'static str", "目录", "目录标题。"],
-        ["nav_id / content_id / scroll_id", "Option<&'static str>", "None", "可选局部目录、正文与滚动容器作用域；正式文章使用默认值。"]
+        ["toc", "已渲染的目录 HTML", "必填", "目录由服务端 Markdown 渲染生成，标题锚点与正文对应。"]
       ],
       "keys": [],
-      "source": "src/components/post/post_toc.rs",
-      "code": "let toc = post.toc_html.clone();\n\nview! {\n    {toc.map(|toc| view! { <PostToc toc_html=toc title=\"\\u6587\\u7AE0\\u76EE\\u5F55\"/> })}\n}",
+      "source": "templates/components/reading/article_toc.html",
+      "code": "{% import \"components/reading/article_toc.html\" as toc %}\n{% if let Some(contents) = article.toc %}\n  {{ toc::sidebar(contents) }}\n{% endif %}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "SqlResultTable",
@@ -1175,14 +1041,14 @@
       "states": "多数据类型 · 点击展开详情 · 查询预设切换",
       "description": "SQL 结果表按单元格类型优雅渲染布尔徽章、等宽数字、文本与 NULL 值，支持点击任意行展开跨列完整详情；可切换预设查询观察不同数据结构。",
       "props": [
-        ["result", "SqlResult", "由调用方提供", "后端返回的结果集（列名与每格的 JSON 值）。"],
-        ["initial_expanded", "MaybeProp<usize>", "None", "初始展开的行索引；缺省全部收起。"]
+        ["columns", "列名列表", "必填", "用于表头，顺序与结果数据一致。"],
+        ["rows", "JSON 单元格二维数组", "必填", "宏按值的类型给 NULL、布尔值、数字和字符串应用样式。"]
       ],
       "keys": [],
-      "source": "src/components/sql_result_table.rs",
-      "code": "view! {\n    <SqlResultTable result=sql_result/>\n}",
+      "source": "templates/admin/system/admin_system_sql_table.html",
+      "code": "{% import \"templates/admin/system/admin_system_sql_table.html\" as sql %}\n{{ sql::table(result.columns, result.rows) }}",
       "preview_mode": "interactive",
-      "usage_kind": "rust"
+      "usage_kind": "askama"
     },
     {
       "name": "TiptapEditor",
@@ -1193,12 +1059,12 @@
       "states": "本地编辑 · 格式化 · Markdown 源码",
       "description": "真实 Tiptap 实例使用固定初始内容；图鉴修改只留在当前实例，不连接文章保存、图片上传或素材库。",
       "props": [
-        ["containerId", "string", "必填", "已挂载的编辑器容器 ID。"],
+        ["host", "HTMLElement | string", "必填", "编辑器容器元素或容器 ID。"],
         ["options", "EditorOptions", "默认配置", "可设置初始内容、更新回调和编辑器能力。"]
       ],
       "keys": [],
       "source": "libs/tiptap-editor/src/index.ts",
-      "code": "// host：宿主组件经 NodeRef 拿到的容器元素。\nconst editor = window.TiptapEditor.create(host);\neditor.setMarkdown('# 一页正在生长的笔记');\n// 宿主卸载时销毁实例，释放监听与编辑器资源。\neditor.destroy();",
+      "code": "// host 是页面上的容器元素，先加载 TiptapEditor。\nconst editor = window.TiptapEditor.create(host);\neditor.setMarkdown('# 一页正在生长的笔记');\nsignal.addEventListener('abort', () => editor.destroy(), { once: true });",
       "preview_mode": "interactive",
       "usage_kind": "browser"
     },
@@ -1211,12 +1077,12 @@
       "states": "编辑 · 撤销 · 语言切换 · 主题",
       "description": "真实 CodeMirror 实例展示示例代码；编辑与快捷键只作用于本地预览，不执行 SQL 或运行器任务。",
       "props": [
-        ["containerId", "string", "必填", "已挂载的代码编辑器容器 ID。"],
+        ["host", "HTMLElement | string", "必填", "代码编辑器容器元素或容器 ID。"],
         ["options", "EditorOptions", "默认配置", "语言、主题、初始代码及回调。"]
       ],
       "keys": [],
       "source": "libs/codemirror-editor/src/index.ts",
-      "code": "// host：宿主组件经 NodeRef 拿到的容器元素。\nconst editor = window.CodeMirrorEditor.create(host);\neditor.setValue(\"print('Hello, Yggdrasil')\");\neditor.setLanguage('python');\n// 宿主卸载时销毁实例。\neditor.destroy();",
+      "code": "// host 是页面上的容器元素，先加载 CodeMirrorEditor。\nconst editor = window.CodeMirrorEditor.create(host);\neditor.setValue(\"print('Hello, Yggdrasil')\");\neditor.setLanguage('python');\nsignal.addEventListener('abort', () => editor.destroy(), { once: true });",
       "preview_mode": "interactive",
       "usage_kind": "browser"
     },
@@ -1229,12 +1095,12 @@
       "states": "固定输出 · 错误输出 · 重放 · 清屏",
       "description": "真实 Xterm 实例只播放固定 stdout/stderr；它是输出终端，不建立 shell 输入或 SSE 连接。",
       "props": [
-        ["containerId", "string", "必填", "已挂载的终端容器 ID。"],
+        ["host", "HTMLElement | string", "必填", "终端容器元素或容器 ID。"],
         ["options", "XtermOptions", "默认配置", "主题、字号及就绪回调。"]
       ],
       "keys": [],
       "source": "libs/xterm-terminal/src/index.ts",
-      "code": "// host：宿主组件经 NodeRef 拿到的容器元素。\nconst terminal = window.XtermTerminal.create(host);\nterminal.writeAll('stdout 示例\\n', 'stderr 示例\\n');\nterminal.clear();\n// 宿主卸载时销毁实例。\nterminal.destroy();",
+      "code": "// host 是页面上的容器元素，先加载 XtermTerminal。\nconst terminal = window.XtermTerminal.create(host);\nterminal.writeAll('stdout 示例\\n', 'stderr 示例\\n');\nsignal.addEventListener('abort', () => terminal.destroy(), { once: true });",
       "preview_mode": "interactive",
       "usage_kind": "browser"
     },
@@ -1259,7 +1125,7 @@
         ["Esc", "关闭"]
       ],
       "source": "libs/lightbox/src/index.ts",
-      "code": "// #sample-gallery 中放置项目的 .blur-img 图片节点。\nwindow.__initLightbox('#sample-gallery');\n// 若该图集打开了灯箱，卸载时只关闭它的浮层。\nwindow.__closeLightboxFor('sample-gallery');",
+      "code": "// 模块加载后注册局部图集，容器里包含 .blur-img 图片节点。\nwindow.__initLightbox('#sample-gallery');\nsignal.addEventListener('abort', () => {\n  window.__closeLightboxFor('sample-gallery');\n}, { once: true });",
       "preview_mode": "interactive",
       "usage_kind": "browser"
     }

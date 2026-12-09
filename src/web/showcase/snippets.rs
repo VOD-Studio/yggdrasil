@@ -104,25 +104,3 @@ pub(super) fn highlight_snippet(code: &str) -> Vec<CodeToken<'_>> {
     }
     tokens
 }
-
-pub(super) fn checkbox_snippet(checked: bool, danger: bool) -> String {
-    format!(
-        "let checked = RwSignal::new({checked});\n\nview! {{\n    <label>\n        <Checkbox\n            checked=checked\n            onchange=move |value: bool| checked.set(value){}\n        />\n        \"记住这个小小的选择\"\n    </label>\n}}",
-        if danger { "\n            danger=true" } else { "" },
-    )
-}
-
-pub(super) fn alert_box_preset_message(variant: &str) -> &'static str {
-    match variant {
-        "error" => "保存失败，网络连接似乎中断了。",
-        "default" => "草稿已自动保存至本地缓存。",
-        _ => "已保存，新的想法正在生长。",
-    }
-}
-
-pub(super) fn alert_box_snippet(variant: &str, message: &str) -> String {
-    let escaped_message = message.replace('\\', "\\\\").replace('"', "\\\"");
-    format!(
-        "view! {{\n    <AlertBox\n        message=\"{escaped_message}\"\n        variant=\"{variant}\"\n    />\n}}"
-    )
-}

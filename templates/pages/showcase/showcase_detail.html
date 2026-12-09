@@ -43,7 +43,6 @@
             {% endif %}
             <section id="usage" class="showcase-detail-section" aria-labelledby="showcase-usage-title">
                 <div class="showcase-section-head"><h2 id="showcase-usage-title">用法</h2><code class="showcase-source">{{ spec.source }}</code></div>
-                {% if spec.usage_kind == "api" %}<p class="showcase-detail-note">下方列出组件接口；正式调用由所在页面提供数据与回调。</p>{% endif %}
                 <figure class="showcase-code-panel">
                     <div class="showcase-code-toolbar">
                         <span>{{ usage }}</span>

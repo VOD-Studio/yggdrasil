@@ -8,6 +8,7 @@
  * SHOWCASE_ONLY=post-footer checks responsive footer navigation, single/empty neighbors.
  * SHOWCASE_ONLY=post-header checks unscaled headers, breadcrumbs, draft/summary/tag variants.
  * SHOWCASE_ONLY=mermaid-lightbox checks real PostContent SVG lightbox lifecycle and SPA entry.
+ * SHOWCASE_ONLY=usage checks dynamic usage examples and copying.
  * Sensitive showcase requests are recorded, aborted, and fail the run.
  */
 import assert from 'node:assert/strict';
@@ -814,6 +815,34 @@ async function fillCommentAuthor(form: Locator) {
   await form.getByPlaceholder('邮箱（不公开）').fill('showcase@example.test');
 }
 
+async function usageExamples(page: Page) {
+  stage = 'usage';
+  const code = page.locator('#usage pre code');
+
+  await goto(page, '/about/components/checkbox');
+  assert.match(await code.textContent() ?? '', /let checked = false/);
+  await page.locator('#preview [role="tab"]').nth(2).click();
+  const dangerSnippet = await code.textContent();
+  assert.match(dangerSnippet ?? '', /let checked = true/);
+  assert.match(dangerSnippet ?? '', /let danger = true/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.locator('[data-showcase-copy]').click();
+  await page.getByRole('button', { name: '已复制' }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), dangerSnippet);
+  await page.locator('.showcase-reset').click();
+  assert.match(await code.textContent() ?? '', /let danger = false/);
+
+  await goto(page, '/about/components/alert-box');
+  await page.locator('#preview [role="tab"]').nth(1).click();
+  await page.getByPlaceholder('输入自定义提示文案…').fill('不要把 <标签> 当成 HTML');
+  assert.match(await code.textContent() ?? '', /data-tone="danger" role="alert"/);
+  assert.match(await code.textContent() ?? '', /\{\{ "不要把 <标签> 当成 HTML" \}\}/);
+  assert.equal(await code.locator('标签').count(), 0);
+  await page.locator('.showcase-reset').click();
+  assert.match(await code.textContent() ?? '', /data-tone="success" role="status"/);
+  pass('复选框与提示框的示例同步状态，复制和重置使用新示例');
+}
+
 async function interactions(page: Page, onlyModalResets = false) {
   stage = 'interactions';
 
@@ -1241,6 +1270,7 @@ async function failureAndLateLoad(browser: Browser) {
 }
 
 const FOCUSED_MODES: Record<string, [run: (page: Page) => Promise<void>, passMessage: string]> = {
+  usage: [usageExamples, '用法示例预览无业务请求、评论存储变化或浏览器错误'],
   'mermaid-lightbox': [mermaidLightbox, '流程图聚焦回归无业务请求、评论存储变化或浏览器错误'],
   'post-header': [
     postHeader,
@@ -1293,6 +1323,7 @@ async function main() {
         );
         await details(page, { width: 390, height: 844 }, 'dark', 'reduce', 'mobile-dark');
         await setView(page, { width: 1440, height: 1000 }, 'light', 'no-preference');
+        await usageExamples(page);
         await interactions(page);
         await lifecycle(page);
         await mermaidLightbox(page);

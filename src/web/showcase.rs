@@ -18,9 +18,7 @@ use crate::static_assets;
 use super::article::Runnable;
 use super::public::PublicShell;
 use super::{render, Document};
-use snippets::{
-    alert_box_preset_message, alert_box_snippet, checkbox_snippet, highlight_snippet, CodeToken,
-};
+use snippets::{highlight_snippet, CodeToken};
 
 const SECTIONS: [(&str, &str); 4] = [
     ("preview", "预览"),
@@ -51,7 +49,15 @@ struct Component {
     source: String,
     code: String,
     preview_mode: String,
-    usage_kind: String,
+    usage_kind: UsageKind,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum UsageKind {
+    Askama,
+    Browser,
+    Html,
 }
 
 #[derive(Deserialize)]
@@ -177,11 +183,6 @@ pub(super) async fn detail(
     let title = format!("{} {} · 组件图鉴 · Yggdrasil", spec.label, spec.name);
     let doc = Document::new(&title, path);
     let shell = shell(&doc, share).await;
-    let snippet = match slug.as_str() {
-        "checkbox" => checkbox_snippet(false, false),
-        "alert-box" => alert_box_snippet("success", alert_box_preset_message("success")),
-        _ => spec.code.clone(),
-    };
     render(&Detail {
         doc,
         shell,
@@ -200,14 +201,12 @@ pub(super) async fn detail(
             .into_iter()
             .filter(|(key, _)| *key != "keys" || !spec.keys.is_empty())
             .collect(),
-        code: highlight_snippet(&snippet),
+        code: &card.code,
         runner: runner(3101),
-        usage: match spec.usage_kind.as_str() {
-            "api" => "Rust 接口",
-            "router" => "路由配置",
-            "browser" => "TypeScript",
-            "html" => "HTML",
-            _ => "组件示例",
+        usage: match spec.usage_kind {
+            UsageKind::Askama => "Askama",
+            UsageKind::Browser => "TypeScript",
+            UsageKind::Html => "HTML",
         },
     })
 }
@@ -250,7 +249,7 @@ struct Detail<'a> {
     previous: Option<&'a Component>,
     next: Option<&'a Component>,
     sections: Vec<(&'a str, &'a str)>,
-    code: Vec<CodeToken<'a>>,
+    code: &'a [CodeToken<'a>],
     usage: &'static str,
     runner: String,
 }
@@ -291,6 +290,26 @@ mod tests {
                 entry.group
             );
             assert!(!entry.code.is_empty(), "缺少使用示例：{}", entry.slug);
+            assert!(
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(&entry.source)
+                    .is_file(),
+                "{} 的示例来源不存在：{}",
+                entry.slug,
+                entry.source
+            );
+            for legacy in ["view!", "RwSignal", "MaybeProp<", "NodeRef", "IntoView"] {
+                assert!(
+                    !entry.code.contains(legacy)
+                        && !entry
+                            .props
+                            .iter()
+                            .flatten()
+                            .any(|prop| prop.contains(legacy)),
+                    "{} 的文档包含旧前端 API：{legacy}",
+                    entry.slug
+                );
+            }
             let preview = &PREVIEWS[&entry.slug];
             let mut variants = HashSet::new();
             for [name, _] in &preview.variants {

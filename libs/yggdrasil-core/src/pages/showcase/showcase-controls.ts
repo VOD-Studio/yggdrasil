@@ -69,30 +69,13 @@ export function bindShowcaseControls(
         box.checked = index !== 0;
         sync();
       });
-      const boolean = code?.querySelector<HTMLElement>('.boolean');
-      let dangerSource: HTMLSpanElement | undefined;
-      let closingTag: Text | undefined;
-      if (code && boolean) {
-        const suffix = [...code.childNodes].find(
-          (node): node is Text => node instanceof Text && node.data.includes('\n        />'),
-        );
-        if (suffix) {
-          closingTag = suffix.splitText(suffix.data.indexOf('\n        />'));
-          dangerSource = document.createElement('span');
-          dangerSource.textContent = '\n            danger=';
-          const checked = document.createElement('span');
-          checked.className = 'constant language boolean';
-          checked.textContent = 'true';
-          dangerSource.append(checked);
-        }
-      }
+      const [checkedSource, dangerSource] = code?.querySelectorAll<HTMLElement>('.boolean') ?? [];
       function sync() {
         box.parentElement!.classList.toggle('ygg-cb-danger', danger);
         box.closest('.showcase-check-row')?.classList.toggle('danger', danger);
         status!.textContent = `checked: ${box.checked} · danger: ${danger}`;
-        if (boolean) boolean.textContent = String(box.checked);
-        if (dangerSource && danger) closingTag?.before(dangerSource);
-        else dangerSource?.remove();
+        if (checkedSource) checkedSource.textContent = String(box.checked);
+        if (dangerSource) dangerSource.textContent = String(danger);
         setTab(danger ? 2 : box.checked ? 1 : 0);
       }
       box.addEventListener('change', sync, { signal });
@@ -135,23 +118,26 @@ export function bindShowcaseControls(
       const box = target.querySelector<HTMLElement>('.alert')!;
       const field = root.querySelector<HTMLInputElement>('.showcase-live-field input');
       const span = box.querySelector('span')!;
-      const strings = code?.querySelectorAll<HTMLElement>('.string');
+      // 第一个字符串是固定的 class="alert"，后三个随预览更新。
+      const [, toneSource, roleSource, messageSource] =
+        code?.querySelectorAll<HTMLElement>('.string') ?? [];
       let state = 0;
       const setTab = group ? bindDemoTabs(group, signal, set) : undefined;
       function render(message: string) {
         const [variant] = alertValues[state];
-        box.dataset.tone = state === 0 ? 'success' : state === 1 ? 'danger' : '';
-        box.setAttribute('role', state === 1 ? 'alert' : 'status');
+        const tone = state === 0 ? 'success' : state === 1 ? 'danger' : '';
+        const role = state === 1 ? 'alert' : 'status';
+        box.dataset.tone = tone;
+        box.setAttribute('role', role);
         const icon = document.querySelector<HTMLTemplateElement>(
           `[data-showcase-alert-icon="${state}"]`,
         );
         if (icon) box.querySelector('svg')?.replaceWith(icon.content.cloneNode(true));
         span.textContent = message;
         if (status) status.textContent = `variant: "${variant}" · message: "${message}"`;
-        if (strings?.length === 2) {
-          strings[0].textContent = JSON.stringify(message);
-          strings[1].textContent = JSON.stringify(variant);
-        }
+        if (toneSource) toneSource.textContent = JSON.stringify(tone);
+        if (roleSource) roleSource.textContent = JSON.stringify(role);
+        if (messageSource) messageSource.textContent = JSON.stringify(message);
       }
       function set(next: number) {
         state = next;
