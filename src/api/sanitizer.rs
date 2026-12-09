@@ -2,17 +2,11 @@
 //!
 //! 基于 lol_html 清理不受信任的 HTML，限制允许的 tag/attribute/URL scheme，
 //! 分别提供文章正文（`clean_html`）与评论（`clean_comment_html`）两套白名单策略。
-//! 仅在 `feature = "server"` 时执行。
 
-#![allow(clippy::unused_unit, deprecated)]
-
-#[cfg(feature = "server")]
 use std::collections::{HashMap, HashSet};
 
-#[cfg(feature = "server")]
 use std::sync::LazyLock;
 
-#[cfg(feature = "server")]
 static DEFAULT_ALLOWED_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from([
         "a",
@@ -101,11 +95,9 @@ static DEFAULT_ALLOWED_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
     ])
 });
 
-#[cfg(feature = "server")]
 static CLEAN_CONTENT_TAGS: LazyLock<HashSet<&'static str>> =
     LazyLock::new(|| HashSet::from(["script", "style"]));
 
-#[cfg(feature = "server")]
 static DEFAULT_ALLOWED_SCHEMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from([
         "bitcoin",
@@ -136,7 +128,6 @@ static DEFAULT_ALLOWED_SCHEMES: LazyLock<HashSet<&'static str>> = LazyLock::new(
     ])
 });
 
-#[cfg(feature = "server")]
 /// 评论允许的标签：在默认集合基础上移除 details / summary。
 /// img 保留（评论区支持图片）：src 仍受 is_safe_url 约束（仅白名单 scheme
 /// 或站内相对路径），data URI 禁用，事件属性全量剔除。
@@ -147,7 +138,6 @@ static COMMENT_ALLOWED_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
     set
 });
 
-#[cfg(feature = "server")]
 /// 判断 data URI 是否属于安全图片类型。
 ///
 /// 当前两套策略均设 `allow_data_uri: false`，保留作为防御纵深，确保即便放开也拒绝 `data:text/html` 等非图片类型。
@@ -173,7 +163,6 @@ fn is_safe_data_uri(url: &str) -> bool {
     )
 }
 
-#[cfg(feature = "server")]
 fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool) -> bool {
     let trimmed = url.trim();
     if trimmed.is_empty() {
@@ -208,10 +197,8 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
     trimmed.starts_with('/')
 }
 
-#[cfg(feature = "server")]
 type TagAttrs = HashMap<&'static str, HashSet<&'static str>>;
 
-#[cfg(feature = "server")]
 /// 所有策略共用的 tag→attrs 基表；各策略的 `extra_tag_attrs` 在其上合并。
 static BASE_TAG_ATTRS: LazyLock<TagAttrs> = LazyLock::new(|| {
     let base: [(&'static str, &[&'static str]); 18] = [
@@ -247,7 +234,6 @@ static BASE_TAG_ATTRS: LazyLock<TagAttrs> = LazyLock::new(|| {
         .collect()
 });
 
-#[cfg(feature = "server")]
 /// HTML 消毒配置：白名单 tag/attribute、允许 URL scheme 与链接 rel。
 ///
 /// 属性表在构造时与基表合并一次，配合下方 `static` 策略实例，
@@ -262,7 +248,6 @@ struct SanitizerConfig {
     remove_tags: &'static HashSet<&'static str>,
 }
 
-#[cfg(feature = "server")]
 impl SanitizerConfig {
     /// 合并通用属性（固定含 `lang`、`title`）与 tag 专属属性到基表。
     fn with_attrs(
@@ -295,7 +280,6 @@ impl SanitizerConfig {
     }
 }
 
-#[cfg(feature = "server")]
 fn sanitize(input: &str, config: &SanitizerConfig) -> String {
     let allowed_tags = config.allowed_tags;
     let remove_tags = config.remove_tags;
@@ -393,7 +377,6 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
     })
 }
 
-#[cfg(feature = "server")]
 /// 文章正文策略：允许较完整的标签，外链添加 `noopener noreferrer`。
 static ARTICLE_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
     SanitizerConfig::with_attrs(
@@ -449,7 +432,6 @@ static ARTICLE_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
     )
 });
 
-#[cfg(feature = "server")]
 /// 评论策略：移除折叠块，保留图片（src 受 URL 安全校验），外链添加 `nofollow noopener`。
 static COMMENT_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
     SanitizerConfig::with_attrs(
@@ -485,19 +467,17 @@ static COMMENT_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
     )
 });
 
-#[cfg(feature = "server")]
 /// 文章正文 HTML 清理：允许较完整的标签，禁用 data URI，外链添加 `noopener noreferrer`。
 pub fn clean_html(input: &str) -> String {
     sanitize(input, &ARTICLE_CONFIG)
 }
 
-#[cfg(feature = "server")]
 /// 评论 HTML 清理：移除折叠块，保留图片（src 受 URL 安全校验），禁用 data URI，外链添加 `nofollow noopener`。
 pub fn clean_comment_html(input: &str) -> String {
     sanitize(input, &COMMENT_CONFIG)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

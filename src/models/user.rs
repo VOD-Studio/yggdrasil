@@ -17,7 +17,6 @@ pub enum UserRole {
 
 impl UserRole {
     /// 将数据库中的角色字符串解析为 UserRole，无法识别时返回 None。
-    #[cfg(feature = "server")]
     // 返回值不是 Result（未知值回退/None），不能实现 std::str::FromStr。
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
@@ -45,10 +44,6 @@ pub struct SessionUser {
     /// 用户角色。
     pub role: UserRole,
     /// 账户创建时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
     pub created_at: DateTime<Utc>,
     /// 会话世代号，签发 session 时记录；与 users 表当前值不一致则 session 失效。
     pub session_generation: i32,
@@ -70,10 +65,6 @@ pub struct PublicUser {
     /// 用户角色。
     pub role: UserRole,
     /// 账户创建时间。
-    #[cfg_attr(
-        target_arch = "wasm32",
-        serde(deserialize_with = "crate::models::rfc3339::deserialize")
-    )]
     pub created_at: DateTime<Utc>,
 }
 
@@ -118,7 +109,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "server")]
     fn user_role_from_str() {
         assert_eq!(UserRole::from_str("admin"), Some(UserRole::Admin));
         assert_eq!(UserRole::from_str("blocked"), Some(UserRole::Blocked));

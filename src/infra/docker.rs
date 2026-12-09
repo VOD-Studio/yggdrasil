@@ -1,7 +1,5 @@
 use futures::StreamExt;
 use std::collections::HashMap;
-#[cfg(test)]
-use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, OnceCell};
@@ -16,7 +14,7 @@ use bollard::query_parameters::{
 };
 use bollard::Docker;
 
-type CleanupSignal = oneshot::Sender<bool>;
+type CleanupSignal = oneshot::Sender<(String, bool)>;
 type ContainerOutput = (Option<i64>, String, String, bool);
 type ContainerResult = Result<ContainerOutput, bollard::errors::Error>;
 
@@ -131,7 +129,7 @@ struct ContainerGuard {
     cleanup_signal: Option<CleanupSignal>,
 }
 
-async fn remove_container_with_retry(docker: Docker, container_id: String) -> bool {
+async fn remove_container_with_retry(docker: Docker, container_id: &str) -> bool {
     let max_attempts = 3u8;
     let mut backoff = Duration::from_millis(200);
     for attempt in 1..=max_attempts {
@@ -139,7 +137,7 @@ async fn remove_container_with_retry(docker: Docker, container_id: String) -> bo
             force: true,
             ..Default::default()
         });
-        match docker.remove_container(&container_id, remove_options).await {
+        match docker.remove_container(container_id, remove_options).await {
             Ok(()) => return true,
             Err(e) if attempt < max_attempts => {
                 tracing::warn!(
@@ -173,9 +171,9 @@ impl Drop for ContainerGuard {
         let cleanup_signal = self.cleanup_signal.take();
         // 后台重试删除容器以抵抗瞬时故障，仍失败则打 error 日志供运维手动清理。
         tokio::spawn(async move {
-            let cleaned = remove_container_with_retry(docker, container_id).await;
+            let cleaned = remove_container_with_retry(docker, &container_id).await;
             if let Some(signal) = cleanup_signal {
-                let _ = signal.send(cleaned);
+                let _ = signal.send((container_id, cleaned));
             }
         });
     }
@@ -514,34 +512,6 @@ async fn run_in_container_core(
 }
 
 #[cfg(test)]
-fn run_in_container_with_cleanup_signal<'a>(
-    image_name: &'a str,
-    run_cmd: &'a str,
-    source: &'a str,
-    ext: &'a str,
-    limits: ResourceLimits,
-    cache_volume: Option<&'a CacheVolume>,
-) -> (
-    impl Future<Output = ContainerResult> + 'a,
-    oneshot::Receiver<bool>,
-) {
-    let (sender, receiver) = oneshot::channel();
-    (
-        run_in_container_core(
-            image_name,
-            run_cmd,
-            source,
-            ext,
-            limits,
-            cache_volume,
-            None,
-            Some(sender),
-        ),
-        receiver,
-    )
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
     use crate::infra::runner_config::ResourceLimits;
@@ -634,6 +604,55 @@ mod tests {
             eprintln!("skip: Docker daemon 不可用或缺少 alpine:latest");
         }
         ready
+    }
+
+    fn fixture_run<'a>(
+        command: &'a str,
+        source: &'a str,
+        extension: &'a str,
+        limits: ResourceLimits,
+        stream: Option<mpsc::Sender<OutputChunk>>,
+    ) -> (
+        impl std::future::Future<Output = ContainerResult> + 'a,
+        oneshot::Receiver<(String, bool)>,
+    ) {
+        let (sender, receiver) = oneshot::channel();
+        (
+            run_in_container_core(
+                "alpine:latest",
+                command,
+                source,
+                extension,
+                limits,
+                None,
+                stream,
+                Some(sender),
+            ),
+            receiver,
+        )
+    }
+
+    async fn await_fixture_cleanup(done: oneshot::Receiver<(String, bool)>) -> String {
+        let (id, cleaned) = timeout(Duration::from_secs(30), done)
+            .await
+            .expect("测试容器清理超时")
+            .expect("测试容器应发出清理结果");
+        assert!(cleaned, "测试容器 {id} 未删除");
+        id
+    }
+
+    async fn run_fixture(
+        command: &str,
+        source: &str,
+        extension: &str,
+        limits: ResourceLimits,
+        stream: Option<mpsc::Sender<OutputChunk>>,
+    ) -> ContainerResult {
+        let (run, done) = fixture_run(command, source, extension, limits, stream);
+        let result = run.await;
+        // 删除由后台任务完成，测试结束前等待，避免运行时退出时取消清理。
+        await_fixture_cleanup(done).await;
+        result
     }
 
     fn assert_timed_out<T: std::fmt::Debug>(res: Result<T, bollard::errors::Error>) {
@@ -738,16 +757,10 @@ mod tests {
                 output_bytes,
                 ..base_limits()
             };
-            let (exit_code, stdout, stderr, oom_killed) = run_in_container(
-                "alpine:latest",
-                "cat /code/main.txt",
-                "hello world",
-                "txt",
-                limits,
-                None,
-            )
-            .await
-            .unwrap();
+            let (exit_code, stdout, stderr, oom_killed) =
+                run_fixture("cat /code/main.txt", "hello world", "txt", limits, None)
+                    .await
+                    .unwrap();
             assert_eq!(exit_code, Some(0));
             assert_eq!(stdout, expected_stdout);
             assert!(stderr.is_empty());
@@ -762,8 +775,7 @@ mod tests {
             return;
         }
         let limits = base_limits();
-        let (exit_code, _, stderr, _) = run_in_container(
-            "alpine:latest",
+        let (exit_code, _, stderr, _) = run_fixture(
             "sh /code/main.sh",
             "echo boom >&2; exit 3",
             "sh",
@@ -776,17 +788,10 @@ mod tests {
         assert_eq!(stderr, "boom\n");
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        let (exit_code, _, _, _) = run_in_container_stream(
-            "alpine:latest",
-            "sh /code/main.sh",
-            "exit 3",
-            "sh",
-            limits,
-            None,
-            tx,
-        )
-        .await
-        .unwrap();
+        let (exit_code, _, _, _) =
+            run_fixture("sh /code/main.sh", "exit 3", "sh", limits, Some(tx))
+                .await
+                .unwrap();
         assert_eq!(exit_code, Some(3));
         let mut done_code = None;
         while let Some(chunk) = rx.recv().await {
@@ -807,14 +812,10 @@ mod tests {
             timeout_secs: 1,
             ..base_limits()
         };
-        assert_timed_out(
-            run_in_container("alpine:latest", "sleep 10", "", "txt", limits.clone(), None).await,
-        );
+        assert_timed_out(run_fixture("sleep 10", "", "txt", limits.clone(), None).await);
 
         let (tx, mut rx) = tokio::sync::mpsc::channel(64);
-        assert_timed_out(
-            run_in_container_stream("alpine:latest", "sleep 10", "", "txt", limits, None, tx).await,
-        );
+        assert_timed_out(run_fixture("sleep 10", "", "txt", limits, Some(tx)).await);
         // 超时的 Done 由调用方补推；runner 自己推会让 SSE 收到两个 done。
         while let Some(chunk) = rx.recv().await {
             assert!(
@@ -827,71 +828,41 @@ mod tests {
     #[tokio::test]
     #[serial_test::serial]
     async fn test_run_in_container_cancellation() {
-        use bollard::query_parameters::ListContainersOptions;
         let Some(docker) = require_alpine().await else {
             return;
         };
-        let list_all = || async {
-            docker
-                .list_containers(Some(ListContainersOptions {
-                    all: true,
-                    ..Default::default()
-                }))
-                .await
-                .unwrap()
-        };
-        let before_ids: std::collections::HashSet<String> = list_all()
-            .await
-            .into_iter()
-            .map(|c| c.id.unwrap())
-            .collect();
 
         let limits = ResourceLimits {
             timeout_secs: 10,
             ..base_limits()
         };
-        let (run_fut, cleanup_done) = run_in_container_with_cleanup_signal(
-            "alpine:latest",
-            "sleep 100",
-            "",
-            "txt",
-            limits,
-            None,
-        );
-        tokio::select! {
-            _ = run_fut => panic!("Should have been cancelled"),
-            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
-        }
-
-        match timeout(Duration::from_secs(30), cleanup_done).await {
-            Ok(Ok(true)) => {}
-            Ok(Ok(false)) => panic!("Container cleanup failed after retries"),
-            Ok(Err(_)) => return, // create_container 完成前已取消，无容器需清理
-            Err(_) => panic!("Container cleanup did not finish within 30 seconds"),
-        }
-
-        // 短暂轮询 list API 避免删除成功与列表可见性的最终一致性误报。
-        let start = std::time::Instant::now();
-        let leaked = loop {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let leaked: Vec<String> = list_all()
-                .await
-                .into_iter()
-                .filter(|c| {
-                    c.id.as_ref().is_some_and(|id| !before_ids.contains(id))
-                        && c.image.as_deref() == Some("alpine:latest")
-                })
-                .map(|c| c.id.unwrap())
-                .collect();
-            if leaked.is_empty() || start.elapsed() >= Duration::from_secs(5) {
-                break leaked;
+        let (tx, mut rx) = mpsc::channel(64);
+        let (run, cleanup_done) = fixture_run("sleep 100", "", "txt", limits, Some(tx));
+        // 容器确认启动后取消，覆盖运行过程中的清理。
+        let running = async {
+            while let Some(chunk) = rx.recv().await {
+                if matches!(chunk, OutputChunk::Stage("running")) {
+                    return;
+                }
             }
+            panic!("测试容器应报告启动");
         };
-        assert_eq!(
-            leaked.len(),
-            0,
-            "Found {} leaked containers after confirmed cleanup",
-            leaked.len()
+        tokio::select! {
+            _ = run => panic!("测试运行应在容器退出前被取消"),
+            result = timeout(Duration::from_secs(15), running) => result.expect("测试容器启动超时"),
+        }
+
+        let id = await_fixture_cleanup(cleanup_done).await;
+        let result = docker.inspect_container(&id, None).await;
+        assert!(
+            matches!(
+                result,
+                Err(bollard::errors::Error::DockerResponseServerError {
+                    status_code: 404,
+                    ..
+                })
+            ),
+            "测试容器 {id} 删除后应返回 404"
         );
     }
 }

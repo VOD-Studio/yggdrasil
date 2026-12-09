@@ -1,21 +1,19 @@
 //! 后台编辑器辅助接口：Mermaid 服务端预览与富文本往返渲染一致性守卫。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use super::helpers::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
+use crate::api::markdown::renders_identically;
 
 /// Mermaid 预览源码长度上限（字节）。
-#[cfg(feature = "server")]
 const MAX_MERMAID_SOURCE_LEN: usize = 20_000;
 
 /// 渲染一张 Mermaid 图表，返回浅色、深色两份 SVG 的 HTML（`mermaid-light` / `mermaid-dark`）。
-#[server(RenderMermaidPreview, endpoint = "render_mermaid_preview", input = leptos::server_fn::codec::Json)]
-pub async fn render_mermaid_preview(source: String) -> Result<String, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn render_mermaid_preview_request(
+    headers: Option<&http::HeaderMap>,
+    source: String,
+) -> Result<String, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     if source.len() > MAX_MERMAID_SOURCE_LEN {
         return Err(AppError::BadRequest("图表源码过长".into()).into());
     }
@@ -28,25 +26,19 @@ pub async fn render_mermaid_preview(source: String) -> Result<String, ApiError> 
 }
 
 /// 富文本编辑器载入正文后比较原文与往返 Markdown：两者渲染出的 HTML 完全相同才返回 true。
-#[server(CheckMarkdownRoundtrip, endpoint = "check_markdown_roundtrip", input = leptos::server_fn::codec::Json)]
-pub async fn check_markdown_roundtrip(
+pub(crate) async fn check_markdown_roundtrip_request(
+    headers: Option<&http::HeaderMap>,
     original: String,
     roundtrip: String,
 ) -> Result<bool, ApiError> {
-    let _user = get_current_admin_user().await?;
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let same = tokio::task::spawn_blocking(move || renders_identically(&original, &roundtrip))
         .await
         .map_err(|_| AppError::Internal("Markdown 渲染任务失败"))?;
     Ok(same)
 }
 
-#[cfg(feature = "server")]
-fn renders_identically(original: &str, roundtrip: &str) -> bool {
-    use crate::api::markdown::render_markdown_enhanced as render;
-    render(original).html == render(roundtrip).html
-}
-
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::renders_identically;
 
@@ -61,6 +53,14 @@ mod tests {
             "| a | b |\n| --- | --- |\n| 1 | 2 |",
             "| a   | b   |\n| --- | --- |\n| 1   | 2   |"
         ));
+    }
+
+    #[test]
+    fn trailing_blank_lines_preserve_math_and_diagrams() {
+        let original = include_str!("../../../benches/fixtures/all-features.md");
+        let roundtrip = format!("{}\n\n\n", original.trim_end());
+        assert_ne!(original, roundtrip);
+        assert!(renders_identically(original, &roundtrip));
     }
 
     #[test]

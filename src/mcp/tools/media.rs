@@ -10,10 +10,6 @@
 //!
 //! SSRF 防护（多层纵深）见 [`crate::api::url_fetch`]：强制 https、解析即锁 IP
 //! 杜绝 DNS rebinding、禁重定向、流式体积上限、超时。
-//!
-//! 本模块仅 `feature = "server"` 编译。
-
-#![cfg(feature = "server")]
 
 use rmcp::handler::server::tool::Extension;
 use rmcp::handler::server::wrapper::Parameters;

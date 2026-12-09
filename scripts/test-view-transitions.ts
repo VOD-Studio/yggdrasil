@@ -11,7 +11,7 @@
  */
 import assert from 'node:assert/strict';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { launchBrowser, openPage, runCli, spaPush, watchPage } from './lib/pw.ts';
+import { launchBrowser, navigateTo, openPage, runCli, waitPageReady, watchPage } from './lib/pw.ts';
 
 const BASE = (process.env.VT_BASE || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const SEARCH_QUERY = process.env.VT_SEARCH_QUERY || 'Rust';
@@ -94,13 +94,21 @@ declare global {
   var __routeTransitions: RouteTransitions;
   var __vtCalls: TransitionCall[];
   var __vtDocument: string;
+  var __vtDocumentTitles: { from: string; to: string; both: boolean }[];
+  var __vtDocumentSection: {
+    from: string;
+    to: string;
+    pillAnimating: boolean;
+    labelsAbovePill: boolean;
+    linksClickable: boolean;
+  };
   var __vtFrames: TransitionFrame[];
 }
 
 const hasTitle = (names?: TransitionName[]) =>
   Boolean(names?.some((n) => n.name === 'vt-post-title'));
 const navEntry = (page: Page) =>
-  page.evaluate(() => (history.state as NavigationHistoryState).__yggdrasilNavigation);
+  page.evaluate(() => (history.state as NavigationHistoryState | null)?.__yggdrasilNavigation);
 const callCount = (page: Page) => page.evaluate(() => __vtCalls.length);
 const docId = (page: Page) => page.evaluate(() => __vtDocument);
 const firstPost = (page: Page) => page.locator('a[data-vt-post-link]').first();
@@ -169,6 +177,55 @@ async function instrument(page: Page, { unsupported = false }: InstrumentOptions
     ({ unsupported }) => {
       window.__vtCalls = [];
       window.__vtDocument = Math.random().toString(36);
+      window.__vtDocumentTitles = [];
+      window.addEventListener('pagereveal', (event) => {
+        const activation = window.navigation?.activation;
+        if (!activation?.from?.url || !activation.entry?.url) return;
+        const from = new URL(activation.from.url).pathname;
+        const to = new URL(activation.entry.url).pathname;
+        void event.viewTransition?.ready.then(
+          () => {
+            const root = document.documentElement;
+            if (root.hasAttribute('data-vt-document-section')) {
+              const pill = getComputedStyle(root, '::view-transition-group(vt-section-pill)');
+              const labels = [...document.querySelectorAll('.site-nav .nav-label')];
+              const links = [...document.querySelectorAll('.site-nav a')];
+              window.__vtDocumentSection = {
+                from,
+                to,
+                pillAnimating: parseFloat(pill.width) > 0 && parseFloat(pill.animationDuration) > 0,
+                labelsAbovePill:
+                  labels.length === links.length &&
+                  labels.every((label) => {
+                    const name = getComputedStyle(label).viewTransitionName;
+                    const group = getComputedStyle(root, `::view-transition-group(${name})`);
+                    const text = getComputedStyle(root, `::view-transition-new(${name})`);
+                    return (
+                      parseFloat(text.width) > 0 &&
+                      text.animationName === 'none' &&
+                      Number(group.zIndex) > (Number(pill.zIndex) || 0)
+                    );
+                  }),
+                linksClickable: links.every((link) => {
+                  const { x, y, width, height } = link.getBoundingClientRect();
+                  return (
+                    document.elementFromPoint(x + width / 2, y + height / 2)?.closest('a') === link
+                  );
+                }),
+              };
+            }
+            if (!root.hasAttribute('data-vt-document-post')) return;
+            const both = ['old', 'new'].every(
+              (side) =>
+                parseFloat(
+                  getComputedStyle(root, `::view-transition-${side}(vt-post-title)`).width,
+                ) > 0,
+            );
+            window.__vtDocumentTitles.push({ from, to, both });
+          },
+          () => {},
+        );
+      });
       if (unsupported) {
         Object.defineProperty(document, 'startViewTransition', {
           configurable: true,
@@ -229,7 +286,9 @@ async function settle(page: Page) {
   await page.waitForFunction(
     () =>
       !document.documentElement.classList.contains('is-route-transitioning') &&
-      !document.documentElement.classList.contains('is-theme-transitioning'),
+      !document.documentElement.classList.contains('is-theme-transitioning') &&
+      !document.documentElement.hasAttribute('data-vt-document-section') &&
+      !document.documentElement.hasAttribute('data-vt-document-post'),
   );
   await page.waitForTimeout(80);
 }
@@ -244,7 +303,9 @@ async function ready(page: Page, route: string) {
 }
 
 async function push(page: Page, route: string) {
-  await spaPush(page, route);
+  await waitPageReady(page);
+  if (await page.locator('html[data-page-ready="true"]').count()) await page.goto(BASE + route);
+  else await navigateTo(page, route);
   await ready(page, route);
 }
 
@@ -259,7 +320,10 @@ async function fresh(state: BrowserState, options: InstrumentOptions = {}) {
   await instrument(state.page, options);
   await state.page.goto(`${BASE}/`, { waitUntil: 'domcontentloaded', timeout: 90000 });
   await state.page.waitForFunction(
-    () => window.__routeTransitions?.entryId() && document.querySelector('a[data-vt-post-link]'),
+    () =>
+      (document.documentElement.dataset.pageReady === 'true' ||
+        window.__routeTransitions?.entryId()) &&
+      document.querySelector('a[data-vt-post-link]'),
     null,
     { timeout: 90000 },
   );
@@ -308,20 +372,6 @@ async function delayRoute(
 const delayWasm = (page: Page, ms: number) =>
   delayRoute(page, '**/pkg/**', ms, (url) => url.split('?')[0].endsWith('.wasm'));
 
-async function awaitTransitionUpdate(page: Page, index?: number) {
-  await page.waitForFunction(
-    (i) => Boolean((i === undefined ? __vtCalls.at(-1) : __vtCalls[i])?.updateDoneAt),
-    index,
-  );
-  return page.evaluate(
-    (i) => ({
-      trace: i === undefined ? __vtCalls.at(-1) : __vtCalls[i],
-      detail: Boolean(document.querySelector('[data-vt-detail]')),
-    }),
-    index,
-  );
-}
-
 async function assertLateChunkSkeleton(
   page: Page,
   opts: {
@@ -336,7 +386,7 @@ async function assertLateChunkSkeleton(
     passName: string;
   },
 ) {
-  await spaPush(page, opts.route);
+  await navigateTo(page, opts.route);
   await waitPending(page, true);
   await page.waitForTimeout(200);
   const slot = await page.evaluate(
@@ -450,34 +500,80 @@ async function titleRoundTrip(
   return { id, href, scroll: before.y };
 }
 
-async function runPublic(state: BrowserState) {
+async function documentTitleRoundTrip(page: Page, selector: string, returnViaHome = false) {
+  if (!(await page.locator('html[data-page-ready="true"]').count()))
+    return titleRoundTrip(page, selector, returnViaHome);
+
+  const links = page.locator(selector);
+  const link = links.nth(Math.min((await links.count()) - 1, 12));
+  const href = await link.getAttribute('href');
+  assert(href);
+  await link.evaluate((element) =>
+    element.scrollIntoView({ block: 'center', behavior: 'instant' }),
+  );
+  const from = new URL(page.url()).pathname;
+  const before = await docId(page);
+  await page.evaluate(() => {
+    sessionStorage.removeItem('vt-index-test-scroll');
+    window.addEventListener(
+      'pageswap',
+      () => {
+        sessionStorage.setItem('vt-index-test-scroll', String(scrollY));
+      },
+      { once: true },
+    );
+  });
+  const titleBox = await link.locator('[data-vt-role="title"]').boundingBox();
+  assert(titleBox);
+  await page.mouse.click(
+    titleBox.x + Math.min(50, titleBox.width / 2),
+    titleBox.y + titleBox.height / 2,
+  );
+  await ready(page, href);
+  assert.notEqual(await docId(page), before, '文章由新文档接管');
+  assert.deepEqual(await page.evaluate(() => __vtDocumentTitles.at(-1)), {
+    from,
+    to: href,
+    both: true,
+  });
+  const entries = await page.evaluate(() => history.length);
+  if (returnViaHome) {
+    await waitPageReady(page);
+    await homeCrumb(page).click();
+  } else await page.goBack();
+  await ready(page, from);
+  assert.deepEqual(await page.evaluate(() => __vtDocumentTitles.at(-1)), {
+    from: href,
+    to: from,
+    both: true,
+  });
+  const after = await page.evaluate(() => ({
+    saved: sessionStorage.getItem('vt-index-test-scroll'),
+    scroll: scrollY,
+  }));
+  assert(after.saved !== null);
+  const saved = Number(after.saved);
+  if (from === '/archives' && (await links.count()) > 12) assert(saved > 0);
+  if (returnViaHome) {
+    assert.notEqual(await docId(page), before, '面包屑打开新的首页文档');
+    assert.equal(await page.evaluate(() => history.length), entries + 1);
+  }
+  assert(Math.abs(after.scroll - saved) < 5, `恢复滚动位置 ${saved}，实测 ${after.scroll}`);
+  return { href, scroll: saved };
+}
+
+async function runIndex(state: BrowserState) {
   const { page } = state;
-  console.log('PASS home-detail-back', JSON.stringify(await titleRoundTrip(page)));
-  console.log(
-    'PASS home-detail-breadcrumb',
-    JSON.stringify(await titleRoundTrip(page, undefined, true)),
-  );
-
-  await push(page, '/search');
-  const searchInput = page.locator('#article-search');
-  await searchInput.fill(SEARCH_QUERY);
-  await searchInput.press('Enter');
-  await page.waitForSelector('a.search-result');
-  const beforeTitles = await page.locator('.search-result-title').allTextContents();
-  console.log(
-    'PASS search-detail-back',
-    JSON.stringify(await titleRoundTrip(page, 'a.search-result')),
-  );
-  assert.equal(await searchInput.inputValue(), SEARCH_QUERY);
-  assert.deepEqual(await page.locator('.search-result-title').allTextContents(), beforeTitles);
-  console.log('PASS search-query-results-restored', beforeTitles.length);
-
   await push(page, TAG_PATH);
+  await page.locator('.archive-entry').first().waitFor();
   assert.equal(await page.locator('.archive-tags .chip[aria-current="page"]').count(), 1);
-  console.log('PASS tag-detail-back', JSON.stringify(await titleRoundTrip(page, '.archive-entry')));
+  console.log(
+    'PASS tag-detail-back',
+    JSON.stringify(await documentTitleRoundTrip(page, '.archive-entry')),
+  );
 
-  await push(page, '/archives');
-  // 标签多于 16 个时才有展开按钮；展开状态随历史记录恢复。
+  await page.locator('.archive-back').click();
+  await ready(page, '/archives');
   const toggle = page.locator('.archive-tags-toggle');
   const canExpand = (await toggle.count()) > 0;
   if (canExpand) {
@@ -486,51 +582,119 @@ async function runPublic(state: BrowserState) {
   }
   console.log(
     'PASS archive-detail-back',
-    JSON.stringify(await titleRoundTrip(page, '.archive-entry')),
+    JSON.stringify(await documentTitleRoundTrip(page, '.archive-entry')),
   );
   if (canExpand) assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   console.log('PASS archive-open-restored');
+}
 
-  if (TOC_POST_PATH) await push(page, TOC_POST_PATH);
-  else {
+async function runPublic(state: BrowserState) {
+  const { page } = state;
+  console.log(
+    'PASS home-detail-back',
+    JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]')),
+  );
+  console.log(
+    'PASS home-detail-breadcrumb',
+    JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]', true)),
+  );
+
+  if (await page.locator('html[data-page-ready="true"]').count()) {
+    for (const [from, to] of [
+      ['/', '/notes'],
+      ['/notes', '/archives'],
+      ['/archives', '/'],
+    ]) {
+      await page.locator(`.site-nav a[href="${to}"]`).click();
+      await ready(page, to);
+      assert.deepEqual(await page.evaluate(() => __vtDocumentSection), {
+        from,
+        to,
+        pillAnimating: true,
+        labelsAbovePill: true,
+        linksClickable: true,
+      });
+      assert.equal(await page.locator('.site-nav a[aria-current="page"]').getAttribute('href'), to);
+    }
+    console.log('PASS 栏目转场期间导航文字位于滑动胶囊上方');
+  } else {
+    await push(page, '/notes');
+  }
+  await push(page, '/search');
+  const searchInput = page.locator('#article-search');
+  await searchInput.fill(SEARCH_QUERY);
+  await searchInput.press('Enter');
+  await page.waitForSelector('a.search-result');
+  const beforeTitles = await page.locator('.search-result-title').allTextContents();
+  console.log(
+    'PASS search-detail-back',
+    JSON.stringify(await documentTitleRoundTrip(page, 'a.search-result')),
+  );
+  assert.equal(await searchInput.inputValue(), SEARCH_QUERY);
+  assert.deepEqual(await page.locator('.search-result-title').allTextContents(), beforeTitles);
+  console.log('PASS search-query-results-restored', beforeTitles.length);
+
+  await runIndex(state);
+
+  if (TOC_POST_PATH) {
+    await page.goto(BASE + TOC_POST_PATH);
+    await ready(page, TOC_POST_PATH);
+  } else {
     await page.locator('.archive-entry').first().click();
     await page.waitForSelector('[data-vt-detail]');
     await settle(page);
   }
-  const anchorEntry = await navEntry(page);
+  await waitPageReady(page);
+  const anchorDocument = await docId(page);
+  const anchorHistory = await page.evaluate(() => history.length);
   const anchorCalls = await callCount(page);
   const tocLink = page.locator('.toc-sidebar a[href^="#"]').first();
   const hash = await tocLink.getAttribute('href');
   await tocLink.evaluate((a) => (a as HTMLAnchorElement).click());
   await page.waitForFunction((h) => location.hash === h, hash);
-  assert.equal(await navEntry(page), anchorEntry);
+  assert.equal(await docId(page), anchorDocument);
+  assert.equal(await page.evaluate(() => history.length), anchorHistory);
   assert.equal(await callCount(page), anchorCalls);
   assert.equal(
-    await page.evaluate(() => window.__routeTransitions.currentRoute()),
+    await page.evaluate(
+      () => window.__routeTransitions?.currentRoute() ?? location.pathname + location.hash,
+    ),
     await page.evaluate(() => location.pathname + location.hash),
   );
   console.log('PASS hash-preserves-history-and-skips-animation', hash);
 
-  await page.evaluate(() => {
-    __routeTransitions.push('/about');
-    __routeTransitions.push('/archives');
-    __routeTransitions.push('/search');
-  });
-  await ready(page, '/search');
-  assert.equal(await searchInput.count(), 1);
+  await push(page, '/about/components/button');
+  const native = (await page.locator('html[data-page-ready="true"]').count()) > 0;
+  if (native) {
+    await page.evaluate(() => {
+      location.assign('/about/components/icon-button');
+      location.assign('/about/components');
+    });
+    // 第二次导航会取消第一条请求。先等目标文档提交，再等待过渡结束。
+    await page.waitForFunction((url) => location.href === url, `${BASE}/about/components`);
+  } else {
+    await page.evaluate(() => {
+      __routeTransitions.push('/about/components/icon-button');
+      __routeTransitions.push(window.location.pathname);
+      __routeTransitions.push('/about/components');
+    });
+  }
+  await ready(page, '/about/components');
+  await page.locator('.showcase-gallery').waitFor();
   console.log('PASS rapid-programmatic-navigation');
 
-  await page.evaluate(() => {
-    __routeTransitions.push('/about');
-    // 点与当前明暗相反的一段，确保触发圆形扩散。
+  await page.evaluate((nativeNavigation) => {
     const label = document.documentElement.classList.contains('dark') ? '浅色' : '深色';
-    document
-      .querySelector<HTMLElement>(
-        `[data-vt-shell="frontend-header"] .theme-seg [aria-label="${label}"]`,
-      )!
-      .click();
-  });
-  await ready(page, '/about');
+    const selector = '[data-vt-shell="frontend-header"] .theme-seg [aria-label="' + label + '"]';
+    if (nativeNavigation) {
+      document.querySelector<HTMLElement>(selector)!.click();
+      location.assign('/notes');
+    } else {
+      __routeTransitions.push('/notes');
+      document.querySelector<HTMLElement>(selector)!.click();
+    }
+  }, native);
+  await ready(page, '/notes');
   console.log('PASS navigation-theme-race');
   assert.equal(
     await page.locator('[style*="view-transition-name: vt-"]').count(),
@@ -581,10 +745,13 @@ const fallback = ({ name, ...options }: LaunchOptions & InstrumentOptions & { na
 const mobile = () =>
   withScenario(
     async ({ page, errors }) => {
-      console.log('PASS mobile-title-roundtrip', JSON.stringify(await titleRoundTrip(page)));
+      console.log(
+        'PASS mobile-title-roundtrip',
+        JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]')),
+      );
       console.log(
         'PASS mobile-breadcrumb-roundtrip',
-        JSON.stringify(await titleRoundTrip(page, undefined, true)),
+        JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]', true)),
       );
       assert.deepEqual(errors, []);
     },
@@ -612,6 +779,7 @@ const shareMeta = () =>
       assert.equal(home[sel].length, 1, `home must have exactly one ${sel}`);
     assert(home['property="og:image"'][0], 'site og:image must be non-empty');
     const documentId = await docId(page);
+    const native = (await page.locator('html[data-page-ready="true"]').count()) > 0;
     const link = firstPost(page);
     const href = await link.getAttribute('href');
     assert(href, 'post link must have a destination');
@@ -621,7 +789,7 @@ const shareMeta = () =>
     const postSpa = await headMeta(page);
     await homeCrumb(page).click();
     await ready(page, '/');
-    assert.equal(await docId(page), documentId, 'share metadata roundtrip must retain document');
+    assert.equal((await docId(page)) !== documentId, native, '返回方式与首页渲染方式一致');
     assert.deepEqual(
       await headMeta(page),
       home,
@@ -643,53 +811,55 @@ const shareMeta = () =>
     );
   });
 
+async function legacyGalleryLink(page: Page) {
+  await push(page, '/about/components/button');
+  await waitPageReady(page);
+  await page.locator('.showcase-detail').waitFor();
+  return page.locator('main a[href="/about/components"]').first();
+}
+
 const slowResponse = () =>
   withScenario(
     async ({ page, errors }) => {
-      await firstPost(page).click();
-      const early = await awaitTransitionUpdate(page);
-      assert(!early.detail, 'slow response must show the loading view at deadline');
-      assert(early.trace, 'slow response must start a transition');
-      assert(
-        early.trace.updateDoneAt! - early.trace.started < 450,
-        'slow response exceeds wait budget',
-      );
-      await page.waitForSelector('[data-vt-detail]');
-      await settle(page);
-      assert.equal(await callCount(page), 1, 'late content must not replay');
+      await push(page, '/notes');
+      const original = page.locator('.notes-stream .note-moment-link').first();
+      await original.waitFor();
+      const started = page.waitForRequest((request) => request.url().includes('kind=topic'));
+      await page.getByRole('button', { name: /^主题笔记/ }).click();
+      await started;
+      assert(await original.isVisible(), '慢请求期间继续显示笔记');
+      await page.getByRole('button', { name: /^全部/ }).click();
+      await page.waitForLoadState('networkidle');
+      assert(await original.isVisible(), '已经取消的响应不会覆盖当前筛选');
+      assert.equal(await page.locator('.notes-stream').getAttribute('aria-busy'), 'false');
       assert.deepEqual(errors, []);
-      console.log('PASS 300ms-response-budget-no-replay');
+      console.log('PASS notes-filter-slow-cancellation');
     },
-    { beforeFresh: ({ page }) => delayRoute(page, '**/api/get_public_post_by_slug*', 800) },
+    { beforeFresh: ({ page }) => delayRoute(page, '**/api/notes/stream-html?*', 800) },
   );
 
-// 悬停即预取目标路由分包与页面数据：点击时命中缓存，赶上 300ms 等待窗口且不重复请求。
 const prefetch = () =>
   withScenario(async ({ page, errors }) => {
-    const apiRequests: string[] = [];
-    page.on('request', (r) => {
-      if (r.url().includes('/api/get_public_post_by_slug')) apiRequests.push(r.url());
+    const requests: string[] = [];
+    page.on('request', (request) => {
+      if (request.url().includes('/api/notes/stream-html')) requests.push(request.url());
     });
-    await delayRoute(page, '**/api/get_public_post_by_slug*', 800);
-    const link = firstPost(page);
-    await link.evaluate((e) => e.scrollIntoView({ block: 'center', behavior: 'instant' }));
-    const chunk = page.waitForResponse((r) => /split___post_route_view_.*\.wasm/.test(r.url()));
-    const data = page.waitForResponse((r) => r.url().includes('/api/get_public_post_by_slug'));
-    await link.hover();
-    await Promise.all([chunk, data]); // 悬停即拿到分包与数据
-    const before = await callCount(page);
-    await link.click();
-    const early = await awaitTransitionUpdate(page, before);
-    assert(early.detail, '预取命中后应在等待窗口内渲染详情');
-    assert(hasTitle(early.trace?.newNames), '共享标题过渡应保留');
-    assert.equal(apiRequests.length, 1, '点击后不应再次请求文章数据');
-    await page.waitForSelector('[data-vt-detail]');
+    await push(page, '/notes');
+    const note = page.locator('.notes-stream .note-moment-link').first();
+    await note.waitFor();
+    assert.equal(requests.length, 0, '首屏直接读取模板里的列表');
+    await page.getByRole('button', { name: /^主题笔记/ }).click();
+    await note.waitFor({ state: 'detached' });
+    await page.getByRole('button', { name: /^全部/ }).click();
+    await note.waitFor();
+    assert.equal(requests.length, 1, '恢复默认筛选时复用首屏');
     assert.deepEqual(errors, []);
-    console.log('PASS hover-prefetch-chunk-and-data');
+    console.log('PASS notes-filter-reuses-ssr');
   });
 
 // 目标页分包超出 300ms 预算：协调器跳过空过渡，旧正文淡出，新页进场且不重播。
 async function runChunkLateFadeOut({ page, errors }: BrowserState) {
+  const link = await legacyGalleryLink(page);
   await delayWasm(page, 1200);
   await page.evaluate(() => {
     const frames: TransitionFrame[] = [];
@@ -714,16 +884,18 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
         slot: slotStyle
           ? { display: slotStyle.display !== 'none', opacity: Number(slotStyle.opacity) }
           : null,
-        skeletonInView: Array.from(document.querySelectorAll('main .skeleton')).some(inView),
-        detail: Boolean(document.querySelector('[data-vt-detail]')),
+        skeletonInView: Array.from(document.querySelectorAll('main .showcase-loading')).some(
+          inView,
+        ),
+        detail: Boolean(document.querySelector('.showcase-gallery')),
       });
       requestAnimationFrame(sample);
     };
     requestAnimationFrame(sample);
   });
   const calls = await callCount(page);
-  await firstPost(page).click();
-  await page.waitForSelector('[data-vt-detail]', { timeout: 30000 });
+  await link.click();
+  await page.waitForSelector('.showcase-gallery', { timeout: 30000 });
   await settle(page);
   const result = await page.evaluate(
     (count) => ({
@@ -783,27 +955,61 @@ async function runChunkLateFadeOut({ page, errors }: BrowserState) {
   console.log('PASS chunk-late-fade-out');
 }
 
+async function runNativeDelayedDocument({ page, errors }: BrowserState) {
+  await push(page, '/about/components/button');
+  const before = await docId(page);
+  const release = Promise.withResolvers<void>();
+  const scriptRequested = page.waitForRequest('**/yggdrasil-showcase.js*');
+  await page.route('**/yggdrasil-showcase.js*', async (route) => {
+    await release.promise;
+    await route.continue();
+  });
+  try {
+    await page.locator('main a[href="/about/components"]').first().click({ noWaitAfter: true });
+    await page.waitForURL(BASE + '/about/components', { waitUntil: 'commit' });
+    await scriptRequested;
+    await page.locator('.showcase-gallery .showcase-card').first().waitFor();
+    assert.notEqual(await docId(page), before);
+    assert.equal(await page.locator('.route-pending').count(), 0);
+    const scope = page.locator('.showcase-gallery');
+    assert.equal(await scope.locator('.showcase-card').count(), 56);
+    release.resolve();
+    await waitPageReady(page);
+    await scope.locator('.showcase-search input').fill('Checkbox');
+    await scope.locator('#showcase-checkbox').waitFor();
+    assert.equal(await scope.locator('.showcase-card').count(), 1);
+    await page.goBack();
+    await ready(page, '/about/components/button');
+    assert.equal(await page.locator('[style*="view-transition-name: vt-"]').count(), 0);
+    assert.deepEqual(errors, []);
+    console.log('PASS delayed-showcase-controller');
+  } finally {
+    release.resolve();
+    await page.unroute('**/yggdrasil-showcase.js*');
+  }
+}
+
 async function chunkLate() {
-  await withScenario(runChunkLateFadeOut);
+  let native = false;
+  await withScenario(async (state) => {
+    native = (await state.page.locator('html[data-page-ready="true"]').count()) > 0;
+    await (native ? runNativeDelayedDocument(state) : runChunkLateFadeOut(state));
+  });
+  if (native) return;
   // 旧页面已滚到页底时，路由骨架仍须在视口内（sticky 槽位贴在页头下方）。
   await withScenario(async ({ page, errors }) => {
+    await legacyGalleryLink(page);
     await delayWasm(page, 1200);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     await assertLateChunkSkeleton(page, {
-      route: '/changelog',
+      route: '/about/components',
       slotSelector: 'main > .route-pending',
-      skeletonSelector: 'main .skeleton',
+      skeletonSelector: 'main .showcase-loading',
       slotMissingMsg: 'route skeleton slot must be displayed',
       skeletonMsg: 'route skeleton must be visible after the old page was scrolled down',
       checkNearTop: true,
       waitDone: async () => {
-        await page.waitForFunction(
-          () => document.querySelector('main h1')?.textContent === '更新日志',
-          null,
-          {
-            timeout: 30000,
-          },
-        );
+        await page.locator('.showcase-gallery').first().waitFor({ timeout: 30000 });
         await settle(page);
       },
       passName: 'chunk-late-skeleton-in-view',
@@ -817,16 +1023,13 @@ async function chunkLate() {
 // 用请求屏障保证导航发生在目标视图分包尚未加载时，不能靠固定延迟碰运气。
 async function chunkInterrupted(kind: 'back' | 'push') {
   const { promise: blocked, resolve: release } = Promise.withResolvers<void>();
-  const chunk = /\/pkg\/split___changelog_route_view_.*\.wasm(?:\?|$)/;
+  const chunk = /\/pkg\/split___showcase_route_view_.*\.wasm(?:\?|$)/;
   await withScenario(
-    async ({ page, errors, consoleErrors }) => {
-      const clickNav = async (href: string) => {
-        await page.locator(`.site-nav a[href="${href}"]`).click();
-        await ready(page, href);
-      };
-      await page.waitForSelector('html[data-hydrated]');
+    async ({ page, errors, consoleErrors, httpErrors }) => {
+      await legacyGalleryLink(page);
       const original = await page.evaluate(() => ({
         document: __vtDocument,
+        route: location.pathname + location.search,
         heading: document.querySelector('main h1')?.textContent,
       }));
       await page.route(chunk, async (route) => {
@@ -834,20 +1037,23 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         await route.continue();
       });
       const requested = page.waitForRequest(chunk);
-      await spaPush(page, '/changelog');
+      await navigateTo(page, '/about/components');
       await requested;
       await waitPending(page, true);
       assert.equal(
         await page.locator('[data-vt-route]').getAttribute('data-vt-route'),
-        '/',
-        'blocked destination must not replace the home DOM',
+        original.route,
+        'blocked destination must preserve the current document',
       );
 
-      const recoveredRoute = kind === 'back' ? '/' : '/archives';
+      const recoveredRoute = kind === 'back' ? original.route : '/about/components/icon-button';
       if (kind === 'back') {
         await page.goBack();
         await ready(page, recoveredRoute);
-      } else await clickNav(recoveredRoute);
+      } else {
+        await page.evaluate((target) => __routeTransitions.push(target), recoveredRoute);
+        await ready(page, recoveredRoute);
+      }
       await waitPending(page, false);
       assert.equal(
         await page.locator('main > .route-pending').count(),
@@ -857,7 +1063,11 @@ async function chunkInterrupted(kind: 'back' | 'push') {
 
       const assertClean = (phase: string) => {
         assert.deepEqual(errors, [], `${kind}: ${phase} must not panic`);
-        assert.deepEqual(consoleErrors, [], `${kind}: ${phase} must not log errors`);
+        assert.deepEqual(
+          consoleErrors,
+          [],
+          `${kind}: ${phase} must not log errors (${httpErrors.map((error) => error.url).join(', ')})`,
+        );
       };
       // 中断后才释放旧请求，迟到的分包不能覆盖当前页或破坏下一次导航。
       const response = page.waitForResponse(chunk);
@@ -872,10 +1082,9 @@ async function chunkInterrupted(kind: 'back' | 'push') {
         recoveredRoute,
         'late chunk must not commit the cancelled route',
       );
-      assert.equal(
-        await page.locator('main h1').textContent(),
-        kind === 'back' ? original.heading : '归档',
-      );
+      if (kind === 'back')
+        assert.equal(await page.locator('main h1').textContent(), original.heading);
+      else assert(await page.locator('.showcase-detail').count(), '组件图鉴详情必须已恢复');
       assert.equal(
         await page.locator('main').evaluate((m) => Number(getComputedStyle(m).opacity)),
         1,
@@ -883,13 +1092,10 @@ async function chunkInterrupted(kind: 'back' | 'push') {
       );
 
       // 真实点击并检查正文与文档身份，防止 URL 改变或整页刷新掩盖 WASM 已失效。
-      if (kind === 'push') {
-        await clickNav('/');
-        assert.equal(await page.locator('main h1').textContent(), original.heading);
-      }
-      await clickNav('/archives');
+      await navigateTo(page, '/about/components');
+      await ready(page, '/about/components');
       await waitPending(page, false);
-      assert.equal(await page.locator('main h1').textContent(), '归档');
+      await page.locator('.showcase-gallery').waitFor();
       assert.deepEqual(
         await page.evaluate(() => ({
           path: location.pathname,
@@ -897,12 +1103,22 @@ async function chunkInterrupted(kind: 'back' | 'push') {
           opacity: Number(getComputedStyle(document.querySelector('main')!).opacity),
           document: __vtDocument,
         })),
-        { path: '/archives', route: '/archives', opacity: 1, document: original.document },
+        {
+          path: '/about/components',
+          route: '/about/components',
+          opacity: 1,
+          document: original.document,
+        },
       );
       assertClean('subsequent navigation');
       console.log(`PASS chunk-late-${kind}-keeps-spa-alive`);
     },
     {
+      async beforeFresh({ page }) {
+        await page.route('**/missing-avatar-for-showcase.png', (route) =>
+          route.fulfill({ status: 200, contentType: 'image/png', body: '' }),
+        );
+      },
       async cleanup({ page }) {
         release();
         await page.unrouteAll({ behavior: 'wait' });
@@ -958,25 +1174,41 @@ async function admin() {
     // 登录后 URL 先于后台外壳提交：等外壳与仪表盘挂载，否则推送发生在登录页上。
     await page.waitForSelector('.admin-shell main .admin-dash');
     await settle(page);
-    const logsChunk = /\/pkg\/split___logs_route_view_.*\.wasm(?:\?|$)/;
-    await delayRoute(page, logsChunk, 1200);
-    try {
-      await assertLateChunkSkeleton(page, {
-        route: '/admin/logs',
-        slotSelector: 'main > .admin-route-pending',
-        skeletonSelector: 'main .admin-route-pending .skeleton',
-        slotMissingMsg: 'admin route skeleton slot must be displayed',
-        skeletonMsg: 'admin route skeleton must be visible in the viewport',
-        waitDone: () => ready(page, '/admin/logs'),
-        assertSlotRemoved: true,
-        passName: 'admin-chunk-late-skeleton',
-      });
-    } finally {
-      await page.unroute(logsChunk);
+    await push(page, '/admin/assets');
+    await page.locator('.admin-assets').waitFor();
+    if (await page.locator('html[data-page-ready="true"]').count()) {
+      await push(page, '/admin/settings');
+      assert.equal(await page.locator('#settings-scroll').count(), 1);
+      assert.equal(await page.locator('.admin-route-pending').count(), 0);
+    } else {
+      const settingsChunk = /\/pkg\/split___settings_route_view_.*\.wasm(?:\?|$)/;
+      await delayRoute(page, settingsChunk, 1200);
+      try {
+        await assertLateChunkSkeleton(page, {
+          route: '/admin/settings',
+          slotSelector: 'main > .admin-route-pending',
+          skeletonSelector: 'main .admin-route-pending .skeleton',
+          slotMissingMsg: 'admin route skeleton slot must be displayed',
+          skeletonMsg: 'admin route skeleton must be visible in the viewport',
+          waitDone: () => ready(page, '/admin/settings'),
+          assertSlotRemoved: true,
+          passName: 'admin-chunk-late-skeleton',
+        });
+      } finally {
+        await page.unroute(settingsChunk);
+      }
     }
 
     await push(page, '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
+    const nativePosts = (await page.locator('[data-admin-posts]').count()) > 0;
+    if (nativePosts) {
+      const response = await page.request.post(`${BASE}/api/list_posts`, {
+        headers: { Origin: BASE },
+        data: { page: 1, per_page: 20, query: {} },
+      });
+      seed = ((await response.json()) as { posts: AdminPost[] }).posts;
+    }
     const published = seed.find((p) => p.status === 'Published');
     assert(published, 'published-to-preview regression requires one published post');
     const publishedLink = page.locator(`a[data-vt-post-link="${published.id}"]`);
@@ -995,7 +1227,7 @@ async function admin() {
     console.log('PASS published-admin-article-preview-return');
 
     paginationFixture = true;
-    await push(page, '/admin/');
+    await push(page, '/admin');
     await push(page, '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
     await page.getByRole('tab', { name: '草稿', exact: true }).click();
@@ -1004,14 +1236,12 @@ async function admin() {
     await input.press('Enter');
     await page.waitForTimeout(250);
     await page.getByRole('button', { name: /下一页/ }).click();
-    await page.waitForFunction(
-      () =>
-        (
-          JSON.parse(
-            __routeTransitions.readState('admin-posts') || '{}',
-          ) as Partial<AdminPostsState>
-        ).page === 2,
-    );
+    await page.waitForFunction(() => {
+      const current =
+        history.state?.yggAdminPosts ??
+        JSON.parse(window.__routeTransitions?.readState('admin-posts') || '{}');
+      return (current as Partial<AdminPostsState>).page === 2;
+    });
     await page.waitForTimeout(250);
     await input.fill('Browser unsubmitted');
     const scrollVal = () =>
@@ -1028,8 +1258,13 @@ async function admin() {
     await page.goBack();
     await ready(page, '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
+    await page.locator('.table-pager-page').getByText('2 / 3').waitFor();
     const restored = await page.evaluate(
-      () => JSON.parse(__routeTransitions.readState('admin-posts')!) as AdminPostsState,
+      () =>
+        (history.state?.yggAdminPosts ??
+          JSON.parse(
+            window.__routeTransitions?.readState('admin-posts') || '{}',
+          )) as AdminPostsState,
     );
     assert.deepEqual(
       {
@@ -1046,10 +1281,13 @@ async function admin() {
     await page.getByRole('button', { name: '退出登录', exact: true }).click();
     await ready(page, '/login');
     const previousValues = await page.evaluate(
-      (id) => __routeTransitions.entries.get(id)?.values.size,
+      (id) => (id ? window.__routeTransitions?.entries.get(id)?.values.size : undefined),
       source.entry,
     );
     assert(previousValues === undefined || previousValues === 0);
+    const protectedPage = await page.request.get(`${BASE}/admin`, { maxRedirects: 0 });
+    assert.equal(protectedPage.status(), 302);
+    assert.equal(protectedPage.headers().location, '/login');
     console.log('PASS login-logout-clears-admin-history');
 
     await page.getByRole('link', { name: '去注册', exact: true }).click();
@@ -1078,6 +1316,33 @@ async function admin() {
         data.total = 60;
         await route.fulfill({ response, json: data });
       });
+      await page.route('**/admin/fragments/posts?**', async (route) => {
+        if (!paginationFixture) return route.fallback();
+        const currentPage = Number(new URL(route.request().url()).searchParams.get('page')) || 1;
+        const response = await route.fetch({ url: `${BASE}/admin/fragments/posts?page=1` });
+        const body = await page.evaluate(
+          ({ html, current }) => {
+            const doc = new DOMParser().parseFromString(html, 'text/html');
+            const table = doc.querySelector<HTMLElement>('[data-post-table]')!;
+            const row = table.querySelector<HTMLElement>('tbody tr')!;
+            const copy = Array.from({ length: 19 }, (_, i) => {
+              const next = row.cloneNode(true) as HTMLElement;
+              next.dataset.postId = String(900000 + i);
+              next.querySelector('a')!.textContent = `Browser-only row ${i}`;
+              return next;
+            });
+            row.parentElement!.replaceChildren(row, ...copy);
+            table.dataset.page = String(current);
+            table.dataset.total = '60';
+            table.querySelector('nav')!.innerHTML =
+              '<button type="button" data-post-action="next">下一页</button>' +
+              `<span class="table-pager-page">${current} / 3</span>`;
+            return table.outerHTML;
+          },
+          { html: await response.text(), current: currentPage },
+        );
+        await route.fulfill({ response, body });
+      });
       await page.route('**/api/get_post_preview*', async (route) => {
         const response = await route.fetch();
         const data = (await response.json()) as {
@@ -1097,6 +1362,11 @@ async function admin() {
 
 const SCENARIOS: Record<string, () => Promise<void>> = {
   public: main,
+  index: () =>
+    withScenario(async (state) => {
+      await runIndex(state);
+      assert.deepEqual(state.errors, []);
+    }),
   reduced: () => fallback({ name: 'reduced-motion', reducedMotion: 'reduce' }),
   unsupported: () => fallback({ name: 'unsupported-browser', unsupported: true }),
   mobile,

@@ -1,61 +1,86 @@
 //! 文章详情与首页目录预览查询接口。
 //!
-//! 提供按 id（管理员）、按 slug（公开，含上下篇导航）、管理员预览（含草稿）以及
-//! 首页最新一篇目录预览四种读接口。
-//! Leptos server function，注册在 `/api` 路径下。
+//! 读取公开文章与首页最新目录。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
+use std::sync::Arc;
+use tokio_postgres::types::Type;
 
-#[cfg(feature = "server")]
-use super::helpers::{get_current_admin_user, row_to_post_full};
-#[cfg(feature = "server")]
-use super::queries::{self, POST_TAGS_AGG, POST_TAGS_FROM};
-#[cfg(feature = "server")]
-use super::types::OUTLINE_PREVIEW_LIMIT;
-use super::types::{PostOutline, PublicPostResponse, SinglePostResponse};
-#[cfg(feature = "server")]
+use super::helpers::{post_reading_stats, row_to_post_full};
+use super::queries::POST_TAGS_FROM;
+use super::types::PublicPostResponse;
+use super::types::{PostOutline, OUTLINE_PREVIEW_LIMIT};
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
+use crate::models::share::PostShareCard;
 use crate::models::{post::Post, public_post::PublicPost};
 
-/// 根据文章 id 获取详情（admin 权限，不缓存）。
-#[server(GetPostById, endpoint = "get_post_by_id", input = leptos::server_fn::codec::Json)]
-pub async fn get_post_by_id(post_id: i32) -> Result<SinglePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let post = queries::fetch_post_by_id(&client, post_id, None).await?;
-    Ok(SinglePostResponse { post })
+/// 生成分享图只需卡片文字。未缓存的旧文章即使没有 HTML，也只在需要时读取源码计算时长。
+pub(crate) async fn load_post_share_card(slug: &str) -> Result<Option<PostShareCard>, AppError> {
+    let (generation, card) = crate::cache::get_post_share_card(slug).await;
+    if card.is_some() {
+        return Ok(card);
+    }
+    let (_, cached) = crate::cache::get_post_by_slug(slug).await;
+    let card = match cached {
+        Some(post) => Some(PostShareCard::from_public_post(&post)),
+        None => read_post_share_card(slug).await?,
+    };
+    if let Some(card) = &card {
+        crate::cache::set_post_share_card(generation, slug, card.clone()).await;
+    }
+    Ok(card)
 }
 
-/// 旧客户端的公开文章详情接口，返回包含 Markdown 的完整响应。
-#[server(GetPostBySlug, endpoint = "get_post_by_slug", input = leptos::server_fn::codec::Json)]
-pub async fn get_post_by_slug(slug: String) -> Result<SinglePostResponse, ApiError> {
-    Ok(SinglePostResponse {
-        post: read_published_post(&slug, true).await?,
+async fn read_post_share_card(slug: &str) -> Result<Option<PostShareCard>, AppError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let row = client
+        .query_typed_opt(
+            "SELECT title, summary, COALESCE(published_at, created_at) AS date, word_count, reading_time,
+                    CASE WHEN word_count <= 0 OR reading_time <= 0 THEN content_md END AS content_md,
+                    (SELECT t.name FROM post_tags pt JOIN tags t ON t.id=pt.tag_id
+                     WHERE pt.post_id=p.id AND t.name<>'' ORDER BY pt.tag_id LIMIT 1) AS tag
+             FROM posts p WHERE slug=$1 AND status='published' AND deleted_at IS NULL",
+            &[(&slug, Type::VARCHAR)],
+        )
+        .await
+        .map_err(AppError::query)?;
+    Ok(row.map(|row| {
+        let content_md: Option<&str> = row.get("content_md");
+        let (_, reading_time) = post_reading_stats(&row, content_md.unwrap_or_default());
+        PostShareCard::from_fields(
+            row.get("title"),
+            row.get("summary"),
+            row.get("date"),
+            reading_time,
+            row.get("tag"),
+        )
+    }))
+}
+
+/// 读取公开文章的投影。
+pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
+    Ok(PublicPostResponse {
+        post: load_public_post(&slug).await?.as_deref().cloned(),
     })
 }
 
-/// 阅读页使用独立协议，避免新部署破坏已打开页面的旧客户端。
-#[server(GetPublicPostBySlug, endpoint = "get_public_post_by_slug", input = leptos::server_fn::codec::Json)]
-pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
-    let (cache_gen, cached) = crate::cache::get_post_by_slug(&slug).await;
+/// 阅读页直接使用缓存中的正文，不复制整篇文章。
+pub(crate) async fn load_public_post(slug: &str) -> Result<Option<Arc<PublicPost>>, ApiError> {
+    let (cache_gen, cached) = crate::cache::get_post_by_slug(slug).await;
     if let Some(post) = cached {
-        return Ok(PublicPostResponse { post: Some(post) });
+        return Ok(Some(post));
     }
-    let post = read_published_post(&slug, false)
+    let post = read_published_post(slug)
         .await?
-        .map(PublicPost::from);
+        .map(|post| Arc::new(PublicPost::from(post)));
     if let Some(post) = &post {
-        crate::cache::set_post_by_slug(cache_gen, &slug, post.clone()).await;
+        crate::cache::set_post_by_slug(cache_gen, slug, Arc::clone(post)).await;
     }
-    Ok(PublicPostResponse { post })
+    Ok(post)
 }
 
-#[cfg(feature = "server")]
-async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Option<Post>, AppError> {
+async fn read_published_post(slug: &str) -> Result<Option<Post>, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
     // 阅读页只在旧数据缺少渲染结果或阅读统计时读取 Markdown。
@@ -64,12 +89,12 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
             &format!(
                 "SELECT
                     p.id, p.author_id, p.title, p.slug, p.summary,
-                    CASE WHEN $2 OR p.content_html IS NULL OR p.word_count <= 0 OR p.reading_time <= 0
+                    CASE WHEN p.content_html IS NULL OR p.word_count <= 0 OR p.reading_time <= 0
                          THEN p.content_md END AS content_md,
                     p.content_html, p.toc_html,
                     p.status, p.published_at, p.created_at, p.updated_at, p.cover_image,
                     p.word_count, p.reading_time,
-                    {POST_TAGS_AGG},
+                    COALESCE(array_agg(t.name ORDER BY pt.tag_id) FILTER (WHERE t.name IS NOT NULL), '{{}}') AS tags,
                     prev.title AS prev_title, prev.slug AS prev_slug,
                     next.title AS next_title, next.slug AS next_slug
                  {POST_TAGS_FROM}
@@ -94,7 +119,7 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
                  WHERE p.slug = $1 AND p.status = 'published' AND p.deleted_at IS NULL
                  GROUP BY p.id, prev.title, prev.slug, next.title, next.slug"
             ),
-            &[&slug, &include_markdown],
+            &[&slug],
         )
         .await
         .map_err(AppError::query)?;
@@ -105,20 +130,10 @@ async fn read_published_post(slug: &str, include_markdown: bool) -> Result<Optio
     }
 }
 
-/// 管理员按 slug 预览文章（含草稿），不缓存、不带上下篇导航。
-#[server(GetPostPreview, endpoint = "get_post_preview", input = leptos::server_fn::codec::Json)]
-pub async fn get_post_preview(slug: String) -> Result<SinglePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    let post = queries::fetch_post_by_slug(&client, &slug, false).await?;
-    Ok(SinglePostResponse { post })
-}
-
 /// 获取最新一篇已发布文章的目录预览；没有文章或文章没有小节时返回 `None`。
 ///
 /// 排序与 `list_published_posts` 一致，前台再用 slug 核对首篇，防止两次读取之间
 /// 有新文章发布造成错配。
-#[server(LatestPostOutline, endpoint = "latest_post_outline", input = leptos::server_fn::codec::Json)]
 pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
     let (cache_gen, cached) = crate::cache::get_latest_outline().await;
     if let Some(cached) = cached {
@@ -143,7 +158,6 @@ pub async fn latest_post_outline() -> Result<Option<PostOutline>, ApiError> {
     Ok(outline)
 }
 
-#[cfg(feature = "server")]
 fn outline_from_toc(slug: String, toc_html: &str) -> Option<PostOutline> {
     let sections = crate::utils::toc::toc_sections(toc_html, OUTLINE_PREVIEW_LIMIT);
     (sections.total > 0).then(|| PostOutline {
@@ -153,7 +167,7 @@ fn outline_from_toc(slug: String, toc_html: &str) -> Option<PostOutline> {
     })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -173,6 +187,37 @@ mod tests {
         assert_eq!(outline.total, 8);
         assert_eq!(outline.headings.len(), OUTLINE_PREVIEW_LIMIT);
         assert_eq!(outline.headings[0], "第 1 节");
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn share_card_matches_reader_without_stored_html() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users, tags RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role)
+                 VALUES (1, 'og_admin', 'og@example.com', 'unused', 'admin');
+                 INSERT INTO posts (id, author_id, title, slug, content_md, status, created_at)
+                 VALUES (1, 1, '带旧正文', 'old-card', '## 你好', 'published', '2026-05-01T00:00:00Z'),
+                        (2, 1, '草稿', 'draft-card', '正文', 'draft', '2026-05-01T00:00:00Z');
+                 INSERT INTO tags (id, name) VALUES (1, '第一项'), (2, '第二项');
+                 INSERT INTO post_tags (post_id, tag_id) VALUES (1, 2), (1, 1);",
+            )
+            .await;
+            crate::cache::invalidate_all_post_caches();
+            let card = load_post_share_card("old-card").await.unwrap().unwrap();
+            let post = load_public_post("old-card").await.unwrap().unwrap();
+            assert_eq!(card, PostShareCard::from_public_post(&post));
+            assert!(card.meta.ends_with("第一项"));
+            assert!(load_post_share_card("draft-card").await.unwrap().is_none());
+            client
+                .execute("UPDATE posts SET deleted_at=NOW() WHERE id=1", &[])
+                .await
+                .unwrap();
+            crate::cache::invalidate_all_post_caches();
+            assert!(load_post_share_card("old-card").await.unwrap().is_none());
+        });
     }
 
     #[test]
@@ -217,7 +262,7 @@ mod tests {
             let mut cur = Some("latest-d".to_string());
             while let Some(slug) = cur {
                 forward.push(slug.clone());
-                let post = read_published_post(&slug, false).await.unwrap().unwrap();
+                let post = read_published_post(&slug).await.unwrap().unwrap();
                 cur = post.prev_post.map(|n| n.slug);
             }
             assert_eq!(forward, expected);
@@ -227,7 +272,7 @@ mod tests {
             let mut cur = Some("null-c".to_string());
             while let Some(slug) = cur {
                 backward.push(slug.clone());
-                let post = read_published_post(&slug, false).await.unwrap().unwrap();
+                let post = read_published_post(&slug).await.unwrap().unwrap();
                 cur = post.next_post.map(|n| n.slug);
             }
             backward.reverse();

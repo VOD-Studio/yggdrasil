@@ -1,26 +1,12 @@
 name: CI
 
-# 流水线（2026 runner fallback + 原生多 runner 构建，零 QEMU）：
-# - 触发范围：pull_request、master push、v* tag、手动触发；其余分支 push 不触发（靠 PR 检查）。
-# - 受信任的 master push、tag 和 master 上的手动触发：x64 检查/amd64 构建优先尝试组织 self-hosted；
-#   runner 不可用、API 无权限或 runner group 未允许公开仓库时自动回退 ubuntu-latest。
-#   仓库变量 CI_RUNNER_MODE 可手动控制（Settings → Secrets and variables → Actions → Variables）：
-#     auto（默认/未设置）按上述探测；github 强制 GitHub-hosted；self-hosted 跳过探测直接用组织 runner。
-#     无论取值，PR 和非 master 的手动触发都不会使用 self-hosted。
-# - pull_request 和非 master 的手动触发始终使用 GitHub-hosted runner：本仓库公开，避免不受信任代码污染持久 runner。
-# - release/publish/deploy 保持 GitHub-hosted：这些 job 使用写权限或部署密钥，不把 secrets 带到持久 runner。
-# - arm64 构建保持 ubuntu-24.04-arm（组织 runner-1 是 X64，不能替代）。
-# - tag 推送：快速检查 → build-amd64（与 browser、release-split 并行）→ checks 全部通过后
-#   publish-amd64-ghcr + publish-runners → deploy-gate → deploy-xun/deploy-rua；
-#   同时 build-arm64 → release + publish-ghcr（同样需 checks）。
-# - master 上的 dispatch：快速检查 → build-amd64（与 browser、release-split 并行）→ checks 通过后
-#   publish-amd64-ghcr + publish-runners → deploy
-#   （不发 Release，不更新 latest 多架构清单）。
-# - 非 master 的 dispatch：只跑检查和 build-amd64。
-# - PR：只跑检查，不构建镜像。
+# master、2.0、PR 和手动触发都检查实际 amd64 发布包。镜像构建与源码检查并行。
+# v* tag 另做原生 arm64 构建，全部检查通过后才发 Release 和多架构镜像。
+# v* tag 或 master 手动触发也可以在 amd64 验收后部署。
+# Rust 与前端检查可在受信任的 ref 使用组织 self-hosted，构建和发布镜像使用独立的 GitHub-hosted runner。
 on:
   push:
-    branches: [master]
+    branches: [master, '2.0']
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -33,7 +19,7 @@ env:
   # 与 Dockerfile、Dockerfile.cross、Dockerfile.tools 的稳定版 Rust 镜像保持一致。
   RUST_TOOLCHAIN: '1.100'
 
-# tag 和 dispatch 的运行永不被取消；dispatch 与 master push 分到不同组，互不取消。
+# 新 push/PR 取消同分支旧检查，tag 与手动发布保留正在运行的作业。
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref_type == 'branch') }}
@@ -125,15 +111,7 @@ jobs:
           echo "::notice::x64 runner selected: $runner ($reason)"
 
   # ── 检查阶段：拆成 3 个并行 job（按工具链与产物共享切分）──
-  # 原 test job 串行跑 fmt/clippy/wasm/biome/test。cargo 对 target/ 持排他锁，同 job 内
-  # 并行无效；真正并行只能拆 job（多 runner）。按「能否真正并行 / 是否共享产物」切分：
-  #   test       — fmt + clippy + cargo test（clippy 只做 check（rmeta），不产出可链接产物，
-  #                cargo test 仍需编译；三步放同一 job 是为共享依赖缓存与 target/）
-  #   lint-js    — Biome + TypeScript + Vitest（仅 Bun，不装 Rust）
-  #   check-wasm — wasm32 check（hydrate feature + 独立 triple，与 server 产物不相交）
-  #   test-db    — 真实 PostgreSQL 回归（固定 GitHub-hosted，见下方说明）
-  # 两个 cargo job 用独立 cache key 后缀（-rust- / -wasm-），避免并行写同一 GHA cache key
-  # 每次 push / PR 都严格执行检查，失败即阻断下游构建与发布。
+  # 原生 Rust 代码与 Bun 前端分别检查，写缓存的任务只在主分支运行。
   test:
     needs: select_runner
     runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
@@ -148,7 +126,6 @@ jobs:
 
       # Swatinem/rust-cache：cache key 自动含 rustc 版本 + Cargo.lock hash，
       # 防止 toolchain 升级后命中过期缓存（旧手动方案会命中 → 全量重编）。
-      # prefix 区分 test（host target）与 check-wasm（wasm32 target），避免缓存互踩。仅 master 写缓存，PR/tag 只读。
       # test 与 test-db 共享 host-debug 缓存（同为 dev profile、默认 features、host target），只由本 job 写入。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
@@ -240,32 +217,10 @@ jobs:
       - name: Frontend tests
         run: cd libs && bun run test
 
-  check-wasm:
-    needs: select_runner
-    runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      # dtolnay/rust-toolchain：走 GitHub CDN，比 curl|sh 快 ~10-15s。
-      # CI runner 在美国/欧洲，不配 rsproxy（国内镜像从国外访问反而更慢）。
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
-        with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: wasm32-unknown-unknown
-          components: clippy
-
-      # Swatinem/rust-cache：prefix 与 test job（host target）隔离；仅 master 写缓存，PR/tag 只读。
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          prefix-key: wasm
-          save-if: ${{ github.ref == 'refs/heads/master' }}
-
-      # 浏览器目标的 clippy 同时完成编译检查（hydrate feature，无 server）。test job 的
-      # clippy 是原生 target，#[cfg(target_arch = "wasm32")] 门控的代码（含 src/bridges
-      # 的 wasm 子模块）完全不会被那边编译到，所以这里单独 lint。
-      - name: Clippy (wasm32 hydrate)
-        run: cargo clippy --locked --target wasm32-unknown-unknown --no-default-features --features hydrate -- -D warnings
+      - name: Release tooling regressions
+        run: |
+          bun test scripts/check-build.test.ts scripts/precompress.test.ts scripts/bench-statistics.test.ts
+          bun scripts/test-dev-assets.ts
 
   audit:
     runs-on: ubuntu-latest
@@ -295,6 +250,8 @@ jobs:
         run: actionlint -color
       - name: 双机接管回归
         run: python3 -B 'docs/双机主备/ha/test_controller.py'
+      - name: 部署镜像与旧资源回归
+        run: bash scripts/test-deploy-node-helpers.sh
 
   browser:
     runs-on: ubuntu-latest
@@ -304,8 +261,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: wasm32-unknown-unknown
-      # cargo-leptos 单独按版本缓存，禁止 rust-cache 缓存 ~/.cargo/bin，避免恢复旧版二进制。
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           prefix-key: browser
@@ -314,15 +269,6 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: libs/package.json
-      - name: Cache cargo-leptos
-        id: cargo-leptos-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-leptos
-          key: cargo-leptos-0.3.13-${{ runner.os }}-${{ runner.arch }}
-      - name: Install cargo-leptos
-        if: steps.cargo-leptos-cache.outputs.cache-hit != 'true'
-        run: make install-cargo-leptos
       - name: Install browser build tools
         run: |
           sudo apt-get update
@@ -341,7 +287,10 @@ jobs:
           docker build -t yggdrasil-runner-python:latest docker/runner-python
       - name: Isolated browser acceptance
         run: |
+          make test-browser BROWSER_SUITE=public-rpc
           make test-browser BROWSER_SUITE=smoke
+          REGRESSION_AUTH_NATIVE=1 make test-browser BROWSER_SUITE=auth
+          REGRESSION_PUBLIC_NATIVE=1 make test-browser BROWSER_SUITE=public-shell
           make test-browser BROWSER_SUITE=admin
           make test-browser BROWSER_SUITE=notes
           make test-browser BROWSER_SUITE=backup
@@ -356,41 +305,21 @@ jobs:
           name: browser-regressions
           path: target/regressions/
 
-  # ── release-split：真实 release 产物验收（分包、水合、SSR 缓存、滚动发布兜底、体积门槛）──
-  # make build 走与 Docker 相同的流水线（固定 nightly + build-std + cargo-leptos --split），
-  # test-release-split.ts 再起临时 PostgreSQL 与 release 服务端做 Playwright 断言。
-  # PR 也跑：体积门槛与分包粒度只有真实 release 构建才能验证。
-  # 与镜像构建并行；发布前由 checks 汇总把关。
-  release-split:
+  # 真实发布包在临时 PostgreSQL 和 Chromium 中验证路由、缓存和滚动兼容。
+  release-check:
+    needs: build-amd64
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          toolchain: ${{ env.RUST_TOOLCHAIN }}
-          targets: wasm32-unknown-unknown
-      - name: Install pinned nightly for the release WASM build
-        run: make wasm-toolchain
-      # cargo-leptos 单独按版本缓存，禁止 rust-cache 缓存 ~/.cargo/bin，避免恢复旧版二进制。
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          prefix-key: release-split
-          cache-bin: false
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          name: yggdrasil-x86_64-musl
+          path: ${{ runner.temp }}/musl
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version-file: libs/package.json
-      - name: Cache cargo-leptos
-        id: cargo-leptos-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cargo/bin/cargo-leptos
-          key: cargo-leptos-0.3.13-${{ runner.os }}-${{ runner.arch }}
-      - name: Install cargo-leptos
-        if: steps.cargo-leptos-cache.outputs.cache-hit != 'true'
-        run: make install-cargo-leptos
-      - name: Install release build tools
+      - name: Install browser acceptance tools
         run: |
           sudo apt-get update
           sudo apt-get install -y postgresql-common
@@ -400,32 +329,26 @@ jobs:
           cd libs
           bun install --frozen-lockfile
           bun run playwright install --with-deps chromium
-      - name: Release tooling regressions
+      - name: Extract release candidate
         run: |
-          bun test scripts/check-build.test.ts scripts/precompress.test.ts scripts/bench-statistics.test.ts
-          bun scripts/test-dev-assets.ts
-      - name: Release build (no warnings or errors)
-        run: bun scripts/check-build.ts
-      - name: Release split acceptance
-        run: bun scripts/test-release-split.ts
+          mkdir -p "$RUNNER_TEMP/candidate"
+          tar -xzf "$RUNNER_TEMP/musl/yggdrasil-x86_64-musl.tar.gz" -C "$RUNNER_TEMP/candidate"
+          mv "$RUNNER_TEMP/candidate/yggdrasil" "$RUNNER_TEMP/candidate/server"
+      - name: Release acceptance
+        env:
+          RELEASE_OUT: ${{ runner.temp }}/candidate
+        run: bun scripts/test-release.ts
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
-          name: release-split-regressions
+          name: release-check-regressions
           path: target/regressions/
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        if: always()
-        with:
-          name: release-build-log
-          path: target/build.log
-
   # ── checks：汇总全部检查，所有发布类 job 只经它放行 ──
-  # 镜像构建只等 5 分钟内的快速检查，与 browser/release-split 并行。
   # !cancelled()：有检查失败时本 job 仍然运行并明确失败，而不是被跳过；
   # 被跳过的 job 在分支保护里会被视为通过。
   checks:
     if: ${{ !cancelled() }}
-    needs: [test, test-db, lint-js, check-wasm, audit, lint-workflows, browser, release-split]
+    needs: [test, test-db, lint-js, audit, lint-workflows, browser, release-check]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -440,19 +363,13 @@ jobs:
           fi
           echo "全部检查通过"
 
-  # ── build-amd64：Docker in-container 全量构建（libs/WASM/rustdoc/静态 musl server）──
+  # ── build-amd64：Docker in-container 全量构建（静态资源、rustdoc 与 musl 程序）──
   # GitHub x86_64 runner，原生 Dockerfile（非 Dockerfile.cross），宿主仅需 Docker。
-  # PR 之外的每次运行都跑（= 编译验证）。只等快速检查，与 browser/release-split 并行；
-  # 它不是发布门禁，门禁是 checks。用 cargo-chef + GHA 层缓存（只由 master 写入）：
-  # 依赖不变时 cooker 层 cache-hit(秒级),cargo build 只编 app(~2min)。
+  # 各事件都编译一次，再从同一镜像提取发布包。只在可发布的事件上保留镜像归档。
   build-amd64:
-    runs-on: ${{ fromJSON(needs.select_runner.outputs.runner) }}
-    needs: [select_runner, test, test-db, lint-js, check-wasm, audit, lint-workflows]
+    # 镜像归档使用固定本地 tag。独立 daemon 保证并发运行互不覆盖。
+    runs-on: ubuntu-latest
     timeout-minutes: 60
-    # PR 不构建完整镜像，仅靠检查 job 做门槛，省下 CI 分钟与 GHA 缓存配额。
-    # master push、tag、任意分支手动触发都构建（= 编译验证）；
-    # tag/master 手动触发时此 job 是 release/publish/deploy 的必需前置（与 checks 一起），一定运行。
-    if: github.event_name != 'pull_request'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -470,11 +387,9 @@ jobs:
 
       # build-push-action 会把 ACTIONS_RUNTIME_TOKEN / ACTIONS_RESULTS_URL 交给 BuildKit，
       # type=gha 层缓存才生效；在 run: 里直调 buildx 拿不到这两个变量，缓存参数会被静默忽略。
-      # 只在 master 写缓存：tag 和其他分支写入的缓存，别的 ref 读不到，只会占用 10 GB 配额。
+      # master 与迁移分支 2.0 的 push 填充缓存。PR 和 tag 只读取可见缓存。
       # ignore-error：缓存服务限流时不让镜像构建失败。
-      # provenance/sbom 关闭：--load 进 docker 镜像库需要单架构镜像，来源证明由
-      # publish 阶段的 attest-build-provenance 生成。不上传构建记录 artifact（release
-      # job 会下载全部 artifact）。
+      # --load 需要单架构镜像，来源证明由 publish 阶段生成。
       - name: Build amd64 image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         env:
@@ -491,7 +406,7 @@ jobs:
             YGG_BUILD_GIT_HASH=${{ steps.git.outputs.hash }}
             YGG_BUILD_GIT_COMMIT_DATE=${{ steps.git.outputs.date }}
           cache-from: type=gha,scope=amd64
-          cache-to: ${{ github.ref == 'refs/heads/master' && 'type=gha,scope=amd64,mode=max,ignore-error=true' || '' }}
+          cache-to: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/2.0') && 'type=gha,scope=amd64,mode=max,ignore-error=true' || '' }}
 
       - name: Verify image architecture
         run: |
@@ -499,66 +414,50 @@ jobs:
           echo "image arch: $arch"
           [ "$arch" = "amd64" ] || { echo "expected amd64"; exit 1; }
 
-      # 镜像启动冒烟测试：编译只证明"能 build"，这里验证容器真的能启动。
-      # scratch 镜像无 Postgres，容器会在 ensure_database() 阶段失败(预期)。
-      # 设 MIGRATE_STARTUP_TIMEOUT_SECS=2 让它 ~2s 内快速失败(而非默认 30s 重试)。
-      # 验证两点：(1) 启动横幅 "running database migrations" → 二进制可执行、
-      #   tracing/build_info 初始化正常、镜像架构匹配；(2) "failed to ensure target
-      #   database exists" → 启动流程完整走到 DB 连接阶段(非更早的 config panic)。
       - name: Smoke test (container boot)
-        run: |
-          docker run -d --name smoke -e MIGRATE_STARTUP_TIMEOUT_SECS=2 yggdrasil:amd64
-          # 轮询容器退出(已设 2s 超时，最多再等 10s 兜底网络/调度延迟)
-          for _ in $(seq 1 10); do
-            [ "$(docker inspect -f '{{.State.Status}}' smoke 2>/dev/null)" = "exited" ] && break
-            sleep 1
-          done
-          docker logs smoke 2>&1 | tee /tmp/smoke.log
-          echo "container exit code: $(docker inspect -f '{{.State.ExitCode}}' smoke)"
-          docker rm -f smoke >/dev/null
-          grep -q "running database migrations" /tmp/smoke.log \
-            || { echo "::error::启动横幅缺失，二进制可能无法启动或架构不匹配"; exit 1; }
-          grep -q "failed to ensure target database exists" /tmp/smoke.log \
-            || { echo "::error::未到达 DB 连接阶段，可能存在更早的配置 panic"; exit 1; }
-          echo "smoke: 镜像可启动，初始化流程完整(无 Postgres 时 exit 1 属预期)"
+        run: bash scripts/test-container-boot.sh yggdrasil:amd64
 
       # tag 成 localhost/yggdrasil:latest 后导出（服务器 load 后即此名）。
       - name: Save amd64 image artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+        shell: bash
         run: |
           docker tag yggdrasil:amd64 localhost/yggdrasil:latest
           mkdir -p /tmp/out
-          docker save localhost/yggdrasil:latest | gzip > /tmp/out/yggdrasil-amd64.tar.gz
+          docker save localhost/yggdrasil:latest | gzip -1 > /tmp/out/yggdrasil-amd64.tar.gz
           ls -lh /tmp/out/yggdrasil-amd64.tar.gz
 
       - name: Upload amd64 image artifact
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: yggdrasil-amd64-image
           path: /tmp/out/yggdrasil-amd64.tar.gz
+          compression-level: 0
+          overwrite: true
           retention-days: 3
           if-no-files-found: error
 
-      # tag 推送时提取 x86_64 musl 静态二进制及配套的 hash.txt、public/（供 release 发布）。
+      # 此归档用于 Chromium 验收，也作为 tag 的 Linux 下载包原样发布。
       # docker create + docker cp 不必启动容器即可拷贝这些文件。
       - name: Extract x86_64 musl binary
-        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
         run: |
           mkdir -p /tmp/musl
           id=$(docker create yggdrasil:amd64)
           trap 'docker rm "$id" >/dev/null' EXIT
           docker cp "$id:/app/server" /tmp/musl/yggdrasil
-          docker cp "$id:/app/hash.txt" /tmp/musl/hash.txt
           docker cp "$id:/app/public" /tmp/musl/public
-          test -s /tmp/musl/hash.txt
-          tar czf /tmp/musl/yggdrasil-x86_64-musl.tar.gz -C /tmp/musl yggdrasil hash.txt public
+          tar -cf - -C /tmp/musl yggdrasil public | gzip -1 > /tmp/musl/yggdrasil-x86_64-musl.tar.gz
           ls -lh /tmp/musl/yggdrasil-x86_64-musl.tar.gz
 
       - name: Upload musl binary artifact
-        if: startsWith(github.ref, 'refs/tags/')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: yggdrasil-x86_64-musl
           path: /tmp/musl/yggdrasil-x86_64-musl.tar.gz
+          compression-level: 0
+          overwrite: true
           retention-days: 3
           if-no-files-found: error
 
@@ -572,6 +471,8 @@ jobs:
     if: >-
       (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
       || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master')
+    outputs:
+      digest: ${{ steps.push.outputs.digest }}
     permissions:
       packages: write
       attestations: write
@@ -595,6 +496,7 @@ jobs:
 
       - name: Push amd64 deployment tag
         id: push
+        shell: bash
         env:
           OWNER: ${{ github.repository_owner }}
         run: |
@@ -604,11 +506,12 @@ jobs:
           TAG="sha-${SHA}-amd64"
           docker tag localhost/yggdrasil:latest "${IMAGE}:${TAG}"
           docker image inspect "${IMAGE}:${TAG}" --format '{{.Architecture}}' | grep -qx amd64
-          docker push "${IMAGE}:${TAG}"
+          docker push "${IMAGE}:${TAG}" | tee "$RUNNER_TEMP/amd64-push.log"
           echo "==> pushed ${IMAGE}:${TAG} (amd64 deployment image)"
-          digest="$(docker image inspect "${IMAGE}:${TAG}" --format '{{index .RepoDigests 0}}')"
+          digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p' "$RUNNER_TEMP/amd64-push.log")"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无法读取已发布镜像摘要"; exit 1; }
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "digest=${digest#*@}" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -622,7 +525,6 @@ jobs:
   # 比 QEMU 交叉编译快 4-8 倍。仅 tag 推送时运行（省 CI 分钟）。
   build-arm64:
     runs-on: ubuntu-24.04-arm
-    needs: [test, test-db, lint-js, check-wasm, audit, lint-workflows]
     timeout-minutes: 60
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     steps:
@@ -652,28 +554,14 @@ jobs:
           echo "image arch: $arch"
           [ "$arch" = "arm64" ] || { echo "expected arm64"; exit 1; }
 
-      # 镜像启动冒烟测试（同 build-amd64）：arm64 runner 原生执行，不需要 QEMU。
       - name: Smoke test (container boot)
-        run: |
-          docker run -d --name smoke -e MIGRATE_STARTUP_TIMEOUT_SECS=2 yggdrasil:arm64
-          # 轮询容器退出(已设 2s 超时，最多再等 10s 兜底网络/调度延迟)
-          for _ in $(seq 1 10); do
-            [ "$(docker inspect -f '{{.State.Status}}' smoke 2>/dev/null)" = "exited" ] && break
-            sleep 1
-          done
-          docker logs smoke 2>&1 | tee /tmp/smoke.log
-          echo "container exit code: $(docker inspect -f '{{.State.ExitCode}}' smoke)"
-          docker rm -f smoke >/dev/null
-          grep -q "running database migrations" /tmp/smoke.log \
-            || { echo "::error::启动横幅缺失，二进制可能无法启动或架构不匹配"; exit 1; }
-          grep -q "failed to ensure target database exists" /tmp/smoke.log \
-            || { echo "::error::未到达 DB 连接阶段，可能存在更早的配置 panic"; exit 1; }
-          echo "smoke: 镜像可启动，初始化流程完整(无 Postgres 时 exit 1 属预期)"
+        run: bash scripts/test-container-boot.sh yggdrasil:arm64
 
       - name: Save arm64 image artifact
+        shell: bash
         run: |
           mkdir -p /tmp/out
-          docker save yggdrasil:arm64 | gzip > /tmp/out/yggdrasil-arm64.tar.gz
+          docker save yggdrasil:arm64 | gzip -1 > /tmp/out/yggdrasil-arm64.tar.gz
           ls -lh /tmp/out/yggdrasil-arm64.tar.gz
 
       - name: Upload arm64 image artifact
@@ -681,6 +569,8 @@ jobs:
         with:
           name: yggdrasil-arm64-image
           path: /tmp/out/yggdrasil-arm64.tar.gz
+          compression-level: 0
+          overwrite: true
           retention-days: 3
           if-no-files-found: error
 
@@ -699,9 +589,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Download all artifacts
+      - name: Download release artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
+          pattern: yggdrasil-*
           path: /tmp/assets
 
       # 整理产物到统一目录 + 打印清单。
@@ -757,41 +648,29 @@ jobs:
 
   # ── publish-ghcr：合并 amd64 + arm64 为多架构 manifest 推 GHCR（归档）──
   # 每次 tag 归档一个多架构 manifest，tag 命名 latest(最新) / vX.Y.Z(git tag) /
-  # sha-xxxxxxx(可追溯某次构建)。部署不等待本 job，而使用 publish-amd64-ghcr
-  # 已发布的 commit 专属 amd64 tag；本 job 仅负责多架构镜像归档。
+  # sha-xxxxxxx(可追溯某次构建)。部署使用 publish-amd64-ghcr 输出的 amd64 摘要。
   # buildx imagetools create 合并(从 registry 引用，同时打全部 tag) 并附加来源证明。
   # latest 只在本 tag 是最新 v* tag 时更新；运行期间新推了更新的 tag 也能识别。
   publish-ghcr:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    needs: [build-amd64, build-arm64, checks]
+    needs: [publish-amd64-ghcr, build-arm64]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       packages: write
       attestations: write
       id-token: write
     steps:
-      - name: Download image artifacts
+      - name: Download arm64 image artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          pattern: yggdrasil-*-image
+          name: yggdrasil-arm64-image
           path: /tmp/img
 
-      # amd64 artifact 内 tag 为 localhost/yggdrasil:latest(服务器 load 后即此名)，
-      # arm64 artifact 内 tag 为 yggdrasil:arm64。load 后统一 retag 成 yggdrasil:<arch>，
-      # 便于后续 manifest create 引用。
-      - name: Load and retag per-arch images
+      - name: Load arm64 image
         run: |
-          docker load --input /tmp/img/yggdrasil-amd64-image/yggdrasil-amd64.tar.gz
-          docker load --input /tmp/img/yggdrasil-arm64-image/yggdrasil-arm64.tar.gz
-          docker tag localhost/yggdrasil:latest yggdrasil:amd64
-          echo "--- loaded images ---"
-          docker image ls --format 'table {{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}'
-          # .Architecture 属镜像 config 字段，docker image ls 的 imageContext 无此字段，
-          # 必须用 docker image inspect 取（与 build job 的 Verify image architecture 一致）。
-          echo "--- arch verification ---"
-          docker image inspect yggdrasil:amd64 --format 'yggdrasil:amd64 -> {{.Architecture}}'
-          docker image inspect yggdrasil:arm64 --format 'yggdrasil:arm64 -> {{.Architecture}}'
+          docker load --input /tmp/img/yggdrasil-arm64.tar.gz
+          [[ "$(docker image inspect yggdrasil:arm64 --format '{{.Architecture}}')" == arm64 ]]
 
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -801,19 +680,22 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       # GHCR 镜像名必须全小写(owner DefectingCat → defectingcat)，否则 push 被拒。
-      # 推送顺序：先 push 两个单架构(sha 后缀唯一可追溯) → imagetools create 合并并打全部 tag。
+      # 复用部署作业已发布的 amd64 摘要，只推 arm64 层，再合并两种架构。
       - name: Push multi-arch manifest to GHCR
         id: push
+        shell: bash
         env:
           OWNER: ${{ github.repository_owner }}
+          AMD64_DIGEST: ${{ needs.publish-amd64-ghcr.outputs.digest }}
         run: |
           OWNER="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
           IMAGE="ghcr.io/${OWNER}/yggdrasil"
           SHA="${GITHUB_SHA::7}"
-          docker tag yggdrasil:amd64 "${IMAGE}:sha-${SHA}-amd64"
+          [[ "$AMD64_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker tag yggdrasil:arm64 "${IMAGE}:sha-${SHA}-arm64"
-          docker push "${IMAGE}:sha-${SHA}-amd64"
-          docker push "${IMAGE}:sha-${SHA}-arm64"
+          docker push "${IMAGE}:sha-${SHA}-arm64" | tee "$RUNNER_TEMP/arm64-push.log"
+          arm64_digest="$(sed -nE 's/^.*digest: (sha256:[0-9a-f]{64}) size: [0-9]+$/\1/p' "$RUNNER_TEMP/arm64-push.log")"
+          [[ "$arm64_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           tags=(-t "${IMAGE}:sha-${SHA}" -t "${IMAGE}:${GITHUB_REF_NAME}")
           newest="$(git ls-remote --tags --refs "https://github.com/${GITHUB_REPOSITORY}.git" 'refs/tags/v*' \
             | sed 's#.*refs/tags/##' | sort -V | tail -n1)"
@@ -824,7 +706,7 @@ jobs:
             echo "::warning::${GITHUB_REF_NAME} 不是最新 tag（${newest}），不更新 latest"
           fi
           docker buildx imagetools create "${tags[@]}" \
-            "${IMAGE}:sha-${SHA}-amd64" "${IMAGE}:sha-${SHA}-arm64"
+            "${IMAGE}@${AMD64_DIGEST}" "${IMAGE}@${arm64_digest}"
           digest="$(docker buildx imagetools inspect "${IMAGE}:${GITHUB_REF_NAME}" --format '{{json .Manifest}}' | jq -r .digest)"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
@@ -959,7 +841,7 @@ jobs:
 
   # ── deploy-xun：从 GHCR 拉取 amd64 镜像后滚动重启（pull-based）──
   # 仅 push 新 tag（v*）或 master 上手动触发时运行，且需通过 deploy-gate（分支推送/PR 不部署）。
-  # 主应用由 publish-amd64-ghcr 提供当前 commit 的 amd64-only tag；runner 由
+  # 主应用由 publish-amd64-ghcr 提供已验收的 amd64 digest；runner 由
   # publish-runners 推入同一个公开 yggdrasil 包的 runner-* 标签。部署前必须确认每个
   # runner 已成功拉取或远端已有可用旧 tag；缺失时阻断 app 重启，避免 CI 绿但运行时报 404。
   # 两台按部署目录下的 ROLE 文件（primary|standby）区分角色：primary 拉镜像后
@@ -976,6 +858,9 @@ jobs:
       group: deploy-xun
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Configure SSH
         env:
           XUN_SSH_KEY: ${{ secrets.XUN_SSH_KEY }}
@@ -989,8 +874,9 @@ jobs:
           # 空闲连接；30s 加密通道探活，容 10 次未响应（约 5 分钟真断网才放弃）。
           cat > ~/.ssh/config <<'SSHCONF'
           Host *
-            ServerAliveInterval 30
-            ServerAliveCountMax 10
+            ConnectTimeout 10
+            ServerAliveInterval 15
+            ServerAliveCountMax 3
           SSHCONF
           chmod 600 ~/.ssh/config
           printf '%s\n' "$XUN_SSH_KEY" > ~/.ssh/id_ed25519
@@ -1028,71 +914,50 @@ jobs:
           XUN_PORT: ${{ secrets.XUN_PORT }}
           XUN_DEPLOY_DIR: ${{ secrets.XUN_DEPLOY_DIR }}
           OWNER: ${{ github.repository_owner }}
+          APP_DIGEST: ${{ needs.publish-amd64-ghcr.outputs.digest }}
           ROLE: ${{ steps.role.outputs.role }}
         run: |
           : "${XUN_USER:?secret XUN_USER 未设置}"
           port="${XUN_PORT:-29888}"
           dir="${XUN_DEPLOY_DIR:-/root/docker/yggdrasil}"
           owner="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          app_tag="sha-${GITHUB_SHA::7}-amd64"
-          ssh -p "$port" -o BatchMode=yes "${XUN_USER}@${XUN_HOST}" 'bash -s' "ghcr.io/${owner}" "${dir}" "${app_tag}" "${ROLE}" <<'REMOTE'
+          [[ "$APP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无有效的 amd64 镜像摘要"; exit 1; }
+          {
+          cat scripts/deploy-node-helpers.sh
+          cat <<'REMOTE'
           set -euo pipefail
           REG="$1"
           DIR="$2"
-          APP_TAG="$3"
+          APP_REF="$REG/yggdrasil@$3"
           ROLE="$4"
+          TICKET="$5"
 
           # 拉取之前记录当前运行镜像，任何失败点都能据此回滚到本次部署前的版本。
           # standby 没有运行中的 app，保留原记录。
           cd "$DIR"
+          lock_release_deploy
+          printf '%s\n' "$TICKET" > .release-deploy-ticket
           if [[ "$ROLE" == primary ]]; then
             prev_id="$(docker inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
             printf '%s\n' "$prev_id" > .previous-app-image
             echo "==> previous app image: ${prev_id:-<none>}"
+          else
+            prev_id="$(docker image inspect localhost/yggdrasil:latest --format '{{.Id}}' 2>/dev/null || true)"
           fi
 
-          # 带重试的拉取：xun(中国)访问 ghcr.io 偶发超时。
-          pull_retry() {
-            local img="$1" i
-            for i in 1 2 3; do
-              docker pull "$img" && return 0
-              echo "  pull retry $i/3: $img"
-              sleep 5
-            done
-            return 1
-          }
-
-          echo "==> [1/3] pull + tag amd64 app image ($APP_TAG)"
-          pull_retry "$REG/yggdrasil:$APP_TAG" \
-            || { echo "::error::app image pull failed: $REG/yggdrasil:$APP_TAG"; exit 1; }
-          docker tag "$REG/yggdrasil:$APP_TAG" localhost/yggdrasil:latest
-          docker image inspect localhost/yggdrasil:latest >/dev/null \
-            || { echo "::error::app image tag failed: localhost/yggdrasil:latest"; exit 1; }
+          # 限制整批拉取时间，为角色校验、重启和回滚留出作业时间。
+          pull_deadline=$((SECONDS + 720))
+          echo "==> [1/3] pull amd64 app image ($APP_REF)"
+          pull_release_image docker "$APP_REF" "$pull_deadline" \
+            || { echo "::error::app image pull failed: $APP_REF"; exit 1; }
 
           echo "==> [2/3] pull + tag runner images (required; missing images block deploy)"
-          missing=()
-          for img in base python node go rust bun; do
-            target="yggdrasil-runner-$img:latest"
-            if pull_retry "$REG/yggdrasil:runner-$img"; then
-              if docker tag "$REG/yggdrasil:runner-$img" "$target"; then
-                echo "  updated $target"
-              else
-                echo "  WARN: tag failed $target，检查远端已有 tag"
-              fi
-            else
-              echo "  WARN: pull failed yggdrasil:runner-$img，检查远端已有 tag"
-            fi
+          pull_release_runners docker "$REG" "" "$pull_deadline"
 
-            if ! docker image inspect "$target" >/dev/null 2>&1; then
-              missing+=("$target")
-              echo "  ERROR: runner image unavailable: $target"
-            fi
-          done
-          if ((${#missing[@]} > 0)); then
-            echo "::error::runner 镜像不可用：${missing[*]}；已阻止 app 重启"
-            exit 1
-          fi
-
+          [[ "$(cat ROLE)" == "$ROLE" ]]
+          expected_id="$(docker image inspect "$APP_REF" --format '{{.Id}}')"
+          retain_previous_public docker "$prev_id" "$expected_id" "$TICKET"
+          docker tag "$APP_REF" localhost/yggdrasil:latest
           if [[ "$ROLE" != primary ]]; then
             echo "==> standby：镜像已预拉，不启动 app"
             exit 0
@@ -1102,7 +967,6 @@ jobs:
           [[ "$(cat ROLE)" == primary ]]
           if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           docker compose --env-file .env up -d --no-deps --force-recreate app
-          expected_id="$(docker image inspect "$REG/yggdrasil:$APP_TAG" --format '{{.Id}}')"
           running_id="$(docker inspect yggdrasil-app --format '{{.Image}}')"
           if [[ "${expected_id#sha256:}" != "${running_id#sha256:}" ]]; then
             echo "::error::app container image mismatch: expected ${expected_id}, running ${running_id}"
@@ -1112,6 +976,8 @@ jobs:
 
           echo "==> pull-based xun deploy script done"
           REMOTE
+          } | ssh -p "$port" -o BatchMode=yes "${XUN_USER}@${XUN_HOST}" 'bash -s' \
+            "ghcr.io/${owner}" "$dir" "$APP_DIGEST" "$ROLE" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
       # 轮询内部健康端点（经 nginx-proxy 容器访问 app:3000），最多等约 60s。
       - name: Health check
@@ -1130,7 +996,7 @@ jobs:
           for i in $(seq 1 12); do
             echo "health probe #$i ..."
             if headers="$(ssh -p "$port" -o BatchMode=yes "${XUN_USER}@${XUN_HOST}" \
-                 'docker exec nginx-proxy curl -fsS -D - -o /dev/null http://yggdrasil-app:3000/readyz' 2>/dev/null)" \
+                 'docker exec nginx-proxy curl -fsS --max-time 3 -D - -o /dev/null http://yggdrasil-app:3000/readyz' 2>/dev/null)" \
               && printf '%s\n' "$headers" | tr -d '\r' \
                 | grep -Fqi "x-yggdrasil-hash: $expected_hash"; then
               ok=1
@@ -1147,45 +1013,54 @@ jobs:
       # 回滚只切换镜像，不会回退已经应用的数据库迁移：旧二进制会跳过库里已存在的新版本，
       # 能在新 schema 上启动，但业务兼容性是尽力而为；迁移与旧代码不兼容时只能人工处理。
       - name: Roll back on failure
-        if: failure() && steps.deploy.outcome != 'skipped' && steps.role.outputs.role == 'primary'
+        if: failure() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
         env:
           XUN_USER: ${{ secrets.XUN_USER }}
           XUN_HOST: ${{ secrets.XUN_HOST }}
           XUN_PORT: ${{ secrets.XUN_PORT }}
           XUN_DEPLOY_DIR: ${{ secrets.XUN_DEPLOY_DIR }}
+          ROLE: ${{ steps.role.outputs.role }}
         run: |
           port="${XUN_PORT:-29888}"
           dir="${XUN_DEPLOY_DIR:-/root/docker/yggdrasil}"
-          ssh -p "$port" -o BatchMode=yes "${XUN_USER}@${XUN_HOST}" 'bash -s' "$dir" <<'REMOTE'
+          {
+          cat scripts/deploy-node-helpers.sh
+          cat <<'REMOTE'
           set -euo pipefail
           cd "$1"
+          lock_release_deploy
+          [[ "$(cat .release-deploy-ticket 2>/dev/null || true)" == "$2" ]] || exit 0
+          [[ "$(cat ROLE)" == "$3" ]] || { echo "::error::节点角色已变化，请按当前角色确认回滚状态"; exit 1; }
+          restore_previous_public "$2"
+          [[ "$3" == primary ]] || exit 0
           prev="$(cat .previous-app-image 2>/dev/null || true)"
           running="$(docker inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
           [[ -n "$prev" ]] || { echo "::error::无上一版本镜像记录，无法回滚"; exit 1; }
-          if [[ "${prev#sha256:}" == "${running#sha256:}" ]]; then
-            echo "运行中即为上一版本镜像，无需回滚"; exit 0
-          fi
           docker image inspect "$prev" >/dev/null 2>&1 || { echo "::error::上一版本镜像 $prev 已不存在"; exit 1; }
           docker tag "$prev" localhost/yggdrasil:latest
+          if [[ "${prev#sha256:}" == "${running#sha256:}" ]]; then
+            echo "运行中即为上一版本镜像，无需重启"; exit 0
+          fi
           [[ "$(cat ROLE)" == primary ]]
           if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           docker compose --env-file .env up -d --no-deps --force-recreate app
           for i in $(seq 1 12); do
-            if docker exec nginx-proxy curl -fsS -o /dev/null http://yggdrasil-app:3000/readyz; then
+            if docker exec nginx-proxy curl -fsS --max-time 3 -o /dev/null http://yggdrasil-app:3000/readyz; then
               echo "::warning::已回滚到 $prev"; exit 0
             fi
             sleep 5
           done
           echo "::error::回滚到 $prev 后 /readyz 仍未就绪"; exit 1
           REMOTE
+          } | ssh -p "$port" -o BatchMode=yes "${XUN_USER}@${XUN_HOST}" 'bash -s' \
+            "$dir" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$ROLE"
 
   # 保留 deploy-rua 作业名及 RUA_* 接口，现有凭据指向 lxq。
   # ── deploy-rua：deploy-xun 结束后按 ROLE 部署 lxq ──
   # 平时 lxq 是 standby：只在 deploy-xun 成功后预拉 app 与 runner 镜像，使故障切换时启动的
   # 版本与 xun 运行中的一致；xun 失败回滚时保留旧镜像。lxq 为 primary（已故障切换）时不看
   # deploy-xun 结果，照常重建 app 并做健康检查。
-  # 受 repo 变量 RUA_DEPLOY_ENABLED=true 门控；未设则跳过。lxq 失败 best-effort，
-  # 不阻断发版作业。主应用使用 publish-amd64-ghcr 发布的 commit tag。
+  # RUA_DEPLOY_ENABLED=true 时启用。热备预拉失败写入摘要，主库部署失败会回滚并标记作业失败。
   # 所需 secrets：RUA_SSH_KEY / RUA_HOST / RUA_USER（启用后）、RUA_PORT（默认 29888）、
   # RUA_DEPLOY_DIR（默认 /root/docker/yggdrasil）、RUA_KNOWN_HOSTS（必填，拒绝 TOFU）。
   deploy-rua:
@@ -1204,6 +1079,9 @@ jobs:
       group: deploy-rua
       cancel-in-progress: false
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Configure SSH (lxq replica)
         env:
           RUA_SSH_KEY: ${{ secrets.RUA_SSH_KEY }}
@@ -1213,6 +1091,13 @@ jobs:
           : "${RUA_SSH_KEY:?secret RUA_SSH_KEY 未设置（已启用 RUA_DEPLOY_ENABLED）}"
           : "${RUA_HOST:?secret RUA_HOST 未设置}"
           mkdir -p ~/.ssh && chmod 700 ~/.ssh
+          cat > ~/.ssh/config <<'SSHCONF'
+          Host *
+            ConnectTimeout 10
+            ServerAliveInterval 15
+            ServerAliveCountMax 3
+          SSHCONF
+          chmod 600 ~/.ssh/config
           printf '%s\n' "$RUA_SSH_KEY" > ~/.ssh/id_ed25519_rua
           chmod 600 ~/.ssh/id_ed25519_rua
           : "${RUA_KNOWN_HOSTS:?secret RUA_KNOWN_HOSTS 未设置（拒绝 TOFU）}"
@@ -1242,76 +1127,56 @@ jobs:
       - name: Pull app and runner images to lxq and restart if primary
         id: deploy
         if: steps.role.outputs.role == 'primary' || needs.deploy-xun.result == 'success'
-        continue-on-error: true
+        continue-on-error: ${{ steps.role.outputs.role == 'standby' }}
         env:
           RUA_USER: ${{ secrets.RUA_USER }}
           RUA_HOST: ${{ secrets.RUA_HOST }}
           RUA_PORT: ${{ secrets.RUA_PORT }}
           RUA_DEPLOY_DIR: ${{ secrets.RUA_DEPLOY_DIR }}
           OWNER: ${{ github.repository_owner }}
+          APP_DIGEST: ${{ needs.publish-amd64-ghcr.outputs.digest }}
           ROLE: ${{ steps.role.outputs.role }}
         run: |
           : "${RUA_USER:?secret RUA_USER 未设置}"
           port="${RUA_PORT:-29888}"
           dir="${RUA_DEPLOY_DIR:-/root/docker/yggdrasil}"
           owner="$(echo "$OWNER" | tr '[:upper:]' '[:lower:]')"
-          app_tag="sha-${GITHUB_SHA::7}-amd64"
-          ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes \
-            "${RUA_USER}@${RUA_HOST}" 'bash -s' "ghcr.io/${owner}" "${dir}" "${app_tag}" "${ROLE}" <<'REMOTE'
+          [[ "$APP_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::无有效的 amd64 镜像摘要"; exit 1; }
+          {
+          cat scripts/deploy-node-helpers.sh
+          cat <<'REMOTE'
           set -euo pipefail
           REG="$1"
           DIR="$2"
-          APP_TAG="$3"
+          APP_REF="$REG/yggdrasil@$3"
           ROLE="$4"
+          TICKET="$5"
 
           # 拉取之前记录当前运行镜像，任何失败点都能据此回滚到本次部署前的版本。
           # standby 没有运行中的 app，保留原记录。
           cd "$DIR"
+          lock_release_deploy
+          printf '%s\n' "$TICKET" > .release-deploy-ticket
           if [[ "$ROLE" == primary ]]; then
             prev_id="$(podman inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
             printf '%s\n' "$prev_id" > .previous-app-image
             echo "==> previous app image: ${prev_id:-<none>}"
+          else
+            prev_id="$(podman image inspect localhost/yggdrasil:latest --format '{{.Id}}' 2>/dev/null || true)"
           fi
 
-          pull_retry() {
-            local img="$1" i
-            for i in 1 2 3; do
-              podman pull "$img" && return 0
-              echo "  pull retry $i/3: $img"
-              sleep 5
-            done
-            return 1
-          }
-
-          echo "==> [lxq] pull + tag amd64 app image ($APP_TAG)"
-          pull_retry "$REG/yggdrasil:$APP_TAG" \
-            || { echo "::error::lxq app image pull failed: $REG/yggdrasil:$APP_TAG"; exit 1; }
-          podman tag "$REG/yggdrasil:$APP_TAG" localhost/yggdrasil:latest
+          pull_deadline=$((SECONDS + 720))
+          echo "==> [lxq] pull amd64 app image ($APP_REF)"
+          pull_release_image podman "$APP_REF" "$pull_deadline" \
+            || { echo "::error::lxq app image pull failed: $APP_REF"; exit 1; }
 
           echo "==> [lxq] pull + tag runner images (required; missing images block deploy)"
-          missing=()
-          for img in base python node go rust bun; do
-            target="localhost/yggdrasil-runner-$img:latest"
-            if pull_retry "$REG/yggdrasil:runner-$img"; then
-              if podman tag "$REG/yggdrasil:runner-$img" "$target"; then
-                echo "  updated $target"
-              else
-                echo "  WARN: tag failed $target，检查远端已有 tag"
-              fi
-            else
-              echo "  WARN: pull failed yggdrasil:runner-$img，检查远端已有 tag"
-            fi
+          pull_release_runners podman "$REG" "localhost/" "$pull_deadline"
 
-            if ! podman image inspect "$target" >/dev/null 2>&1; then
-              missing+=("$target")
-              echo "  ERROR: runner image unavailable: $target"
-            fi
-          done
-          if ((${#missing[@]} > 0)); then
-            echo "::error::runner 镜像不可用：${missing[*]}；已阻止 app 重启"
-            exit 1
-          fi
-
+          [[ "$(cat ROLE)" == "$ROLE" ]]
+          expected_id="$(podman image inspect "$APP_REF" --format '{{.Id}}')"
+          retain_previous_public podman "$prev_id" "$expected_id" "$TICKET"
+          podman tag "$APP_REF" localhost/yggdrasil:latest
           if [[ "$ROLE" != primary ]]; then
             echo "==> [lxq] standby：镜像已预拉，不启动 app"
             exit 0
@@ -1321,7 +1186,6 @@ jobs:
           [[ "$(cat ROLE)" == primary ]]
           if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           podman compose --env-file .env up -d --no-deps --force-recreate app
-          expected_id="$(podman image inspect "$REG/yggdrasil:$APP_TAG" --format '{{.Id}}')"
           running_id="$(podman inspect yggdrasil-app --format '{{.Image}}')"
           if [[ "${expected_id#sha256:}" != "${running_id#sha256:}" ]]; then
             echo "::error::lxq app container image mismatch: expected ${expected_id}, running ${running_id}"
@@ -1330,12 +1194,13 @@ jobs:
           echo "  lxq running app image: ${running_id}"
           echo "==> pull-based lxq deploy script done"
           REMOTE
+          } | ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes \
+            "${RUA_USER}@${RUA_HOST}" 'bash -s' "ghcr.io/${owner}" "$dir" "$APP_DIGEST" "$ROLE" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 
-      # lxq 健康检查（经 nginx-proxy 容器访问 app:3000），最多等约 60s；best-effort。
+      # 只有承担主库角色的 lxq 启动应用并检查就绪状态。
       - name: Health check (lxq)
         id: health
         if: steps.role.outputs.role == 'primary'
-        continue-on-error: true
         env:
           RUA_USER: ${{ secrets.RUA_USER }}
           RUA_HOST: ${{ secrets.RUA_HOST }}
@@ -1349,7 +1214,7 @@ jobs:
           for i in $(seq 1 12); do
             echo "lxq health probe #$i ..."
             if headers="$(ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes "${RUA_USER}@${RUA_HOST}" \
-                 'podman exec nginx-proxy curl -fsS -D - -o /dev/null http://yggdrasil-app:3000/readyz' 2>/dev/null)" \
+                 'podman exec nginx-proxy curl -fsS --max-time 3 -D - -o /dev/null http://yggdrasil-app:3000/readyz' 2>/dev/null)" \
               && printf '%s\n' "$headers" | tr -d '\r' \
                 | grep -Fqi "x-yggdrasil-hash: $expected_hash"; then
               ok=1
@@ -1358,42 +1223,62 @@ jobs:
             fi
             sleep 5
           done
-          [ "$ok" = "1" ] || { echo "::warning::lxq /readyz 未就绪或运行版本不是 $expected_hash（不阻断作业）"; exit 1; }
+          [ "$ok" = "1" ] || { echo "::error::lxq /readyz 未就绪或运行版本不是 $expected_hash"; exit 1; }
           ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes "${RUA_USER}@${RUA_HOST}" \
             'podman ps --filter name=yggdrasil --format "{{.Names}}\t{{.Status}}"'
 
-      # 与 deploy-xun 同样回滚到部署前镜像（回滚不回退数据库迁移）。deploy/health 两步带
-      # continue-on-error，failure() 不会为真，因此改用 outcome 判断；本步骤同样 best-effort。
+      # 热备的预拉失败和主库的部署失败都需要恢复旧资源指针。
       - name: Roll back on failure (lxq)
-        if: steps.role.outputs.role == 'primary' && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure')
-        continue-on-error: true
+        if: ${{ !cancelled() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure') }}
+        continue-on-error: ${{ steps.role.outputs.role == 'standby' }}
         env:
           RUA_USER: ${{ secrets.RUA_USER }}
           RUA_HOST: ${{ secrets.RUA_HOST }}
           RUA_PORT: ${{ secrets.RUA_PORT }}
           RUA_DEPLOY_DIR: ${{ secrets.RUA_DEPLOY_DIR }}
+          ROLE: ${{ steps.role.outputs.role }}
         run: |
           port="${RUA_PORT:-29888}"
           dir="${RUA_DEPLOY_DIR:-/root/docker/yggdrasil}"
-          ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes "${RUA_USER}@${RUA_HOST}" 'bash -s' "$dir" <<'REMOTE'
+          {
+          cat scripts/deploy-node-helpers.sh
+          cat <<'REMOTE'
           set -euo pipefail
           cd "$1"
+          lock_release_deploy
+          [[ "$(cat .release-deploy-ticket 2>/dev/null || true)" == "$2" ]] || exit 0
+          [[ "$(cat ROLE)" == "$3" ]] || { echo "::error::节点角色已变化，请按当前角色确认回滚状态"; exit 1; }
+          restore_previous_public "$2"
+          [[ "$3" == primary ]] || exit 0
           prev="$(cat .previous-app-image 2>/dev/null || true)"
           running="$(podman inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
           [[ -n "$prev" ]] || { echo "::error::无上一版本镜像记录，无法回滚"; exit 1; }
-          if [[ "${prev#sha256:}" == "${running#sha256:}" ]]; then
-            echo "运行中即为上一版本镜像，无需回滚"; exit 0
-          fi
           podman image inspect "$prev" >/dev/null 2>&1 || { echo "::error::上一版本镜像 $prev 已不存在"; exit 1; }
           podman tag "$prev" localhost/yggdrasil:latest
+          if [[ "${prev#sha256:}" == "${running#sha256:}" ]]; then
+            echo "运行中即为上一版本镜像，无需重启"; exit 0
+          fi
           [[ "$(cat ROLE)" == primary ]]
           if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
           podman compose --env-file .env up -d --no-deps --force-recreate app
           for i in $(seq 1 12); do
-            if podman exec nginx-proxy curl -fsS -o /dev/null http://yggdrasil-app:3000/readyz; then
+            if podman exec nginx-proxy curl -fsS --max-time 3 -o /dev/null http://yggdrasil-app:3000/readyz; then
               echo "::warning::已回滚到 $prev"; exit 0
             fi
             sleep 5
           done
           echo "::error::回滚到 $prev 后 /readyz 仍未就绪"; exit 1
           REMOTE
+          } | ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes "${RUA_USER}@${RUA_HOST}" 'bash -s' \
+            "$dir" "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$ROLE"
+
+      - name: Report lxq prefetch
+        if: ${{ !cancelled() && steps.role.outputs.role == 'standby' }}
+        env:
+          PREFETCH: ${{ steps.deploy.outcome }}
+        run: |
+          case "$PREFETCH" in
+            success) echo 'lxq 热备已预拉应用镜像。' ;;
+            skipped) echo 'xun 部署未成功，lxq 保留原镜像。' ;;
+            *) echo '::warning::lxq 热备预拉失败，请检查镜像拉取日志。' ;;
+          esac | tee -a "$GITHUB_STEP_SUMMARY"

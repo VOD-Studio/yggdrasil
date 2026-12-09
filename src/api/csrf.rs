@@ -6,13 +6,10 @@
 //! 2. 顶级 GET 导航时 Lax 会带 cookie，GET 下载类接口（数据导出）可被跨站触发。
 //! 因此对所有写请求叠加 Origin 校验作为纵深防御；GET 下载类接口另挂
 //! [`crate::api::csrf::same_origin_read_middleware`]。
-//! 仅在 `feature = "server"` 时编译。
 
-#[cfg(feature = "server")]
 use axum::http::{HeaderMap, Method, Request};
 
 /// 判断请求是否需要 CSRF 校验：非简单方法（POST/PUT/PATCH/DELETE）需要。
-#[cfg(feature = "server")]
 fn is_write_method(method: &Method) -> bool {
     matches!(
         method,
@@ -21,7 +18,6 @@ fn is_write_method(method: &Method) -> bool {
 }
 
 /// 启动时检查 `APP_BASE_URL`：未配置时回退比对 `Host` 头，反代若不锁定 Host 存在绕过风险。
-#[cfg(feature = "server")]
 pub fn warn_if_app_base_url_unset() {
     if app_base_url_is_set() {
         return;
@@ -34,7 +30,6 @@ pub fn warn_if_app_base_url_unset() {
 }
 
 /// `APP_BASE_URL` 是否已设置为非空值。纯函数，便于测试。
-#[cfg(feature = "server")]
 fn app_base_url_is_set() -> bool {
     std::env::var("APP_BASE_URL")
         .ok()
@@ -43,7 +38,6 @@ fn app_base_url_is_set() -> bool {
 }
 
 /// 从 `scheme://host[:port][/path][?query]` 提取标准化 origin，省略默认端口（80/443）。
-#[cfg(feature = "server")]
 fn normalize_origin(input: &str) -> String {
     let (scheme, rest) = match input.split_once("://") {
         Some(pair) => pair,
@@ -53,7 +47,6 @@ fn normalize_origin(input: &str) -> String {
 }
 
 /// 从 `host[:port][/path]` 取出 `host[:port]`，省略默认端口（80/443）。
-#[cfg(feature = "server")]
 fn normalize_authority(input: &str) -> &str {
     let authority = match input.split_once('/') {
         Some((auth, _)) => auth,
@@ -68,7 +61,6 @@ fn normalize_authority(input: &str) -> &str {
 /// 从请求头解析来源站点（Origin 优先，回退 Referer）。
 ///
 /// 返回标准化的 `scheme://host[:port]`。两者都缺失时返回 None（视为不可信）。
-#[cfg(feature = "server")]
 fn extract_origin(headers: &HeaderMap) -> Option<String> {
     if let Some(origin) = headers.get(axum::http::header::ORIGIN) {
         return origin.to_str().ok().map(normalize_origin);
@@ -80,7 +72,6 @@ fn extract_origin(headers: &HeaderMap) -> Option<String> {
 }
 
 /// 本站来源的判定依据。
-#[cfg(feature = "server")]
 enum TrustedSource {
     /// 配置了 APP_BASE_URL：来源必须与它的 origin 完全相同（含协议）。
     Origin(String),
@@ -95,7 +86,6 @@ enum TrustedSource {
 ///
 /// 返回 None 表示无法确定本站来源；写请求在这种情况下会被拒绝，
 /// 避免在来源头缺失时把 cookie-auth 请求当作可信请求。
-#[cfg(feature = "server")]
 async fn trusted_source(headers: &HeaderMap) -> Option<TrustedSource> {
     let base = crate::api::settings::runtime_security_settings()
         .await
@@ -111,7 +101,6 @@ async fn trusted_source(headers: &HeaderMap) -> Option<TrustedSource> {
 ///
 /// cookie-auth 写请求必须同时拥有可确定的本站来源与来源头；
 /// 任一缺失都拒绝，避免 `Origin`/`Referer` 被剥离时形成 CSRF fail-open。
-#[cfg(feature = "server")]
 fn origin_matches(trusted: Option<&TrustedSource>, incoming: Option<&str>) -> bool {
     match (trusted, incoming) {
         (Some(TrustedSource::Origin(origin)), Some(incoming)) => origin == incoming,
@@ -129,14 +118,12 @@ fn origin_matches(trusted: Option<&TrustedSource>, incoming: Option<&str>) -> bo
 /// `Sec-Fetch-Site`：仅 `same-origin` 可信；`same-site` 包含兄弟子域，`cross-site`
 /// 是跨站，`none` 是地址栏/书签直开，本站 UI 不会产生，一律拒绝。
 /// 返回 None 表示请求不带该头（旧浏览器或非浏览器客户端）。
-#[cfg(feature = "server")]
 fn fetch_site_is_same_origin(headers: &HeaderMap) -> Option<bool> {
     headers
         .get("sec-fetch-site")
         .map(|v| v.as_bytes() == b"same-origin")
 }
 
-#[cfg(feature = "server")]
 fn forbidden() -> axum::response::Response {
     axum::response::Response::builder()
         .status(axum::http::StatusCode::FORBIDDEN)
@@ -148,7 +135,6 @@ fn forbidden() -> axum::response::Response {
 ///
 /// 对写方法校验请求来源等于本站；不匹配返回 403。GET/OPTIONS 等放行。
 /// 拿不到本站 origin 或请求来源时拒绝写请求。
-#[cfg(feature = "server")]
 pub async fn csrf_middleware(
     req: Request<axum::body::Body>,
     next: axum::middleware::Next,
@@ -169,7 +155,6 @@ pub async fn csrf_middleware(
 ///
 /// 优先看 `Sec-Fetch-Site`；不带该头时回退到与写请求相同的 Origin/Referer 校验，
 /// 来源缺失同样拒绝。只挂在需要的路由上，不影响普通页面 GET。
-#[cfg(feature = "server")]
 pub async fn same_origin_read_middleware(
     req: Request<axum::body::Body>,
     next: axum::middleware::Next,
@@ -188,7 +173,7 @@ pub async fn same_origin_read_middleware(
     next.run(req).await
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use axum::http::{header, HeaderMap, HeaderValue, Method};

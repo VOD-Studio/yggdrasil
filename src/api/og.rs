@@ -7,7 +7,6 @@
 //! `spawn_blocking` 并限制同时渲染数。文章不存在或渲染失败时回退为站点图；站点
 //! 标语缺字时改用默认标语，保证总能返回一张图。地址里的 `?v=` 只用于让外部缓存
 //! 换图，服务端不读取。
-#![cfg(feature = "server")]
 
 use std::hash::{Hash, Hasher};
 use std::sync::LazyLock;
@@ -57,7 +56,11 @@ pub async fn post_image(Path(file): Path<String>) -> Response {
     let Some(slug) = file.strip_suffix(".png") else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    match post_card(slug).await {
+    match crate::api::posts::load_post_share_card(slug)
+        .await
+        .ok()
+        .flatten()
+    {
         Some(card) => match cached_render(Card::Post(card)).await {
             Ok(png) => return png_response(png, CACHE_CONTROL),
             Err(e) => tracing::warn!(slug, "文章分享图渲染失败，回退站点图：{e}"),
@@ -71,14 +74,6 @@ pub async fn post_image(Path(file): Path<String>) -> Response {
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
-}
-
-async fn post_card(slug: &str) -> Option<PostShareCard> {
-    let response = crate::api::posts::get_public_post_by_slug(slug.to_string())
-        .await
-        .ok()?;
-    let post = response.post?.into_display_post();
-    Some(PostShareCard::from_post(&post))
 }
 
 async fn site_png() -> Result<Bytes, OgError> {

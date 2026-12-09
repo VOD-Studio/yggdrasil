@@ -1,0 +1,84 @@
+{% extends "layouts/admin_shell.html" %}
+{% import "components/icons.html" as icons %}
+{% import "admin/shared/admin_controls.html" as controls %}
+{% import "components/assets/asset_upload.html" as upload %}
+{% import "components/feedback/load_error.html" as error %}
+{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "components/editor/admin_write_skeleton.html" as placeholder %}
+
+{% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
+
+{% block admin_main %}
+<div class="admin-assets" data-admin-assets data-upload-concurrency="{{ concurrency }}">
+    <div class="admin-assets-main">
+        <div class="admin-page-head">
+            <div><h1>素材</h1><p data-asset-summary>{{ grid.summary() }}</p></div>
+            <div class="admin-page-actions">
+                <span class="menu-wrap">
+                    <span class="tooltip-wrap">
+                        <button class="btn btn-ghost btn-icon" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false" type="button" data-asset-action="more">{{ icons::icon(crate::components::ui::IconName::Ellipsis, 16) }}</button>
+                        <span class="tooltip" role="tooltip" data-placement="top" data-align="center">更多操作</span>
+                    </span>
+                </span>
+                <button class="btn btn-primary" type="button" data-asset-action="upload">{{ icons::icon(crate::components::ui::IconName::Upload, 15) }}上传</button>
+            </div>
+        </div>
+        <div class="admin-toolbar">
+            <div class="segmented-wrap">
+                <div class="segmented" role="tablist" aria-label="引用状态" data-asset-tabs>
+                    <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
+                    {% for (value, label) in [("all", "全部"), ("used", "已引用"), ("orphan", "未引用")] %}
+                    <button class="segmented-item" type="button" role="tab" data-asset-filter="{{ value }}" aria-selected="{{ loop.first }}" tabindex="{% if loop.first %}0{% else %}-1{% endif %}"{% if loop.first %} data-active="true"{% endif %}><span class="segmented-label">{{ label }}</span><span class="segmented-count" data-asset-tab-count{% if grid.data.is_none() %} hidden{% endif %}>{% if let Some(n) = grid.count(value) %}{{ n }}{% endif %}</span></button>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="admin-toolbar-filters">
+                <label class="field field-sm admin-filter-search">{{ icons::icon(crate::components::ui::IconName::Search, 14) }}<span class="sr-only">搜索素材</span><input type="search" placeholder="文件名或替代文本" data-asset-search></label>
+                {{ controls::select("admin-assets-sort", "排序", "最新上传", [("created", "最新上传"), ("size", "文件最大")]) }}
+            </div>
+        </div>
+        {{ grid|safe }}
+        <div class="batch-bar" role="toolbar" aria-label="批量操作" data-asset-batch hidden>
+            <span class="batch-bar-count"></span>
+            <button class="btn btn-sm btn-ghost batch-bar-danger" type="button" data-asset-action="batch-delete">删除所选</button>
+            <span class="batch-bar-sep" aria-hidden="true"></span>
+            <span class="tooltip-wrap">
+                <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="取消选择" data-asset-action="cancel-selection">{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button>
+                <span class="tooltip" role="tooltip" data-placement="top" data-align="center">取消选择</span>
+            </span>
+        </div>
+    </div>
+
+    <div class="asset-detail-slot" data-asset-slot hidden></div>
+    <template data-asset-detail-error>{{ error::load_error("素材详情加载失败", "") }}</template>
+    <template data-asset-menu>
+        <div class="menu" role="menu" data-placement="bottom" data-align="end">
+            <button class="menu-item" type="button" role="menuitem" tabindex="-1" data-asset-action="rebuild">{{ icons::icon(crate::components::ui::IconName::RefreshCw, 15) }}<span>重建索引</span></button>
+            <div class="menu-separator" role="separator"></div>
+            <button class="menu-item" type="button" role="menuitem" tabindex="-1" data-tone="danger" data-asset-action="purge">{{ icons::icon(crate::components::ui::IconName::Trash, 15) }}<span>清理未引用…</span></button>
+        </div>
+    </template>
+    <template data-asset-load-error><div data-asset-list style="display:contents">{{ error::load_error("素材加载失败", "") }}</div></template>
+    <template data-asset-loading>
+        <ul class="asset-grid" aria-hidden="true">
+            {% for _ in 0..18 %}<li class="asset-tile"><div class="asset-tile-thumb">{{ placeholder::skeleton_box("100%", "100%", "0", "") }}</div><div class="asset-tile-text">{{ placeholder::skeleton_box("0.9rem", "75%", "0.25rem", "") }}{{ placeholder::skeleton_box("0.75rem", "55%", "0.25rem", "") }}</div></li>{% endfor %}
+        </ul>
+    </template>
+    <template data-asset-confirm>
+        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
+            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="asset-confirm-title">
+                <div class="confirm-dialog-body">
+                    <span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Trash, 18) }}</span>
+                    <div><h2 id="asset-confirm-title"></h2><p></p></div>
+                </div>
+                <div class="confirm-dialog-actions">
+                    <button class="btn btn-ghost" type="button" data-asset-confirm-cancel>取消</button>
+                    <button class="btn btn-danger" type="button" data-asset-confirm-apply>删除</button>
+                </div>
+            </div>
+        </div>
+    </template>
+    {{ upload::uploader() }}
+    {{ toasts::toasts() }}
+</div>
+{% endblock %}

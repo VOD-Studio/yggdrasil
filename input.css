@@ -30,5 +30,5 @@
 @import "./styles/pages/home.css";
 @import "./styles/pages/writing-guide.css";
 @import "./styles/pages/notes-public.css";
-@import "./libs/yggdrasil-core/src/style.css";
+@import "./libs/yggdrasil-core/src/shared/navigation/view-transitions.css";
 @import "./styles/pages/page-entry.css";

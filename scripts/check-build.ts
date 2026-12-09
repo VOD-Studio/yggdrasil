@@ -20,7 +20,8 @@ if (import.meta.main) {
   const logPath = resolve(root, 'target/build.log');
   mkdirSync(resolve(root, 'target'), { recursive: true });
   const log = openSync(logPath, 'w');
-  const child = spawn('make', ['build'], {
+  const [command = 'make', ...args] = process.argv.slice(2);
+  const child = spawn(command, process.argv.length > 2 ? args : ['build'], {
     cwd: root,
     stdio: ['inherit', 'pipe', 'pipe'],
   });
@@ -40,7 +41,7 @@ if (import.meta.main) {
       diagnostics.push(...buildDiagnostics(Buffer.concat(chunks).toString('utf8'))),
     );
   }
-  child.on('error', (error) => console.error(`无法启动 make build：${error.message}`));
+  child.on('error', (error) => console.error(`无法启动 ${command}：${error.message}`));
   child.on('close', (code, signal) => {
     closeSync(log);
     if (diagnostics.length) {
@@ -48,7 +49,7 @@ if (import.meta.main) {
       for (const line of diagnostics) console.error(line);
     }
     if (code !== 0 || signal) {
-      console.error(`make build 失败（${signal ?? code ?? '未启动'}），完整日志：${logPath}`);
+      console.error(`${command} 失败（${signal ?? code ?? '未启动'}），完整日志：${logPath}`);
     }
     process.exitCode = code === 0 && !signal && diagnostics.length === 0 ? 0 : 1;
   });

@@ -16,11 +16,13 @@ export interface IifeLib {
   defaultExport?: boolean;
   /** 构建前是否清空输出目录，默认 true。 */
   emptyOutDir?: boolean;
+  /** 支持首次交互才 import 的浏览器模块。 */
+  format?: 'iife' | 'es';
   /** 构建时使用的常量。 */
   define?: UserConfig['define'];
 }
 
-/** 各包共用的 Vite IIFE 库构建：输出直写 public/<out>/，由 cargo-leptos 的 assets-dir 拷进站点根。 */
+/** 各包共用的 Vite IIFE 库构建：输出直写 public/<out>/，由发布装配复制到站点根。 */
 export function iifeLib(o: IifeLib): UserConfig {
   return defineConfig({
     define: o.define,
@@ -31,7 +33,7 @@ export function iifeLib(o: IifeLib): UserConfig {
         entry: resolve(o.dir, o.entry ?? 'src/index.ts'),
         name: o.name,
         fileName: () => `${o.file}.js`,
-        formats: ['iife'],
+        formats: [o.format ?? 'iife'],
       },
       rolldownOptions: {
         output: {

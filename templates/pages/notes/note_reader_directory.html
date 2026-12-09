@@ -1,0 +1,38 @@
+{% macro directory(book, toc, spy) %}
+<ol class="note-directory">
+    {% for item in book.items %}
+    <li>
+        <a class="note-directory-item" href="{{ item.href }}"{% if item.selected %} aria-current="page"{% endif %}>
+            <span class="note-directory-number tabular-nums" aria-hidden="true">{{ item.number }}</span><span>{{ item.title }}</span>
+        </a>
+        {% if item.selected && !toc.is_empty() %}{{ sections(toc, spy) }}{% endif %}
+    </li>
+    {% endfor %}
+</ol>
+{% endmacro %}
+
+{% macro sections(toc, spy) %}
+<nav{% if spy %} id="note-rail-toc"{% endif %} class="note-sections" aria-label="本篇小节">
+    <div class="toc-sidebar-body">{{ toc|safe }}</div>
+</nav>
+{% endmacro %}
+
+{% macro continue_reading(book) %}
+{% if book.previous.is_some() || book.next.is_some() %}
+<footer class="note-continue">
+    <p class="note-continue-label">在《{{ book.context.notebook.title }}》中继续</p>
+    <nav class="note-continue-links" aria-label="同一笔记本的上一篇与下一篇">
+        {% if let Some(previous) = book.previous %}
+        <a class="note-continue-link" href="{{ previous.href }}">
+            <span class="note-continue-dir tabular-nums">← {{ previous.number }}</span><span class="note-continue-title">{{ previous.title }}</span>
+        </a>
+        {% else %}<span></span>{% endif %}
+        {% if let Some(next) = book.next %}
+        <a class="note-continue-link is-next" href="{{ next.href }}">
+            <span class="note-continue-dir tabular-nums">{{ next.number }} →</span><span class="note-continue-title">{{ next.title }}</span>
+        </a>
+        {% endif %}
+    </nav>
+</footer>
+{% endif %}
+{% endmacro %}

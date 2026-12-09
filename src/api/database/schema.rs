@@ -1,24 +1,17 @@
-#![allow(clippy::unused_unit, deprecated)]
-
 //! SQL 补全用 schema 拉取（供 CodeMirror lang-sql 表/列补全）。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 use crate::models::sql_schema::SqlSchema;
-#[cfg(feature = "server")]
 use crate::models::sql_schema::SqlTable;
 
 /// 拉取数据库 schema（表名 + 列名），供 CodeMirror SQL 补全。
-#[server(GetDbSchema, endpoint = "get_db_schema", input = leptos::server_fn::codec::Json)]
-pub async fn get_db_schema() -> Result<SqlSchema, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn get_db_schema_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<SqlSchema, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let rows = client
         .query(

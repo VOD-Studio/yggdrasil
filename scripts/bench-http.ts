@@ -40,7 +40,7 @@ const ROUTES = ['/', '/archives', ...FIXTURES.map((n) => `/post/bench-${n}`)];
 const UNCACHEABLE_ROUTES: string[] = [];
 const CALIBRATION_MIN_RATE = 1;
 const SIZE_TOLERANCE = 0.05;
-const PERCENTILES = { p50: 'p50', p90: 'p90', p99: 'p99', p999: 'p99.9' } as const;
+const PERCENTILES = { p50: 'p50', p90: 'p90', p95: 'p95', p99: 'p99', p999: 'p99.9' } as const;
 type Percentile = keyof typeof PERCENTILES;
 
 function intEnv(name: string, fallback: number, min: number, max = Number.POSITIVE_INFINITY) {
@@ -125,7 +125,9 @@ function loadConfig() {
 interface Target {
   label: 'A' | 'B';
   dir: string;
+  bin: string;
   releaseId: string;
+  native: boolean;
   gitHash: string;
   dirty: boolean;
   database: string;
@@ -143,6 +145,7 @@ interface RunResult {
   round: number;
   p50: number | null;
   p90: number | null;
+  p95: number | null;
   p99: number | null;
   p999: number | null;
   requestCount: number;
@@ -174,7 +177,10 @@ async function main() {
   const only = config.only ? new RegExp(config.only) : null;
   const selected = ({ name }: { name: string }) => !only || only.test(name);
   const browserRoutes = browserMode ? BROWSER_ROUTES.filter((r) => selected({ name: r })) : [];
-  const workloads = browserMode ? [] : WORKLOADS.filter(selected);
+  // 日志基准用到 2.0 后台片段和成批历史记录，通过 BENCH_ONLY 选跑。
+  const workloads = browserMode
+    ? []
+    : WORKLOADS.filter((w) => selected(w) && (only || !w.name.startsWith('logs ')));
   const scenarios: Scenario[] = (browserMode ? [] : (['cached', 'ssr'] as const))
     .flatMap((mode) =>
       ROUTES.map((route) => ({
@@ -209,10 +215,8 @@ async function main() {
 
   const targets: Target[] = config.targets.map((dir, i) => {
     const abs = path.resolve(ROOT, dir);
-    for (const req of ['server', 'hash.txt', 'public/release-manifest.json']) {
-      if (!fs.existsSync(path.join(abs, req)))
-        throw new Error(`缺少 ${path.join(abs, req)}，先运行 make build`);
-    }
+    const bin = ['server', 'yggdrasil'].map((name) => path.join(abs, name)).find(fs.existsSync);
+    if (!bin) throw new Error('发布目录缺少服务端程序：' + abs);
     const manifest = JSON.parse(
       fs.readFileSync(path.join(abs, 'public/release-manifest.json'), 'utf8'),
     );
@@ -220,7 +224,9 @@ async function main() {
     return {
       label,
       dir: abs,
+      bin,
       releaseId: String(manifest.release_id),
+      native: manifest.format_version === 2,
       gitHash: String(manifest.source?.git_hash),
       dirty: Boolean(manifest.source?.dirty),
       database: `ygg_bench_${label.toLowerCase()}`,
@@ -283,7 +289,7 @@ async function main() {
     const cwd = path.join(guard.runtime, `app-${t.label}`);
     fs.mkdirSync(path.join(cwd, 'uploads'), { recursive: true });
     t.proc = await startAppServer(guard, {
-      bin: path.join(t.dir, 'server'),
+      bin: t.bin,
       cwd,
       cpus: config.cpus.server,
       base: t.base,
@@ -300,7 +306,8 @@ async function main() {
         COOKIE_SECURE: 'false',
         SSR_CACHE_SECS: '3600',
         COMPRESSION_ALGORITHMS: 'br, gzip',
-        LEPTOS_SITE_ROOT: path.join(t.dir, 'public'),
+        YGG_SITE_ROOT: path.join(t.dir, 'public'),
+        LEPTOS_SITE_ROOT: path.join(t.dir, 'public'), // v1.5.2 基线
         MCP_TOKEN_ENC_KEY: '42'.repeat(32),
         ADMIN_USERNAME: '',
         ADMIN_PASSWORD: '',
@@ -362,6 +369,9 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
       ['psql', '-Xq', '-o', '/dev/null', '-v', 'ON_ERROR_STOP=1', '-d', t.database, '-f', seedFile],
       { env: pg.pgEnv },
     );
+    if (workloads.some((w) => w.kind === 'logs' || w.kind === 'logs-page')) {
+      await sqlFor(t, 'VACUUM (ANALYZE) logs');
+    }
     let cursor: number | null = 0;
     let rebuilt = 0;
     let failed = 0;
@@ -584,6 +594,7 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
           round: round + 1,
           p50: ms('p50'),
           p90: ms('p90'),
+          p95: ms('p95'),
           p99: ms('p99'),
           p999: ms('p999'),
           requestCount,
@@ -602,7 +613,7 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
       for (const t of roundOrder(w.name)) {
         workloadRuns[w.name][t.label].push(
           await measureWorkload(
-            { base: t.base, token: ADMIN_TOKEN, sql: (src) => sqlFor(t, src) },
+            { base: t.base, native: t.native, token: ADMIN_TOKEN, sql: (src) => sqlFor(t, src) },
             w,
             round + 1,
           ),
@@ -620,7 +631,12 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
             if (!res.ok) throw new Error(`浏览器预热失败 ${t.label} ${route}：${res.status}`);
           }
           browserRuns[route][t.label].push(
-            await measureBrowser(browser, t.base + route, round + 1),
+            await measureBrowser(
+              browser,
+              t.base + route,
+              round + 1,
+              route.startsWith('/admin/') ? ADMIN_TOKEN : undefined,
+            ),
           );
         }
       }
@@ -633,6 +649,7 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
     return {
       p50: summarize(valid.map((r) => r.p50)),
       p90: summarize(valid.map((r) => r.p90)),
+      p95: summarize(valid.map((r) => r.p95)),
       p99: summarize(valid.map((r) => r.p99)),
       p999: summarize(valid.map((r) => r.p999)),
       rps: summarize(list.map((r) => r.rps)),
@@ -773,7 +790,9 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
     }
   }
   if (scenarioResults.length)
-    console.log('p50 / p90 / p99 / p99.9 每轮分别至少需要 20 / 100 / 1000 / 10000 个成功请求');
+    console.log(
+      'p50 / p90 / p95 / p99 / p99.9 每轮至少需要 20 / 100 / 200 / 1000 / 10000 个成功请求',
+    );
   if (workloadResults.length) {
     lines.push(
       '',
@@ -795,7 +814,7 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
   }
   if (browserResults.length) {
     lines.push(
-      '| 页面 | 产物 | 浏览器缓存 | TTFB (ms) | FCP (ms) | LCP (ms) | 水合 (ms) | 传输字节 | WASM 传输字节 |',
+      '| 页面 | 产物 | 浏览器缓存 | TTFB (ms) | FCP (ms) | LCP (ms) | 交互就绪 (ms) | 传输字节 | WASM 传输字节 |',
       '|---|---|---|---:|---:|---:|---:|---:|---:|',
     );
     for (const r of browserResults) {
@@ -803,7 +822,7 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
         for (const mode of ['cold', 'warm'] as const) {
           const s = r.summary[t.label][mode];
           lines.push(
-            `| ${r.route} | ${t.label} | ${mode} | ${ms(s.ttfbMs.median)} | ${ms(s.fcpMs.median)} | ${ms(s.lcpMs.median)} | ${ms(s.hydrationMs.median)} | ${s.transferBytes.median} | ${s.wasmTransferBytes.median} |`,
+            `| ${r.route} | ${t.label} | ${mode} | ${ms(s.ttfbMs.median)} | ${ms(s.fcpMs.median)} | ${ms(s.lcpMs.median)} | ${ms(s.interactiveMs.median)} | ${s.transferBytes.median} | ${s.wasmTransferBytes.median} |`,
           );
         }
       }

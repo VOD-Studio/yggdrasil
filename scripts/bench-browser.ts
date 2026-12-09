@@ -3,7 +3,16 @@ import type { Browser, BrowserContext, Page } from 'playwright';
 import { comparePaired, summarize } from './bench-statistics';
 import { NOTEBOOK_ROUTE, NOTES_ROUTE } from './bench-workloads';
 
-export const BROWSER_ROUTES = ['/', '/post/bench-plain-prose', NOTES_ROUTE, NOTEBOOK_ROUTE];
+export const BROWSER_ROUTES = [
+  '/',
+  '/archives',
+  '/post/bench-plain-prose',
+  '/search?q=plain',
+  NOTES_ROUTE,
+  NOTEBOOK_ROUTE,
+  '/admin/posts',
+  '/admin/write/1',
+];
 export const BROWSER_PROFILE = {
   viewport: { width: 390, height: 844 },
   latencyMs: 150,
@@ -13,7 +22,7 @@ export const BROWSER_PROFILE = {
   paintSettleMs: 750,
 };
 
-type PageMarks = { hydrationMs: number; lcpMs: number };
+type PageMarks = { interactiveMs: number; lcpMs: number };
 type InstrumentedWindow = Window & { benchmarkMarks: PageMarks };
 
 async function measurePage(context: BrowserContext, url: string) {
@@ -32,7 +41,7 @@ async function measurePage(context: BrowserContext, url: string) {
     await page.waitForFunction(
       () => {
         const marks = (window as unknown as InstrumentedWindow).benchmarkMarks;
-        return marks.hydrationMs > 0 && marks.lcpMs > 0;
+        return marks.interactiveMs > 0 && marks.lcpMs > 0;
       },
       undefined,
       { timeout: 45_000 },
@@ -53,7 +62,7 @@ async function measurePage(context: BrowserContext, url: string) {
         ttfbMs: navigation.responseStart,
         fcpMs: performance.getEntriesByName('first-contentful-paint')[0]?.startTime,
         lcpMs: marks.lcpMs,
-        hydrationMs: marks.hydrationMs,
+        interactiveMs: marks.interactiveMs,
         htmlEncodedBytes: navigation.encodedBodySize,
         transferBytes: sum([navigation, ...resources], 'transferSize'),
         wasmTransferBytes: sum(wasm, 'transferSize'),
@@ -62,7 +71,7 @@ async function measurePage(context: BrowserContext, url: string) {
       };
     });
     const { fcpMs } = metrics;
-    assert(fcpMs && metrics.wasmRequests, `缺少浏览器性能条目 ${url}`);
+    assert(fcpMs, `缺少浏览器性能条目 ${url}`);
     assert.deepEqual(errors, [], url);
     return { ...metrics, fcpMs, originCache: (await response?.headerValue('x-ssr-cache')) ?? null };
   } finally {
@@ -82,14 +91,15 @@ async function configurePage(context: BrowserContext, page: Page) {
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: BROWSER_PROFILE.cpuSlowdown });
   await page.addInitScript(() => {
     performance.setResourceTimingBufferSize(1000);
-    const marks = { hydrationMs: 0, lcpMs: 0 };
+    const marks = { interactiveMs: 0, lcpMs: 0 };
     (window as unknown as InstrumentedWindow).benchmarkMarks = marks;
     new PerformanceObserver((list) => {
       for (const entry of list.getEntries()) marks.lcpMs = entry.startTime;
     }).observe({ type: 'largest-contentful-paint', buffered: true });
     const observer = new MutationObserver(() => {
-      if (document.documentElement?.dataset.hydrated === 'true') {
-        marks.hydrationMs = performance.now();
+      const { hydrated, pageReady } = document.documentElement?.dataset ?? {};
+      if (hydrated === 'true' || pageReady === 'true') {
+        marks.interactiveMs = performance.now();
         observer.disconnect();
       }
     });
@@ -97,12 +107,17 @@ async function configurePage(context: BrowserContext, page: Page) {
       subtree: true,
       childList: true,
       attributes: true,
-      attributeFilter: ['data-hydrated'],
+      attributeFilter: ['data-hydrated', 'data-page-ready'],
     });
   });
 }
 
-export async function measureBrowser(browser: Browser, url: string, round: number) {
+export async function measureBrowser(
+  browser: Browser,
+  url: string,
+  round: number,
+  adminSession?: string,
+) {
   // 每轮新建上下文测浏览器冷加载。在同一上下文用新页面测复用 HTTP 缓存的加载。
   const context = await browser.newContext({
     viewport: BROWSER_PROFILE.viewport,
@@ -113,6 +128,10 @@ export async function measureBrowser(browser: Browser, url: string, round: numbe
     timezoneId: 'Asia/Shanghai',
   });
   try {
+    if (adminSession)
+      await context.addCookies([
+        { name: 'session', value: adminSession, url: new URL(url).origin },
+      ]);
     const cold = await measurePage(context, url);
     const warm = await measurePage(context, url);
     return { round, cold, warm };
@@ -128,7 +147,7 @@ const METRICS = [
   'ttfbMs',
   'fcpMs',
   'lcpMs',
-  'hydrationMs',
+  'interactiveMs',
   'htmlEncodedBytes',
   'transferBytes',
   'wasmTransferBytes',
@@ -144,7 +163,7 @@ export function summarizeBrowser(runs: BrowserRun[], mode: CacheMode) {
 
 export function compareBrowser(a: BrowserRun[], b: BrowserRun[]) {
   return (['cold', 'warm'] as const).flatMap((mode) =>
-    (['lcpMs', 'hydrationMs'] as const).map((metric) => ({
+    (['lcpMs', 'interactiveMs'] as const).map((metric) => ({
       mode,
       metric,
       result: comparePaired(a, b, (run) => run[mode][metric]),

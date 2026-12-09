@@ -1,0 +1,32 @@
+{% import "components/icons.html" as icons %}
+{% import "pages/article/article_comment_form.html" as comments %}
+
+{% macro section(id) -%}
+<div class="post-comments">
+    <section class="comment-section" aria-labelledby="comments-title" data-post-comments="{{ id }}">
+        <div class="comment-section-head">
+            <h2 id="comments-title">评论<span class="comment-count tabular-nums" hidden></span></h2>
+            <span class="comment-order">按时间排序</span>
+        </div>
+        {{ comments::form(false, "root") }}
+        <div data-comment-list></div>
+        <template data-comment-reply>{{ comments::form(true, "reply") }}</template>
+        <template data-comment-loading>{% include "pages/article/article_comment_skeleton.html" %}</template>
+        <template data-comment-empty>
+            <p class="comment-empty has-mascot"><img class="mascot comment-empty-mascot" src="{{ crate::components::mascot::Mascot::Hearts.src() }}" width="256" height="256" decoding="async" loading="lazy" alt="" aria-hidden="true">还没有评论，来写下第一条吧。</p>
+        </template>
+        <template data-comment-error>
+            <p class="comment-empty is-error" role="alert">评论暂时没能加载，刷新页面再试一次。</p>
+        </template>
+        <template data-comment-avatar-error>
+            <span class="avatar-placeholder" role="img">{{ icons::icon(crate::components::ui::IconName::ImageOff, 24) }}</span>
+        </template>
+        <template data-comment-form-success>
+            <div class="alert form-alert" data-tone="success" role="status">{{ icons::icon(crate::components::ui::IconName::CircleCheck, 16) }}<span></span></div>
+        </template>
+        <template data-comment-form-error>
+            <div class="alert form-alert" data-tone="danger" role="alert">{{ icons::icon(crate::components::ui::IconName::CircleAlert, 16) }}<span></span></div>
+        </template>
+    </section>
+</div>
+{%- endmacro %}

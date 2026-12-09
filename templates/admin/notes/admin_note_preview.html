@@ -1,0 +1,22 @@
+<article class="note-document" data-note-preview data-highlight="{{ highlight }}" data-katex="{{ katex }}" data-runnable="{{ runnable }}">
+    <div class="note-document-kicker"><span class="badge">{{ note.kind.label() }}</span></div>
+    <h1 class="note-document-title">{{ title }}</h1>
+    <p class="note-document-meta tabular-nums">
+        <span>记录于 {{ date }}</span>
+        {% if let Some(updated) = updated %}<span>更新于 {{ updated }}</span>{% endif %}
+        {% if note.sections > 0 %}<span>{{ note.sections }} 节</span>{% endif %}
+    </p>
+    {% if !note.tags.is_empty() %}<p class="note-document-tags">{% for tag in note.tags %}<span>#{{ tag }}</span>{% endfor %}</p>{% endif %}
+    <div class="note-document-body" id="note-content">
+        <div class="post-content md-content" data-local-anchor-scroll>
+            {% if let Some(sections) = sections %}
+                {% for part in sections %}
+                    {% match part %}
+                    {% when BodySection::Html(html) %}<div>{{ html|safe }}</div>
+                    {% when BodySection::Runnable(block) %}{{ block|safe }}
+                    {% endmatch %}
+                {% endfor %}
+            {% else if !html.trim().is_empty() %}<div>{{ html|safe }}</div>{% endif %}
+        </div>
+    </div>
+</article>

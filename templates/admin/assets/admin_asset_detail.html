@@ -1,0 +1,41 @@
+{% import "components/icons.html" as icons %}
+<aside class="asset-detail" aria-label="素材详情" data-asset-detail="{{ file.asset.id }}">
+    <div class="asset-detail-head">
+        <h2>详情</h2>
+        <span class="tooltip-wrap"><button class="btn btn-sm btn-ghost btn-icon" type="button" data-asset-action="close" aria-label="关闭详情">{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button><span class="tooltip" role="tooltip" data-placement="top" data-align="center">关闭详情</span></span>
+    </div>
+    <div class="asset-detail-preview assets-lightbox">
+        <img class="lightbox-single" src="/uploads/{{ file.asset.path }}?w=640" alt="{{ file.asset.alt.as_deref().unwrap_or_default() }}" data-error-text="本地文件已丢失">
+    </div>
+    <div class="asset-detail-file">
+        <p class="asset-detail-name">{{ file.asset.filename }}</p>
+        <p class="asset-detail-meta">{% if file.asset.width > 0 %}{{ file.asset.width }}×{{ file.asset.height }} · <!---->{% endif %}{{ size }} · {{ file.asset.mime }}</p>
+        <p class="asset-detail-path">/uploads/{{ file.asset.path }}</p>
+    </div>
+    <div>
+        <label class="asset-detail-label" for="asset-alt"><span>替代文本</span><span class="asset-detail-warn"{% if !file.asset.alt.as_deref().unwrap_or_default().trim().is_empty() %} hidden{% endif %}>未填写</span></label>
+        <input class="field field-block field-input" id="asset-alt" type="text" placeholder="描述这张图片，供读屏与搜索使用" maxlength="500" value="{{ file.asset.alt.as_deref().unwrap_or_default() }}">
+    </div>
+    <div>
+        <p class="asset-detail-label">引用</p>
+        {% if references.is_empty() %}
+        <p class="asset-detail-empty">没有文章、笔记、评论或头像引用这张图片。</p>
+        {% else %}
+        <div class="asset-refs">
+            {% for reference in references %}
+            <div>
+                {% if let Some(url) = reference.url %}<a class="asset-ref" href="{{ url }}"{% if reference.blank %} target="_blank" rel="noopener"{% endif %}>
+                {% else %}<div class="asset-ref">{% endif %}
+                <span class="asset-ref-kind">{{ reference.kind }}</span><span class="asset-ref-label">{{ reference.label }}</span>
+                {% if reference.url.is_some() %}</a>{% else %}</div>{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
+    <div class="asset-detail-actions">
+        <button class="btn btn-secondary" type="button" data-asset-action="copy">复制链接</button>
+        <button class="btn btn-danger" type="button" data-asset-action="delete"{% if file.ref_count > 0 %} disabled{% endif %}>删除</button>
+    </div>
+    {% if file.ref_count > 0 %}<p class="asset-detail-note">被 {{ file.ref_count }} 处引用，移除引用后才能删除。</p>{% endif %}
+</aside>

@@ -1,0 +1,250 @@
+/* ========== 原生页面与文章共享元素过渡 ========== */
+
+html:not(.is-theme-transitioning)::view-transition-group(root) {
+  animation-duration: 200ms;
+}
+
+html:not(.is-theme-transitioning)::view-transition-old(root) {
+  animation: vt-fade-out 200ms var(--ease-out-expo) both;
+  mix-blend-mode: normal;
+}
+
+html:not(.is-theme-transitioning)::view-transition-new(root) {
+  animation: vt-fade-in 200ms var(--ease-out-expo) both;
+  mix-blend-mode: normal;
+}
+
+/* 普通前台导航单独捕获正文，页头保持可点击，允许中途切换栏目或主题。
+   栏目之间按方向（forward/backward）横向滑动，其余（fade）原地淡入淡出。 */
+html[data-vt-section] {
+  --vt-section-offset: 16px;
+  view-transition-name: none;
+}
+
+/* 只命名最外层 main，避免嵌套的 main 重名中止过渡。 */
+html[data-vt-section] main:not(main main) {
+  view-transition-name: vt-section-content;
+}
+
+html[data-vt-section='backward'] {
+  --vt-section-offset: -16px;
+}
+
+html[data-vt-section]::view-transition {
+  pointer-events: none;
+}
+
+html[data-vt-section] [data-vt-shell='frontend-header'] a {
+  transition: none;
+}
+
+/* 分别捕获胶囊和文字，链接留在实时页头中接收点击。 */
+@supports (view-transition-class: vt-section-nav) {
+  html[data-vt-document-section] .site-nav .nav-label {
+    view-transition-name: var(--nav-label-transition);
+    view-transition-class: vt-section-nav;
+  }
+
+  html[data-vt-document-section] .site-nav .nav-indicator {
+    view-transition-name: vt-section-pill;
+  }
+}
+
+html[data-vt-document-section]::view-transition-group(.vt-section-nav) {
+  animation: none;
+  z-index: 1;
+}
+
+html[data-vt-document-section]::view-transition-old(.vt-section-nav) {
+  display: none;
+}
+
+html[data-vt-document-section]::view-transition-new(.vt-section-nav) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+html[data-vt-document-section]::view-transition-group(vt-section-pill) {
+  animation-duration: var(--spring-snappy-duration);
+  animation-timing-function: var(--ease-spring-snappy);
+}
+
+/* 只裁掉页头区域。旧正文可能比新 main 宽（文章 1240px → 归档 880px）或长，左右与底部不裁。 */
+html[data-vt-section]::view-transition-group(vt-section-content) {
+  animation: none;
+  clip-path: inset(0px -100vw -100vh);
+}
+
+html[data-vt-section]::view-transition-old(vt-section-content),
+html[data-vt-section]::view-transition-new(vt-section-content) {
+  height: auto;
+  mix-blend-mode: normal;
+}
+
+/* 旧快照保持自身尺寸：默认宽度 100% 会把更宽的旧正文按新 main 宽度等比缩小。 */
+html[data-vt-section]::view-transition-old(vt-section-content) {
+  width: auto;
+  animation: vt-section-out 140ms var(--ease-out-expo) both;
+}
+
+/* 透明度与位移分开：新旧正文用同一条 140ms 曲线互补淡入淡出，合计不透明度恒为 1，
+   中途不会露出底色闪一下；弹簧只管滑入。 */
+html[data-vt-section]::view-transition-new(vt-section-content) {
+  animation:
+    vt-fade-in 140ms var(--ease-out-expo) both,
+    vt-section-in var(--spring-snappy-duration) var(--ease-spring-snappy) both;
+}
+
+@keyframes vt-section-out {
+  from {
+    transform: translateX(0px);
+  }
+  to {
+    opacity: 0;
+    transform: translateX(calc(var(--vt-section-offset) * -0.5));
+  }
+}
+
+@keyframes vt-section-in {
+  from {
+    transform: translateX(var(--vt-section-offset));
+  }
+}
+
+@media (max-width: 767px) {
+  html[data-vt-section] {
+    --vt-section-offset: 8px;
+  }
+
+  html[data-vt-section='backward'] {
+    --vt-section-offset: -8px;
+  }
+}
+
+html[data-vt-section='fade'] {
+  --vt-section-offset: 0px;
+}
+
+/* 未匹配到目标的旧元素与 root 同步淡出，不延长降级过渡。 */
+html[data-vt-document-post]::view-transition-group(vt-post-title) {
+  animation-duration: 200ms;
+  animation-timing-function: var(--ease-out-expo);
+}
+
+html[data-vt-document-post]::view-transition-old(vt-post-title) {
+  animation: vt-fade-out 200ms var(--ease-out-expo) both;
+  mix-blend-mode: normal;
+}
+
+html[data-vt-document-post]::view-transition-new(vt-post-title) {
+  animation: vt-fade-in 200ms var(--ease-out-expo) both;
+  mix-blend-mode: normal;
+}
+
+/* 文章与列表之间按共享标题执行双向弹簧过渡。 */
+html[data-vt-document-post].vt-shared-title::view-transition-group(vt-post-title),
+html[data-vt-document-post].vt-shared-title::view-transition-old(vt-post-title),
+html[data-vt-document-post].vt-shared-title::view-transition-new(vt-post-title) {
+  animation-duration: var(--spring-snappy-duration);
+  animation-timing-function: var(--ease-spring-snappy);
+}
+
+/* 相同布局的固定外壳独立捕获；只展示新快照，避免文字重影。 */
+html[data-vt-document-post]::view-transition-group(vt-frontend-header),
+html[data-vt-document-post]::view-transition-group(vt-frontend-footer) {
+  animation: none;
+  z-index: 2;
+}
+
+html[data-vt-document-post]::view-transition-old(vt-frontend-header),
+html[data-vt-document-post]::view-transition-old(vt-frontend-footer) {
+  display: none;
+}
+
+html[data-vt-document-post]::view-transition-new(vt-frontend-header),
+html[data-vt-document-post]::view-transition-new(vt-frontend-footer) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* 文章与归档之间也把固定外壳从正文快照中分离。 */
+html[data-vt-document-post]::view-transition {
+  pointer-events: none;
+}
+
+html[data-vt-document-post] [data-vt-shell='frontend-header'] {
+  view-transition-name: vt-frontend-header;
+}
+
+html[data-vt-document-post] [data-vt-shell='frontend-footer'] {
+  view-transition-name: vt-frontend-footer;
+}
+
+@keyframes vt-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@keyframes vt-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ========== 主题切换圆形展开 ========== */
+
+/* 页面快照规则不参与主题圆形展开。 */
+html.is-theme-transitioning::view-transition-old(root),
+html.is-theme-transitioning::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  display: block;
+}
+
+html.is-theme-transitioning::view-transition-old(root) {
+  z-index: 1;
+}
+
+html.is-theme-transitioning::view-transition-new(root) {
+  z-index: 2;
+  animation: tt-expand 520ms var(--ease-out-expo) forwards;
+  background: var(--color-surface-0);
+}
+
+@keyframes tt-expand {
+  from {
+    clip-path: circle(0px at var(--tt-x) var(--tt-y));
+  }
+  to {
+    clip-path: circle(var(--tt-r) at var(--tt-x) var(--tt-y));
+  }
+}
+
+/* 捕获最终颜色，同时将所有路由元素留在 root 快照内。
+   !important 仅用于覆盖导航临时设置的内联 view-transition-name。 */
+html.is-theme-transitioning,
+html.is-theme-transitioning *,
+html.is-theme-transitioning *::before,
+html.is-theme-transitioning *::after {
+  transition: none;
+}
+
+html.is-theme-transitioning * {
+  /* biome-ignore lint/complexity/noImportantStyles: theme snapshots must override route inline names */
+  view-transition-name: none !important;
+}
+
+html.is-theme-transitioning .animate-page-enter {
+  /* biome-ignore lint/complexity/noImportantStyles: neutralize animation-created stacking contexts during theme capture */
+  transform: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    /* biome-ignore lint/complexity/noImportantStyles: reduced motion also applies to a transition already in progress */
+    animation-duration: 0s !important;
+  }
+}

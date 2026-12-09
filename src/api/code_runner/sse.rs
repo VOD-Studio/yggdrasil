@@ -1,6 +1,6 @@
 //! SSE 流式输出端点。`GET /api/exec/stream?task_id=X`。
 //!
-//! 鉴权 + 限流已在 [`super::execute::start_exec_stream`] 完成（校验链），此处只
+//! 鉴权 + 限流已在 [`super::execute::start_exec_stream_request`] 完成（校验链），此处只
 //! 校验 task 存在。task_id 是 UUID，不可枚举；只有过了校验的调用者才知道 task_id。
 //!
 //! 前端用原生 EventSource 连接本端点（`web_sys::EventSource`），按 event 类型

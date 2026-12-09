@@ -2,26 +2,19 @@
 //!
 //! 提供已发布文章分页、管理员全量列表、回收站列表、按标签筛选及标签云聚合，
 //! 公开读接口均通过缓存层减少重复数据库访问。
-//! Leptos server function，注册在 `/api` 路径下。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use super::helpers::{get_current_admin_user, row_to_post_list_item};
-#[cfg(feature = "server")]
+use super::helpers::row_to_post_list_item;
 use super::queries::{self, PostListFilter, POST_LIST_COLS};
 use super::types::{AdminPostQuery, PostListResponse, TagListResponse};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 单页允许的最大文章数。
 ///
 /// 公开的 `list_published_posts` 接口无需认证，若不对 `per_page` 设上限，
 /// 攻击者可传入巨大值迫使数据库扫描并实例化超大 Vec，造成内存放大与拒绝服务。
-#[cfg(feature = "server")]
 const MAX_PER_PAGE: i32 = 50;
 
 /// 允许的最大页码。
@@ -29,13 +22,11 @@ const MAX_PER_PAGE: i32 = 50;
 /// `page` 无上限时，攻击者可用海量不同 `page` 值撑大缓存键空间（缓存污染），
 /// 并触发无意义的超大 `OFFSET` 扫描。10_000 对任何实际博客都足够宽裕
 /// （配合 `MAX_PER_PAGE` 最多覆盖 50 万篇文章），同时把缓存键空间限制在有限范围。
-#[cfg(feature = "server")]
 const MAX_PAGE: i32 = 10_000;
 
 /// 将分页参数钳制到安全范围：页码 1–`MAX_PAGE`，每页 1–`MAX_PER_PAGE`。
 ///
 /// 注意：返回值必须同时用于缓存键与 SQL 查询，避免同一逻辑页落入不同缓存条目。
-#[cfg(feature = "server")]
 fn clamp_pagination(page: i32, per_page: i32) -> (i32, i32) {
     (page.clamp(1, MAX_PAGE), per_page.clamp(1, MAX_PER_PAGE))
 }
@@ -43,7 +34,6 @@ fn clamp_pagination(page: i32, per_page: i32) -> (i32, i32) {
 /// 获取已发布文章分页列表。
 ///
 /// 优先命中缓存；未命中时在单条 SQL 内同时获取总数与分页记录，保证列表与总数同快照。
-#[server(ListPublishedPosts, endpoint = "list_published_posts", input = leptos::server_fn::codec::Json)]
 pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListResponse, ApiError> {
     // 钳制分页参数，防止无认证调用方请求超大每页数量导致内存放大 / DoS。
     let (page, per_page) = clamp_pagination(page, per_page);
@@ -95,15 +85,23 @@ pub async fn list_published_posts(page: i32, per_page: i32) -> Result<PostListRe
 /// 获取后台文章列表（含草稿，不含回收站），按创建时间倒序。
 ///
 /// 需要 admin 权限；可按标题子串、发布状态与标签筛选，不走缓存。
-#[server(ListPosts, endpoint = "list_posts", input = leptos::server_fn::codec::Json)]
-pub async fn list_posts(
+pub(crate) async fn list_posts_request(
+    headers: Option<&http::HeaderMap>,
+    page: i32,
+    per_page: i32,
+    query: AdminPostQuery,
+) -> Result<PostListResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
+
+    load_admin_posts(page, per_page, query).await
+}
+
+pub(crate) async fn load_admin_posts(
     page: i32,
     per_page: i32,
     query: AdminPostQuery,
 ) -> Result<PostListResponse, ApiError> {
     let (page, per_page) = clamp_pagination(page, per_page);
-    let _user = get_current_admin_user().await?;
-
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
     // 标题搜索词：trim 后为空视为不搜索；限长 200 字符并转义 LIKE 通配符。
@@ -130,14 +128,11 @@ pub async fn list_posts(
     Ok(PostListResponse { posts, total })
 }
 
-/// 获取回收站中已软删除的文章列表。
-///
-/// 需要 admin 权限；按删除时间降序，不走缓存。
-#[server(ListDeletedPosts, endpoint = "list_deleted_posts", input = leptos::server_fn::codec::Json)]
-pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResponse, ApiError> {
+pub(crate) async fn load_deleted_posts(
+    page: i32,
+    per_page: i32,
+) -> Result<PostListResponse, ApiError> {
     let (page, per_page) = clamp_pagination(page, per_page);
-    let _user = get_current_admin_user().await?;
-
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let filter = PostListFilter {
         trashed: true,
@@ -149,7 +144,6 @@ pub async fn list_deleted_posts(page: i32, per_page: i32) -> Result<PostListResp
 
 /// 获取指定标签下的全部已发布文章（上限 200），用于无分页 UI 的标签详情页。
 /// 结果缓存于按标签的键空间。
-#[server(GetPostsByTag, endpoint = "get_posts_by_tag", input = leptos::server_fn::codec::Json)]
 pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiError> {
     let (cache_gen, cached) = crate::cache::get_posts_by_tag(&tag_name).await;
     if let Some((cached_posts, cached_total)) = cached {
@@ -198,7 +192,6 @@ pub async fn get_posts_by_tag(tag_name: String) -> Result<PostListResponse, ApiE
 }
 
 /// 获取全部标签列表及其关联的已发布文章数量，按标签名升序排列（优先命中缓存）。
-#[server(ListTags, endpoint = "list_tags", input = leptos::server_fn::codec::Json)]
 pub async fn list_tags() -> Result<TagListResponse, ApiError> {
     let (cache_gen, cached) = crate::cache::get_tag_list().await;
     if let Some(cached) = cached {
@@ -212,9 +205,43 @@ pub async fn list_tags() -> Result<TagListResponse, ApiError> {
     Ok(TagListResponse { tags })
 }
 
-#[cfg(all(test, feature = "server"))]
+/// 公开标签按已发布文章数排序，篇数相同则按名称排列。
+pub(crate) async fn list_public_tags() -> Result<TagListResponse, ApiError> {
+    let response = list_tags().await?;
+    Ok(TagListResponse {
+        tags: ranked_tags(response.tags),
+    })
+}
+
+fn ranked_tags(mut tags: Vec<crate::models::post::Tag>) -> Vec<crate::models::post::Tag> {
+    tags.retain(|tag| tag.post_count > 0);
+    tags.sort_by(|a, b| {
+        b.post_count
+            .cmp(&a.post_count)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    tags
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ranks_tags_by_count_and_drops_empty_ones() {
+        let tags = [("Go", 4), ("Rust", 16), ("草稿", 0), ("CSS", 4)]
+            .into_iter()
+            .enumerate()
+            .map(|(id, (name, post_count))| crate::models::post::Tag {
+                id: id as i32,
+                name: name.to_owned(),
+                post_count,
+            })
+            .collect();
+        let ranked = ranked_tags(tags);
+        let names: Vec<_> = ranked.iter().map(|tag| tag.name.as_str()).collect();
+        assert_eq!(names, ["Rust", "CSS", "Go"]);
+    }
 
     #[test]
     fn clamp_pagination_keeps_valid_values() {

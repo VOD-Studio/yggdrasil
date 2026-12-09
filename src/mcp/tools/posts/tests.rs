@@ -80,19 +80,17 @@ async fn web_update_versioned(
     cover: Option<String>,
     expected_updated_at: Option<DateTime<Utc>>,
 ) -> Result<crate::api::posts::CreatePostResponse, crate::api::error::ApiError> {
-    crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::update_post(
-            post_id,
-            title.into(),
-            slug.map(str::to_string),
-            None,
-            content.into(),
-            status.into(),
-            tags.iter().map(|t| (*t).to_string()).collect(),
-            cover,
-            expected_updated_at,
-        ),
+    crate::api::posts::update_post_request(
+        Some(&web_context().headers),
+        post_id,
+        title.into(),
+        slug.map(str::to_string),
+        None,
+        content.into(),
+        status.into(),
+        tags.iter().map(|t| (*t).to_string()).collect(),
+        cover,
+        expected_updated_at,
     )
     .await
 }
@@ -166,17 +164,15 @@ async fn post_write_service_database_impl() {
         .unwrap();
 
     // Web 与 MCP 写入产出完全一致的规范化字段。
-    let web = crate::request_ctx::scope_with_request(
-        web_context(),
-        crate::api::posts::create_post(
-            "  共同标题  ".into(),
-            Some("web-shared".into()),
-            Some("  摘要  ".into()),
-            "# 正文\n\n共同内容".into(),
-            "draft".into(),
-            vec![" tag ".into(), "tag".into()],
-            Some(cover.clone()),
-        ),
+    let web = crate::api::posts::create_post_request(
+        Some(&web_context().headers),
+        "  共同标题  ".into(),
+        Some("web-shared".into()),
+        Some("  摘要  ".into()),
+        "# 正文\n\n共同内容".into(),
+        "draft".into(),
+        vec![" tag ".into(), "tag".into()],
+        Some(cover.clone()),
     )
     .await
     .unwrap();
@@ -651,6 +647,56 @@ async fn private_post_workflow_database_impl() {
             "concurrent-slug-4",
         ]
     );
+
+    // 未提交的竞争 slug 对查询不可见，改名和恢复要在唯一索引冲突后重新选名。
+    for (base, restore) in [("rename-race", false), ("restore-race", true)] {
+        if restore {
+            client
+                .execute(
+                    "UPDATE posts SET slug = $1, deleted_at = NOW() WHERE id = 101",
+                    &[&base],
+                )
+                .await
+                .unwrap();
+        }
+        let mut connection = get_conn().await.unwrap();
+        let competitor = connection.transaction().await.unwrap();
+        let blocker: i32 = competitor
+            .query_one(
+                "INSERT INTO posts (author_id, title, slug, content_md, status)
+                 VALUES (1, '竞争文章', $1, '正文', 'draft') RETURNING pg_backend_pid()",
+                &[&base],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let writer = tokio::spawn(async move {
+            if restore {
+                let result = result_json(call_mcp!(restore_post, pid(101)).unwrap());
+                assert_eq!(result["success"], true);
+                result["slug"].as_str().unwrap().to_owned()
+            } else {
+                service::update(
+                    1,
+                    101,
+                    UpdatePost::Patch(PostPatch {
+                        slug: Some(base.to_owned()),
+                        ..Default::default()
+                    }),
+                )
+                .await
+                .unwrap()
+                .slug
+            }
+        });
+        crate::db::wait_for_db_lock(&client, blocker).await;
+        competitor.commit().await.unwrap();
+        let expected = format!("{base}-2");
+        assert_eq!(writer.await.unwrap(), expected);
+        let row = query_post(&client, "slug, deleted_at", 101).await;
+        assert_eq!(row.get::<_, String>(0), expected);
+        assert!(row.get::<_, Option<DateTime<Utc>>>(1).is_none());
+    }
 }
 
 #[test]

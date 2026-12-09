@@ -4,31 +4,23 @@
 //! 第二遍分派输出。标题/TOC 见 `heading`，脚注见 `footnote`，围栏代码块见
 //! `code_block`（Mermaid 图表见 `mermaid`），图片与表格后处理见 `post_process`；
 //! 最终经 sanitizer 清理 HTML，再把图表占位符换成服务端渲染的 SVG。
-//! 仅在 `feature = "server"` 时执行实际渲染。
 
-#![allow(clippy::unused_unit, deprecated)]
-
-#[cfg(feature = "server")]
 mod code_block;
-#[cfg(feature = "server")]
 mod footnote;
-#[cfg(feature = "server")]
 mod heading;
-#[cfg(feature = "server")]
 pub(crate) mod mermaid;
-#[cfg(feature = "server")]
 mod post_process;
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests;
 
-#[cfg(feature = "server")]
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
 /// 对外暴露的 HTML 清理函数，委托给 sanitizer 模块。
 pub(crate) fn clean_html(input: &str) -> String {
     crate::api::sanitizer::clean_html(input)
 }
 
 #[derive(Debug, Clone)]
-#[cfg(feature = "server")]
 /// Markdown 渲染结果。
 pub struct RenderedContent {
     /// 清理后的正文 HTML。
@@ -37,20 +29,31 @@ pub struct RenderedContent {
     pub toc_html: String,
 }
 
-#[cfg(feature = "server")]
 /// 把累积的普通事件交给 pulldown-cmark 默认渲染器输出并清空批次（保留容量）。
-fn flush_events(html: &mut String, events: &mut Vec<pulldown_cmark::Event<'_>>) {
+fn flush_events(html: &mut String, events: &mut Vec<Event<'_>>) {
     if !events.is_empty() {
         pulldown_cmark::html::push_html(html, events.drain(..));
     }
 }
 
-#[cfg(feature = "server")]
 /// 增强版 Markdown 渲染：生成 TOC、标题锚点与语法高亮代码块。
 pub fn render_markdown_enhanced(md: &str) -> RenderedContent {
-    use pulldown_cmark::{Event, Options, Tag, TagEnd};
-    use std::fmt::Write as _;
+    render_events(parse_events(md), md.len())
+}
 
+/// 编辑器可能改动 Markdown 排版，却产出完全相同的事件。只在事件不同时比较实际 HTML。
+pub(super) fn renders_identically(original: &str, roundtrip: &str) -> bool {
+    if original == roundtrip {
+        return true;
+    }
+    let original_events = parse_events(original);
+    let roundtrip_events = parse_events(roundtrip);
+    original_events == roundtrip_events
+        || render_events(original_events, original.len()).html
+            == render_events(roundtrip_events, roundtrip.len()).html
+}
+
+fn parse_events(md: &str) -> Vec<Event<'_>> {
     // 两遍遍历使用相同的 Options 与同一份解析结果，避免 TOC 收集与正文渲染对
     // Markdown 扩展语法（表格、删除线、脚注等）的处理不一致。
     //
@@ -68,7 +71,11 @@ pub fn render_markdown_enhanced(md: &str) -> RenderedContent {
     // pulldown-cmark 只解析一次，collect 成 Vec<Event> 后两遍遍历复用。
     // 旧实现对同一份 md 调用两次 Parser::new_ext，等于两倍的 tokenize + 解析 CPU。
     // Event 内含 CowStr（借用 md 切片），collect 后仍可重复借用。
-    let events: Vec<Event> = pulldown_cmark::Parser::new_ext(md, opts).collect();
+    Parser::new_ext(md, opts).collect()
+}
+
+fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
+    use std::fmt::Write as _;
 
     // 1. 第一遍：收集标题（level, text, id），用 iter() 借用不消费 events。
     // (level, text, id)
@@ -134,7 +141,7 @@ pub fn render_markdown_enhanced(md: &str) -> RenderedContent {
 
     // 3. 第二遍：生成 HTML，用 into_iter() 消费 events（非标题事件需 move 进 push_html）。
     // HTML 输出通常比 md 长（标签包裹），按 md 长度 + 256 预分配，避免 String::new 的多次 realloc。
-    let mut html = String::with_capacity(md.len() + 256);
+    let mut html = String::with_capacity(input_len + 256);
     let mut diagrams = mermaid::Diagrams::new();
     let mut heading_idx = 0;
     let mut in_heading = false;

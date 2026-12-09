@@ -128,20 +128,35 @@ export async function waitHydrated(
   if (opts.networkIdle) await page.waitForLoadState('networkidle');
 }
 
-export async function waitSettled(page: Playwright.Page): Promise<void> {
-  await page.waitForFunction(
-    () => !document.documentElement.classList.contains('is-route-transitioning'),
-  );
+/** 等待页面的交互就绪，兼容迁移期间的两种文档入口。 */
+export async function waitPageReady(page: Playwright.Page, timeout = 30_000): Promise<void> {
+  await page
+    .locator('html[data-page-ready="true"], html[data-hydrated="true"]')
+    .waitFor({ state: 'attached', timeout });
 }
 
-export async function spaPush(page: Playwright.Page, route: string): Promise<void> {
-  await page.evaluate(
-    (r) =>
-      (
-        window as unknown as { __routeTransitions: { push(path: string): void } }
-      ).__routeTransitions.push(r),
-    route,
-  );
+export async function waitSettled(page: Playwright.Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const html = document.documentElement;
+    return (
+      !html.classList.contains('is-route-transitioning') &&
+      !html.hasAttribute('data-vt-document-section') &&
+      !html.hasAttribute('data-vt-document-post')
+    );
+  });
+}
+
+/** 在实际文档内触发导航，旧发布基线仍使用其既有的历史控制器。 */
+export async function navigateTo(page: Playwright.Page, route: string): Promise<void> {
+  await page.evaluate((target) => {
+    const legacy = (
+      window as unknown as {
+        __routeTransitions?: { push(path: string): void };
+      }
+    ).__routeTransitions;
+    if (legacy) legacy.push(target);
+    else location.assign(target);
+  }, route);
 }
 
 export function apiName(url: string): string {

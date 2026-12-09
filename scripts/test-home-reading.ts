@@ -2,13 +2,13 @@
 /** Homepage anchor regression against a running development site; no content is written. */
 import assert from 'node:assert/strict';
 import type * as Playwright from 'playwright';
-import { launchBrowser, runCli, withPage } from './lib/pw.ts';
+import { launchBrowser, runCli, waitPageReady, waitSettled, withPage } from './lib/pw.ts';
 
 const base = (process.env.VT_BASE || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const output = process.env.HOME_READING_SCREENSHOTS || '/tmp';
 
 type ReadingWindow = Window & {
-  __routeTransitions: {
+  __routeTransitions?: {
     entryId(): string | undefined;
     navigationId(): number;
     currentRoute(): string;
@@ -23,13 +23,13 @@ declare global {
 }
 
 async function ready(page: Playwright.Page) {
+  await waitPageReady(page, 90000);
   await page.waitForFunction(
     () =>
-      (window as ReadingWindow).__routeTransitions?.entryId() &&
       document.querySelector('[data-vt-list="true"]') &&
-      document.querySelector('a[data-vt-post-link]') &&
-      !document.documentElement.classList.contains('is-route-transitioning'),
+      document.querySelector('a[data-vt-post-link]'),
   );
+  await waitSettled(page);
   await page.waitForTimeout(2200);
 }
 
@@ -38,8 +38,8 @@ async function startReading(page: Playwright.Page, reduced = false, keyboard = f
   const link = page.locator('.home-status-link');
   if (keyboard) await link.focus();
   const before = await page.evaluate(() => ({
-    entry: (window as ReadingWindow).__routeTransitions.entryId(),
-    navigation: (window as ReadingWindow).__routeTransitions.navigationId(),
+    entry: (window as ReadingWindow).__routeTransitions?.entryId(),
+    navigation: (window as ReadingWindow).__routeTransitions?.navigationId(),
     history: history.length,
     document: window.__homeReadingDocument,
   }));
@@ -57,12 +57,14 @@ async function startReading(page: Playwright.Page, reduced = false, keyboard = f
   else await link.click();
   await page.waitForTimeout(1100);
   const after = await page.evaluate(() => ({
-    entry: (window as ReadingWindow).__routeTransitions.entryId(),
-    navigation: (window as ReadingWindow).__routeTransitions.navigationId(),
+    entry: (window as ReadingWindow).__routeTransitions?.entryId(),
+    navigation: (window as ReadingWindow).__routeTransitions?.navigationId(),
     history: history.length,
     document: window.__homeReadingDocument,
     hash: location.hash,
-    route: (window as ReadingWindow).__routeTransitions.currentRoute(),
+    route:
+      (window as ReadingWindow).__routeTransitions?.currentRoute() ??
+      location.pathname + location.hash,
     scroll: scrollY,
     gap:
       document.getElementById('home-posts')!.getBoundingClientRect().top -
@@ -75,7 +77,7 @@ async function startReading(page: Playwright.Page, reduced = false, keyboard = f
   assert.equal(after.navigation, before.navigation, 'same-page anchors bypass route navigation');
   assert.equal(after.history, before.history, 'repeated anchors do not add history entries');
   assert.equal(after.hash, '#home-posts');
-  assert.equal(after.route, '/#home-posts', 'the route coordinator follows the replaced hash');
+  assert.equal(after.route, '/#home-posts', '同页导航更新地址中的锚点');
   assert(after.scroll > 100, 'the page scrolls to the article list');
   assert(
     Math.abs(after.gap - 16) <= 2,
@@ -133,14 +135,12 @@ runCli(async () => {
 
           await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
           await page.locator('.home-corner-link[href="/about"]').click();
-          await page.waitForFunction(
-            () =>
-              document.querySelector('[data-vt-route="/about"]') &&
-              !document.documentElement.classList.contains('is-route-transitioning'),
-          );
+          await page.waitForURL(`${base}/about`);
+          await waitPageReady(page);
+          await waitSettled(page);
           await page.locator('header a[href="/"]').first().click();
           await ready(page);
-          const spa = await startReading(page, s.reduced);
+          const returnHome = await startReading(page, s.reduced);
 
           await page.goto(`${base}/#home-posts`);
           await ready(page);
@@ -158,7 +158,7 @@ runCli(async () => {
           );
           assert(!direct.overflow, 'no horizontal overflow');
           assert.deepEqual(errors, [], 'no browser runtime errors');
-          console.log(JSON.stringify({ scenario: s.name, first, repeat, spa, direct }));
+          console.log(JSON.stringify({ scenario: s.name, first, repeat, returnHome, direct }));
         },
       );
     }

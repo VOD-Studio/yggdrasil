@@ -1,7 +1,6 @@
 //! sysinfo 主机指标后台采样。
 //!
-//! 仅在 `server` feature 启用时编译。sysinfo 的 CPU% **不是即时值**，需要两次采样
-//! 间的 delta。因此用后台任务周期刷新，server function 只读
+//! CPU 使用率需要根据两次采样的差值计算。后台任务定期刷新，HTTP 处理函数只读
 //! [`tokio::sync::RwLock`] 快照（毫秒级返回，零采样成本）。
 //!
 //! 采样间隔由环境变量 `SYSINFO_SAMPLE_SECS` 配置（默认 0.5 秒，支持小数如 0.1）。

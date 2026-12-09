@@ -152,7 +152,6 @@ mod tests {
         assert_eq!(sections.headings[5], "第 6 节");
     }
 
-    #[cfg(feature = "server")]
     #[test]
     fn reads_rendered_markdown_toc() {
         let md = "## 起步\n\n### 安装\n\n## Tom & Jerry `<T>`\n\n#### 很深\n\n## 收尾\n";

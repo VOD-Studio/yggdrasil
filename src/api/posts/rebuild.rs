@@ -2,25 +2,17 @@
 //!
 //! 用于数据迁移或修复：遍历符合条件的文章，将 Markdown 重新渲染为 HTML，
 //! 并更新 content_html 与 toc_html 字段。
-//! Leptos server function，注册在 `/api` 路径下。
-//! 仅在 `feature = "server"` 启用的服务端构建中执行数据库更新。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use super::helpers::{get_current_admin_user, render_post_fields_minimal};
-#[cfg(feature = "server")]
+use super::helpers::render_post_fields_minimal;
 use crate::api::error::AppError;
 use crate::api::posts::{CreatePostResponse, RebuildResult};
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 单次重建批处理数量。每批 100 篇，保证单次调用在 30 s 请求超时内完成。
-#[cfg(feature = "server")]
 const REBUILD_BATCH_LIMIT: i64 = 100;
 /// 返回给前端展示的最大错误条数。
-#[cfg(feature = "server")]
 const MAX_DISPLAY_ERRORS: usize = 5;
 
 /// 批量重建文章 content_html 与 toc_html（单批，客户端按游标续传）。
@@ -29,12 +21,12 @@ const MAX_DISPLAY_ERRORS: usize = 5;
 /// 只处理 `id > after_id` 的前 [`REBUILD_BATCH_LIMIT`] 篇；批满时 `next_after_id` 给出续传游标，
 /// 为 None 表示已处理完。渲染在事务外进行，写回用 `updated_at` 乐观校验：渲染期间被编辑的文章
 /// 其写路径已自行渲染，这里跳过。渲染异常或写入失败会被捕获并汇总。
-#[server(RebuildContentHtml, endpoint = "rebuild_content_html", input = leptos::server_fn::codec::Json)]
-pub async fn rebuild_content_html(
+pub(crate) async fn rebuild_content_html_request(
+    headers: Option<&http::HeaderMap>,
     rebuild_all: bool,
     after_id: i32,
 ) -> Result<RebuildResult, ApiError> {
-    let _user = get_current_admin_user().await?;
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
@@ -130,9 +122,11 @@ pub async fn rebuild_content_html(
 /// 从数据库读取 content_md（`FOR UPDATE` 锁行，避免并发编辑产生非可重复读），
 /// 在阻塞线程池渲染 HTML，并更新 content_html / toc_html / word_count / reading_time。
 /// 仅 admin 可调用；成功后按影响范围失效文章列表、slug 单篇与搜索缓存。
-#[server(RebuildPostContentHtml, endpoint = "rebuild_post_content_html", input = leptos::server_fn::codec::Json)]
-pub async fn rebuild_post_content_html(post_id: i32) -> Result<CreatePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn rebuild_post_content_html_request(
+    headers: Option<&http::HeaderMap>,
+    post_id: i32,
+) -> Result<CreatePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let tx = client.transaction().await.map_err(AppError::tx)?;
@@ -182,11 +176,10 @@ pub async fn rebuild_post_content_html(post_id: i32) -> Result<CreatePostRespons
     ))
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::api::posts::{get_posts_by_tag, get_public_post_by_slug};
-    use crate::request_ctx::scope_with_request;
 
     #[test]
     #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
@@ -239,7 +232,10 @@ mod tests {
             let blocker: i32 = edit
                 .query_one("SELECT pg_backend_pid() FROM posts WHERE id = 1 FOR UPDATE", &[])
                 .await.unwrap().get(0);
-            let rebuild = tokio::spawn(scope_with_request(request(), rebuild_content_html(true, 0)));
+            let rebuild_headers = request().headers;
+            let rebuild = tokio::spawn(async move {
+                rebuild_content_html_request(Some(&rebuild_headers), true, 0).await
+            });
             crate::db::wait_for_db_lock(&client, blocker).await;
             edit.execute(
                 "UPDATE posts SET content_md = '新正文', content_html = '<p>新正文</p>',
@@ -254,7 +250,7 @@ mod tests {
             assert!(refreshed.content_html.as_deref().unwrap().contains("当前正文"));
             assert!(refreshed.toc_html.as_deref().unwrap().contains("小节"));
             assert!(tagged().await.posts[0].word_count > 0);
-            let second = scope_with_request(request(), rebuild_content_html(true, 100))
+            let second = rebuild_content_html_request(Some(&request().headers), true, 100)
                 .await.unwrap();
             assert_eq!((second.rebuilt, second.failed, second.next_after_id), (2, 0, None));
 

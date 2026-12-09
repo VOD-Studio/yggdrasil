@@ -348,7 +348,7 @@ pub(super) fn fixup_css(svg_id: &str, dark: bool) -> String {
     css
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::is_radar;
 

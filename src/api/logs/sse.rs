@@ -125,7 +125,7 @@ fn matches_filters(
     true
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,0 +1,9 @@
+{% extends "layouts/public.html" %}
+{% block public_head %}<link rel="stylesheet" href="{{ admin_css }}">{% endblock %}
+{% block main %}
+<div class="showcase showcase-missing">
+    <h1>图鉴里没有这个组件</h1>
+    <p>地址可能写错了，或者组件已经改名。</p>
+    <a class="btn btn-md btn-secondary" href="/about/components">返回组件图鉴</a>
+</div>
+{% endblock %}

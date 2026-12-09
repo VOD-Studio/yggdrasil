@@ -1,37 +1,29 @@
 //! 回收站操作接口：恢复、彻底删除、批量操作与一键清空。
 //!
 //! 所有接口需要 admin 权限，提交后同步文章缓存版本。
-//! Leptos server function，注册在 `/api` 路径下。
-//! 仅在 `feature = "server"` 启用的服务端构建中执行数据库操作。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use super::helpers::get_current_admin_user;
 use super::types::CreatePostResponse;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
-use crate::api::slug::ensure_unique_slug;
-#[cfg(feature = "server")]
+use crate::api::slug::{finish_slug_write, slug_write_savepoint};
 use crate::db::pool::get_conn;
 
-#[cfg(feature = "server")]
 use crate::tasks::cache_sync::sync_after_write;
 
 /// 恢复一篇已删除的文章（将 deleted_at 置空）。
 ///
 /// 若该文章原始 slug 已被其他未删除文章占用，自动追加数字后缀。
-#[server(RestorePost, endpoint = "restore_post", input = leptos::server_fn::codec::Json)]
-pub async fn restore_post(post_id: i32) -> Result<CreatePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn restore_post_request(
+    headers: Option<&http::HeaderMap>,
+    post_id: i32,
+) -> Result<CreatePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     restore_post_impl(post_id, None).await
 }
 
 /// 在给定事务内锁定并恢复单篇回收站文章，slug 冲突时自动追加后缀并在并发冲突下重试；不在回收站返回 `Ok(None)`。
-#[cfg(feature = "server")]
 async fn restore_one_in_tx(
     tx: &mut deadpool_postgres::Transaction<'_>,
     post_id: i32,
@@ -50,38 +42,23 @@ async fn restore_one_in_tx(
     };
 
     let current_slug: String = row.get("slug");
-    let mut attempt = 0;
+    let mut retries = 0;
     loop {
-        let sp = tx
-            .savepoint("post_slug_restore")
-            .await
-            .map_err(AppError::tx)?;
-        let new_slug = ensure_unique_slug(&sp, &current_slug, Some(post_id)).await?;
-        match sp
+        let (sp, candidate) =
+            slug_write_savepoint(tx, "post_slug_restore", &current_slug, Some(post_id)).await?;
+        let result = sp
             .execute(
                 "UPDATE posts SET deleted_at = NULL, slug = $1 WHERE id = $2 AND deleted_at IS NOT NULL",
-                &[&new_slug, &post_id],
+                &[&candidate, &post_id],
             )
-            .await
-        {
-            Ok(n) => {
-                sp.commit().await.map_err(AppError::tx)?;
-                return Ok((n > 0).then_some(new_slug));
-            }
-            Err(err)
-                if crate::api::slug::is_slug_unique_violation(&err)
-                    && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
-            {
-                sp.rollback().await.map_err(AppError::tx)?;
-                attempt += 1;
-            }
-            Err(err) => return Err(AppError::tx(err)),
+            .await;
+        if let Some(updated) = finish_slug_write(sp, result, &mut retries).await? {
+            return Ok((updated > 0).then_some(candidate));
         }
     }
 }
 
 /// 已鉴权入口共用的恢复逻辑；Some(author_id) 将访问限制到指定作者。
-#[cfg(feature = "server")]
 pub(crate) async fn restore_post_impl(
     post_id: i32,
     author_id: Option<i32>,
@@ -107,9 +84,11 @@ pub(crate) async fn restore_post_impl(
 ///
 /// 注意：仅删除数据库记录，不删除已上传的图片文件。
 /// post_tags 关联因外键 ON DELETE CASCADE 自动清理。
-#[server(PurgePost, endpoint = "purge_post", input = leptos::server_fn::codec::Json)]
-pub async fn purge_post(post_id: i32) -> Result<CreatePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn purge_post_request(
+    headers: Option<&http::HeaderMap>,
+    post_id: i32,
+) -> Result<CreatePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     super::types::write_response(
         super::service::act(post_id, None, super::service::PostAction::Purge).await,
@@ -118,9 +97,11 @@ pub async fn purge_post(post_id: i32) -> Result<CreatePostResponse, ApiError> {
 }
 
 /// 批量恢复文章。
-#[server(BatchRestorePosts, endpoint = "batch_restore_posts", input = leptos::server_fn::codec::Json)]
-pub async fn batch_restore_posts(post_ids: Vec<i32>) -> Result<CreatePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn batch_restore_posts_request(
+    headers: Option<&http::HeaderMap>,
+    post_ids: Vec<i32>,
+) -> Result<CreatePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     if post_ids.is_empty() {
         return Ok(CreatePostResponse::ok_msg("无操作".to_string()));
@@ -143,9 +124,11 @@ pub async fn batch_restore_posts(post_ids: Vec<i32>) -> Result<CreatePostRespons
 }
 
 /// 批量彻底删除文章。
-#[server(BatchPurgePosts, endpoint = "batch_purge_posts", input = leptos::server_fn::codec::Json)]
-pub async fn batch_purge_posts(post_ids: Vec<i32>) -> Result<CreatePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn batch_purge_posts_request(
+    headers: Option<&http::HeaderMap>,
+    post_ids: Vec<i32>,
+) -> Result<CreatePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     if post_ids.is_empty() {
         return Ok(CreatePostResponse::ok_msg("无操作".to_string()));
@@ -169,9 +152,10 @@ pub async fn batch_purge_posts(post_ids: Vec<i32>) -> Result<CreatePostResponse,
 }
 
 /// 清空回收站：彻底删除所有已软删除的文章。
-#[server(EmptyTrash, endpoint = "empty_trash", input = leptos::server_fn::codec::Json)]
-pub async fn empty_trash() -> Result<CreatePostResponse, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn empty_trash_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<CreatePostResponse, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let result = client

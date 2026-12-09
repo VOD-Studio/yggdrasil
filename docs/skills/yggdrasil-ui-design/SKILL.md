@@ -10,7 +10,7 @@ description: 在 Yggdrasil 仓库中新增或修改前台、后台界面，调�
 ## 1. 先查再写
 
 1. 读 `docs/界面设计规范.md` 中与本次改动相关的章节（颜色第 3 节、排版第 4 节、布局第 6 节、组件第 7 节、动效第 8 节）。
-2. 在 `src/components/ui/`、`src/components/forms.rs`、`src/components/empty_state.rs` 里找可复用的组件，优先使用它们：`Button`、`IconButton`、`FormInput`、`FormSelect`、`TimePicker`、`NumberInput`、`ToggleSwitch`、`Composer`、`SegmentedControl`、`Menu`、`Popover`、`ModalShell`、`ConfirmDialog`、`BottomSheet`、`SideSheet`、`Tooltip`、`TagChip`、`StatusDot`、`EmptyState`、`LoadError`、`Toast`。
+2. 在 `templates/` 找同类组件与共享宏。图标用 `icons.html`，表单控件参考 `admin_controls.html`，图鉴示例可以通过 `src/web/showcase/data.json` 的 slug 定位。保持模板、CSS 类和页面脚本之间现有的约定。
 3. 在 `styles/components/` 或 `styles/pages/` 里找同类页面的现有写法，沿用相同的类名风格与层级。新规则放进所属模块；不要为了文件名排序去改 `input.css` 的导入顺序，它就是层叠顺序。
 
 ## 2. 用 token，不写裸值
@@ -33,9 +33,9 @@ description: 在 Yggdrasil 仓库中新增或修改前台、后台界面，调�
 
 - 可聚焦元素一律 `outline: none` + `box-shadow: var(--shadow-focus)`；无效输入用 danger 环。
 - 图标按钮必须有 `label`（同时是读屏名称和悬浮提示）。
-- 对话框用 `ModalShell`：它负责锁定焦点、Esc 关闭和焦点归还。危险确认用 `ConfirmDialog`（`alertdialog`）。
-- 任何文本输入的键盘处理都先过 `composer.rs::ime_composing`，组合输入期间不响应回车、方向键和 Esc。
-- 抽屉复用 `BottomSheet` / `SideSheet`（4px 死区、80px 关闭阈值、heavy 弹簧），不要另写拖拽逻辑。
+- 弹窗复用 `libs/yggdrasil-core/src/shared/ui/modal.ts` 的 `mountModal`，保留焦点锁定、Esc 关闭和焦点归还。危险确认用 `role="alertdialog"`。
+- 文本输入的键盘处理检查 `event.isComposing`、`Process` 和 `keyCode === 229`，组合输入期间抑制回车、方向键和 Esc 快捷动作。
+- 底部抽屉复用 `libs/yggdrasil-core/src/shared/ui/sheet.ts`，沿用 4px 死区、80px 关闭阈值和 heavy 弹簧；后台侧栏沿用 `admin-shell.ts` 的行为。
 - 手机触控目标不小于 44px；手机布局的宽度上限统一为 767px。
 - 用户可见的错误必须是可读中文，不能直接拼接 server function 错误。
 - 加载态：用骨架时结构要与真实布局对齐，并经过 `DelayedSkeleton`（200ms 内不显示）。
@@ -50,13 +50,13 @@ description: 在 Yggdrasil 仓库中新增或修改前台、后台界面，调�
 - 元素在居中时若通过 `transform` 做动画，静态定位和关键帧都使用 `transform: translateX(-50%)` 保持居中。独立的 `translate` 与 `transform` 同时位移会叠加。
 - 滚动驱动动画（`animation-timeline: scroll()`）的基础样式必须是「未滚动」态，关键帧只写 `to`；路由替换正文的那一帧时间线可能失效。
 - 在 JS 中读弹簧时长要换算单位：`parseFloat(d) * (d.endsWith('ms') ? 1 : 1000)`，因为压缩后的 CSS 可能写成 `.41s`。
-- 页面级过渡只改 `libs/yggdrasil-core` 里现有的 View Transitions 协调代码（`route-transitions.ts`、`view-transition-lifecycle.ts`、`theme-transition.ts`），不要另起一套。带 `view-transition-name` 的元素在过渡期间不可点击，需要保持可点的元素（如导航胶囊）在实时 DOM 里用 WAAPI 做动画。
+- 页面导航复用 `libs/yggdrasil-core/src/shared/navigation/` 的 `early-navigation.js`、`view-transitions.css` 和 `view-transition-lifecycle.ts`。主题切换复用 `shared/theme/theme-transition.ts`。跨文档转场保留实时页头，并单独捕获栏目胶囊或文章标题。
 - 每个新动画都要写 `@media (prefers-reduced-motion: reduce)` 降级：去掉位移和缩放，只保留 120–150ms 淡入或直接切换。JS 动画用 `@yggdrasil/shared` 的 `prefersReducedMotion()` 拦截。
 - `transitionend` 要配兜底计时器，并在进入下一阶段前清理。
 
 ## 6. 组件图鉴
 
-新增或改名 `src/components/**` 下的公开组件（`pub fn` 大写开头，布局组件与 `skeletons/` 除外）时，同步更新 `src/pages/components_showcase_data.json`：slug 唯一、分组已知、`code` 非空，并补上预览分派。预览使用生产组件和本地数据，不发送鉴权、上传、评论或运行请求，卸载时清理浏览器实例。
+需要在组件图鉴公开的模板组件同步更新 `src/web/showcase/data.json` 和预览：slug 唯一、分组已知且 `code` 非空。预览使用生产组件和本地数据，不发送鉴权、上传、评论或运行请求，卸载时清理浏览器实例。
 
 ## 7. 验证
 
@@ -67,14 +67,13 @@ make css                                   # 改了 CSS 入口或 styles/**
 cd libs/shared && bun run test             # 改了 spring / palette / icons 源
 cd libs/yggdrasil-core && bun run test     # 改了转场、目录、滚动相关代码
 cargo clippy --locked --all-targets -- -D warnings
-cargo check --locked --target wasm32-unknown-unknown --no-default-features --features hydrate
-cargo test --locked components_showcase    # 增删公开组件
+cargo test --locked web::showcase          # 增删公开组件
 bun scripts/test-components-showcase.ts   # 图鉴预览（SHOWCASE_BASE、SHOWCASE_ONLY）
 ```
 
-在浏览器里实际查看：桌面与 390px 手机宽度、浅色与深色、减少动态效果。改了导航或转场时，按 `scripts/README-view-transitions.md` 验证直接加载与 SPA 导航，运行 `bun scripts/test-view-transitions.ts`（`VT_BASE` 必须与 `APP_BASE_URL` 同源）。无头浏览器里导航成功不代表跨文档动画成功，后者需要在普通窗口中人工确认。
+在浏览器里检查桌面与 390px 手机宽度、浅色与深色、减少动态效果。改了导航或转场时，按 `scripts/README-view-transitions.md` 验证直达、站内导航与历史返回。运行 `bun scripts/test-view-transitions.ts` 时保持 `VT_BASE` 与 `APP_BASE_URL` 同源，并在普通窗口复核跨文档动效。
 
-改了全局样式或脚本，递增 `src/app.rs` 里 `shell()` 的 `?v=N`。
+全局样式或脚本改动后重新构建资源，发布包从清单读取内容摘要并生成对应的资源 URL。
 
 ## 8. 收尾
 

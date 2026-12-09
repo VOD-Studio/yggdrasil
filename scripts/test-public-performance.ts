@@ -4,8 +4,8 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { Browser, Page, Route } from 'playwright';
-import { chromium, runCli, waitHydrated, withPage } from './lib/pw.ts';
+import type { Browser, Page } from 'playwright';
+import { chromium, runCli, waitPageReady, watchPage, withPage } from './lib/pw.ts';
 import {
   EnvGuard,
   freePort,
@@ -22,7 +22,7 @@ type CodeMirrorWindow = typeof window & {
 const serverBin = path.resolve(
   process.env.PUBLIC_TEST_SERVER || path.join(ROOT, 'target/debug/yggdrasil'),
 );
-const siteRoot = path.resolve(process.env.PUBLIC_TEST_SITE || path.join(ROOT, 'target/site'));
+const siteRoot = path.resolve(process.env.PUBLIC_TEST_SITE || path.join(ROOT, 'public'));
 const artifacts = path.join(ROOT, 'target/regressions', `${Date.now()}-public-performance`);
 const adminSession = '530c6daf-55ef-406f-8434-e8a779a41de0';
 const githubFixture = 'https://github.com/reader-test/fixture';
@@ -36,7 +36,6 @@ interface ReadResult {
 }
 const until = (check: () => Promise<boolean>, msg: string, timeoutMs = 20000) =>
   waitFor(check, msg, { timeoutMs, intervalMs: 100 });
-const hydrated = (page: Page) => waitHydrated(page, { timeout: 60000 });
 
 async function read(base: string, route: string, options: RequestInit = {}): Promise<ReadResult> {
   const response = await fetch(base + route, { redirect: 'manual', ...options });
@@ -71,52 +70,86 @@ async function apiPost(base: string, endpoint: string, payload: object, auth = t
 }
 
 async function verifyHome(page: Page, base: string) {
+  const log = watchPage(page, { base });
   const response = await page.goto(`${base}/`);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   const source = await response.text();
-  const scripts = source.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)?.join('\n') ?? '';
   const slugs = ['recent-test-01', 'recent-test-02', 'recent-test-03', 'recent-test-04'];
-  assert.deepEqual([...new Set(scripts.match(/recent-test-\d\d/g))], slugs);
+  const scripts = source.match(/<script\b[^>]*>[\s\S]*?<\/script>/g)?.join('\n') ?? '';
+  assert(!scripts.includes('recent-test-'));
+  assert(!scripts.includes(githubFixture));
   assert(!source.includes('HOME_NOTE_BODY_FIXTURE'));
-  assert.equal(scripts.split(githubFixture).length - 1, 1);
+  assert(!source.includes('__RESOLVED_RESOURCES'));
 
-  await hydrated(page);
+  await waitPageReady(page);
+  assert.deepEqual(log.wasm, []);
+  assert(!log.requests.some((url) => url.startsWith('/api/')));
   const recentLinks = page.locator('.home-corner-notes a');
+  const links = slugs.map((slug) => `/notes/${slug}`);
+  const ssrLinks = await page.evaluate((html) => {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    return Array.from(doc.querySelectorAll('.home-corner-notes a'), (a) => a.getAttribute('href'));
+  }, source);
+  assert.deepEqual(ssrLinks, links);
   assert.deepEqual(
-    await recentLinks.evaluateAll((ls) => ls.map((l) => l.getAttribute('href'))),
-    slugs.map((s) => `/notes/${s}`),
+    await recentLinks.evaluateAll((nodes) => nodes.map((a) => a.getAttribute('href'))),
+    links,
   );
-  const settingsRequests: string[] = [];
-  page.on('request', (r) => {
-    if (new URL(r.url()).pathname === '/api/get_site_settings') settingsRequests.push(r.url());
-  });
-  for (const t of [
-    { from: '/archives', selector: 'header a[href="/"]', settingsRequests: 0 },
-    { from: '/login', selector: 'a.auth-home', settingsRequests: 1 },
+
+  for (const { from, selector } of [
+    { from: '/notes', selector: 'header a[href="/"]' },
+    { from: '/login', selector: 'a.auth-home' },
   ]) {
-    await page.goto(base + t.from);
-    await hydrated(page);
-    settingsRequests.length = 0;
-    const recentResponse = page.waitForResponse(
-      (r) => new URL(r.url()).pathname === '/api/recent_public_notes',
+    await page.goto(base + from);
+    await waitPageReady(page);
+    const previousRequests = log.requests.length;
+    const landing = page.waitForResponse(
+      (response) => response.url() === `${base}/` && response.request().isNavigationRequest(),
     );
-    await page.locator(t.selector).first().click();
-    await page.waitForURL(`${base}/`);
-    const notes = await (await recentResponse).json();
-    assert.deepEqual(
-      notes.map((n: { slug: string }) => n.slug),
-      slugs,
-    );
-    assert.deepEqual(Object.keys(notes[0]).sort(), ['date', 'slug', 'title']);
+    await page.locator(selector).first().click();
+    assert((await landing).ok(), '应直接收到首页 HTML');
+    await waitPageReady(page);
     await recentLinks.first().waitFor();
     await page.locator('footer a[aria-label="GitHub"]').waitFor();
-    assert.equal(settingsRequests.length, t.settingsRequests);
+    assert(!log.requests.slice(previousRequests).some((url) => url.startsWith('/api/')));
   }
+
+  const search = page.locator('.home-search input');
+  const searchRequests = log.requests.length;
+  const searchWasm = log.wasm.length;
+  const searchUrl = `${base}/search?q=${encodeURIComponent('归档文章')}`;
+  const searchDocument = page.waitForResponse(
+    (res) => res.url() === searchUrl && res.request().isNavigationRequest(),
+  );
+  await search.fill('  归档文章  ');
+  await search.press('Enter');
+  assert((await (await searchDocument).text()).includes('id="search-result-0"'));
+  await waitPageReady(page);
+  assert.equal(await page.locator('#article-search').inputValue(), '归档文章');
+  await page.locator('a.search-result').first().waitFor();
+  assert.equal(log.wasm.length, searchWasm);
+  assert(!log.requests.slice(searchRequests).some((url) => url.startsWith('/api/')));
+
+  const requests = log.requests.length;
+  const wasm = log.wasm.length;
+  const missing = '/missing/perf-001?source=a%20b';
+  assert.equal((await page.goto(base + missing))?.status(), 404);
+  await waitPageReady(page);
+  assert.equal(await page.locator('.not-found-path code').textContent(), missing);
+  assert.equal(await page.locator('.not-found-row').count(), 3);
+  assert.equal(await page.locator('.not-found-row').first().getAttribute('href'), '/post/perf-001');
+  assert.equal(log.wasm.length, wasm);
+  assert(!log.requests.slice(requests).some((url) => url.startsWith('/api/')));
+  await page.getByRole('button', { name: '返回首页' }).click();
+  await page.waitForURL(`${base}/`);
+  await waitPageReady(page);
 }
 
-async function verifyChangelogHydration(page: Page, base: string) {
+async function verifyChangelogDocument(page: Page, base: string) {
   const response = await page.goto(`${base}/changelog`);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   const source = await response.text();
   const fragments = '.changelog-intro-html, .changelog-items';
   const expected = await page.evaluate(
@@ -128,119 +161,97 @@ async function verifyChangelogHydration(page: Page, base: string) {
     { src: source, sel: fragments },
   );
   assert(expected.some((t) => t?.trim().length));
-  const resources = [...source.matchAll(/__RESOLVED_RESOURCES\[\d+\] = ("(?:[^"\\]|\\.)*")/g)];
-  const changelog = resources.map((m) => JSON.parse(JSON.parse(m[1])).Ok).find((v) => v?.versions);
-  assert(changelog, '缺少更新日志水合数据');
-  for (const version of changelog.versions) {
-    for (const html of [
-      version.intro_html,
-      ...version.groups.map((g: { items_html: string }) => g.items_html),
-    ]) {
-      assert.equal(html.replace(/<!--.*?-->/g, '').trim(), '', '水合数据重复携带正文');
-    }
-  }
-  await hydrated(page);
+  const scripts = source.match(/<script\b[^>]*>[\s\S]*?<\/script>/g) ?? [];
+  assert(
+    scripts.every((body) => !body.includes('__RESOLVED_RESOURCES')),
+    '更新日志应直接输出正文',
+  );
+  await page.locator('.changelog-nav[data-ready]').waitFor({ state: 'attached' });
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 
-  await page.goto(`${base}/about`);
-  await hydrated(page);
+  await page.goto(`${base}/notes`);
+  await waitPageReady(page);
   await page.locator('footer a[href="/changelog"]').click();
   await page.locator('.changelog-items').first().waitFor({ state: 'attached' });
   assert.equal(
     await page.evaluate(() => performance.getEntriesByType('navigation')[0].name),
-    `${base}/about`,
+    `${base}/changelog`,
   );
   assert.deepEqual(await page.locator(fragments).allTextContents(), expected);
 }
 
-async function verifyBeforeHydration(page: Page, base: string, mobile: boolean) {
-  const wasm = Promise.withResolvers<void>();
-  const hold = async (route: Route) => {
-    await wasm.promise;
-    await route.continue();
-  };
-  const notHydrated = () =>
-    page.evaluate(() => document.documentElement.dataset.hydrated !== 'true');
-  await page.route('**/*.wasm', hold);
-  try {
-    await page.goto(`${base}/notes/recent-test-01?book=1`, { waitUntil: 'domcontentloaded' });
-    if (!mobile) {
-      const rail = page.locator('#note-rail-toc');
-      await page.waitForFunction(() =>
-        document.getElementById('note-rail-toc')?.style.getPropertyValue('--toc-progress'),
-      );
-      const active = () =>
-        rail.locator('a.active').evaluateAll((ls) => ls.map((a) => a.id || a.getAttribute('href')));
-      const before = await active();
-      assert(await notHydrated(), 'rail spy must start before hydration');
-      wasm.resolve();
-      await hydrated(page);
-      assert.deepEqual(await active(), before, 'hydration keeps the rail state');
-      return;
-    }
-
-    const menu = page.locator('#mobile-nav-menu');
-    await page.getByRole('button', { name: '打开导航' }).click();
-    await menu.waitFor({ state: 'visible' });
-    await page.waitForFunction(() => document.activeElement?.closest('#mobile-nav-menu'));
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: path.join(artifacts, 'mobile-menu-before-hydration.png') });
-    assert.equal(
-      await page.evaluate(() => getComputedStyle(document.documentElement).overflowY),
-      'hidden',
-      'an open sheet locks page scroll',
+async function verifyNoteEnhancement(page: Page, base: string, mobile: boolean) {
+  const log = watchPage(page, { base });
+  await page.goto(`${base}/notes/recent-test-01?book=1`);
+  await waitPageReady(page);
+  if (!mobile) {
+    const rail = page.locator('#note-rail-toc');
+    await page.waitForFunction(() =>
+      document.getElementById('note-rail-toc')?.style.getPropertyValue('--toc-progress'),
     );
-    await page.keyboard.press('Escape');
-    await menu.waitFor({ state: 'hidden' });
-
-    const trigger = page.locator('#note-directory-trigger');
-    const sheet = page.locator('#note-directory-sheet');
-    await trigger.click();
-    await sheet.waitFor({ state: 'visible' });
-    await sheet.locator('a[href="#note-fixture-section"]').click();
-    await sheet.waitFor({ state: 'hidden' });
-    await trigger.click();
-    await sheet.waitFor({ state: 'visible' });
-    await sheet.locator('.sheet-handle').click();
-    await sheet.waitFor({ state: 'hidden' });
-
-    await trigger.click();
-    await sheet.waitFor({ state: 'visible' });
-    await page.waitForTimeout(500);
-    await page.screenshot({ path: path.join(artifacts, 'mobile-note-sheet-before-hydration.png') });
-    assert(await notHydrated(), 'sheet checks must run before hydration');
-    wasm.resolve();
-    await hydrated(page);
-    assert(await sheet.isVisible(), 'hydration keeps the open sheet');
-    await page.keyboard.press('Escape');
-    await sheet.waitFor({ state: 'hidden' });
-  } finally {
-    wasm.resolve();
-    await page.unroute('**/*.wasm', hold);
+    await rail.locator('a[href="#note-fixture-section"]').click();
+    await page.waitForFunction(() => location.hash === '#note-fixture-section');
+    assert.equal(log.wasm.length, 0);
+    return;
   }
+
+  const menu = page.locator('#mobile-nav-menu');
+  await page.getByRole('button', { name: '打开导航' }).click();
+  await menu.waitFor({ state: 'visible' });
+  await page.waitForFunction(() => document.activeElement?.closest('#mobile-nav-menu'));
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(artifacts, 'mobile-note-menu.png') });
+  assert.equal(
+    await page.evaluate(() => getComputedStyle(document.documentElement).overflowY),
+    'hidden',
+    'an open sheet locks page scroll',
+  );
+  await page.keyboard.press('Escape');
+  await menu.waitFor({ state: 'hidden' });
+
+  const trigger = page.locator('#note-directory-trigger');
+  const sheet = page.locator('#note-directory-sheet');
+  await trigger.click();
+  await sheet.waitFor({ state: 'visible' });
+  await sheet.locator('a[href="#note-fixture-section"]').click();
+  await sheet.waitFor({ state: 'hidden' });
+  await trigger.click();
+  await sheet.waitFor({ state: 'visible' });
+  await sheet.locator('.sheet-handle').click();
+  await sheet.waitFor({ state: 'hidden' });
+
+  await trigger.click();
+  await sheet.waitFor({ state: 'visible' });
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: path.join(artifacts, 'mobile-note-sheet.png') });
+  assert.equal(log.wasm.length, 0);
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
 }
 
-async function verifyNoteHydration(page: Page, base: string, mobile: boolean) {
+async function verifyNoteDocument(page: Page, base: string, mobile: boolean) {
   const route = '/notes/recent-test-01';
   const marker = 'HOME_NOTE_BODY_FIXTURE';
   const response = await page.goto(base + route);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   assert.equal(
     (await response.text()).split(marker).length - 1,
     1,
     'The note body belongs in the document once',
   );
-  await hydrated(page);
+  await waitPageReady(page);
   const body = page.locator('#note-content');
   assert.match((await body.textContent()) ?? '', new RegExp(marker));
   await body.locator('#code-runner-1').scrollIntoViewIfNeeded();
+  await body.locator('.cm-content').waitFor();
   assert.equal((await body.locator('.cm-content').textContent())?.trim(), "print('note-runner')");
   if (mobile) {
     await page.locator('#note-directory-trigger').click();
     await page.locator('#note-directory-sheet a[href="#note-fixture-section"]').waitFor();
   }
   await page.goto(`${base}/`);
-  await hydrated(page);
+  await waitPageReady(page);
   await page.locator(`.home-corner-notes a[href="${route}"]`).click();
   await page.waitForURL(base + route);
   await body.getByText(marker).waitFor();
@@ -259,17 +270,17 @@ async function verifyCopyNavigation(page: Page, base: string, mobile: boolean) {
 
   const post = `${base}/post/perf-002`;
   await page.goto(post);
-  await hydrated(page);
+  await waitPageReady(page);
   await verifyButton('归档文章 2');
   await page.locator('.post-nav a[href="/post/perf-003"]').click();
   await page.waitForURL(`${base}/post/perf-003`);
   await verifyButton('归档文章 3');
-  assert.equal(await docUrl(), post);
+  assert.equal(await docUrl(), `${base}/post/perf-003`);
 
   const note = `${base}/notes/recent-test-02?book=1`;
   const nextNote = '/notes/recent-test-03?book=1';
   await page.goto(note);
-  await hydrated(page);
+  await waitPageReady(page);
   await verifyButton('最近笔记 2');
   if (mobile) await page.locator('#note-directory-trigger').click();
   await page
@@ -278,7 +289,7 @@ async function verifyCopyNavigation(page: Page, base: string, mobile: boolean) {
     .click();
   await page.waitForURL(base + nextNote);
   await verifyButton('最近笔记 3');
-  assert.equal(await docUrl(), note);
+  assert.equal(await docUrl(), base + nextNote);
 }
 
 async function verifyCommentLifecycle(page: Page, base: string) {
@@ -288,8 +299,9 @@ async function verifyCommentLifecycle(page: Page, base: string) {
   );
   const route = '/post/perf-004';
   const response = await page.goto(base + route);
-  assert(response?.ok());
-  await hydrated(page);
+  assert(response);
+  assert(response.ok());
+  await waitPageReady(page);
   await page.locator('html').evaluate((html) => {
     html.dataset.commentRegressionDocument = 'original';
   });
@@ -332,21 +344,24 @@ async function verifyCommentLifecycle(page: Page, base: string) {
   await child.getByText('审核中', { exact: true }).waitFor();
   assert.deepEqual(await (await checked).json(), [{ id: result.comment_id, status: 'pending' }]);
 
-  const approved = await apiPost(base, 'approve_comment', { id: result.comment_id });
+  const approved = await apiPost(base, 'batch_update_comment_status', {
+    ids: [result.comment_id],
+    status: 'approved',
+  });
   assert.equal(approved.success, true);
   await page.clock.fastForward(31_000);
   await child.getByRole('button', { name: '回复 回归访客 的评论', exact: true }).waitFor();
   assert.equal(await child.count(), 1);
   assert.equal(await child.getByText('审核中', { exact: true }).count(), 0);
 
-  // 保持同一文档导航，让旧文章的评论区真正卸载。
+  // 进入下一篇文章并核对旧文章的回复草稿和编辑器已离开当前文档。
   await reply.click();
   await editor.fill('离开文章时仍挂载的编辑器');
   await page.locator('.post-nav a[href="/post/perf-005"]').click();
   await page.waitForURL(`${base}/post/perf-005`);
   await page.getByText('还没有评论', { exact: false }).waitFor();
   assert.equal(await page.locator('.comment-list').getByText(draft).count(), 0);
-  assert.equal(
+  assert.notEqual(
     await page.locator('html').getAttribute('data-comment-regression-document'),
     'original',
   );
@@ -355,7 +370,7 @@ async function verifyCommentLifecycle(page: Page, base: string) {
 async function verifyArticleLayout(page: Page, base: string) {
   const response = await page.goto(`${base}/post/perf-004`);
   assert(response?.ok());
-  await hydrated(page);
+  await waitPageReady(page);
   const narrow = page.locator('#narrow-table');
   const narrowInsets = await narrow.evaluate((wrap) => {
     const outer = wrap.getBoundingClientRect();
@@ -402,7 +417,8 @@ async function verifyArticleLayout(page: Page, base: string) {
 async function verifyNoteStream(page: Page, base: string) {
   const marker = 'SHORT_MOMENT_BODY_FIXTURE';
   const response = await page.goto(`${base}/notes`);
-  assert(response && response.ok());
+  assert(response);
+  assert(response.ok());
   const source = await response.text();
   assert.equal(source.split(marker).length - 1, 19);
   for (const pat of [
@@ -412,7 +428,9 @@ async function verifyNoteStream(page: Page, base: string) {
   ]) {
     assert.equal(source.match(pat)?.length, 1);
   }
-  await hydrated(page);
+  await waitPageReady(page);
+  assert(!source.includes('__RESOLVED_RESOURCES'));
+  assert(!source.includes('application/wasm'));
   const moments = page.locator('.notes-stream .note-moment-body');
   await page.waitForFunction(
     () => document.querySelectorAll('.notes-stream .note-moment-body .copy-code').length === 19,
@@ -429,18 +447,28 @@ async function verifyNoteStream(page: Page, base: string) {
   await moments.first().getByText(marker).waitFor();
 
   const book = await page.goto(`${base}/notes/book/1`);
-  assert(book && book.ok());
-  assert(!(await book.text()).includes(marker));
-  await hydrated(page);
+  assert(book);
+  assert(book.ok());
+  const catalog = await book.text();
+  assert(!catalog.includes(marker));
+  assert(!catalog.includes('application/wasm'));
+  await waitPageReady(page);
   assert.equal(await page.locator('.notebook-entry').count(), 20);
-  const nextEntries = page.waitForResponse((r) =>
-    new URL(r.url()).pathname.endsWith('/api/list_notebook_entries'),
-  );
-  await page.getByRole('button', { name: '加载更多' }).click();
+  const more = page.getByRole('button', { name: '加载更多' });
+  const fragment = '**/api/notes/book/1/entries-html?page=2';
+  await page.route(fragment, (route) => route.fulfill({ status: 503 }));
+  await more.click();
+  await page.getByText('没能加载更多笔记，再试一次。').waitFor();
+  assert.equal(await page.locator('.notebook-entry').count(), 20);
+  await page.unroute(fragment);
+  const nextEntries = page.waitForResponse(fragment);
+  await more.click();
   const next = await nextEntries;
   assert(next.ok());
   assert(!(await next.text()).includes('content_html'));
   await page.waitForFunction(() => document.querySelectorAll('.notebook-entry').length === 22);
+  await more.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.notebook-entry-number').last().textContent(), '22');
 }
 
 async function verifyNotebookCache(bases: string[]) {
@@ -510,17 +538,6 @@ async function verifyRecentNoteCache(bases: string[]) {
   }
 }
 
-async function verifyPostProtocols(base: string) {
-  const reading = (await apiPost(base, 'get_public_post_by_slug', { slug: 'perf-151' }, false))
-    .post;
-  assert.match(reading.content_html, /NOT_FOR_PUBLIC_PAYLOAD/);
-  assert(reading.word_count > 0 && reading.reading_time > 0);
-  assert(!Object.hasOwn(reading, 'content_md'));
-  const legacy = (await apiPost(base, 'get_post_by_slug', { slug: 'perf-151' }, false)).post;
-  assert.match(legacy.content_md, /NOT_FOR_PUBLIC_PAYLOAD/);
-  assert.equal(legacy.content_html, reading.content_html);
-}
-
 async function verifyLocalCacheWrite(browser: Browser, bases: string[]) {
   const route = '/post/perf-002';
   const before = await Promise.all(bases.map(async (b) => (await hit(b, route)).headers));
@@ -545,18 +562,12 @@ async function verifyLocalCacheWrite(browser: Browser, bases: string[]) {
         return { status: r.status, result: await r.json() };
       }, status);
     const commentCount = () =>
-      page.evaluate(
-        async () =>
-          (
-            await (
-              await fetch('/api/get_comments', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ post_id: 2 }),
-              })
-            ).json()
-          ).count,
-      );
+      page.evaluate(async () => {
+        const response = await fetch('/api/article/comments/2');
+        if (!response.ok) throw new Error(`评论片段请求失败：${response.status}`);
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        return Number(doc.querySelector<HTMLElement>('[data-comment-response]')?.dataset.count);
+      });
     assert.equal(await commentCount(), 1);
     const update = await edit('published');
     assert.equal(update.status, 200);
@@ -605,7 +616,8 @@ async function main() {
         APP_BASE_URL: base,
         COOKIE_SECURE: 'false',
         SSR_CACHE_SECS: i === 0 ? '2' : '60',
-        LEPTOS_SITE_ROOT: siteRoot,
+        YGG_SITE_ROOT: siteRoot,
+        LEPTOS_SITE_ROOT: siteRoot, // v1.5.2 基线
         MCP_TOKEN_ENC_KEY: '42'.repeat(32),
         ADMIN_USERNAME: '',
         ADMIN_PASSWORD: '',
@@ -639,6 +651,12 @@ SELECT 1,'归档文章 '||g,'perf-'||lpad(g::text,3,'0'),'无需发送到归档�
   WHEN g=151 THEN NULL ELSE '<p>文章正文</p>' END,
   'published',NOW()-g*INTERVAL '1 minute',CASE WHEN g=151 THEN 0 ELSE 300 END,CASE WHEN g=151 THEN 0 ELSE 2 END
 FROM generate_series(1,151) g;
+INSERT INTO tags(name) SELECT '索引回归 '||g FROM generate_series(1,20) g;
+INSERT INTO tags(name) VALUES ('Rust');
+INSERT INTO post_tags(post_id,tag_id)
+SELECT p.id, t.id FROM posts p JOIN tags t ON t.id = ((p.id - 1) % 20) + 1;
+INSERT INTO post_tags(post_id,tag_id)
+SELECT p.id, t.id FROM posts p JOIN tags t ON t.name = 'Rust' WHERE p.slug = 'perf-001';
 INSERT INTO comments(post_id,author_name,author_email,content_md,content_html,status)
 VALUES (2,'读者','comment@test.invalid','公开评论','<p>公开评论</p>','approved');
 INSERT INTO comments(post_id,author_name,author_email,author_url,content_md,content_html,status)
@@ -655,7 +673,6 @@ SELECT g,1,CASE WHEN g=1 THEN 'topic' ELSE 'moment' END,'最近笔记 '||g,'正�
 INSERT INTO notebooks(id,owner_id,title,is_public) VALUES(1,1,'公开笔记本回归',TRUE);
 INSERT INTO notebook_notes(notebook_id,note_id,position) SELECT 1,g,g FROM generate_series(1,23) g;
 COMMIT;`);
-  await verifyPostProtocols(bases[0]);
   const route = '/post/perf-001';
   await until(
     async () => (await read(bases[0], route)).body.includes('归档文章 1'),
@@ -780,7 +797,7 @@ COMMIT;`);
           page.on('pageerror', (e) => errors.push(e.message));
 
           await page.goto(bases[0] + route);
-          await hydrated(page);
+          await waitPageReady(page);
           await page.waitForTimeout(500);
           assert.equal(editorRequests.length, 0, 'Offscreen comments must not download the editor');
           assert.equal(
@@ -857,9 +874,20 @@ COMMIT;`);
             path: path.join(artifacts, `${mobile ? 'mobile' : 'desktop'}-${theme}-comments.png`),
           });
 
+          const archives = watchPage(page, { base: bases[0] });
           await page.goto(`${bases[0]}/archives`);
-          await hydrated(page);
+          await waitPageReady(page);
+          assert.deepEqual(archives.wasm, [], '归档首屏无需 WASM');
+          assert(!archives.requests.some((url) => url.startsWith('/api/')), '归档首屏无需接口请求');
           assert.equal(await page.locator('.archive-entry').count(), 100);
+          if (!mobile && theme === 'light') {
+            const fragment = '**/api/archives/list-html?page=2';
+            await page.route(fragment, (request) => request.fulfill({ status: 503 }));
+            await page.getByRole('button', { name: '加载更早的文章' }).click();
+            await page.getByText('没能加载更早的文章，再试一次。').waitFor();
+            assert.equal(await page.locator('.archive-entry').count(), 100);
+            await page.unroute(fragment);
+          }
           await page.getByRole('button', { name: '加载更早的文章' }).click();
           await page.waitForFunction(
             () => document.querySelectorAll('.archive-entry').length === 151,
@@ -869,12 +897,13 @@ COMMIT;`);
           await page.waitForFunction(() =>
             document.querySelector('h1.post-title')?.textContent?.includes('断线后更新'),
           );
+          await waitPageReady(page);
           if (theme === 'light') {
             await verifyArticleLayout(page, bases[0]);
             await verifyHome(page, bases[0]);
-            await verifyChangelogHydration(page, bases[0]);
-            await verifyBeforeHydration(page, bases[0], mobile);
-            await verifyNoteHydration(page, bases[0], mobile);
+            await verifyChangelogDocument(page, bases[0]);
+            await verifyNoteEnhancement(page, bases[0], mobile);
+            await verifyNoteDocument(page, bases[0], mobile);
             await verifyCopyNavigation(page, bases[0], mobile);
           }
           assert.deepEqual(errors, []);
@@ -908,13 +937,18 @@ COMMIT;`);
     ['scripts/test-home-reading.ts'],
     ['scripts/test-changelog-nav.ts'],
     ['scripts/test-writing-guide.ts'],
+    ['scripts/test-view-transitions.ts', 'index'],
+    ['scripts/test-view-transitions.ts', 'slow'],
+    ['scripts/test-view-transitions.ts', 'prefetch'],
     ['scripts/test-view-transitions.ts', 'chunk'],
   ]) {
     await guard.run(['bun', ...args], {
       env: {
         ...process.env,
         VT_BASE: bases[0],
+        VT_SEARCH_QUERY: '归档文章',
         CHANGELOG_BASE: bases[0],
+        REGRESSION_CHANGELOG_NATIVE: '1',
         HOME_READING_SCREENSHOTS: artifacts,
         CHANGELOG_SCREENSHOTS: artifacts,
         WRITING_QA_DIR: path.join(artifacts, 'writing-guide'),
@@ -926,7 +960,7 @@ COMMIT;`);
     invalidationMs,
     cache: 'HIT / MISS / BYPASS / 304 / TTL / coalescing / rollback / reconnect passed',
     homeAndLocalCacheWrite: 'passed',
-    noteHydrationAndInvalidation: 'passed',
+    noteRenderingAndInvalidation: 'passed',
     browserResults,
   };
   fs.writeFileSync(path.join(artifacts, 'results.json'), JSON.stringify(report, null, 2));

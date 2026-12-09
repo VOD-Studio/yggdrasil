@@ -16,13 +16,17 @@ const packages = [
   'yggdrasil-core',
 ];
 // Mock builds write exactly the outputs Make checks, so new outputs cannot drift from mk/assets.mk.
-const outputs = Object.fromEntries(
-  [
-    ...fs
-      .readFileSync(path.join(__dirname, '../mk/assets.mk'), 'utf8')
-      .matchAll(/^DEV_OUTPUTS_(\S+) := (.+)$/gm),
-  ].map(([, name, files]) => [name, files.trim().split(/\s+/)]),
-);
+const outputs: Record<string, string[]> = {};
+const assetsMakefile = fs.readFileSync(path.join(__dirname, '../mk/assets.mk'), 'utf8');
+for (const [, name, files] of assetsMakefile.matchAll(/^DEV_OUTPUTS_(\S+) (?::|\+)= (.+)$/gm)) {
+  if (name === 'yggdrasil-core') continue;
+  outputs[name] ??= [];
+  outputs[name].push(...files.trim().split(/\s+/));
+}
+outputs['yggdrasil-core'] = [
+  'public/yggdrasil-core/yggdrasil-public.js',
+  'public/yggdrasil-core/yggdrasil-public.js.map',
+];
 for (const name of packages.filter((name) => name !== 'shared')) {
   assert.ok(outputs[name]?.length, `mk/assets.mk has no DEV_OUTPUTS_${name}`);
 }
@@ -71,6 +75,7 @@ async function main() {
     'libs/bunfig.toml',
     'libs/tsconfig.base.json',
     'libs/vite-iife.ts',
+    'libs/yggdrasil-core/entries.json',
     'libs/shared/scripts/generate-code-themes.ts',
     'libs/shared/src/code-palette.ts',
     'libs/patches/example.patch',
@@ -88,10 +93,10 @@ const root = ${JSON.stringify(root)};
 const outputs = ${JSON.stringify(outputs)};
 const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
-function write(file) {
+function write(file, content = 'built') {
   const target = path.join(root, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, 'built');
+  fs.writeFileSync(target, content);
 }
 function record(line) { fs.appendFileSync(path.join(root, 'commands.log'), line + '\\n'); }
 if (command === 'bun' && args[0] === 'install') {
@@ -111,6 +116,9 @@ if (command === 'bun' && args[0] === 'install') {
   record('build ' + name);
   if (fs.existsSync(path.join(root, 'fail-' + name))) process.exit(1);
   for (const file of outputs[name] || []) write(file);
+  if (name === 'yggdrasil-core') {
+    write('target/dev-assets/yggdrasil-core.outputs', outputs[name].join('\\n'));
+  }
   if (name === 'codemirror-editor') {
     const chunk = 'chunks/python.Bchx529C_GzG.js';
     write('public/codemirror/' + chunk);
@@ -118,11 +126,9 @@ if (command === 'bun' && args[0] === 'install') {
     fs.writeFileSync(path.join(root, 'public/codemirror/.vite/manifest.json'),
       JSON.stringify({ python: { file: chunk } }, null, 2));
   }
-} else if (command === 'cargo-leptos' || (command === 'cargo' && args[0] === 'leptos')) {
-  console.log('cargo-leptos 0.3.13');
-} else if (command === 'rustup') console.log('llvm-tools-aarch64-apple-darwin');
+}
 `;
-  for (const tool of ['bun', 'cargo', 'rustup', 'cargo-leptos']) {
+  for (const tool of ['bun', 'cargo']) {
     write(`bin/${tool}`, mock);
     fs.chmodSync(path.join(root, `bin/${tool}`), 0o755);
   }
@@ -132,12 +138,18 @@ if (command === 'bun' && args[0] === 'install') {
   step([]); // Imported CSS refreshes without rebuilding JavaScript packages.
   await edit('libs/tiptap-editor/src/index.ts');
   step(['tiptap-editor']);
+  await edit('libs/yggdrasil-core/entries.json');
+  step(['yggdrasil-core']);
   await edit('libs/shared/src/index.ts');
   step(packages);
   fs.unlinkSync(path.join(root, 'public/codemirror/editor-module.js'));
   step(['codemirror-editor']);
   fs.unlinkSync(path.join(root, 'public/codemirror/chunks/python.Bchx529C_GzG.js.map'));
   step(['codemirror-editor']);
+  fs.unlinkSync(path.join(root, 'public/yggdrasil-core/yggdrasil-public.js.map'));
+  step(['yggdrasil-core']);
+  fs.unlinkSync(path.join(root, 'target/dev-assets/yggdrasil-core.outputs'));
+  step(['yggdrasil-core']);
   fs.unlinkSync(path.join(root, 'public/tiptap/math-renderer.js.map'));
   step(['tiptap-editor']);
   await edit('libs/lightbox/src/removed.ts');
@@ -147,6 +159,8 @@ if (command === 'bun' && args[0] === 'install') {
   step(['lightbox']);
   await edit('libs/lightbox/vite.config.ts');
   step(['lightbox']);
+  await edit('libs/yggdrasil-core/bundle.ts');
+  step(['yggdrasil-core']);
   await new Promise((resolve) => setTimeout(resolve, 1100));
   fs.unlinkSync(path.join(root, 'libs/lightbox/vite.config.ts'));
   step(['lightbox']);

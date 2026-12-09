@@ -372,7 +372,6 @@ a.asset-ref:hover {
 }
 
 @media (min-width: 1100px) {
-  .asset-detail-head .icon-btn,
   .asset-detail-head button {
     display: none;
   }

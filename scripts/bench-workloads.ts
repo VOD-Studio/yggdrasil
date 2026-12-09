@@ -3,13 +3,22 @@ import { median, summarize } from './bench-statistics';
 
 export const NOTES_ROUTE = '/notes';
 export const NOTEBOOK_ROUTE = '/notes/book/1';
-const NOTEBOOK_PAGE = '/api/list_notebook_entries';
+const NOTEBOOK_PAGE = '/api/notes/book/1/entries-html?page=2';
+const LEGACY_NOTEBOOK_PAGE = '/api/list_notebook_entries';
 const REORDER_ROUTE = '/api/reorder_notebook';
-const SEARCH_ROUTE = '/api/search_posts';
+const SEARCH_ROUTE = '/api/search/results-html';
+const LEGACY_SEARCH_ROUTE = '/api/search_posts';
+const SUGGEST_ROUTE = '/api/suggest_posts';
+const LOGS_ROUTE = '/admin/fragments/logs';
 const UPDATE_ROUTE = '/api/update_post';
 const REFILL_ROUTE = '/post/bench-refill';
 const SEARCH_GROUPS = 9;
 const SEARCH_POSTS = 6_000;
+const LOG_COUNTS = { default: 100_000, maximum: 1_000_000 };
+const LOG_SAMPLE_COUNT = 6;
+const LOG_TARGETS = 24;
+const LOG_ID_OFFSET = 1_000;
+const LOG_RARE_OFFSET = 5_000;
 const NOTE_COUNT = 44;
 const BURST_SIZE = 16;
 const SAVE_SAMPLES = 6;
@@ -25,7 +34,7 @@ const NOTE_MARKER = '基准公开笔记本';
 export const WORKLOADS = [
   { name: 'notes /notes', kind: 'notes', route: NOTES_ROUTE },
   { name: 'notes /notes/book/1', kind: 'notes', route: NOTEBOOK_ROUTE },
-  { name: 'notes /api/list_notebook_entries', kind: 'notes', route: NOTEBOOK_PAGE },
+  { name: 'notes 笔记本下一页', kind: 'notes', route: NOTEBOOK_PAGE },
   {
     name: 'reorder 100 swap',
     kind: 'reorder',
@@ -58,8 +67,13 @@ export const WORKLOADS = [
     size: REORDER_LARGEST,
     reverse: false,
   },
-  { name: 'search /api/search_posts', kind: 'search', route: SEARCH_ROUTE },
-  { name: 'search burst /api/search_posts', kind: 'search-burst', route: SEARCH_ROUTE },
+  { name: 'search 搜索结果', kind: 'search', route: SEARCH_ROUTE },
+  { name: 'search burst 搜索结果', kind: 'search-burst', route: SEARCH_ROUTE },
+  { name: 'suggest 搜索面板稀有词', kind: 'suggest', route: SUGGEST_ROUTE, common: false },
+  { name: 'suggest 搜索面板常见词', kind: 'suggest', route: SUGGEST_ROUTE, common: true },
+  { name: 'logs rare 日志稀有词', kind: 'logs', route: LOGS_ROUTE, common: false },
+  { name: 'logs common 日志常见词', kind: 'logs', route: LOGS_ROUTE, common: true },
+  { name: 'logs page 日志首屏', kind: 'logs-page', route: '/admin/logs' },
   { name: 'markdown edit /api/update_post', kind: 'markdown', route: UPDATE_ROUTE },
   { name: 'write /api/update_post unchanged', kind: 'write', route: UPDATE_ROUTE, changed: false },
   { name: 'write /api/update_post changed', kind: 'write', route: UPDATE_ROUTE, changed: true },
@@ -72,6 +86,7 @@ export const FIXTURE_SCALE = {
   notebookReorderSizes: [REORDER_SMALL, REORDER_LARGE, REORDER_LARGEST],
   searchPosts: SEARCH_POSTS,
   searchGroups: SEARCH_GROUPS,
+  logRows: process.env.BENCH_LOG_SCALE === 'maximum' ? LOG_COUNTS.maximum : LOG_COUNTS.default,
   searchBurstConcurrency: BURST_SIZE,
   refillConcurrency: BURST_SIZE,
   tagWriteSamples: SAVE_SAMPLES,
@@ -79,7 +94,7 @@ export const FIXTURE_SCALE = {
 
 export function workloadFixtures(workloads: Workload[], browser: boolean) {
   const has = (kind: Workload['kind']) => workloads.some((item) => item.kind === kind);
-  const hasSearch = has('search') || has('search-burst');
+  const hasSearch = has('search') || has('search-burst') || has('suggest');
   const notes =
     (browser || has('notes')) &&
     `INSERT INTO notebooks(id, owner_id, title, is_public) VALUES(1, 1, '${NOTE_MARKER}', TRUE);
@@ -133,7 +148,21 @@ export function workloadFixtures(workloads: Workload[], browser: boolean) {
     `INSERT INTO posts(id, author_id, title, slug, content_md, content_html, status, published_at)
        VALUES(71, 1, '${REFILL_MARKER}', 'bench-refill', '${REFILL_MARKER}',
          repeat('<p>${REFILL_MARKER}</p>', 15000), 'published', NOW()-INTERVAL '80 days');`;
-  return [notes, reorder, tags, search, write, writeTags, refill].filter(Boolean).join('\n');
+  const logs =
+    (has('logs') || has('logs-page')) &&
+    `INSERT INTO settings (key, value) VALUES ('logs_max_rows', '${FIXTURE_SCALE.logRows}')
+       ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value;
+     INSERT INTO logs(id, ts, level, target, message)
+       SELECT g+${LOG_ID_OFFSET}, date_trunc('day', NOW()) + g*INTERVAL '1 millisecond',
+         CASE WHEN incident OR g%17=0 THEN 'WARN' ELSE 'INFO' END,
+         'bench::worker_' || (g%${LOG_TARGETS}),
+         CASE WHEN incident THEN 'Request failed: upstream deadline exceeded, incident=deadline-x' || (g-${LOG_RARE_OFFSET})
+         ELSE 'Request completed method=GET path=/post/example status=200 duration_ms=' || (g%800) ||
+              ' request_id=' || substr(md5(g::text), 1, 12) END
+       FROM generate_series(1, ${FIXTURE_SCALE.logRows}) g
+       CROSS JOIN LATERAL (SELECT g BETWEEN ${LOG_RARE_OFFSET + 1} AND ${LOG_RARE_OFFSET + LOG_SAMPLE_COUNT} AS incident) mark;
+     SELECT setval('logs_id_seq', ${LOG_ID_OFFSET + FIXTURE_SCALE.logRows});`;
+  return [notes, reorder, tags, search, write, writeTags, refill, logs].filter(Boolean).join('\n');
 }
 
 interface Sample {
@@ -154,6 +183,7 @@ export interface WorkloadRun {
 }
 
 interface Target {
+  native: boolean;
   base: string;
   sql: (source: string) => Promise<string>;
   token: string;
@@ -217,26 +247,26 @@ async function saveTags(target: Target, tags: string[]) {
 async function sampleNotes(target: Target, workload: Workload, samples: Sample[]) {
   const route = workload.route;
   const entries = route === NOTEBOOK_PAGE;
-  const requestEntries = (endpoint: string) =>
-    request(
-      target,
-      endpoint,
-      endpoint === NOTEBOOK_PAGE
-        ? { id: 1, page: 2 }
-        : {
-            filter: { notebook_id: 1, page: 2 },
-          },
-    );
-  // 旧版本使用通用笔记列表接口。探测在计数前完成，并记录实际测量的接口。
-  const legacy = entries && [404, 405].includes((await requestEntries(route)).status);
-  const endpoint = legacy ? '/api/list_notes' : route;
-  if (legacy) await requestEntries(endpoint);
+  let endpoint: string = route;
+  if (entries && !target.native) {
+    const probe = await request(target, LEGACY_NOTEBOOK_PAGE, { id: 1, page: 2 });
+    endpoint = [404, 405].includes(probe.status) ? '/api/list_notes' : LEGACY_NOTEBOOK_PAGE;
+  }
+  const input =
+    endpoint === LEGACY_NOTEBOOK_PAGE
+      ? { id: 1, page: 2 }
+      : endpoint === '/api/list_notes'
+        ? { filter: { notebook_id: 1, page: 2 } }
+        : undefined;
   const pattern = 'FROM (notes n|notebooks b|notebook_notes bn)';
   const before = await countQueries(target, pattern);
   for (let i = 0; i < 4; i++) {
-    const response = entries ? await requestEntries(endpoint) : await request(target, route);
+    const response = await request(target, endpoint, input);
     assert.equal(response.status, 200, endpoint);
-    if (entries) {
+    if (entries && target.native) {
+      assert.equal(response.text().match(/class="notebook-entry"/g)?.length, 20, endpoint);
+      assert(response.text().includes(`data-total="${NOTE_COUNT}"`), endpoint);
+    } else if (entries) {
       const body = JSON.parse(response.text());
       assert.equal(body.notes.length, 20, endpoint);
       assert.equal(body.total, NOTE_COUNT, endpoint);
@@ -248,19 +278,33 @@ async function sampleNotes(target: Target, workload: Workload, samples: Sample[]
   return { endpoint, sqlCalls: (await countQueries(target, pattern)) - before };
 }
 
+function searchRequest(target: Target, query: string) {
+  return target.native
+    ? request(target, `${SEARCH_ROUTE}?q=${encodeURIComponent(query)}`)
+    : request(target, LEGACY_SEARCH_ROUTE, { query });
+}
+
+function verifySearch(target: Target, text: string) {
+  if (target.native) {
+    assert.equal(text.match(/href="\/post\/bench-search-[^"]+"/g)?.length, 50, SEARCH_ROUTE);
+    return;
+  }
+  const body = JSON.parse(text);
+  assert.equal(body.posts.length, 50, LEGACY_SEARCH_ROUTE);
+  assert(
+    body.posts.every(
+      (post: { slug: string; tags: string[] }) =>
+        post.slug.startsWith('bench-search-') && post.tags.length === 8,
+    ),
+    LEGACY_SEARCH_ROUTE,
+  );
+}
+
 async function sampleSearch(target: Target, samples: Sample[]) {
   const search = async (group: number) => {
-    const response = await request(target, SEARCH_ROUTE, { query: `benchsearch${group}` });
-    assert.equal(response.status, 200, SEARCH_ROUTE);
-    const body = JSON.parse(response.text());
-    assert.equal(body.posts.length, 50, SEARCH_ROUTE);
-    assert(
-      body.posts.every(
-        (post: { slug: string; tags: string[] }) =>
-          post.slug.startsWith('bench-search-') && post.tags.length === 8,
-      ),
-      SEARCH_ROUTE,
-    );
+    const response = await searchRequest(target, `benchsearch${group}`);
+    assert.equal(response.status, 200);
+    verifySearch(target, response.text());
     return response.sample;
   };
   await search(0);
@@ -278,22 +322,94 @@ async function sampleSearchBurst(target: Target, samples: Sample[]) {
   const before = await countQueries(target, pattern);
   const start = performance.now();
   const responses = await Promise.all(
-    Array.from({ length: BURST_SIZE }, () =>
-      request(target, SEARCH_ROUTE, { query: 'benchsearch' }),
-    ),
+    Array.from({ length: BURST_SIZE }, () => searchRequest(target, 'benchsearch')),
   );
   const burstMs = performance.now() - start;
   const calls = (await countQueries(target, pattern)) - before;
   const payload = responses[0].text();
-  const body = JSON.parse(payload);
-  assert.equal(body.total, 50, SEARCH_ROUTE);
-  assert.equal(body.posts.length, body.total, SEARCH_ROUTE);
+  verifySearch(target, payload);
   for (const response of responses) {
-    assert.equal(response.status, 200, SEARCH_ROUTE);
+    assert.equal(response.status, 200);
     assert.equal(response.text(), payload, '并发搜索结果应一致');
     samples.push(response.sample);
   }
   return { sqlCalls: calls, burstMs };
+}
+
+async function sampleSuggestions(target: Target, common: boolean, samples: Sample[]) {
+  const suggest = async (i: number) => {
+    const id = 1000 + i;
+    const group = common ? i : id % SEARCH_GROUPS;
+    const response = await request(target, SUGGEST_ROUTE, {
+      query: common ? `benchsearch${group}` : `benchsearch${group} ${id}`,
+    });
+    assert.equal(response.status, 200, SUGGEST_ROUTE);
+    const { posts } = JSON.parse(response.text());
+    const expectedIds = common
+      ? Array.from({ length: 8 }, (_, n) => (group || SEARCH_GROUPS) + n * SEARCH_GROUPS)
+      : [id];
+    assert.deepEqual(
+      posts.map((post: { slug: string }) => post.slug),
+      expectedIds.map((id) => `bench-search-${id}`),
+    );
+    assert(
+      posts.every((post: { tags: string[] }) => post.tags.length === 8),
+      SUGGEST_ROUTE,
+    );
+    return response.sample;
+  };
+  await suggest(0);
+  const pattern = 'SELECT p.slug, p.title, p.summary, p.published_at';
+  const before = await countQueries(target, pattern);
+  for (let i = 1; i <= SAVE_SAMPLES; i++) samples.push(await suggest(i));
+  const calls = (await countQueries(target, pattern)) - before;
+  assert.equal(calls, samples.length, '每个建议关键词应执行一次 PostgreSQL 检索');
+  return calls;
+}
+
+async function sampleLogs(target: Target, common: boolean, samples: Sample[]) {
+  const history = async (i: number) => {
+    const last = LOG_ID_OFFSET + FIXTURE_SCALE.logRows - i * 200;
+    const query = new URLSearchParams(
+      common
+        ? { q: 'Request completed', before: String(last + 1) }
+        : { q: `deadline-x${i}`, levels: 'ERROR,WARN,INFO' },
+    );
+    const response = await request(target, `${LOGS_ROUTE}?${query}`, undefined, true);
+    assert.equal(response.status, 200, LOGS_ROUTE);
+    const html = response.text();
+    assert(html.includes('data-failed="false"'), LOGS_ROUTE);
+    const ids = Array.from(html.matchAll(/data-id="(\d+)"/g), (match) => Number(match[1]));
+    assert.deepEqual(
+      ids,
+      common
+        ? Array.from({ length: 200 }, (_, n) => last - 199 + n)
+        : [LOG_ID_OFFSET + LOG_RARE_OFFSET + i],
+    );
+    return response.sample;
+  };
+  if (common) await history(0);
+  const pattern = 'SELECT id, ts, level, target, message FROM logs';
+  const before = await countQueries(target, pattern);
+  for (let i = 1; i <= LOG_SAMPLE_COUNT; i++) samples.push(await history(i));
+  const calls = (await countQueries(target, pattern)) - before;
+  assert.equal(calls, samples.length, '每页应执行一次日志查询');
+  return calls;
+}
+
+async function sampleLogsPage(target: Target, samples: Sample[]) {
+  const pattern = 'target FROM logs';
+  const before = await countQueries(target, pattern);
+  const response = await request(target, '/admin/logs', undefined, true);
+  assert.equal(response.status, 200, '/admin/logs');
+  const html = response.text();
+  for (let n = 0; n < LOG_TARGETS; n++) {
+    assert(html.includes(`value="bench::worker_${n}"`), `缺少日志模块 bench::worker_${n}`);
+  }
+  samples.push(response.sample);
+  const calls = (await countQueries(target, pattern)) - before;
+  assert.equal(calls, 1, '每轮首次打开日志页应查询一次模块列表');
+  return calls;
 }
 
 async function sampleMarkdownEdit(target: Target, samples: Sample[]) {
@@ -434,6 +550,7 @@ export async function measureWorkload(
 ): Promise<WorkloadRun> {
   const samples: Sample[] = [];
   let endpoint: string = workload.route;
+  if (!target.native && endpoint === SEARCH_ROUTE) endpoint = LEGACY_SEARCH_ROUTE;
   let sqlCalls: number;
   let cacheMisses = null;
   let burstMs = null;
@@ -446,6 +563,15 @@ export async function measureWorkload(
       break;
     case 'search-burst':
       ({ sqlCalls, burstMs } = await sampleSearchBurst(target, samples));
+      break;
+    case 'suggest':
+      sqlCalls = await sampleSuggestions(target, workload.common, samples);
+      break;
+    case 'logs':
+      sqlCalls = await sampleLogs(target, workload.common, samples);
+      break;
+    case 'logs-page':
+      sqlCalls = await sampleLogsPage(target, samples);
       break;
     case 'markdown':
       sqlCalls = await sampleMarkdownEdit(target, samples);

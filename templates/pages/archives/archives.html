@@ -1,0 +1,50 @@
+{% extends "layouts/public.html" %}
+{% import "components/icons.html" as icons %}
+{% import "pages/archives/archive_listing.html" as archive %}
+
+{% block public_head %}
+<script defer src="{{ script }}"></script>
+{% endblock %}
+
+{% block main %}
+<div class="archive" data-archive-fragment="{{ fragment_url }}">
+    <header class="archive-header page-enter">
+        {% if let Some(name) = tag %}
+        <a class="archive-back" href="/archives">{{ icons::icon(back, 14) }}全部归档</a>
+        <h1 class="archive-title"><span class="archive-title-hash" aria-hidden="true"># </span>{{ name }}</h1>
+        {% else %}
+        <h1 class="archive-title">归档</h1>
+        {% endif %}
+    </header>
+    {% if let Some(data) = listing %}{{ archive::summary(data) }}{% endif %}
+    {% if !tags.is_empty() %}
+    <section class="archive-tags page-enter" aria-labelledby="archive-tags-title">
+        <div class="archive-tags-head">
+            <h2 id="archive-tags-title" class="archive-tags-title">标签 <span class="tabular-nums">{{ tags.len() }}</span></h2>
+            {% if expandable %}<button type="button" class="archive-tags-toggle" aria-expanded="false">全部 {{ tags.len() }} 个</button>{% endif %}
+        </div>
+        <div class="archive-tags-list">
+            {% for item in tags %}
+            <a class="chip{% if item.current %} is-current{% endif %}" href="{{ item.href }}"{% if item.current %} aria-current="page" title="回到全部归档"{% endif %}{% if item.extra %} data-extra-tag hidden{% endif %}>{{ item.name }}<span class="chip-count">{{ item.count }}</span></a>
+            {% endfor %}
+        </div>
+    </section>
+    {% endif %}
+    {% if let Some(data) = listing %}
+        {{ archive::body(data, labels) }}
+    {% else %}
+    <div class="archive-years" data-vt-list="true">
+        <div class="load-error " role="group" aria-label="{{ labels.error_title }}">
+            <div class="load-error-copy">
+                <h3>{{ labels.error_title }}</h3>
+                <p role="status" aria-live="polite" aria-atomic="true"><span>网络或服务出了点问题，稍后再试一次。</span><span class="sr-only" hidden>正在重新加载，请稍候。</span></p>
+            </div>
+            <button type="button" class="btn btn-secondary" data-archive-retry>
+                <span class="btn-label">{{ icons::icon(labels.retry, 16) }}重新加载</span>
+                {% include "pages/archives/archive_spinner.html" %}
+            </button>
+        </div>
+    </div>
+    {% endif %}
+</div>
+{% endblock %}

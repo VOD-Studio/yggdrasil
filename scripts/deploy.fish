@@ -73,6 +73,7 @@ end
 
 set -l commit (git rev-parse HEAD); or exit 1
 set -l short (string sub -l 7 $commit)
+set -l ticket manual-$fish_pid-(date +%s)
 if test $allow_dirty = false; and test -n "$(git status --porcelain)"
     echo "工作区有未提交改动；提交后再部署，或加 --allow-dirty" >&2
     exit 1
@@ -95,13 +96,15 @@ if test $with_runners = true
     sh docker/build-runners.sh --cn-mirror; or exit 1
 end
 
-# ── 远端脚本（bash）。参数：镜像 ref、部署目录、角色、期望 commit、需要检查的 runner 列表 ──
+# ── 远端脚本（bash）。参数：镜像、目录、角色、commit、部署编号和 runner 列表 ──
+set -l remote_helpers (string collect < scripts/deploy-node-helpers.sh); or exit 1
 set -l remote_script '
 set -euo pipefail
-REF="$1"; DIR="$2"; ROLE="$3"; HASH="$4"; shift 4
+REF="$1"; DIR="$2"; ROLE="$3"; HASH="$4"; TICKET="$5"; shift 5
 cd "$DIR"
+lock_release_deploy
 
-podman image inspect "$REF" >/dev/null || { echo "镜像 $REF 未加载"; exit 1; }
+expected="$(podman image inspect "$REF" --format "{{.Id}}")" || { echo "镜像 $REF 未加载"; exit 1; }
 missing=()
 for img in "$@"; do
   podman image inspect "localhost/yggdrasil-runner-$img:latest" >/dev/null 2>&1 \
@@ -111,12 +114,21 @@ if ((${#missing[@]} > 0)); then
   echo "缺少运行器镜像：${missing[*]}（加 --with-runners 上传）"; exit 1
 fi
 
+[[ "$(cat ROLE)" == "$ROLE" ]]
+printf "%s\n" "$TICKET" > .release-deploy-ticket
 if [[ "$ROLE" == primary ]]; then
+  if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
   prev="$(podman inspect yggdrasil-app --format "{{.Image}}" 2>/dev/null || true)"
   printf "%s\n" "$prev" > .previous-app-image
   echo "  部署前镜像：${prev:-<无>}"
+else
+  prev="$(podman image inspect localhost/yggdrasil:latest --format "{{.Id}}" 2>/dev/null || true)"
 fi
-podman tag "$REF" localhost/yggdrasil:latest
+retain_previous_public podman "$prev" "$expected" "$TICKET"
+if ! podman tag "$REF" localhost/yggdrasil:latest; then
+  restore_previous_public "$TICKET"
+  exit 1
+fi
 if [[ "$ROLE" != primary ]]; then
   echo "  standby：镜像已就位，不启动 app"; exit 0
 fi
@@ -124,7 +136,7 @@ fi
 ready() {
   local i headers
   for i in $(seq 1 12); do
-    if headers="$(podman exec nginx-proxy curl -fsS -D - -o /dev/null http://yggdrasil-app:3000/readyz </dev/null 2>/dev/null)" \
+    if headers="$(podman exec nginx-proxy curl -fsS --max-time 3 -D - -o /dev/null http://yggdrasil-app:3000/readyz </dev/null 2>/dev/null)" \
       && [[ -z "$1" || "$(printf "%s" "$headers" | tr -d "\r" | grep -i "^x-yggdrasil-hash:")" == *"$1"* ]]; then
       return 0
     fi
@@ -136,7 +148,6 @@ ready() {
 [[ "$(cat ROLE)" == primary ]]
 if [[ -e .ha-node ]]; then /usr/local/sbin/ygg-ha-node check; fi
 podman compose --env-file .env up -d --no-deps --force-recreate app </dev/null || echo "  compose up 失败"
-expected="$(podman image inspect "$REF" --format "{{.Id}}")"
 running="$(podman inspect yggdrasil-app --format "{{.Image}}" 2>/dev/null || true)"
 if [[ "${expected#sha256:}" == "${running#sha256:}" ]] && ready "$HASH"; then
   podman ps --filter name=yggdrasil --format "  {{.Names}}\t{{.Status}}"
@@ -144,6 +155,8 @@ if [[ "${expected#sha256:}" == "${running#sha256:}" ]] && ready "$HASH"; then
 fi
 
 echo "  新版本未就绪或运行版本不是 $HASH，回滚"
+[[ "$(cat ROLE)" == primary ]]
+restore_previous_public "$TICKET"
 if [[ -n "${prev:-}" ]] && podman image inspect "$prev" >/dev/null 2>&1; then
   podman tag "$prev" localhost/yggdrasil:latest
   [[ "$(cat ROLE)" == primary ]]
@@ -213,7 +226,7 @@ for host in $primaries $standbys
         continue
     end
 
-    if printf '%s\n' $remote_script | ssh $host bash -s -- $ref $deploy_dir $role $commit $runners
+    if printf '%s\n' $remote_helpers $remote_script | ssh $host bash -s -- $ref $deploy_dir $role $commit $ticket $runners
         test $role = primary; and set primary_ok true
         echo "  $host 完成"
     else

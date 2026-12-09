@@ -3,28 +3,19 @@
 //! 流水线：magic bytes 检 MIME → 大小/尺寸校验 → SHA-256 精确去重（CAS，复用已有行与文件，
 //! 并发由唯一索引 + ON CONFLICT 兜底）→ GIF/WebP 解码校验 → `spawn_blocking` 转码
 //! （JPEG/PNG 仅在 WebP 更小时转）→ 按日期落盘 `uploads/` → assets 登记。
-//! 手动注册的 Axum 路由，仅 `feature = "server"` 可用。
 
-#[cfg(feature = "server")]
 use axum::extract::{ConnectInfo, Extension, Multipart};
-#[cfg(feature = "server")]
 use axum::http::{HeaderMap, StatusCode};
-#[cfg(feature = "server")]
-use axum::response::Response;
-#[cfg(feature = "server")]
-use axum::{response::IntoResponse, Json};
-#[cfg(feature = "server")]
+use axum::Json;
 use serde_json::{json, Value};
-#[cfg(feature = "server")]
 use std::net::SocketAddr;
 
-#[cfg(feature = "server")]
 const ALLOWED_MIME_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
-#[cfg(feature = "server")]
 use crate::utils::server::MAX_FILE_SIZE;
 
+type UploadResponse = Result<Json<Value>, (StatusCode, Json<Value>)>;
+
 /// 构造统一的 JSON 错误响应：`{ "success": false, "error": msg }`（备份导入复用）。
-#[cfg(feature = "server")]
 pub(crate) fn upload_error<T: serde::Serialize>(
     status: StatusCode,
     msg: T,
@@ -32,7 +23,6 @@ pub(crate) fn upload_error<T: serde::Serialize>(
     (status, Json(json!({ "success": false, "error": msg })))
 }
 
-#[cfg(feature = "server")]
 async fn client_ip(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: &HeaderMap,
@@ -42,11 +32,7 @@ async fn client_ip(
 }
 
 /// Web 端单文件 multipart 读取与入库（admin 与评论上传共用）。
-#[cfg(feature = "server")]
-async fn handle_web_upload(
-    mut multipart: Multipart,
-    log_ctx: &str,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn handle_web_upload(mut multipart: Multipart, log_ctx: &str) -> UploadResponse {
     let field = match multipart.next_field().await {
         Ok(Some(f)) => f,
         Ok(None) => return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件")),
@@ -74,26 +60,22 @@ async fn handle_web_upload(
         }
     };
 
-    match process_image_upload(data, original_filename, None).await {
-        Ok(out) => Ok(Json(json!({
-            "success": true,
-            "url": out.url,
-            "reused": out.reused
-        }))),
-        Err(e) => {
-            let (status, msg) = e.status_and_msg();
-            Err(upload_error(status, msg))
-        }
-    }
+    let out = process_image_upload(data, original_filename, None)
+        .await
+        .map_err(UploadError::into_http_error)?;
+    Ok(Json(json!({
+        "success": true,
+        "url": out.url,
+        "reused": out.reused
+    })))
 }
 
 /// Web 端图片上传 handler（cookie 鉴权 admin）；`ConnectInfo` 可选以兼容单测。
-#[cfg(feature = "server")]
 pub async fn upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     multipart: Multipart,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> UploadResponse {
     let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_upload_limit(&ip) {
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
@@ -107,12 +89,11 @@ pub async fn upload_image(
 }
 
 /// 评论图片上传 handler（允许匿名，使用独立双层限流桶与 admin 隔离；孤儿图由后台任务回收）。
-#[cfg(feature = "server")]
 pub async fn comment_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     multipart: Multipart,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> UploadResponse {
     let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_comment_upload_limit(&ip) {
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
@@ -121,39 +102,35 @@ pub async fn comment_upload_image(
     handle_web_upload(multipart, "Comment").await
 }
 
-#[cfg(feature = "server")]
-fn mcp_upload_error<T: serde::Serialize>(status: StatusCode, msg: T) -> Response {
-    upload_error(status, msg).into_response()
-}
-
 /// MCP 端图片上传 handler（bearer 鉴权 + 独立限流，不经 JSON-RPC 以绕开 4MiB 限制）。
-#[cfg(feature = "server")]
 pub async fn mcp_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     mut multipart: Multipart,
-) -> Response {
+) -> UploadResponse {
     // 0. 解析 bearer 要查库：先按 IP 限流，伪造令牌洪泛在此拦下。
     let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_mcp_preauth_limit(&ip) {
-        return mcp_upload_error(StatusCode::TOO_MANY_REQUESTS, msg);
+        return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
     // 1. bearer → principal（含 scope 校验：media 需要 write）。
-    let principal = match crate::mcp::auth::resolve_bearer_principal(&headers).await {
-        Ok(p) => p,
-        Err(status) => return mcp_upload_error(status, "未授权或令牌无效"),
-    };
+    let principal = crate::mcp::auth::resolve_bearer_principal(&headers)
+        .await
+        .map_err(|status| upload_error(status, "未授权或令牌无效"))?;
     if !principal
         .scope
         .grants(crate::models::mcp_token::TokenScope::Write)
     {
-        return mcp_upload_error(StatusCode::FORBIDDEN, "权限不足：需要 write 作用域");
+        return Err(upload_error(
+            StatusCode::FORBIDDEN,
+            "权限不足：需要 write 作用域",
+        ));
     }
 
     // 2. token-keyed 限流（与 /mcp 中间件的 MCP_LIMITER 隔离：上传单独配额）。
     if let Err(msg) = crate::mcp::auth::check_mcp_upload_limit(&principal.token_id) {
-        return mcp_upload_error(StatusCode::TOO_MANY_REQUESTS, msg);
+        return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
     // 3. 支持 file + 可选 alt，字段顺序不限；不接受重复字段。
@@ -163,59 +140,57 @@ pub async fn mcp_upload_image(
         let field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(_) => return mcp_upload_error(StatusCode::BAD_REQUEST, "文件读取失败"),
+            Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败")),
         };
         if field.name() == Some("alt") {
             if alt.is_some() {
-                return mcp_upload_error(StatusCode::BAD_REQUEST, "alt 字段重复");
+                return Err(upload_error(StatusCode::BAD_REQUEST, "alt 字段重复"));
             }
             alt = match field.text().await {
                 Ok(value) => Some(value),
-                Err(_) => return mcp_upload_error(StatusCode::BAD_REQUEST, "alt 读取失败"),
+                Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "alt 读取失败")),
             };
         } else if field.name() == Some("file") || field.file_name().is_some() {
             if file.is_some() {
-                return mcp_upload_error(StatusCode::BAD_REQUEST, "每次只允许上传一个文件");
+                return Err(upload_error(
+                    StatusCode::BAD_REQUEST,
+                    "每次只允许上传一个文件",
+                ));
             }
             if !ALLOWED_MIME_TYPES.contains(&field.content_type().unwrap_or("")) {
-                return mcp_upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型");
+                return Err(upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"));
             }
             let filename = field.file_name().map(str::to_string);
             let data = match field.bytes().await {
                 Ok(data) => data,
-                Err(_) => return mcp_upload_error(StatusCode::BAD_REQUEST, "文件读取失败"),
+                Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败")),
             };
             file = Some((data, filename));
         } else {
-            return mcp_upload_error(StatusCode::BAD_REQUEST, "未知的上传字段");
+            return Err(upload_error(StatusCode::BAD_REQUEST, "未知的上传字段"));
         }
     }
     let Some((data, original_filename)) = file else {
-        return mcp_upload_error(StatusCode::BAD_REQUEST, "未找到文件");
+        return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件"));
     };
 
     // 4. 共享入库流水线。
-    match process_image_upload(data, original_filename, alt).await {
-        Ok(out) => Json(json!({
-            "success": true,
-            "url": out.url,
-            "asset_id": out.asset_id,
-            "alt": out.alt,
-            "reused": out.reused,
-            "width": out.width,
-            "height": out.height,
-            "mime": out.mime
-        }))
-        .into_response(),
-        Err(e) => {
-            let (status, msg) = e.status_and_msg();
-            mcp_upload_error(status, msg)
-        }
-    }
+    let out = process_image_upload(data, original_filename, alt)
+        .await
+        .map_err(UploadError::into_http_error)?;
+    Ok(Json(json!({
+        "success": true,
+        "url": out.url,
+        "asset_id": out.asset_id,
+        "alt": out.alt,
+        "reused": out.reused,
+        "width": out.width,
+        "height": out.height,
+        "mime": out.mime
+    })))
 }
 
 /// 单条图片入库的结果。
-#[cfg(feature = "server")]
 #[derive(Debug, serde::Serialize)]
 pub(crate) struct UploadOutcome {
     /// 可直接嵌入 Markdown 的相对 URL：`/uploads/YYYY/MM/DD/HHMMSS.uuid.ext`。
@@ -232,7 +207,6 @@ pub(crate) struct UploadOutcome {
 }
 
 /// 流水线错误：映射到 HTTP 状态 + 脱敏消息（不泄露 SQL/路径细节）。
-#[cfg(feature = "server")]
 #[derive(Debug)]
 pub(crate) enum UploadError {
     Empty,
@@ -240,34 +214,32 @@ pub(crate) enum UploadError {
     TooLarge,  // 超过 MAX_FILE_SIZE
     Oversized, // 像素超过 MAX_IMAGE_PIXELS
     Corrupt,   // GIF/WebP 解码失败
-    /// 内部错误：携带静态上下文标签供 Debug 诊断（status_and_msg 统一返回脱敏消息）。
-    #[allow(dead_code)]
-    Internal(&'static str),
+    /// 内部错误详情已记录在日志中。
+    Internal,
 }
 
-#[cfg(feature = "server")]
 impl UploadError {
-    /// 包装底层错误：服务端日志记完整 `{e}`，客户端只见静态 `ctx`。
+    /// 在服务端记录内部错误的上下文与详情。
     fn internal<E: std::fmt::Display>(e: E, ctx: &'static str) -> Self {
         tracing::error!("upload {ctx}: {e}");
-        UploadError::Internal(ctx)
+        UploadError::Internal
     }
 
-    /// 映射到 (HTTP 状态, 脱敏消息)。
-    fn status_and_msg(&self) -> (StatusCode, &'static str) {
-        match self {
+    /// 将错误映射为 HTTP 状态和脱敏的 JSON 响应。
+    fn into_http_error(self) -> (StatusCode, Json<Value>) {
+        let (status, message) = match self {
             UploadError::Empty => (StatusCode::BAD_REQUEST, "空文件"),
             UploadError::BadType => (StatusCode::BAD_REQUEST, "不支持的文件类型"),
             UploadError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "文件超过大小限制"),
             UploadError::Oversized => (StatusCode::BAD_REQUEST, "图片尺寸超过上限"),
             UploadError::Corrupt => (StatusCode::BAD_REQUEST, "图片文件损坏或格式不正确"),
-            UploadError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "文件保存失败"),
-        }
+            UploadError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "文件保存失败"),
+        };
+        upload_error(status, message)
     }
 }
 
 /// 单一图片入库流水线（以 magic bytes 为唯一 MIME 真相，含 CAS 去重与并发竞态补偿）。
-#[cfg(feature = "server")]
 pub(crate) async fn process_image_upload(
     data: bytes::Bytes,
     original_filename: Option<String>,
@@ -446,12 +418,10 @@ pub(crate) async fn process_image_upload(
 }
 
 /// 落盘文件名：`HHMMSS.<uuid>.<ext>`（UTC 时分秒 + 连字符 UUID，不含空格）。
-#[cfg(feature = "server")]
 fn upload_file_name(now: chrono::DateTime<chrono::Utc>, id: uuid::Uuid, ext: &str) -> String {
     format!("{}.{}.{}", now.format("%H%M%S"), id, ext)
 }
 
-#[cfg(feature = "server")]
 fn upload_outcome(row: &tokio_postgres::Row, reused: bool) -> UploadOutcome {
     UploadOutcome {
         url: format!("/uploads/{}", row.get::<_, String>("path")),
@@ -465,7 +435,6 @@ fn upload_outcome(row: &tokio_postgres::Row, reused: bool) -> UploadOutcome {
 }
 
 /// 从 magic bytes 检测 MIME 类型（不信任客户端声明的扩展名/Content-Type）。
-#[cfg(feature = "server")]
 pub(crate) fn detect_mime(data: &[u8]) -> Option<&'static str> {
     if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
         Some("image/jpeg")
@@ -480,7 +449,6 @@ pub(crate) fn detect_mime(data: &[u8]) -> Option<&'static str> {
     }
 }
 
-#[cfg(feature = "server")]
 fn mime_to_ext(mime: &str) -> &'static str {
     match mime {
         "image/jpeg" => "jpg",
@@ -491,7 +459,6 @@ fn mime_to_ext(mime: &str) -> &'static str {
     }
 }
 
-#[cfg(feature = "server")]
 fn mime_for_ext(ext: &str) -> &'static str {
     match ext {
         "jpg" => "image/jpeg",
@@ -502,7 +469,6 @@ fn mime_for_ext(ext: &str) -> &'static str {
 }
 
 /// 解码验证 GIF/WebP 原始字节，确保不是伪造扩展名的恶意文件。
-#[cfg(feature = "server")]
 fn validate_raw_image(data: &[u8], mime_type: &str) -> bool {
     match mime_type {
         "image/webp" => crate::infra::webp::decode(data).is_ok(),
@@ -512,7 +478,6 @@ fn validate_raw_image(data: &[u8], mime_type: &str) -> bool {
 }
 
 /// 转码核心（同步）：GIF/WebP 保持原格式，JPEG/PNG 尝试转 WebP（更小才采用）。
-#[cfg(feature = "server")]
 fn transcode_image_blocking(
     data: &[u8],
     mime: &'static str,
@@ -570,7 +535,6 @@ fn transcode_image_blocking(
 
 /// 在阻塞线程中执行转码，避免阻塞 async 运行时。
 /// Bytes clone 廉价（引用计数 +1）；join 失败（panic）时回退原格式。
-#[cfg(feature = "server")]
 async fn transcode(
     data: bytes::Bytes,
     mime: &'static str,
@@ -591,7 +555,7 @@ async fn transcode(
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

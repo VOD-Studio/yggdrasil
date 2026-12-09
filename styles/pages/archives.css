@@ -25,7 +25,6 @@
   overflow-wrap: anywhere;
 }
 .archive-title-hash { color: var(--color-fg-3); }
-.skeleton.archive-summary { margin-top: 0.875rem; }
 
 /* ---- 标签筛选 ---- */
 .archive-tags { margin-top: 2.25rem; }
@@ -126,13 +125,6 @@
   font-size: 0.78125rem;
   white-space: nowrap;
 }
-.archive-entry-skeleton {
-  grid-template-columns: 3.25rem minmax(0, 1fr);
-  align-items: center;
-  padding-block: 0.875rem;
-}
-.archive-entry-skeleton:hover { background-color: transparent; }
-
 .archive-more {
   display: flex;
   flex-direction: column;

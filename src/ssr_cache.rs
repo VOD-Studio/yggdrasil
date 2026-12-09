@@ -4,7 +4,6 @@
 //! 透传响应流，在完整成功读完后保存；取消、超大响应和跨失效世代的响应不会回填。
 //! 写入后在阻塞线程池按已启用的算法高档压缩一次（`Effort::Cached`），命中时按
 //! `Accept-Encoding` 直接返回预压缩变体，不再每次现压。
-#![cfg(feature = "server")]
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -20,6 +19,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
 use crate::compression::{self, CompressionAlgorithms, Effort, Encoding};
+use crate::utils::server::matches_if_none_match;
 
 /// 缓存总量。单页上限（`SsrCacheSettings::max_page_bytes`，后台「页面缓存」可调，默认 2 MiB）
 /// 不超过它，否则一页就会挤掉整个缓存。
@@ -262,22 +262,7 @@ fn hit_response(
     request: &HeaderMap,
     algorithms: Option<CompressionAlgorithms>,
 ) -> Response {
-    let page_opaque = page
-        .etag
-        .to_str()
-        .ok()
-        .map(|s| s.strip_prefix("W/").unwrap_or(s))
-        .unwrap_or("");
-    let unchanged = request
-        .get(header::IF_NONE_MATCH)
-        .and_then(|h| h.to_str().ok())
-        .is_some_and(|value| {
-            value.split(',').any(|tag| {
-                let trimmed = tag.trim();
-                let opaque = trimmed.strip_prefix("W/").unwrap_or(trimmed);
-                trimmed == "*" || opaque == page_opaque
-            })
-        });
+    let unchanged = matches_if_none_match(request, &page.etag);
     let variant = algorithms
         .and_then(|algorithms| compression::negotiate(request, algorithms))
         .and_then(|encoding| page.encoded.iter().find(|(e, _)| *e == encoding).cloned())
@@ -341,8 +326,7 @@ pub(crate) const CACHEABLE_PAGES: [&str; 5] =
     [HOME_PATH, "/archives", "/friends", "/about", "/changelog"];
 /// 白名单内的前缀：只匹配其下一级路径（`/post/<slug>`）。
 ///
-/// `/notes*` 不能加入：笔记页按访客输出不同的 HTML（站长看到就地编辑入口，见
-/// `pages::notes::fetch_viewer`），且可撤回的笔记一律 `no-store`。
+/// `/notes*` 按会话渲染站长入口，且可撤回的笔记一律 `no-store`。
 pub(crate) const CACHEABLE_PREFIXES: [&str; 3] = ["/post/", "/page/", "/tags/"];
 
 /// 白名单匿名页的 `Cache-Control`。浏览器缓存清不掉，所以浏览器一律每次校验（`max-age=0`）；
@@ -761,13 +745,22 @@ mod tests {
 
         // RFC 9110 弱比较同时接受不带 W/ 前缀的同值标签。
         let strong_form = etag.to_str().unwrap().strip_prefix("W/").unwrap();
-        let mut strong_revalidate = request("gzip");
-        strong_revalidate.insert(
-            header::IF_NONE_MATCH,
-            HeaderValue::from_str(strong_form).unwrap(),
-        );
-        let response = hit_response(cache.get("/").unwrap(), &strong_revalidate, algorithms);
-        assert_eq!(response.status(), StatusCode::NOT_MODIFIED);
+        for (condition, status) in [
+            (
+                format!(r#""other", {strong_form}"#),
+                StatusCode::NOT_MODIFIED,
+            ),
+            ("*".to_string(), StatusCode::NOT_MODIFIED),
+            (r#""other""#.to_string(), StatusCode::OK),
+        ] {
+            let mut revalidate = request("gzip");
+            revalidate.insert(
+                header::IF_NONE_MATCH,
+                HeaderValue::from_str(&condition).unwrap(),
+            );
+            let response = hit_response(cache.get("/").unwrap(), &revalidate, algorithms);
+            assert_eq!(response.status(), status);
+        }
 
         // 关闭压缩时只回原文，也不声明 Vary。
         let response = hit_response(cache.get("/").unwrap(), &request("br"), None);

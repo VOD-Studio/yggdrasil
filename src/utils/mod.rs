@@ -1,37 +1,17 @@
-//! 通用工具函数子模块。
-//!
-//! - `comment_storage`：评论草稿 localStorage 持久化（WASM 端）。
-//! - `error`：server function 错误转可读失败提示（两端通用）。
-//! - `html`：HTML 转义（两端通用）。
-//! - `js`：WASM 端剪贴板与主题过渡探测（仅 wasm32）。
-//! - `text`：Markdown / 纯文本处理（仅 `server` feature）。
-//! - `time`：跨平台时间/睡眠工具（WASM 与原生异步版本）。
-//! - `toc`：目录 HTML 的一级小节解析（仅 `server` feature）。
-//! - `web_upload`：multipart 文件上传 fetch 助手（仅 wasm32）。
+//! 通用错误、HTML、时间与文本工具。
 
-/// 评论草稿 localStorage 持久化（仅在 WASM 端实际读写）。
-pub mod comment_storage;
-/// server function 错误转可读失败提示（前端后端通用）。
+/// JSON API 错误转可读失败提示（前端后端通用）。
 pub mod error;
 /// HTML 转义工具（前端后端通用）。
 pub mod html;
-/// WASM 端剪贴板与主题过渡探测（仅 wasm32 编译）。
-#[cfg(target_arch = "wasm32")]
-pub mod js;
 /// 服务端共享常量与工具（hash、正则、上限）。
-#[cfg(feature = "server")]
 pub mod server;
 /// Markdown / 纯文本处理工具。
-#[cfg(feature = "server")]
 pub mod text;
-/// 跨平台时间/睡眠工具。
+/// 时间格式化工具。
 pub mod time;
 /// 已存储目录 HTML 的一级小节解析（服务端）。
-#[cfg(any(feature = "server", test))]
 pub mod toc;
-/// WASM 端 multipart 上传助手（仅 wasm32 编译）。
-#[cfg(target_arch = "wasm32")]
-pub mod web_upload;
 
 /// 字节数 → 人类可读字符串（如 `1.2 MB`）。
 ///

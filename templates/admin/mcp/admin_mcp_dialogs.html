@@ -1,0 +1,119 @@
+{% import "components/icons.html" as icons %}
+
+{% macro close() %}
+<span class="tooltip-wrap">
+    <button type="button" class="btn btn-sm btn-ghost btn-icon" aria-label="关闭" data-mcp-close>{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button>
+    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">关闭</span>
+</span>
+{% endmacro %}
+
+{% macro checkbox(key, title) %}
+<label class="mcp-check"><span class="ygg-cb"><input type="checkbox" data-grant="{{ key }}"><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>{{ title }}</label>
+{% endmacro %}
+
+{% macro editor(scopes) %}
+<template data-mcp-template="editor">
+    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
+        <div class="dialog-panel modal-panel animate-modal-panel-enter mcp-dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="mcp-editor-title">
+            <form class="mcp-form">
+                <div class="mcp-dialog-head"><div><h2 id="mcp-editor-title"></h2><p data-mcp-subtitle></p></div>{{ close() }}</div>
+                <div class="mcp-dialog-body">
+                    <div data-mcp-name-section>
+                        <label class="mcp-label" for="mcp-token-name"><span>名称</span><span class="mcp-count">0 / 64</span></label>
+                        <input id="mcp-token-name" class="field field-block field-input" type="text" placeholder="如 claude-code-macbook">
+                        <p class="mcp-error" role="alert" data-mcp-name-error hidden></p>
+                    </div>
+                    <fieldset class="mcp-fieldset">
+                        <legend>文章权限</legend>
+                        <div class="mcp-scopes" role="radiogroup" aria-label="文章权限">
+                            {% for scope in scopes %}
+                            <button class="mcp-scope" type="button" role="radio" aria-checked="{{ loop.first }}" data-mcp-scope="{{ scope.as_str() }}"><span class="mcp-scope-key">{{ scope.as_str() }}</span><span class="mcp-scope-desc">{{ crate::web::admin::mcp::scope_desc(*scope) }}</span></button>
+                            {% endfor %}
+                        </div>
+                    </fieldset>
+                    <fieldset class="mcp-fieldset">
+                        <legend>笔记授权</legend>
+                        <p class="mcp-muted">与文章权限独立。笔记写入授权也允许公开、撤回及管理 AI 知识库收录；创建和编辑不会自动公开或收录。</p>
+                        {{ checkbox("read", "读取我的知识库") }}
+                        {{ checkbox("write", "允许编辑、公开和收录笔记") }}
+                        <div data-mcp-restrict hidden style="display:contents">
+                            {{ checkbox("restricted", "只授权指定的笔记本") }}
+                            <div class="mcp-books" role="group" aria-label="授权的笔记本" hidden><span class="mcp-muted">正在读取笔记本…</span></div>
+                            <p class="mcp-error" role="alert" data-mcp-books-error hidden>请至少选择一个笔记本。</p>
+                        </div>
+                    </fieldset>
+                    <div class="mcp-lifetime">
+                        <span class="mcp-label">有效期</span>
+                        <div class="segmented-wrap segmented-sm">
+                            <div class="segmented" role="radiogroup" aria-label="有效期">
+                                <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
+                                {% for (key, label) in [("days1", "1 天"), ("days7", "7 天"), ("days30", "30 天"), ("days90", "90 天"), ("never", "永不过期")] %}
+                                <button class="segmented-item" type="button" role="radio" aria-checked="{{ loop.index == 3 }}" tabindex="{% if loop.index == 3 %}0{% else %}-1{% endif %}" data-segmented-value="{{ key }}" {% if loop.index == 3 %}data-active="true"{% endif %}><span class="segmented-label">{{ label }}</span></button>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="mcp-dialog-foot">
+                    <button type="button" class="btn btn-ghost" data-mcp-close>取消</button>
+                    <button type="submit" class="btn btn-primary" data-mcp-save></button>
+                </div>
+            </form>
+        </div>
+    </div>
+</template>
+{% endmacro %}
+
+{% macro token() %}
+<template data-mcp-template="token">
+    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
+        <div class="dialog-panel modal-panel animate-modal-panel-enter mcp-dialog mcp-token-dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="mcp-view-title">
+            <div class="mcp-dialog-head">
+                <span class="mcp-ok" aria-hidden="true" hidden>{{ icons::icon(crate::components::ui::IconName::Check, 18) }}</span>
+                <div><h2 id="mcp-view-title"></h2><p data-mcp-subtitle></p></div>
+                {{ close() }}
+            </div>
+            <div class="mcp-dialog-body">
+                <div>
+                    <label class="mcp-label" for="mcp-plaintext">令牌明文</label>
+                    <div class="mcp-secret">
+                        <input id="mcp-plaintext" class="field settings-mono field-input" type="text" readonly>
+                        <span class="tooltip-wrap">
+                            <button type="button" class="btn btn-ghost btn-icon" aria-label="显示令牌" data-mcp-token="toggle"><span style="display:contents" data-mcp-visibility="show">{{ icons::icon(crate::components::ui::IconName::Eye, 16) }}</span><span style="display:contents" data-mcp-visibility="hide" hidden>{{ icons::icon(crate::components::ui::IconName::EyeOff, 16) }}</span></button>
+                            <span class="tooltip" role="tooltip" data-placement="top" data-align="center">显示令牌</span>
+                        </span>
+                        <button type="button" class="btn btn-primary" data-mcp-token="copy">复制令牌</button>
+                    </div>
+                    <p class="mcp-warn">{{ icons::icon(crate::components::ui::IconName::TriangleAlert, 14) }}<span>只写入本地客户端配置，不要提交到 Git 或贴进对话。之后可以在列表里重新查看。</span></p>
+                </div>
+                <div class="mcp-configs">
+                    <div class="mcp-configs-head"><h3>接入配置</h3><span>已自动填入服务地址和这个令牌</span></div>
+                    <p class="mcp-muted" role="status" data-mcp-config-status>正在生成配置…</p>
+                    <div class="mcp-clients" role="tablist" aria-label="客户端" hidden></div>
+                    <figure class="mcp-snippet" role="tabpanel" hidden>
+                        <figcaption><span data-mcp-config-path></span><button type="button" class="btn btn-xs btn-ghost" data-mcp-token="copy-config">{{ icons::icon(crate::components::ui::IconName::Copy, 13) }}复制配置</button></figcaption>
+                        <div class="md-content"><pre><code></code></pre></div>
+                    </figure>
+                </div>
+            </div>
+            <div class="mcp-dialog-foot">
+                <button type="button" class="btn btn-ghost" data-mcp-token="copy-agent" disabled>复制一句话接入指令</button>
+                <button type="button" class="btn btn-secondary" data-mcp-close>完成</button>
+            </div>
+        </div>
+    </div>
+</template>
+{% endmacro %}
+
+{% macro revoke() %}
+<template data-mcp-template="revoke">
+    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
+        <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="mcp-revoke-title">
+            <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::KeyRound, 18) }}</span>
+                <div><h2 id="mcp-revoke-title">吊销这个令牌？</h2><p data-mcp-subtitle></p></div>
+            </div>
+            <div class="confirm-dialog-actions"><button type="button" class="btn btn-ghost" data-mcp-close>取消</button><button type="button" class="btn btn-danger" data-mcp-revoke>吊销</button></div>
+        </div>
+    </div>
+</template>
+{% endmacro %}

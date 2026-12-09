@@ -4,8 +4,6 @@
 //! （posts/comments/media/tags/settings/runner）各有一份逐字拷贝，仅 `tracing::error!`
 //! 前缀字符串不同。集中到本模块，消除 ~10 份拷贝。
 
-#![cfg(feature = "server")]
-
 use rmcp::model::{CallToolResult, ContentBlock, TextContent};
 use rmcp::ErrorData as McpError;
 

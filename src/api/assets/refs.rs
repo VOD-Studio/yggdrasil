@@ -128,31 +128,24 @@ pub(crate) async fn sync_avatar_ref(
     Ok(())
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::lock_assets_by_path;
     use crate::db::pool::get_conn;
 
     /// 连接一次性测试库、执行迁移并清空素材与用户相关数据。
-    async fn fresh_database() -> deadpool_postgres::Object {
-        let mut client = get_conn().await.unwrap();
-        let database: String = client
-            .query_one("SELECT current_database()", &[])
-            .await
-            .unwrap()
-            .get(0);
-        assert_eq!(database, "ygg_mcp_test", "requires isolated test database");
-        crate::db::migrate::run_on_conn(&mut client).await.unwrap();
-        client
-            .batch_execute(
-                "TRUNCATE users RESTART IDENTITY CASCADE;
+    async fn fresh_database() -> (
+        tokio::sync::MutexGuard<'static, ()>,
+        deadpool_postgres::Object,
+    ) {
+        crate::db::fresh_db(
+            "ygg_mcp_test",
+            "TRUNCATE users RESTART IDENTITY CASCADE;
                  TRUNCATE assets CASCADE;
                  INSERT INTO users(id,username,email,password_hash,role)
                    VALUES (1,'refs-owner','refs@test.invalid','unused','admin');",
-            )
-            .await
-            .unwrap();
-        client
+        )
+        .await
     }
 
     #[test]
@@ -163,8 +156,7 @@ mod tests {
 
     /// 评论引用缺失素材被拒；引用存在的素材登记引用行，评论进回收站后仍禁删、不被清理。
     async fn comment_requires_and_protects_asset_impl() {
-        let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-        let client = fresh_database().await;
+        let (_guard, client) = fresh_database().await;
         client
             .batch_execute(
                 "INSERT INTO posts(id,author_id,title,slug,content_md,status,published_at)
@@ -251,8 +243,7 @@ mod tests {
     /// 删除方先锁住素材行；写入方等锁期间删除提交，锁定结果必须报告缺失。
     async fn lock_reports_deleted_impl() {
         const PATH: &str = "2026/01/01/120000.race.webp";
-        let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-        let client = fresh_database().await;
+        let (_guard, client) = fresh_database().await;
         client
             .execute(
                 "INSERT INTO assets(id,path,filename,mime,size_bytes,width,height,content_hash,created_at) \
@@ -264,10 +255,14 @@ mod tests {
 
         let mut deleter = get_conn().await.unwrap();
         let delete = deleter.transaction().await.unwrap();
-        delete
-            .query_one("SELECT id FROM assets WHERE path = $1 FOR UPDATE", &[&PATH])
+        let blocker: i32 = delete
+            .query_one(
+                "SELECT pg_backend_pid() FROM assets WHERE path = $1 FOR UPDATE",
+                &[&PATH],
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .get(0);
 
         let writer = tokio::spawn(async {
             let mut conn = get_conn().await.unwrap();
@@ -275,24 +270,7 @@ mod tests {
             let locked = lock_assets_by_path(&tx, &[PATH.to_string()]).await.unwrap();
             (locked.ids.len(), locked.missing)
         });
-        let mut waited = false;
-        for _ in 0..200 {
-            let blocked: i64 = client
-                .query_one(
-                    "SELECT count(*) FROM pg_stat_activity \
-                     WHERE datname = current_database() AND wait_event_type = 'Lock'",
-                    &[],
-                )
-                .await
-                .unwrap()
-                .get(0);
-            if blocked > 0 {
-                waited = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-        assert!(waited, "写入方应在素材行锁上等待");
+        crate::db::wait_for_db_lock(&client, blocker).await;
         delete
             .execute("DELETE FROM assets WHERE path = $1", &[&PATH])
             .await

@@ -17,10 +17,7 @@
 //! 分类标签默认中性灰，只有新增（clay）与安全（danger）着色，见 `changelog.css`。
 //! `## [Unreleased]` 不进入页面数据：部署即发版，未发布段落只留在仓库文件里。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 /// 变更分类。对应 Keep a Changelog 的标准分类 + 本项目扩展的 Internal。
 ///
@@ -65,7 +62,6 @@ impl ChangeCategory {
     }
 
     /// 从 Markdown `### Header` 文本解析分类。未知分类回退为 Internal。
-    #[cfg(feature = "server")]
     fn from_name(name: &str) -> Self {
         match name.trim() {
             "Added" => Self::Added,
@@ -111,17 +107,23 @@ pub struct ChangelogData {
 }
 
 /// CHANGELOG.md 原文，编译期内嵌。
-#[cfg(feature = "server")]
 const CHANGELOG_MD: &str = include_str!("../../CHANGELOG.md");
 
 /// 解析结果，进程生命周期内只计算一次。
-#[cfg(feature = "server")]
 static CHANGELOG_PARSED: std::sync::LazyLock<ChangelogData> =
     std::sync::LazyLock::new(|| parse_changelog(CHANGELOG_MD));
 
+pub(crate) async fn changelog_data() -> Result<&'static ChangelogData, ApiError> {
+    if let Some(data) = std::sync::LazyLock::get(&CHANGELOG_PARSED) {
+        return Ok(data);
+    }
+    tokio::task::spawn_blocking(|| &*CHANGELOG_PARSED)
+        .await
+        .map_err(|_| crate::api::error::AppError::Internal("更新日志解析任务失败").into())
+}
+
 /// 剥去 CHANGELOG.md 开头的 `# Changelog` 标题与 Keep a Changelog 说明段，
 /// 从第一个 `## ` 版本段起返回；不符合预期格式时回退全文。
-#[cfg(feature = "server")]
 fn changelog_body(full: &str) -> &str {
     match full.find("\n## ") {
         Some(i) => &full[i + 1..],
@@ -130,7 +132,6 @@ fn changelog_body(full: &str) -> &str {
 }
 
 /// 解析过程中的临时版本结构（收集原始 Markdown 文本，稍后统一渲染）。
-#[cfg(feature = "server")]
 struct RawVersion {
     version: String,
     date: Option<String>,
@@ -143,7 +144,6 @@ struct RawVersion {
 /// 逐行扫描：`## ` 开头 → 版本边界，`### ` 开头 → 分类边界，
 /// 其余行归入当前分类的原始 Markdown（若无分类则归入版本 intro）。
 /// 解析完成后，每个分类的原始 Markdown 经 `render_markdown_enhanced` 渲染为 HTML。
-#[cfg(feature = "server")]
 fn parse_changelog(full_md: &str) -> ChangelogData {
     let body = changelog_body(full_md);
 
@@ -207,7 +207,6 @@ fn parse_changelog(full_md: &str) -> ChangelogData {
 }
 
 /// 将 `current_cat` 中的累积内容存入当前版本的 categories 列表。
-#[cfg(feature = "server")]
 fn flush_category(
     current: &mut Option<RawVersion>,
     current_cat: &mut Option<(ChangeCategory, String)>,
@@ -220,7 +219,6 @@ fn flush_category(
 }
 
 /// 将 `current` 版本存入 `raw_versions` 列表。
-#[cfg(feature = "server")]
 fn flush_version(current: &mut Option<RawVersion>, raw_versions: &mut Vec<RawVersion>) {
     if let Some(v) = current.take() {
         raw_versions.push(v);
@@ -231,7 +229,6 @@ fn flush_version(current: &mut Option<RawVersion>, raw_versions: &mut Vec<RawVer
 ///
 /// `"## [0.8.3] - 2026-08-03"` → `("0.8.3", Some("2026-08-03"))`
 /// `"## [Unreleased]"`         → `("Unreleased", None)`
-#[cfg(feature = "server")]
 fn parse_version_header(line: &str) -> (String, Option<String>) {
     let header = line.trim_start_matches("## ").trim();
     if header.starts_with('[') {
@@ -252,7 +249,6 @@ fn parse_version_header(line: &str) -> (String, Option<String>) {
 ///
 /// 复用全站统一的 `render_markdown_enhanced` 管线（内联格式 + 代码高亮 + sanitizer）。
 /// 空内容返回空字符串。
-#[cfg(feature = "server")]
 fn render_section(md: &str) -> String {
     let trimmed = md.trim();
     if trimmed.is_empty() {
@@ -261,27 +257,16 @@ fn render_section(md: &str) -> String {
     crate::api::markdown::render_markdown_enhanced(trimmed).html
 }
 
-/// 获取结构化的更新日志数据（首次解析后 `LazyLock` 缓存）。
-#[server(GetChangelog, endpoint = "get_changelog", input = leptos::server_fn::codec::Json)]
-pub async fn get_changelog() -> Result<ChangelogData, ApiError> {
-    let data = tokio::task::spawn_blocking(|| CHANGELOG_PARSED.clone())
-        .await
-        .map_err(|_| crate::api::error::AppError::Internal("更新日志解析任务失败"))?;
-    Ok(data)
-}
-
 /// 最新已发布版本的版本号与日期，供关于页显示。
-#[server(LatestRelease, endpoint = "latest_release", input = leptos::server_fn::codec::Json)]
 pub async fn latest_release() -> Result<Option<(String, Option<String>)>, ApiError> {
-    let data = get_changelog().await?;
-    Ok(data
+    Ok(changelog_data()
+        .await?
         .versions
-        .into_iter()
-        .next()
-        .map(|v| (v.version, v.date)))
+        .first()
+        .map(|v| (v.version.clone(), v.date.clone())))
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

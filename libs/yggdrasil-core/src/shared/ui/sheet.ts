@@ -1,0 +1,146 @@
+declare global {
+  interface Window {
+    __skipViewTransition?: () => void;
+  }
+}
+
+/**
+ * 底部抽屉（`.sheet[popover]`）的浏览器端行为。
+ *
+ * 抽屉是原生 popover：结构随 SSR 输出，触发按钮用 `popovertarget` 打开，点遮罩与 Esc
+ * 由浏览器关闭，关闭后焦点由浏览器还给打开它的按钮；进出场动画与页面滚动锁写在
+ * shell.css，脚本加载前就能开合。下面通过 document 上的委托补充焦点和手势行为。
+ * - 打开时把焦点移进抽屉：当前项（`aria-current="page"`）优先，没有时第一个链接或按钮；
+ * - 点按把手关闭；下拖跟手（4px 死区），拖过 80px 松手关闭，不到则弹回；
+ * - 选中抽屉里的链接后收起。锚点点击在捕获阶段被 anchor-click 拦下并停止传播，
+ *   这里收不到链接的 click，改听 pointerup 与 Enter；收起有 200ms 滑出，随后的 click
+ *   仍落在链接上。
+ */
+
+const SHEET = '.sheet[popover]';
+const DRAG_DEAD_ZONE = 4;
+const DRAG_CLOSE_DISTANCE = 80;
+
+/** 拖拽位移：死区内为 0，向上拖不跟手（抽屉已贴底）。 */
+export function dragOffset(startY: number, currentY: number): number {
+  const dy = currentY - startY;
+  return dy <= DRAG_DEAD_ZONE ? 0 : dy - DRAG_DEAD_ZONE;
+}
+
+interface Drag {
+  sheet: HTMLElement;
+  handle: HTMLElement;
+  pointerId: number;
+  startY: number;
+  offset: number;
+}
+
+let drag: Drag | null = null;
+/** 拖动过把手后吞掉随后的 click：弹回不算点按关闭，已拖过阈值的也不再关一次。 */
+let swallowClick = false;
+let installed = false;
+
+const closest = <T extends Element>(target: EventTarget | null, selector: string): T | null =>
+  target instanceof Element ? target.closest<T>(selector) : null;
+
+function hide(sheet: HTMLElement): void {
+  if (sheet.matches(':popover-open')) sheet.hidePopover();
+}
+
+function focusInto(sheet: HTMLElement): void {
+  const target =
+    sheet.querySelector<HTMLElement>('.sheet-body [aria-current="page"]') ??
+    sheet.querySelector<HTMLElement>('.sheet-body :is(a[href], button)');
+  target?.focus();
+}
+
+/** 结束拖动：先恢复过渡再清掉跟手位移，关闭时从当前位置滑出，否则弹回原位。 */
+function endDrag(close: boolean): void {
+  if (!drag) return;
+  const { sheet, handle, pointerId } = drag;
+  drag = null;
+  if (handle.hasPointerCapture(pointerId)) handle.releasePointerCapture(pointerId);
+  delete sheet.dataset.dragging;
+  sheet.style.removeProperty('transform');
+  if (close) hide(sheet);
+}
+
+/** 抽屉内容里的链接会收起抽屉，叠在抽屉上的模态框独立处理自己的链接。 */
+function sheetOfLink(target: EventTarget | null): HTMLElement | null {
+  const link = closest<HTMLElement>(target, '.sheet-body a[href]');
+  return link?.closest('dialog[open]') ? null : (link?.closest<HTMLElement>(SHEET) ?? null);
+}
+
+export function initSheets(): void {
+  if (installed) return;
+  installed = true;
+
+  // 过渡快照画在顶层之上，会盖住刚打开的抽屉。beforetoggle / toggle 不冒泡，在捕获阶段接。
+  document.addEventListener(
+    'beforetoggle',
+    (event) => {
+      const sheet = event.target;
+      if (sheet instanceof HTMLElement && sheet.matches(SHEET)) {
+        if ((event as ToggleEvent).newState === 'open') window.__skipViewTransition?.();
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    'toggle',
+    (event) => {
+      const sheet = event.target;
+      if (!(sheet instanceof HTMLElement) || !sheet.matches(SHEET)) return;
+      if ((event as ToggleEvent).newState === 'open') focusInto(sheet);
+      else if (drag?.sheet === sheet) endDrag(false);
+    },
+    true,
+  );
+
+  document.addEventListener('pointerdown', (event) => {
+    swallowClick = false;
+    const handle = closest<HTMLElement>(event.target, '.sheet-handle');
+    const sheet = handle?.closest<HTMLElement>(SHEET);
+    if (!handle || !sheet || event.button !== 0) return;
+    // 捕获指针：手指移出把手后仍能收到移动与抬起。
+    handle.setPointerCapture(event.pointerId);
+    drag = { sheet, handle, pointerId: event.pointerId, startY: event.clientY, offset: 0 };
+  });
+  document.addEventListener('pointermove', (event) => {
+    if (drag?.pointerId !== event.pointerId) return;
+    drag.offset = dragOffset(drag.startY, event.clientY);
+    if (drag.offset > 0) {
+      drag.sheet.dataset.dragging = 'true';
+      drag.sheet.style.transform = `translateY(${drag.offset}px)`;
+    }
+  });
+  document.addEventListener('pointerup', (event) => {
+    if (drag?.pointerId === event.pointerId) {
+      const moved = drag.offset;
+      // 没拖动是点按，交给随后的 click 关闭。
+      if (moved > 0) swallowClick = true;
+      endDrag(moved > DRAG_CLOSE_DISTANCE);
+      return;
+    }
+    const sheet = sheetOfLink(event.target);
+    if (sheet) hide(sheet);
+  });
+  document.addEventListener('pointercancel', (event) => {
+    if (drag?.pointerId === event.pointerId) endDrag(false);
+  });
+  document.addEventListener('click', (event) => {
+    const handle = closest<HTMLElement>(event.target, '.sheet-handle');
+    const sheet = handle?.closest<HTMLElement>(SHEET);
+    if (!sheet) return;
+    if (swallowClick) {
+      swallowClick = false;
+      return;
+    }
+    hide(sheet);
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter') return;
+    const sheet = sheetOfLink(event.target);
+    if (sheet) hide(sheet);
+  });
+}

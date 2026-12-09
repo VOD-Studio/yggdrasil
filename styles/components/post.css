@@ -189,25 +189,6 @@
     margin-top: 4rem;
   }
 
-  /* ---- 骨架 ---- */
-  .post-skeleton-title {
-    height: 2.25rem;
-    border-radius: 8px;
-  }
-
-  .post-skeleton-body {
-    display: flex;
-    flex-direction: column;
-    gap: 0.875rem;
-  }
-
-  .post-skeleton-block {
-    height: 11.25rem;
-    margin-top: 1rem;
-    margin-inline: calc(-1 * var(--post-inset));
-    border-radius: var(--radius-code);
-  }
-
   @media (max-width: 767px) {
     /* 手机文字占满栏宽，代码块另行贴到屏幕边缘（article.css / runner.css）。 */
     .post-single {

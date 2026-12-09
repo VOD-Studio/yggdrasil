@@ -1,8 +1,6 @@
-//! 个人信息（当前登录账号的资料与密码）的 Leptos server function。
+//! 个人信息（当前登录账号的资料与密码）的 JSON 接口。
 //!
 //! 支撑 `/admin/profile` 页面：
-//! - `get_profile`：读取当前用户公开信息 + `ADMIN_*` 环境变量是否激活
-//!   （激活时邮箱/密码会在重启后被 env 覆盖，页面据此显示提示横幅）；
 //! - `update_profile`：修改邮箱 / 显示名称 / 头像（username 为登录凭据，只读）；
 //! - `change_password`：校验当前密码后改密，bump `session_generation` 使
 //!   其他设备会话全部失效，同时刷新当前 token 的会话缓存保留本端登录；
@@ -12,36 +10,17 @@
 //! SessionUser 里，故写操作成功后必须同步刷新当前 token 的缓存项，
 //! 否则 `get_current_user` 会持续返回旧值直到缓存 TTL 过期。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
 use crate::api::assets::refs::{self, AvatarLock, AvatarOwner};
-#[cfg(feature = "server")]
 use crate::api::auth::{
-    admin_env_active, get_current_admin_user, hash_password_blocking, validate_email,
-    validate_password, verify_password_blocking,
+    hash_password_blocking, validate_email, validate_password, verify_password_blocking,
 };
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
-use crate::auth::session::{self, get_session_from_ctx};
-#[cfg(feature = "server")]
+use crate::auth::session;
 use crate::db::pool::get_conn;
 use crate::models::user::PublicUser;
-#[cfg(feature = "server")]
 use crate::models::user::SessionUser;
-
-/// 个人信息查询响应。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct GetProfileResponse {
-    /// 当前登录用户的公开信息。
-    pub user: PublicUser,
-    /// `ADMIN_*` 环境变量是否激活（激活时邮箱/密码重启后以 env 为准）。
-    pub admin_env_active: bool,
-}
 
 /// 资料更新响应。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -63,7 +42,6 @@ pub struct ChangePasswordResponse {
     pub message: String,
 }
 
-#[cfg(feature = "server")]
 /// 归一化显示名称：trim 后为空 → None；超过 50 字符报错。
 fn normalize_display_name(input: Option<String>) -> Result<Option<String>, String> {
     let trimmed = input.unwrap_or_default().trim().to_string();
@@ -76,7 +54,6 @@ fn normalize_display_name(input: Option<String>) -> Result<Option<String>, Strin
     Ok(Some(trimmed))
 }
 
-#[cfg(feature = "server")]
 /// 归一化头像 URL：trim 后为空 → None；否则必须为 http(s) 链接或
 /// 安全的 `/uploads/` 素材路径（与友链头像共用 [`crate::api::friends::is_local_asset_url`]），
 /// 上限 512 字符。
@@ -97,21 +74,11 @@ fn normalize_avatar_url(input: Option<String>) -> Result<Option<String>, String>
     Ok(Some(trimmed))
 }
 
-/// 获取当前登录用户的资料。
-#[server(GetProfile, endpoint = "get_profile", input = leptos::server_fn::codec::Json)]
-pub async fn get_profile() -> Result<GetProfileResponse, ApiError> {
-    let user = get_current_admin_user().await?;
-    Ok(GetProfileResponse {
-        admin_env_active: admin_env_active(),
-        user: user.into(),
-    })
-}
-
 /// 更新当前登录用户的资料（邮箱 / 显示名称 / 头像）。
 ///
 /// 校验失败或邮箱被占用返回 `Ok(UpdateProfileResponse{success:false,...})`。
-#[server(UpdateProfile, endpoint = "update_profile", input = leptos::server_fn::codec::Json)]
-pub async fn update_profile(
+pub(crate) async fn update_profile_request(
+    headers: Option<&http::HeaderMap>,
     email: String,
     display_name: Option<String>,
     avatar_url: Option<String>,
@@ -122,7 +89,7 @@ pub async fn update_profile(
         user: None,
     };
 
-    let user = get_current_admin_user().await?;
+    let user = crate::api::auth::admin_user_request(headers).await?;
 
     if let Err(e) = validate_email(&email) {
         return Ok(fail(e));
@@ -196,14 +163,14 @@ pub async fn update_profile(
 ///
 /// 校验当前密码 → 更新哈希并 bump `session_generation`（使其他设备会话失效）→
 /// 刷新当前 token 缓存保留本端登录；`revoke_mcp_tokens` 为真时同事务吊销本人全部 MCP 令牌。
-#[server(ChangePassword, endpoint = "change_password", input = leptos::server_fn::codec::Json)]
-pub async fn change_password(
+pub(crate) async fn change_password_request(
+    headers: Option<&http::HeaderMap>,
     current_password: String,
     new_password: String,
     revoke_mcp_tokens: bool,
 ) -> Result<ChangePasswordResponse, ApiError> {
-    if let Some(headers) = crate::request_ctx::request_headers() {
-        let ip = crate::api::rate_limit::get_client_ip(&headers).await;
+    if let Some(headers) = headers {
+        let ip = crate::api::rate_limit::get_client_ip(headers).await;
         if let Err(msg) = crate::api::rate_limit::check_strict_limit(&ip) {
             return Ok(ChangePasswordResponse {
                 success: false,
@@ -217,8 +184,10 @@ pub async fn change_password(
         message: message.to_string(),
     };
 
-    let token = get_session_from_ctx().ok_or(AppError::Unauthorized("未登录"))?;
-    let user = get_current_admin_user().await?;
+    let token = headers
+        .and_then(session::session_from_headers)
+        .ok_or(AppError::Unauthorized("未登录"))?;
+    let user = crate::api::auth::admin_user_request(headers).await?;
 
     if let Err(e) = validate_password(&new_password) {
         return Ok(fail(&e));
@@ -240,7 +209,7 @@ pub async fn change_password(
     }
 
     let new_hash = hash_password_blocking(new_password).await?;
-    let token_hash = session::hash_token(&token);
+    let token_hash = session::hash_token(token);
 
     // 事务内复核旧哈希防并发改密覆盖，同步当前会话世代并删除其余会话。
     let tx = client.transaction().await.map_err(AppError::query)?;
@@ -299,7 +268,7 @@ pub async fn change_password(
     })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

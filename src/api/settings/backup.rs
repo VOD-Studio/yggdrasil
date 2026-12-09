@@ -1,21 +1,11 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
 use crate::api::error::ApiError;
 use crate::models::settings::BackupSettingsView;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use crate::models::settings::{self as m, BackupSettings, LastBackupRun};
 
 /// 从 settings 表读取自动备份配置（缺键回退默认值）。
-#[cfg(feature = "server")]
 pub(crate) async fn load_backup_settings(
     client: &tokio_postgres::Client,
 ) -> Result<BackupSettings, AppError> {
@@ -55,7 +45,6 @@ pub(crate) async fn load_backup_settings(
 }
 
 /// 读取最近一次自动备份结果（未执行过 → None）。
-#[cfg(feature = "server")]
 async fn load_last_backup_run(
     client: &tokio_postgres::Client,
 ) -> Result<Option<LastBackupRun>, AppError> {
@@ -82,7 +71,6 @@ async fn load_last_backup_run(
 }
 
 /// 落库最近一次自动备份结果（调度任务执行后调用；空串表示 None）。
-#[cfg(feature = "server")]
 pub(crate) async fn save_last_backup_run(
     client: &tokio_postgres::Client,
     run: &LastBackupRun,
@@ -103,7 +91,6 @@ pub(crate) async fn save_last_backup_run(
 }
 
 /// 启动时用 `BACKUP_*` 环境变量播种自动备份配置（仅键缺失时插入）。
-#[cfg(feature = "server")]
 pub(crate) async fn seed_backup_settings_from_env(
     client: &tokio_postgres::Client,
 ) -> Result<(), AppError> {
@@ -132,7 +119,6 @@ pub(crate) async fn seed_backup_settings_from_env(
 }
 
 /// 组装面板视图：设置 + 上次结果 + 下次执行时间。
-#[cfg(feature = "server")]
 async fn load_backup_settings_view(
     client: &tokio_postgres::Client,
 ) -> Result<BackupSettingsView, AppError> {
@@ -150,23 +136,15 @@ async fn load_backup_settings_view(
     })
 }
 
-/// 读取自动备份配置（面板用）。
-#[server(GetBackupSettings, endpoint = "get_backup_settings", input = leptos::server_fn::codec::Json)]
-pub async fn get_backup_settings() -> Result<BackupSettingsView, ApiError> {
-    let _user = get_current_admin_user().await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    Ok(load_backup_settings_view(&client).await?)
-}
-
 /// 更新自动备份配置，写入后立即唤醒调度任务重排。
-#[server(UpdateBackupSettings, endpoint = "update_backup_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_backup_settings(
+pub(crate) async fn update_backup_settings_request(
+    headers: Option<&http::HeaderMap>,
     auto_enabled: bool,
     time_utc: String,
     retention_count: i32,
     include_uploads: bool,
 ) -> Result<BackupSettingsView, ApiError> {
-    let _user = get_current_admin_user().await?;
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let time_utc = BackupSettings::normalize_time_utc(&time_utc);
     let retention_count = BackupSettings::clamp_retention(retention_count);
 

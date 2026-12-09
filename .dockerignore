@@ -18,9 +18,7 @@ libs/node_modules/
 libs/*/node_modules/
 libs/shared/scripts/node_modules/
 
-# Generated assets under public/ are rebuilt by the Dockerfile
-# (build-libs → highlight-css → site CSS → cargo leptos build). Keep the source
-# runtime assets (favicon.ico, icons/, images/) but drop generated ones.
+# public/ 下只传入受版本控制的资源，生成文件由 make build-assets 重建。
 public/style.css
 public/admin.css
 public/highlight.css
@@ -51,9 +49,10 @@ docker/
 docs/
 scripts/
 # 容器内的发布流程需要前端构建、装配、校验和静态预压缩脚本。
-!scripts/build-frontend.ts
 !scripts/build-release.ts
 !scripts/precompress.ts
+!scripts/check-build.ts
+!scripts/lib/brotli-assets.ts
 
 # ---------------------------------------------------------------------------
 # Agent / IDE / CI tooling — never needed by the build.
@@ -62,6 +61,7 @@ scripts/
 .superpowers/
 .agents/
 .gitea/
+.github/
 .claude/
 .vscode/
 .idea/

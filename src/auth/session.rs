@@ -2,37 +2,29 @@
 //!
 //! token 使用 UUID，存储时使用 SHA-256 哈希，
 //! Cookie 包含 HttpOnly、SameSite=Lax 与可选 Secure 标志。
-//! 服务端上下文解析函数仅在 `feature = "server"` 时可用。
 
-#[cfg(feature = "server")]
 use chrono::{DateTime, Duration, Utc};
-#[cfg(feature = "server")]
 use uuid::Uuid;
 
-#[cfg(feature = "server")]
 /// 生成新的随机会话 token（UUID 格式）。
 pub fn generate_token() -> String {
     Uuid::new_v4().to_string()
 }
 
-#[cfg(feature = "server")]
 /// 使用 SHA-256 对 token 进行哈希，用于数据库存储。
 pub fn hash_token(token: &str) -> String {
     crate::utils::server::sha256_hex(token)
 }
 
-#[cfg(feature = "server")]
 /// 会话默认生命周期（秒）：30 天。同时驱动 DB `expires_at`（见 [`default_expiry`]）
 /// 与登录时下发的 Cookie `Max-Age`（`api/auth.rs::login`），避免两处独立硬编码导致漂移。
 pub const SESSION_MAX_AGE_SECS: i32 = 30 * 24 * 60 * 60;
 
-#[cfg(feature = "server")]
 /// 返回默认会话过期时间（当前时间 + [`SESSION_MAX_AGE_SECS`]）。
 pub fn default_expiry() -> DateTime<Utc> {
     Utc::now() + Duration::seconds(SESSION_MAX_AGE_SECS as i64)
 }
 
-#[cfg(feature = "server")]
 /// 构造会话 Cookie 字符串，包含 HttpOnly、Path、Max-Age 与 SameSite。
 pub fn session_cookie(token: &str, max_age_seconds: i32, secure: bool) -> String {
     let secure_flag = if secure { "; Secure" } else { "" };
@@ -41,7 +33,6 @@ pub fn session_cookie(token: &str, max_age_seconds: i32, secure: bool) -> String
     )
 }
 
-#[cfg(feature = "server")]
 /// 从 `Cookie` 头中解析名为 `session` 的 token 值。
 pub fn parse_session_token(cookie_header: &str) -> Option<&str> {
     cookie_header.split(';').map(|s| s.trim()).find_map(|pair| {
@@ -56,19 +47,14 @@ pub fn parse_session_token(cookie_header: &str) -> Option<&str> {
     })
 }
 
-#[cfg(feature = "server")]
-/// 从请求上下文的请求头中读取 Cookie 并返回会话 token。
-pub fn get_session_from_ctx() -> Option<String> {
-    crate::request_ctx::request_headers().and_then(|headers| {
-        headers
-            .get("cookie")
-            .and_then(|h| h.to_str().ok())
-            .and_then(parse_session_token)
-            .map(|s| s.to_string())
-    })
+pub(crate) fn session_from_headers(headers: &http::HeaderMap) -> Option<&str> {
+    headers
+        .get(http::header::COOKIE)
+        .and_then(|header| header.to_str().ok())
+        .and_then(parse_session_token)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use sha2::Digest; // hash_token_known_value 用 Sha256::digest 校验已知值

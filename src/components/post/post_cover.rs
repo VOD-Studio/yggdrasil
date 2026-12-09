@@ -1,79 +1,44 @@
-//! 文章封面组件
-//!
-//! 在文章详情页渲染封面大图，使用 blur-up 双层结构与 lightbox.js 灯箱。
-//! 封面为单张（data-single），不参与正文图集切换。
+//! 文章封面图片的尺寸与渐进加载资源。
 
-use leptos::prelude::*;
+/// 封面缩放、渐进加载与真实宽高。阅读与预览模板共用同一组资源地址。
+pub(crate) struct CoverImage {
+    pub(crate) source: String,
+    pub(crate) placeholder: Option<String>,
+    pub(crate) srcset: Option<String>,
+    pub(crate) sizes: Option<&'static str>,
+    pub(crate) ratio_style: String,
+}
 
-/// 文章封面组件。
-///
-/// Props：
-/// - `src`：封面原图 URL
-/// - `post_id`：参与文章共享过渡的文章 ID（可选）
-/// - `eager`：首屏封面由浏览器按显示宽度优先加载
-///
-/// 渲染 `.blur-img` 结构，与正文图片一致；`data-single="true"` 标记为单张，
-/// 由 `lightbox.js` 接管点击放大（原地缩放飞出 + 原图展示）。
-/// 服务端读取真实尺寸写入 `--ar`，确保占位期间维持正确宽高比。
-#[component]
-pub fn PostCover(
-    #[prop(into)] src: String,
-    #[prop(optional, into)] post_id: MaybeProp<i32>,
-    #[prop(optional)] eager: bool,
-) -> impl IntoView {
-    let upload = src.strip_prefix("/uploads/");
-    // SSR 时读真实尺寸算 --ar；WASM 端不读（HTML 已在 SSR 写入）。
-    let ar_style = {
-        #[cfg_attr(not(feature = "server"), allow(unused_mut))]
-        let mut s = String::new();
-        #[cfg(feature = "server")]
-        {
-            if let Some(rel) = upload.map(|p| p.split(['?', '#']).next().unwrap_or(p)) {
-                if let Some((w, h)) = crate::api::image::get_image_dimensions(rel) {
-                    // CSS aspect-ratio 用斜杠分隔（width / height）
-                    s = format!("--ar:{} / {};", w, h);
-                }
-            }
+impl CoverImage {
+    pub(crate) fn new(source: String, eager: bool) -> Self {
+        let upload = source.strip_prefix("/uploads/");
+        let ratio_style = upload
+            .and_then(|path| path.split(['?', '#']).next())
+            .and_then(crate::api::image::get_image_dimensions)
+            .map(|(width, height)| format!("--ar:{width} / {height};"))
+            .unwrap_or_default();
+
+        let placeholder = upload.map(|_| width_url(&source, 20));
+        let srcset = (eager && upload.is_some()).then(|| {
+            [480, 800, 1200]
+                .map(|width| format!("{} {width}w", width_url(&source, width)))
+                .join(", ")
+        });
+        let sizes = srcset
+            .as_ref()
+            .map(|_| "(max-width: 728px) calc(100vw - 3rem), 680px");
+        let source = if upload.is_some() {
+            width_url(&source, 1200)
+        } else {
+            source
+        };
+        Self {
+            source,
+            placeholder,
+            srcset,
+            sizes,
+            ratio_style,
         }
-        s
-    };
-
-    // 只有站内上传端点支持按宽度缩放，外链和静态图片沿用原地址。
-    let placeholder_src = upload.map(|_| width_url(&src, 20));
-    let srcset = (eager && upload.is_some()).then(|| {
-        [480, 800, 1200]
-            .map(|width| format!("{} {width}w", width_url(&src, width)))
-            .join(", ")
-    });
-    let sizes = srcset
-        .as_ref()
-        .map(|_| "(max-width: 728px) calc(100vw - 3rem), 680px");
-    let full_src = if upload.is_some() {
-        width_url(&src, 1200)
-    } else {
-        src
-    };
-    let post_id = post_id.get_untracked();
-
-    view! {
-        <figure
-            class="entry-cover"
-            data-vt-post-id=post_id.map(|id| id.to_string())
-            data-vt-role=post_id.map(|_| "cover")
-        >
-            <span class="blur-img entry-cover-blur lightbox-single" style=ar_style>
-                {placeholder_src.map(|src| view! { <img class="blur-img-placeholder" src=src alt=""/> })}
-                <img
-                    class="blur-img-full"
-                    alt="封面图片"
-                    fetchpriority=eager.then_some("high")
-                    sizes=sizes
-                    srcset=srcset
-                    src=eager.then(|| full_src.clone())
-                    data-src=full_src
-                />
-            </span>
-        </figure>
     }
 }
 

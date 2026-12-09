@@ -1,10 +1,8 @@
 //! 基于 moka 的内存缓存层。
 //!
-//! 仅在启用 `server` feature 时编译，为文章列表、标签、单篇文章、统计信息、
+//! 为文章列表、标签、单篇文章、统计信息、
 //! 评论、会话用户以及搜索结果提供按键缓存与失效能力。
 //! 缓存使用 `std::sync::LazyLock` 全局实例，按不同业务数据设置独立的 TTL。
-
-#![cfg(feature = "server")]
 
 use std::hash::Hash;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -24,6 +22,7 @@ use crate::models::note::{NoteStats, Notebook};
 use crate::models::post::{PostListItem, PostStats, Tag};
 use crate::models::public_post::PublicPost;
 use crate::models::settings::{ImageCacheSettings, SecuritySettings, SiteSettings};
+use crate::models::share::PostShareCard;
 use crate::models::user::SessionUser;
 
 // ============================================================================
@@ -68,13 +67,11 @@ static PUBLIC_NOTEBOOKS_CACHE: LazyLock<PublicNoteCache<Vec<Notebook>>> =
     LazyLock::new(PublicNoteCache::new);
 
 pub(crate) async fn note_stats() -> Result<NoteStats, ApiError> {
-    NOTE_STATS_CACHE
-        .get(crate::api::notes::store::stats(8))
-        .await
+    NOTE_STATS_CACHE.get(crate::notes::store::stats(8)).await
 }
 
 pub(crate) async fn public_notebooks() -> Result<Vec<Notebook>, ApiError> {
-    use crate::api::notes::store::{notebooks, Access};
+    use crate::notes::store::{notebooks, Access};
     PUBLIC_NOTEBOOKS_CACHE.get(notebooks(Access::Public)).await
 }
 
@@ -312,8 +309,10 @@ define_caches! {
     // 按键缓存（标准单值读写）
     mapped ARCHIVE_CACHE: i32 => ArchiveResponse, cap = 100, ttl = 60, stats = None,
         get = get_archive(page: i32), set = set_archive => page;
-    mapped SINGLE_POST_CACHE: String => PublicPost, cap = 200, ttl = 600, stats = Some("单篇文章"),
+    mapped SINGLE_POST_CACHE: String => Arc<PublicPost>, cap = 200, ttl = 600, stats = Some("单篇文章"),
         get = get_post_by_slug(slug: &str), set = set_post_by_slug => slug.to_string();
+    mapped POST_SHARE_CACHE: String => PostShareCard, cap = 200, ttl = 600, stats = None,
+        get = get_post_share_card(slug: &str), set = set_post_share_card => slug.to_string();
     mapped COMMENT_CACHE: i32 => Vec<PublicComment>, cap = 200, ttl = 60, stats = Some("评论"),
         get = get_comments_by_post(post_id: i32), set = set_comments_by_post => post_id;
     mapped pub SESSION_CACHE: String => SessionUser, cap = 1000, ttl = 300, stats = Some("会话用户"),
@@ -467,6 +466,7 @@ pub fn invalidate_all_post_caches() {
     invalidate_suggestions();
     invalidate_feed();
     SINGLE_POST_CACHE.invalidate_all();
+    POST_SHARE_CACHE.invalidate_all();
     TAG_POSTS_CACHE.invalidate_all();
 }
 
@@ -521,9 +521,9 @@ mod tests {
         }
     }
 
-    fn sample_public_post(id: i32, title: &str, slug: &str) -> PublicPost {
+    fn sample_public_post(id: i32, title: &str, slug: &str) -> Arc<PublicPost> {
         let now = chrono::Utc::now();
-        PublicPost {
+        Arc::new(PublicPost {
             id,
             author_id: 1,
             title: title.into(),
@@ -540,7 +540,7 @@ mod tests {
             toc_html: None,
             prev_post: None,
             next_post: None,
-        }
+        })
     }
 
     #[test]

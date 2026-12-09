@@ -1,41 +1,30 @@
-//! 基于 governor 的多级限流（仅 `feature = "server"` 生效）。
+//! 基于 governor 的多级限流。
 //!
 //! 支持按 `TRUSTED_PROXY_COUNT` 从 `X-Forwarded-For` / `X-Real-IP` 提取客户端 IP；
 //! 未配置可信代理时 Axum handler 回退到 TCP 对端地址，server function 无对端地址时
 //! 回退到 `"unknown"` 共享桶。生产环境应在反向代理后配置 `TRUSTED_PROXY_COUNT`。
 
-#[cfg(feature = "server")]
 use axum::http::StatusCode;
-#[cfg(feature = "server")]
 use axum::response::{IntoResponse, Response};
-#[cfg(feature = "server")]
 use governor::{clock::Clock, DefaultKeyedRateLimiter, Quota, RateLimiter};
-#[cfg(feature = "server")]
 use std::num::NonZeroU32;
-#[cfg(feature = "server")]
 use std::sync::LazyLock;
-#[cfg(feature = "server")]
 use std::sync::Once;
-#[cfg(feature = "server")]
 use std::time::Duration;
 
-#[cfg(feature = "server")]
 pub(crate) fn nz(val: u32) -> NonZeroU32 {
     // val.max(1) 保证 ≥ 1，NonZeroU32::new 必然 Some；expect 说明该不变量。
     NonZeroU32::new(val.max(1)).expect("val.max(1) 保证非零，NonZeroU32::new 不可能失败")
 }
 
-#[cfg(feature = "server")]
 type IpLimiter = DefaultKeyedRateLimiter<String>;
 
-#[cfg(feature = "server")]
 fn per_sec_limiter(per_sec: u32, burst: u32) -> IpLimiter {
     RateLimiter::keyed(Quota::per_second(nz(per_sec)).allow_burst(nz(burst)))
 }
 
 /// governor 0.8 无 `Quota::per_day`，用 `with_period(24h)` + `allow_burst(daily)`
 /// 模拟：每 24h 补充 1 token、突发上限即日额度，等效于「每日最多 daily 次」。
-#[cfg(feature = "server")]
 fn daily_limiter(daily: u32) -> IpLimiter {
     RateLimiter::keyed(
         Quota::with_period(Duration::from_secs(86_400))
@@ -50,7 +39,6 @@ fn daily_limiter(daily: u32) -> IpLimiter {
 /// - `code_exec` / `code_exec_daily`：容器代码执行双层桶；
 /// - `suggest`（10/30）、`mcp_preauth`（30/100）：固定额度，不随 settings 变化；
 /// - `unknown_bucket`：无法识别真实 IP（`"unknown"`）时使用的宽松桶。
-#[cfg(feature = "server")]
 struct Limiters {
     strict: IpLimiter,
     upload: IpLimiter,
@@ -65,7 +53,6 @@ struct Limiters {
     unknown_bucket: IpLimiter,
 }
 
-#[cfg(feature = "server")]
 impl Limiters {
     fn from_config() -> Self {
         let c = crate::config::rate_limit();
@@ -101,18 +88,15 @@ impl Limiters {
     }
 }
 
-#[cfg(feature = "server")]
 static LIMITERS: LazyLock<Limiters> = LazyLock::new(Limiters::from_config);
 
 /// 限流桶 GC 间隔（默认 300s，由 `ratelimit_gc_interval_secs` 控制）；定期回收已冷却的 IP 键防内存膨胀。
-#[cfg(feature = "server")]
 fn limiter_gc_interval() -> Duration {
     let secs = crate::config::rate_limit().gc_interval_secs;
     Duration::from_secs(u64::from(secs.max(1)))
 }
 
 /// 惰性启动后台限流桶 GC 任务（全进程仅一次），定期对全部限流器调用 `retain_recent`。
-#[cfg(feature = "server")]
 fn ensure_limiter_gc() {
     static SPAWNED: std::sync::Once = std::sync::Once::new();
     SPAWNED.call_once(|| {
@@ -132,7 +116,6 @@ fn ensure_limiter_gc() {
     });
 }
 
-#[cfg(feature = "server")]
 fn check_key(limiter: &IpLimiter, ip: &str, msg: &'static str) -> Result<(), &'static str> {
     ensure_limiter_gc();
     limiter
@@ -141,13 +124,11 @@ fn check_key(limiter: &IpLimiter, ip: &str, msg: &'static str) -> Result<(), &'s
         .map_err(|_| msg)
 }
 
-#[cfg(feature = "server")]
 /// 检查评论请求是否超出限流阈值。
 pub fn check_comment_limit(ip: &str) -> Result<(), String> {
     check_key(&LIMITERS.comment, ip, "评论过于频繁，请稍后再试").map_err(str::to_string)
 }
 
-#[cfg(feature = "server")]
 /// 检查评论图片上传的双层速率限制（每秒突发 + 每日总额）。
 ///
 /// 两层任一被限即拒绝。评论区允许匿名上传，日限额是防磁盘耗尽的关键防线。
@@ -161,7 +142,6 @@ pub fn check_comment_upload_limit(ip: &str) -> Result<(), String> {
     .map_err(str::to_string)
 }
 
-#[cfg(feature = "server")]
 /// 检查图片访问请求限流；超限时返回带 `Retry-After`（至少 1s）的 429 响应。
 pub fn check_image_limit(ip: &str) -> Result<(), Box<Response>> {
     ensure_limiter_gc();
@@ -182,14 +162,12 @@ pub fn check_image_limit(ip: &str) -> Result<(), Box<Response>> {
         })
 }
 
-#[cfg(feature = "server")]
 async fn trusted_proxy_count() -> usize {
     crate::api::settings::runtime_security_settings()
         .await
         .trusted_proxy_count as usize
 }
 
-#[cfg(feature = "server")]
 fn is_valid_ip(ip: &str) -> bool {
     ip.parse::<std::net::IpAddr>().is_ok()
 }
@@ -199,7 +177,6 @@ fn is_valid_ip(ip: &str) -> bool {
 /// 安全约束：`TRUSTED_PROXY_COUNT` 必须等于 XFF 中真实客户端 IP 右侧的段数
 /// （配大可被客户端伪造段绕过限流，配小会选中代理 IP 导致用户共享桶）；
 /// 段数不足时返回 `None` 回退 `X-Real-IP`。源站须仅接受上游代理回源。
-#[cfg(feature = "server")]
 fn ip_from_x_forwarded_for(value: &str, trusted_proxy_count: usize) -> Option<String> {
     // X-Forwarded-For 格式：client, proxy1, proxy2, ..., proxyN
     // 越靠右的地址离服务端越近。
@@ -223,7 +200,6 @@ fn ip_from_x_forwarded_for(value: &str, trusted_proxy_count: usize) -> Option<St
     }
 }
 
-#[cfg(feature = "server")]
 fn ip_from_x_real_ip(value: &str) -> Option<String> {
     let ip = value.trim().to_string();
     if is_valid_ip(&ip) {
@@ -233,7 +209,6 @@ fn ip_from_x_real_ip(value: &str) -> Option<String> {
     }
 }
 
-#[cfg(feature = "server")]
 fn get_client_ip_internal(
     headers: &http::HeaderMap,
     trusted: usize,
@@ -271,7 +246,6 @@ fn get_client_ip_internal(
     "unknown".to_string()
 }
 
-#[cfg(feature = "server")]
 /// 根据可信代理段数从请求头中提取客户端 IP，并校验 IP 合法性。
 ///
 /// 当未配置可信代理时，不会信任任何 `X-Forwarded-For` / `X-Real-IP` 头，
@@ -282,16 +256,14 @@ pub async fn get_client_ip_with_peer(
 ) -> String {
     get_client_ip_internal(headers, trusted_proxy_count().await, peer)
 }
-#[cfg(feature = "server")]
 /// 使用「站点配置 → 安全」面板的可信代理段数提取客户端 IP。
 ///
-/// 适用于 Leptos server function 等无法获取 `ConnectInfo` 的场景。
+/// 适用于 JSON 接口 等无法获取 `ConnectInfo` 的场景。
 /// 生产环境建议配合反向代理与设置面板的 TRUSTED_PROXY_COUNT 使用。
 pub async fn get_client_ip(headers: &http::HeaderMap) -> String {
     get_client_ip_internal(headers, trusted_proxy_count().await, None)
 }
 
-#[cfg(feature = "server")]
 /// 检查严格限流（登录/注册等）；`"unknown"` 改用宽松桶避免无反代时共享桶误杀。
 pub fn check_strict_limit(ip: &str) -> Result<(), String> {
     let (limiter, msg) = if ip == "unknown" {
@@ -302,7 +274,6 @@ pub fn check_strict_limit(ip: &str) -> Result<(), String> {
     check_key(limiter, ip, msg).map_err(str::to_string)
 }
 
-#[cfg(feature = "server")]
 /// 检查搜索建议请求是否超出限流阈值；无法识别 IP 时与 strict 一样落到 unknown 宽松桶。
 pub fn check_suggest_limit(ip: &str) -> Result<(), String> {
     let limiter = if ip == "unknown" {
@@ -313,19 +284,16 @@ pub fn check_suggest_limit(ip: &str) -> Result<(), String> {
     check_key(limiter, ip, "搜索过于频繁，请稍后再试").map_err(str::to_string)
 }
 
-#[cfg(feature = "server")]
 /// MCP 令牌解析前的每 IP 限流；"unknown" 作为普通键，不与 strict/unknown 桶共享额度。
 pub fn check_mcp_preauth_limit(ip: &str) -> Result<(), &'static str> {
     check_key(&LIMITERS.mcp_preauth, ip, "请求过于频繁，请稍后再试")
 }
 
-#[cfg(feature = "server")]
 /// 检查上传请求是否超出限流阈值。
 pub fn check_upload_limit(ip: &str) -> Result<(), String> {
     check_key(&LIMITERS.upload, ip, "上传过于频繁，请稍后再试").map_err(str::to_string)
 }
 
-#[cfg(feature = "server")]
 /// 检查代码执行请求的双层速率限制（每秒突发 + 每日总额）。
 ///
 /// 两层任一被限即拒绝。返回中文错误消息，供 server function 直接透传给前端。
@@ -339,7 +307,7 @@ pub fn check_code_exec_limit(ip: &str) -> Result<(), String> {
     .map_err(str::to_string)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use http::HeaderMap;

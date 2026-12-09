@@ -1,18 +1,6 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
-use crate::api::error::ApiError;
 use crate::models::settings::SystemInfo;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-
-/// 读取系统启动配置的只读快照（面板展示用，密钥类仅展示是否已设置）。
-#[server(GetSystemInfo, endpoint = "get_system_info", input = leptos::server_fn::codec::Json)]
-pub async fn get_system_info() -> Result<SystemInfo, ApiError> {
-    let _user = get_current_admin_user().await?;
-
+pub(crate) fn read_system_info() -> SystemInfo {
     fn env_parsed<T: std::str::FromStr>(key: &str, default: T) -> T {
         std::env::var(key)
             .ok()
@@ -29,7 +17,7 @@ pub async fn get_system_info() -> Result<SystemInfo, ApiError> {
         None => url,
     };
 
-    Ok(SystemInfo {
+    SystemInfo {
         database_url_masked,
         rust_log: std::env::var("RUST_LOG").unwrap_or_else(|_| "info".to_string()),
         db_pool_size: env_parsed("DB_POOL_SIZE", 20),
@@ -53,5 +41,5 @@ pub async fn get_system_info() -> Result<SystemInfo, ApiError> {
             .unwrap_or_else(|| "info".to_string()),
         backup_import_max_mb: crate::api::database::backup::import_max_bytes() / (1024 * 1024),
         previous_public_dir: std::env::var("YGG_PREVIOUS_PUBLIC_DIR").unwrap_or_default(),
-    })
+    }
 }

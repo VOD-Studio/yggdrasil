@@ -1,0 +1,39 @@
+{% import "components/icons.html" as icons %}
+{% import "admin/shared/admin_controls.html" as controls %}
+{% import "components/editor/admin_write_skeleton.html" as skeleton %}
+
+{% macro meter(m) %}
+<span class="sys-meter"{% if m.warning %} data-warn="true"{% endif %} aria-hidden="true"><span style="width: {{ m.width }}"></span></span>
+{% endmacro %}
+
+{% macro refresh(interval, label, loading) %}
+<div class="sys-refresh">
+    <span class="sys-live"{% if interval %} data-on="true"{% endif %} aria-hidden="true"></span>
+    {{ controls::select("sys-refresh", "自动刷新", label, [("0", "手动刷新"), ("1000", "每 1 秒"), ("2000", "每 2 秒"), ("5000", "每 5 秒"), ("10000", "每 10 秒")]) }}
+    <button class="btn btn-sm btn-ghost" type="button" data-sys-refresh{% if loading %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::RefreshCw, 14) }}<span>{% if loading %}刷新中…{% else %}立即刷新{% endif %}</span></button>
+</div>
+{% endmacro %}
+
+{% macro status_loading(count) %}
+<div data-sys-status>
+    <div class="sys-metrics" aria-hidden="true">
+        {% for _ in 0..count %}
+        <div class="admin-panel sys-metric">
+            {{ skeleton::skeleton_box("0.75rem", "4rem", "0.25rem", "") }}
+            {{ skeleton::skeleton_box("1.5rem", "6rem", "0.25rem", "--skeleton-margin-top: 0.5rem") }}
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endmacro %}
+
+{% macro segmented(label, items, extra, radio, name) %}
+<div class="segmented-wrap{{ extra }}">
+    <div class="segmented" role="{% if radio %}radiogroup{% else %}tablist{% endif %}" aria-label="{{ label }}" {{ name }}>
+        <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
+        {% for (value, text) in items %}
+        <button class="segmented-item" type="button" role="{% if radio %}radio{% else %}tab{% endif %}" {% if radio %}aria-checked{% else %}aria-selected{% endif %}="{{ loop.first }}" tabindex="{% if loop.first %}0{% else %}-1{% endif %}"{% if loop.first %} data-active="true"{% endif %} data-segmented-value="{{ value }}"><span class="segmented-label">{{ text }}</span></button>
+        {% endfor %}
+    </div>
+</div>
+{% endmacro %}

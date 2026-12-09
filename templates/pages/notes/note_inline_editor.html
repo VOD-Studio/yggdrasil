@@ -1,0 +1,99 @@
+{% import "components/icons.html" as icons %}
+
+{% macro rail() %}
+<aside class="notes-side note-rail note-edit-rail" aria-label="编辑状态">
+    <a class="notes-back page-back" href="/notes">{{ icons::icon(crate::components::ui::IconName::ArrowLeft, 14) }}全部笔记</a>
+    <div class="note-rail-book"><p class="notes-side-label">版本</p></div>
+    <ul class="note-edit-versions">
+        <li><span class="status-dot" data-tone="muted">工作稿</span><span class="note-edit-version-num" data-version-work></span></li>
+        <li><span class="status-dot" data-tone="muted" data-tone-published>公开版</span><span class="note-edit-version-num" data-version-published></span></li>
+        <li><span class="status-dot" data-tone="muted" data-tone-knowledge>AI 知识库</span><span class="note-edit-version-num" data-version-knowledge></span></li>
+    </ul>
+    <p class="note-edit-rail-hint" data-version-hint></p>
+    <button class="notes-side-item note-edit-rail-more" type="button" aria-controls="note-edit-drawer" data-edit-action="settings">
+        {{ icons::with_class(crate::components::ui::IconName::SlidersHorizontal, 15, "notes-side-icon") }}<span class="notes-side-text">更多设置</span>
+    </button>
+</aside>
+{% endmacro %}
+
+{% macro fields(variant) %}
+<div class="write-banner" role="alert" data-note-recovery hidden>
+    {{ icons::icon(crate::components::ui::IconName::RotateCcwClock, 18) }}
+    <div>
+        <p class="write-banner-title">这个标签页留有未保存的内容</p>
+        <p>恢复只修改工作稿，不会发布；若服务端已有新版本，请先核对内容。选择之前编辑器暂停输入。</p>
+        <div class="write-banner-actions">
+            <button class="btn btn-primary btn-sm" type="button" data-edit-action="restore-local">恢复未保存内容</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-edit-action="ignore-local">使用服务端版本</button>
+        </div>
+    </div>
+</div>
+<p class="write-notice" role="alert" data-note-cache-failed hidden>浏览器无法保存本地恢复副本，请先保存到服务端再离开。</p>
+{% if variant != "moment" %}
+<div class="note-document-kicker note-edit-kicker">
+    <div class="segmented-wrap segmented-sm note-edit-kind">
+        <div class="segmented" role="radiogroup" aria-label="笔记类型">
+            <span class="segmented-thumb" aria-hidden="true"></span>
+            <button class="segmented-item" type="button" role="radio" data-note-kind="moment"><span class="segmented-label">随记</span></button>
+            <button class="segmented-item" type="button" role="radio" data-note-kind="topic"><span class="segmented-label">主题笔记</span></button>
+        </div>
+    </div>
+</div>
+{% endif %}
+<label class="sr-only" for="note-edit-title">笔记标题</label>
+<textarea id="note-edit-title" class="{% if variant == "document" %}note-document-title {% else if variant == "moment" %}note-moment-title {% endif %}note-edit-title{% if variant == "compose" %} note-edit-compose-title{% endif %}" rows="1" maxlength="200"></textarea>
+{% if variant == "document" %}
+<p class="note-document-meta note-edit-meta tabular-nums">
+    <span data-note-created></span><span data-note-work-meta></span><span data-note-public-meta></span>
+</p>
+{% else if variant == "compose" %}
+<p class="note-document-meta note-edit-meta tabular-nums" data-note-compose-meta></p>
+{% endif %}
+<label class="note-edit-tags">
+    {{ icons::icon(crate::components::ui::IconName::Tag, 13) }}<span class="sr-only">标签</span>
+    <input placeholder="添加标签，用逗号分隔" autocomplete="off" data-note-tags>
+</label>
+<div class="note-document-body note-edit-body">
+    <div class="write-editor-wrap">
+        <div class="library-load-failure" role="alert" data-note-editor-load-error hidden>
+            <span>加载失败，请检查网络后重试。</span><button type="button" data-edit-action="retry-library">重新加载</button>
+        </div>
+        <p class="write-notice" role="alert" data-note-editor-error hidden>编辑器初始化失败，请刷新后重试</p>
+        <div data-note-upload-errors></div>
+        <div class="note-editor-skeleton" role="status" aria-label="正在加载正文编辑器" hidden>
+            <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:100%;--skeleton-radius:0.25rem"></div>
+            <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:92%;--skeleton-radius:0.25rem"></div>
+            <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:75%;--skeleton-radius:0.25rem"></div>
+        </div>
+        <div id="note-tiptap" class="write-editor"></div>
+    </div>
+</div>
+<div class="note-edit-bar" role="toolbar" aria-label="编辑操作">
+    <span data-note-save-state></span>
+    <div class="note-edit-bar-actions">
+        <button id="note-edit-settings" class="btn btn-sm btn-ghost" type="button" aria-label="设置" aria-controls="note-edit-drawer" aria-expanded="false" data-edit-action="settings">
+            {{ icons::icon(crate::components::ui::IconName::SlidersHorizontal, 15) }}<span class="note-edit-bar-label">设置</span>
+        </button>
+        <button class="btn btn-sm btn-ghost" type="button" data-edit-action="close">{% if variant == "compose" %}取消{% else %}完成{% endif %}</button>
+        <span class="note-edit-published" data-note-published hidden>{{ icons::icon(crate::components::ui::IconName::Check, 14) }}已发布</span>
+        <button class="btn btn-sm btn-primary" type="button" data-edit-action="publish">发布</button>
+    </div>
+</div>
+{% endmacro %}
+
+{% macro editor(variant) %}
+<template data-note-editor-template="{{ variant }}">
+    {% if variant == "document" %}
+        {{ rail() }}
+        <article class="note-document note-edit" data-variant="document" aria-label="编辑笔记">{{ fields(variant) }}</article>
+    {% else if variant == "moment" %}
+        <div class="note-edit" data-variant="moment" role="group" aria-label="编辑随记">{{ fields(variant) }}</div>
+    {% else %}
+        <section class="note-edit note-edit-card" data-variant="compose" aria-label="写笔记">{{ fields(variant) }}</section>
+    {% endif %}
+    <div id="note-edit-sheet" class="sheet" popover="auto" role="dialog" aria-modal="true" aria-label="笔记设置">
+        <button class="sheet-handle" type="button" aria-label="向下拖动或点按关闭"></button>
+        <div class="sheet-body" data-note-settings-sheet></div>
+    </div>
+</template>
+{% endmacro %}

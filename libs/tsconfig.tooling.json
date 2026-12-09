@@ -6,5 +6,11 @@
     "types": ["bun"],
     "allowImportingTsExtensions": true
   },
-  "include": ["*.ts", "*/vite*.config.ts", "shared/scripts/*.ts", "*/src/**/*.node.test.ts"]
+  "include": [
+    "*.ts",
+    "*/vite*.config.ts",
+    "yggdrasil-core/bundle.ts",
+    "shared/scripts/*.ts",
+    "*/src/**/*.node.test.ts"
+  ]
 }

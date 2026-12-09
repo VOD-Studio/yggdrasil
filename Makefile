@@ -5,38 +5,15 @@
 #   mk/docker.mk    镜像构建和 lint/test/fmt 工具容器
 include mk/assets.mk mk/docker.mk
 
-.PHONY: help build build-linux build-frontend wasm-toolchain install-cargo-leptos precompress
-.PHONY: check-dev-tools check-build-tools check-wasm-toolchain
+.PHONY: help build build-linux precompress
+.PHONY: check-dev-tools
 .PHONY: dev test lint fmt fix doc doc-open doc-release clean
 
-# ── 配置 ───────────────────────────────────────────────────────
-# release 构建用固定日期的 nightly（前端 WASM 构建）。
-# 以下两组参数只作用于 wasm 前端：-Zbuild-std 以 optimize_for_size 重编 std，
-# -Cpanic=immediate-abort 减少 panic 处理代码；代价是 wasm 内 panic 直接 trap，
-# 不再打印诊断信息。
-# - -Zlocation-detail=none 去掉 panic 与 #[track_caller] 的文件、行号；-Zfmt-debug=none
-#   让 {:?} 与 derive(Debug) 输出空串，所以 wasm 端代码不能拿 Debug 输出当数据（key、
-#   文案、序列化），只能用于日志。
-# - rustflags 经 wasm32 专属的 CARGO_TARGET_*_RUSTFLAGS 传入（服务端仍 panic=unwind）。
-#   它会覆盖 .cargo/config.toml 的同名配置，因此需要重复 getrandom cfg。
-# - RUSTUP_TOOLCHAIN 让 cargo-leptos 及其调用的 cargo 都走 nightly；
-#   --lib-cargo-args 只把 build-std 传给 wasm 的 lib 构建。
-# dev、test、lint 与 CI 仍用 stable。升级 nightly 时同步两个 Dockerfile 的
-# ARG WASM_NIGHTLY。
-WASM_NIGHTLY := nightly-2026-12-02
-# CI 与发布镜像默认用 2 个 rustc 前端线程，本机可通过 Makefile.local 覆盖。
 ifeq ($(CI),)
 -include Makefile.local
 endif
-WASM_FRONTEND_JOBS ?= 2
 RELEASE_OUT ?= target/release-dist
 RELEASE_DOCS ?= 1
-LEPTOS_WASM_ENV := RUSTUP_TOOLCHAIN=$(WASM_NIGHTLY) CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS='--cfg getrandom_backend="wasm_js" -Zunstable-options --jobs-frontend=$(WASM_FRONTEND_JOBS) -Zmir-opt-level=3 -Cpanic=immediate-abort -Zlocation-detail=none -Zfmt-debug=none'
-LEPTOS_WASM_ARGS := --lib-cargo-args=-Zbuild-std=std,panic_abort --lib-cargo-args=-Zbuild-std-features=optimize_for_size
-
-# cargo-leptos 通过 wasm_split_cli_support 0.2.5 为 Web 构建默认合并共享分包。
-# 升级时同步 Dockerfile、Dockerfile.cross、Dockerfile.tools 和 CI 的二进制缓存键。
-CARGO_LEPTOS_VERSION := 0.3.13
 
 # 裸 `make` 只列出 target，不触发任何构建。
 .DEFAULT_GOAL := help
@@ -46,23 +23,13 @@ help: ## 列出常用 target
 	@awk 'BEGIN { FS = ":.*## " } /^[a-zA-Z0-9_-]+:.*## / { printf "  %-20s %s\n", $$1, $$2 }' $(MAKEFILE_LIST)
 
 # ── 宿主工具检查 ───────────────────────────────────────────────
-# 检查开发所需的宿主 CLI 是否已安装；release 构建另外检查 WASM 工具链。
+# 检查开发和打包所需的宿主 CLI。
 # 在耗时 target 开跑之前尽早失败，并给出可执行的安装提示。
 check-dev-tools: ## 检查开发所需的宿主工具
 	@missing=0; \
 	if ! command -v cargo >/dev/null 2>&1; then \
 		echo "error: cargo (Rust toolchain) is required" >&2; \
 		echo "  Install: https://rustup.rs" >&2; \
-		missing=1; \
-	fi; \
-	if ! command -v rustup >/dev/null 2>&1; then \
-		echo "error: rustup is required" >&2; \
-		echo "  Install: https://rustup.rs" >&2; \
-		missing=1; \
-	fi; \
-	if ! command -v cargo-leptos >/dev/null 2>&1 || ! cargo leptos --version 2>/dev/null | grep -Fxq 'cargo-leptos $(CARGO_LEPTOS_VERSION)'; then \
-		echo "error: cargo-leptos $(CARGO_LEPTOS_VERSION) is required" >&2; \
-		echo "  Install: make install-cargo-leptos" >&2; \
 		missing=1; \
 	fi; \
 	if ! command -v bun >/dev/null 2>&1; then \
@@ -75,40 +42,16 @@ check-dev-tools: ## 检查开发所需的宿主工具
 		exit 1; \
 	fi
 
-check-build-tools: check-dev-tools check-wasm-toolchain ## 检查 release 构建所需的宿主工具
-
-# release 构建需要固定 nightly 及其 rust-src（build-std）、wasm32 target。
-check-wasm-toolchain:
-	@if ! rustup run $(WASM_NIGHTLY) rustc --print sysroot >/dev/null 2>&1 \
-		|| ! rustup component list --installed --toolchain $(WASM_NIGHTLY) 2>/dev/null | grep -q '^rust-src' \
-		|| ! rustup target list --installed --toolchain $(WASM_NIGHTLY) 2>/dev/null | grep -q '^wasm32-unknown-unknown$$'; then \
-		echo "error: $(WASM_NIGHTLY) with rust-src and wasm32-unknown-unknown is required for release WASM builds" >&2; \
-		echo "  Install: make wasm-toolchain" >&2; \
-		exit 1; \
-	fi
-
-wasm-toolchain: ## 安装 release 构建所需的固定 nightly 工具链
-	@rustup toolchain install $(WASM_NIGHTLY) --profile minimal \
-		--component rust-src --target wasm32-unknown-unknown
-
-install-cargo-leptos: ## 安装项目固定版本的 cargo-leptos
-	cargo install cargo-leptos --version $(CARGO_LEPTOS_VERSION) --locked --force
-
 # ── release 构建 ───────────────────────────────────────────────
-# 流水线：工具检查 → 共享资源 → 分包前端 → 服务端 → 装配 → 文档 → Brotli → 校验。
-# 前端用固定 nightly + build-std + immediate-abort；服务端用 stable。
-
-build-frontend: check-wasm-toolchain ## 构建分包前端（wasm/js/css → target/site）
-	@$(LEPTOS_WASM_ENV) bun scripts/build-frontend.ts --release --split --frontend-only $(LEPTOS_WASM_ARGS)
+# 静态资源 → 原生服务端 → 装配 → 文档 → 预压缩和校验。
 
 build: RELEASE_SERVER := target/release/yggdrasil
 build-linux: RELEASE_SERVER := target/x86_64-unknown-linux-musl/release/yggdrasil
 build-linux: RELEASE_SERVER_ARGS := --target x86_64-unknown-linux-musl
-build: ## 完整 release 构建（资源 + 文档 + 分包前端 + 服务端 + 装配 + 压缩）
-build-linux: ## 构建 Linux x86_64 musl 服务端 + 分包前端
-build build-linux: check-build-tools
+build: ## 完整 release 构建（资源、文档、服务端、装配与压缩）
+build-linux: ## 构建 Linux x86_64 musl 发布包
+build build-linux: check-dev-tools
 	@$(MAKE) build-assets
-	@$(MAKE) build-frontend
 	@cargo build --release --locked --bin yggdrasil $(RELEASE_SERVER_ARGS)
 	@bun scripts/build-release.ts --out "$(RELEASE_OUT)" --server "$(RELEASE_SERVER)"
 ifeq ($(RELEASE_DOCS),1)
@@ -116,31 +59,25 @@ ifeq ($(RELEASE_DOCS),1)
 endif
 	@$(MAKE) precompress
 	@bun scripts/build-release.ts --verify --out "$(RELEASE_OUT)"
-	@echo "发布目录：$(RELEASE_OUT)；部署时请保留 server、hash.txt 与 public/ 的配套关系。"
+	@echo "发布目录：$(RELEASE_OUT)；部署时请保留 server 与 public/ 的配套关系。"
 
 # 生成 site_fallback 按 Accept-Encoding 协商的 .br 旁车。
 precompress:
 	@bun scripts/precompress.ts "$(RELEASE_OUT)/public"
 
 # ── 开发 ───────────────────────────────────────────────────────
-# cargo-leptos watch：服务端（server feature）与浏览器 WASM（hydrate feature）
-# 各自增量构建并热重载，配置见 Cargo.toml 的 [package.metadata.leptos]。
-# 必须带 --split：`Lazy`/`#[lazy]` 路由会让 wasm-bindgen 产物导入占位模块
-# `__wasm_split_placeholder__`，只有分包后处理才会解析它，不分包的 WASM 无法加载。
-dev: dev-assets ## 启动开发服务器（增量构建资源 + cargo leptos watch --split）
-	@echo "Starting cargo leptos watch..."
-	@SSR_CACHE_SECS=0 cargo leptos watch --split
+dev: dev-assets ## 刷新增量资源并启动开发服务
+	@YGG_SITE_ROOT="$(CURDIR)/public" SSR_CACHE_SECS=0 cargo run --locked --bin yggdrasil
 
 .PHONY: regression-build test-databases test-browser
-# debug 构建、分包（原因见 dev 目标）：产物在 target/debug/yggdrasil（服务端 + hash.txt）与 target/site（站点资源 + pkg）。
 regression-build: dev-assets ## 构建隔离浏览器回归使用的应用
-	@cargo leptos build --split
+	@cargo build --locked --bin yggdrasil
 
 test-databases: ## 在临时 PostgreSQL 中验证文章、笔记和备份，结束后清理
 	@bun scripts/regression.ts database
 
 BROWSER_SUITE ?= smoke
-test-browser: ## 隔离浏览器回归（先 regression-build；BROWSER_SUITE=smoke/admin/notes/backup/runner/slash/lightbox/showcase）
+test-browser: ## 隔离回归（先 regression-build；BROWSER_SUITE=smoke/auth/public-shell/public-rpc/changelog/writing-guide/admin/notes/backup/runner/slash/lightbox/showcase）
 	@bun scripts/regression.ts $(BROWSER_SUITE)
 
 # ── 测试与代码质量 ─────────────────────────────────────────────
@@ -148,18 +85,16 @@ test: ## 运行 Rust 与前端测试
 	@cargo test
 	@cd libs && bun run test
 
-.PHONY: test-release-split
-test-release-split: build ## 对真实 release 产物做分包、水合、缓存与体积门槛验收
-	@bun scripts/test-release-split.ts
+.PHONY: test-release
+test-release: build ## 对真实发布包做路由、资源、缓存与滚动更新验收
+	@RELEASE_OUT="$(RELEASE_OUT)" bun scripts/test-release.ts
 
 # JS + Rust 一次性检查（不改动文件）。
 lint: ## Biome、TypeScript、Clippy、rustfmt 检查（只读）
 	@echo "==> Biome check (libs)"
 	@cd libs && bun run biome check . && bun run typecheck
-	@echo "==> Cargo clippy (Rust, server)"
+	@echo "==> Cargo clippy (Rust)"
 	@cargo clippy --all-targets -- -D warnings
-	@echo "==> Cargo clippy (Rust, wasm32 hydrate)"
-	@cargo clippy --target wasm32-unknown-unknown --no-default-features --features hydrate -- -D warnings
 	@echo "==> Cargo fmt check (Rust)"
 	@cargo fmt -- --check
 

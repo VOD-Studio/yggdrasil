@@ -20,9 +20,6 @@
 //!    Content-Type 不被信任。
 //!
 //! 抓取在异步 reqwest 中执行（不阻塞 worker；转码/校验仍走 spawn_blocking）。
-//! 仅 `feature = "server"` 编译。
-
-#![cfg(feature = "server")]
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, ToSocketAddrs};
 use std::time::Duration;
@@ -157,19 +154,16 @@ pub(crate) async fn fetch_and_ingest(
     // 7. 走共享入库流水线（magic bytes 二次验真 + 尺寸 + 去重 + 转码 + 落盘）。
     process_image_upload(data, original_filename, alt)
         .await
-        .map_err(|e| match e {
-            UploadError::TooLarge => FetchError::TooLarge,
-            other => {
-                let ctx = match other {
-                    UploadError::Empty => "空响应",
-                    UploadError::BadType => "非图片或格式不支持",
-                    UploadError::Oversized => "图片尺寸超限",
-                    UploadError::Corrupt => "图片损坏",
-                    UploadError::TooLarge => "文件过大",
-                    UploadError::Internal(_) => "入库失败",
-                };
-                FetchError::BadStatus(ctx.into())
-            }
+        .map_err(|error| {
+            let message = match error {
+                UploadError::TooLarge => return FetchError::TooLarge,
+                UploadError::Empty => "空响应",
+                UploadError::BadType => "非图片或格式不支持",
+                UploadError::Oversized => "图片尺寸超限",
+                UploadError::Corrupt => "图片损坏",
+                UploadError::Internal => "入库失败",
+            };
+            FetchError::BadStatus(message.into())
         })
 }
 
@@ -229,7 +223,7 @@ fn transition_embedded_ipv4(v6: &Ipv6Addr) -> Option<Ipv4Addr> {
     Some(Ipv4Addr::from((u32::from(hi) << 16) | u32::from(lo)))
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::is_forbidden_ip;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};

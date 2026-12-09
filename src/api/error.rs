@@ -1,26 +1,20 @@
-//! 应用内部错误与 server function 的公开错误契约。
+//! 应用内部错误与 JSON 接口的公开错误契约。
 //!
 //! [`AppError`](crate::api::error::AppError) 保留服务端上下文，只有脱敏后的
-//! [`ApiError`](crate::api::error::ApiError) 可以跨越网络或 SSR 资源边界。
+//! [`ApiError`](crate::api::error::ApiError) 可以通过 HTTP 发送给调用方。
 //! 业务类别由枚举标签传输，消息只用于展示，不能参与错误分类。
 
 use std::fmt;
 
-use leptos::prelude::ServerFnError;
-use leptos::server_fn::{
-    codec::JsonEncoding,
-    error::{FromServerFnError, ServerFnErrorErr},
-};
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
-/// server function、SSR 资源与界面共用的公开错误。
+/// JSON 接口和模板使用的公开错误。
 ///
 /// `Framework` 保留网络、编解码等基础设施错误；其原始文本不应直接显示给用户。
 ///
 /// 线格式是相邻标签 `{"code": "...", "message": ...}`，序列化用派生实现；
-/// 反序列化手写（见下方 `impl Deserialize`），避免派生代码在 WASM 里引入
-/// `Content` 缓冲和 `ServerFnError` 的整套派生解码。
+/// 反序列化接受原有字段顺序与无消息表示，并校验各类消息的形态。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "code", content = "message", rename_all = "snake_case")]
 pub enum ApiError {
@@ -30,7 +24,7 @@ pub enum ApiError {
     BadRequest(String),
     Unavailable,
     Internal(String),
-    Framework(ServerFnError),
+    Framework(FrameworkError),
 }
 
 impl std::fmt::Display for ApiError {
@@ -48,14 +42,6 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-impl FromServerFnError for ApiError {
-    type Encoder = JsonEncoding;
-
-    fn from_server_fn_error(value: ServerFnErrorErr) -> Self {
-        Self::Framework(ServerFnError::from_server_fn_error(value))
-    }
-}
-
 const CODES: &[&str] = &[
     "unauthorized",
     "forbidden",
@@ -65,6 +51,20 @@ const CODES: &[&str] = &[
     "internal",
     "framework",
 ];
+
+/// 公开错误中沿用的传输与编解码分类。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub enum FrameworkError {
+    Registration(String),
+    Request(String),
+    Response(String),
+    ServerError(String),
+    MiddlewareError(String),
+    Deserialization(String),
+    Serialization(String),
+    Args(String),
+    MissingArg(String),
+}
 
 const FRAMEWORK_VARIANTS: &[&str] = &[
     "Registration",
@@ -191,18 +191,18 @@ fn api_error_from_parts<E: de::Error>(code: &str, message: Option<Message>) -> R
     })
 }
 
-/// `{变体: 文本}` → 同名 [`ServerFnError`] 变体；已废弃的 `WrappedServerError` 按未知变体处理。
-fn framework_error<E: de::Error>(name: &str, text: String) -> Result<ServerFnError, E> {
+/// `{变体: 文本}` → 同名 [`FrameworkError`] 变体；已废弃的 `WrappedServerError` 按未知变体处理。
+fn framework_error<E: de::Error>(name: &str, text: String) -> Result<FrameworkError, E> {
     Ok(match name {
-        "Registration" => ServerFnError::Registration(text),
-        "Request" => ServerFnError::Request(text),
-        "Response" => ServerFnError::Response(text),
-        "ServerError" => ServerFnError::ServerError(text),
-        "MiddlewareError" => ServerFnError::MiddlewareError(text),
-        "Deserialization" => ServerFnError::Deserialization(text),
-        "Serialization" => ServerFnError::Serialization(text),
-        "Args" => ServerFnError::Args(text),
-        "MissingArg" => ServerFnError::MissingArg(text),
+        "Registration" => FrameworkError::Registration(text),
+        "Request" => FrameworkError::Request(text),
+        "Response" => FrameworkError::Response(text),
+        "ServerError" => FrameworkError::ServerError(text),
+        "MiddlewareError" => FrameworkError::MiddlewareError(text),
+        "Deserialization" => FrameworkError::Deserialization(text),
+        "Serialization" => FrameworkError::Serialization(text),
+        "Args" => FrameworkError::Args(text),
+        "MissingArg" => FrameworkError::MissingArg(text),
         _ => return Err(E::unknown_variant(name, FRAMEWORK_VARIANTS)),
     })
 }
@@ -225,7 +225,6 @@ pub enum AppError {
     Internal(&'static str),
 }
 
-#[cfg(feature = "server")]
 impl AppError {
     /// 记录完整 source 链，对外仅保留错误类别。
     pub fn db_conn(e: impl std::error::Error) -> Self {
@@ -267,6 +266,16 @@ impl From<AppError> for ApiError {
 mod tests {
     use super::*;
 
+    fn decode(response: &str) -> ApiError {
+        serde_json::from_str(response).unwrap_or_else(|error| {
+            ApiError::Framework(FrameworkError::Deserialization(error.to_string()))
+        })
+    }
+
+    fn roundtrip(error: &ApiError) -> ApiError {
+        decode(&serde_json::to_string(error).unwrap())
+    }
+
     #[test]
     fn business_categories_survive_server_function_encoding() {
         // 消息刻意相同：分类不能依赖展示文本。
@@ -278,7 +287,7 @@ mod tests {
             ApiError::from(AppError::Internal("not_found:相同消息")),
             ApiError::Unavailable,
         ] {
-            assert_eq!(ApiError::de(error.ser()), error);
+            assert_eq!(roundtrip(&error), error);
         }
     }
 
@@ -300,20 +309,20 @@ mod tests {
         ] {
             let error = ApiError::from(internal);
             assert_eq!(error, expected);
-            assert_eq!(ApiError::de(error.ser()), expected);
+            assert_eq!(roundtrip(&error), expected);
         }
     }
 
     #[test]
     fn malformed_responses_remain_framework_errors() {
         assert!(matches!(
-            ApiError::de("not_found:代理错误页".into()),
-            ApiError::Framework(ServerFnError::Deserialization(_))
+            decode("not_found:代理错误页"),
+            ApiError::Framework(FrameworkError::Deserialization(_))
         ));
-        let error = ApiError::from_server_fn_error(ServerFnErrorErr::Request("not_found".into()));
+        let error = ApiError::Framework(FrameworkError::Request("not_found".into()));
         assert!(matches!(
-            ApiError::de(error.ser()),
-            ApiError::Framework(ServerFnError::Request(_))
+            roundtrip(&error),
+            ApiError::Framework(FrameworkError::Request(_))
         ));
     }
 
@@ -321,47 +330,44 @@ mod tests {
     fn wire_format_decodes_independent_of_field_order() {
         let not_found = ApiError::NotFound("文章不存在".into());
         assert_eq!(
-            ApiError::de(r#"{"code":"not_found","message":"文章不存在"}"#.into()),
+            decode(r#"{"code":"not_found","message":"文章不存在"}"#),
             not_found
         );
         assert_eq!(
-            ApiError::de(r#"{"message":"文章不存在","code":"not_found"}"#.into()),
+            decode(r#"{"message":"文章不存在","code":"not_found"}"#),
             not_found
         );
+        assert_eq!(decode(r#"{"code":"unavailable"}"#), ApiError::Unavailable);
         assert_eq!(
-            ApiError::de(r#"{"code":"unavailable"}"#.into()),
+            decode(r#"{"code":"unavailable","message":null}"#),
             ApiError::Unavailable
         );
         assert_eq!(
-            ApiError::de(r#"{"code":"unavailable","message":null}"#.into()),
-            ApiError::Unavailable
-        );
-        assert_eq!(
-            ApiError::de(r#"{"code":"framework","message":{"Request":"x"}}"#.into()),
-            ApiError::Framework(ServerFnError::Request("x".into()))
+            decode(r#"{"code":"framework","message":{"Request":"x"}}"#),
+            ApiError::Framework(FrameworkError::Request("x".into()))
         );
         assert!(matches!(
-            ApiError::de(r#"{"code":"teapot","message":"x"}"#.into()),
-            ApiError::Framework(ServerFnError::Deserialization(_))
+            decode(r#"{"code":"teapot","message":"x"}"#),
+            ApiError::Framework(FrameworkError::Deserialization(_))
         ));
     }
 
     #[test]
     fn framework_variants_round_trip() {
-        let variants: [fn(String) -> ServerFnError; 9] = [
-            ServerFnError::Registration,
-            ServerFnError::Request,
-            ServerFnError::Response,
-            ServerFnError::ServerError,
-            ServerFnError::MiddlewareError,
-            ServerFnError::Deserialization,
-            ServerFnError::Serialization,
-            ServerFnError::Args,
-            ServerFnError::MissingArg,
+        let variants: [fn(String) -> FrameworkError; 9] = [
+            FrameworkError::Registration,
+            FrameworkError::Request,
+            FrameworkError::Response,
+            FrameworkError::ServerError,
+            FrameworkError::MiddlewareError,
+            FrameworkError::Deserialization,
+            FrameworkError::Serialization,
+            FrameworkError::Args,
+            FrameworkError::MissingArg,
         ];
         for variant in variants {
             let error = ApiError::Framework(variant("m".into()));
-            assert_eq!(ApiError::de(error.ser()), error);
+            assert_eq!(roundtrip(&error), error);
         }
     }
 }

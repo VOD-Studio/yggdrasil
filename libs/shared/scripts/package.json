@@ -1,8 +1,0 @@
-{
-  "name": "yggdrasil-icon-tool",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "lucide-static": "1.86.0"
-  }
-}

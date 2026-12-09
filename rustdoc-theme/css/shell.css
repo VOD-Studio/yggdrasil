@@ -104,11 +104,4 @@
   .sheet-scrim[hidden] {
     display: none;
   }
-
-  /* shell.css 的抽屉动画用到它，原本定义在没有引入的 ui.css 里。 */
-  @keyframes listbox-fade {
-    from {
-      opacity: 0;
-    }
-  }
 }

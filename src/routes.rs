@@ -1,14 +1,16 @@
-//! 站内地址枚举：只负责生成 href，不参与路由匹配。
+//! 站内页面的地址生成与匹配。
 //!
-//! 路由匹配由 `crate::app` 里的 `<Routes>` 表完成；这里的 [`Route`] 让调用方用
-//! 类型安全的变体拼地址（`<a href=Route::PostDetail { slug }.to_string()>`、
-//! `crate::navigation::push(&route.to_string())`），避免散落的字符串拼接。
+//! Axum 在 `crate::web` 中注册页面处理器。[`Route`] 为模板和重定向生成地址，
+//! [`match_route`] 识别公共页面参数与需要规范化尾斜杠的页面路径。
 //!
 //! 动态路径段与查询值分别使用 [`PATH_ASCII_SET`]、[`QUERY_ASCII_SET`] 做百分号编码，
 //! 查询参数值为空时整个 `?key=` 省略。
 
 use percent_encoding::{utf8_percent_encode, AsciiSet, CONTROLS};
 use std::fmt;
+
+mod matching;
+pub use matching::{match_route, AdminPage, RouteTarget};
 
 /// 查询值需要编码的字符。`%` 与 `&`/`=`/`+` 是 `application/x-www-form-urlencoded`
 /// 的转义符、分隔符和空格写法，不编码时 `C++`、`R&D`、`100%` 会被解析成别的值。
@@ -111,7 +113,7 @@ pub enum Route {
 }
 
 /// 编码一个动态路径段。
-fn seg(value: &str) -> impl fmt::Display + '_ {
+pub(crate) fn seg(value: &str) -> impl fmt::Display + '_ {
     utf8_percent_encode(value, PATH_ASCII_SET)
 }
 
@@ -246,12 +248,13 @@ mod tests {
     fn query_values_survive_router_query_parsing() {
         for q in ["C++", "R&D", "a=b", "100%", "a b"] {
             let href = Route::Search { q: q.to_owned() }.to_string();
-            let url = leptos_router::location::RequestUrl::new(&href)
-                .parse()
-                .unwrap();
+
+            let url = reqwest::Url::parse(&format!("http://localhost{href}")).unwrap();
             assert_eq!(
-                url.search_params().get_all("q"),
-                Some(vec![q.to_owned()]),
+                url.query_pairs()
+                    .find(|(key, _)| key == "q")
+                    .map(|(_, value)| value),
+                Some(q.into()),
                 "{href}"
             );
         }

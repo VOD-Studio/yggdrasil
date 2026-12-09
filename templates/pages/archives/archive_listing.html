@@ -1,0 +1,58 @@
+{% import "components/icons.html" as icons %}
+
+{% macro summary(listing) -%}
+<p class="archive-summary tabular-nums page-enter" data-total="{{ listing.total }}">{{ listing.summary }}</p>
+{%- endmacro %}
+
+{% macro years(listing) -%}
+{% if listing.groups.is_empty() %}
+<span hidden data-vt-list="true"></span>
+{% else %}
+<section class="archive-years" data-vt-list="true" data-count="{{ listing.count }}" data-full-page="{{ listing.full_page() }}" aria-label="按年份">
+    {% for group in listing.groups %}
+    <div class="archive-year page-enter" data-year="{{ group.year }}" style="--enter-index: {{ loop.index0.min(5) }}">
+        <div class="archive-year-label">
+            <h2 id="y{{ group.year }}" class="archive-year-number">{{ group.year }}</h2>
+            <p class="archive-year-count tabular-nums">{{ group.rows.len() }} 篇</p>
+        </div>
+        <ol class="archive-rows" aria-labelledby="y{{ group.year }}">
+            {% for row in group.rows %}
+            {% let tags = row.visible_tags(group.hide_tag) %}
+            <li><a class="archive-entry" href="{{ row.href() }}" data-vt-post-link="{{ row.id }}">
+                <time class="archive-entry-date tabular-nums" datetime="{{ row.datetime() }}">{{ row.day() }}</time>
+                <span class="archive-entry-title" data-vt-post-id="{{ row.id }}" data-vt-role="title">{{ row.title }}</span>
+                {% if !tags.is_empty() %}<span class="archive-entry-tags">{{ tags }}</span>{% endif %}
+            </a></li>
+            {% endfor %}
+        </ol>
+    </div>
+    {% endfor %}
+</section>
+{% endif %}
+{%- endmacro %}
+
+{% macro body(listing, labels) -%}
+{{ years(listing) }}
+{% if listing.groups.is_empty() %}
+<section class="empty-state">
+    {% if let Some(src) = labels.mascot %}
+    <img class="mascot empty-state-mascot" src="{{ src }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+    {% else %}
+    <span class="empty-state-icon">{{ icons::icon(labels.empty_icon, 20) }}</span>
+    {% endif %}
+    <h2 class="empty-state-title">{{ labels.empty_title }}</h2>
+    <p class="empty-state-description">{{ labels.empty_description }}</p>
+</section>
+{% else %}
+{% if listing.has_more %}
+<div class="archive-more">
+    <button type="button" class="btn btn-secondary" data-archive-more>
+        <span class="btn-label">加载更早的文章</span>
+        {% include "pages/archives/archive_spinner.html" %}
+    </button>
+    <p class="archive-more-error" role="alert" hidden>没能加载更早的文章，再试一次。</p>
+</div>
+{% endif %}
+{% if let Some(note) = listing.limit_note %}<p class="archive-limit-note tabular-nums">{{ note }}</p>{% endif %}
+{% endif %}
+{%- endmacro %}

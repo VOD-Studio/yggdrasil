@@ -1,5 +1,4 @@
 //! 笔记图片：原图随数据库备份；仅所有者或引用该图片的公开版本可读取。
-use crate::api::error::AppError;
 use crate::db::pool::get_conn;
 use axum::{
     extract::{Multipart, Path},
@@ -7,6 +6,9 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
+
+/// 保留修订附件同步的原有 Rust 导入路径。
+pub use crate::notes::attachments::sync_refs;
 
 /// 管理员会话的用户 id；未登录、会话失效与非 admin 一律视为无所有者。
 async fn owner(headers: &HeaderMap) -> Option<i32> {
@@ -102,37 +104,4 @@ pub async fn read(headers: HeaderMap, Path(id): Path<String>) -> Response {
         data,
     )
         .into_response()
-}
-
-pub async fn sync_refs(
-    tx: &deadpool_postgres::Transaction<'_>,
-    owner_id: i32,
-    id: i32,
-    version: i32,
-    html: &str,
-) -> Result<(), AppError> {
-    static MEDIA: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        // 输入已由 Markdown 渲染器清洗并序列化为双引号 HTML 属性。
-        // 只把真正的本站图片 / 链接视为引用，代码示例和外站同路径不能开放私密图片。
-        regex::Regex::new(
-            r#"<(?:img|a)\b[^>]*\s(?:src|href)="/note-media/([0-9a-fA-F-]{36})(?:[?#][^"]*)?""#,
-        )
-        .expect("note media regex")
-    });
-    for cap in MEDIA.captures_iter(html) {
-        let attachment = uuid::Uuid::parse_str(&cap[1])
-            .map_err(|_| AppError::BadRequest("图片地址无效".into()))?;
-        let changed = tx.execute("INSERT INTO note_revision_attachments(note_id,version,attachment_id)
-            SELECT $1,$2,id FROM note_attachments WHERE id=$3 AND owner_id=$4 ON CONFLICT DO NOTHING", &[&id,&version,&attachment,&owner_id]).await.map_err(AppError::tx)?;
-        if changed == 0 {
-            let exists: bool = tx.query_one("SELECT EXISTS(SELECT 1 FROM note_revision_attachments WHERE note_id=$1 AND version=$2 AND attachment_id=$3)", &[&id,&version,&attachment]).await.map_err(AppError::query)?.get(0);
-            if !exists {
-                return Err(AppError::Forbidden("图片不存在或不属于当前账号"));
-            }
-        }
-    }
-    for path in crate::api::posts::helpers::extract_asset_paths(html, None) {
-        tx.execute("INSERT INTO note_asset_refs(note_id,version,asset_id) SELECT $1,$2,id FROM assets WHERE path=$3 ON CONFLICT DO NOTHING", &[&id,&version,&path]).await.map_err(AppError::tx)?;
-    }
-    Ok(())
 }

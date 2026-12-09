@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f5f3" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#0f0f0e" media="(prefers-color-scheme: dark)">
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+    <link rel="manifest" href="/manifest.webmanifest">
+    <script>{{ doc.theme_script|safe }}</script>
+    <script>{{ doc.navigation_script|safe }}</script>
+    <link rel="stylesheet" href="{{ doc.css }}">
+    <style>{{ doc.transition_style|safe }}</style>
+    <title>{{ doc.title }}</title>
+    {% block head %}{% endblock %}
+</head>
+<body>
+    <div style="display: contents" data-vt-route="{{ doc.route }}">
+        {% block content %}{% endblock %}
+    </div>
+    <div class="toast-region" role="region" aria-label="通知" aria-live="polite"></div>
+</body>
+</html>

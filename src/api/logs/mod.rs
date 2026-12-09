@@ -1,56 +1,39 @@
 //! 运行日志查看器接口。
 //!
-//! - 本文件：5 个 Leptos server function（查询 / 导出 / target 列表 / 设置读写），
-//!   双目标编译，DB 逻辑 gate 在 `#[cfg(feature = "server")]` 块内。
-//! - [`crate::api::logs::capture`]：进程内 tracing Layer（日志捕获 mpsc/broadcast），server-only。
-//! - [`crate::api::logs::sse`]：`GET /api/logs/stream` 实时流 axum handler，server-only。
+//! - 本文件提供查询、导出、target 列表和设置读写。
+//! - [`crate::api::logs::capture`] 通过 tracing Layer 捕获进程内日志。
+//! - [`crate::api::logs::sse`] 提供 `GET /api/logs/stream` 实时流。
 //!
 //! 数据源：logs 表（迁移 025），由 [`crate::tasks::log_writer`] 批量写入、
 //! [`crate::tasks::log_purge`] 按保留策略裁剪。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 use crate::models::log::{LogSettings, LogsPage};
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use crate::models::log::LogEntry;
-#[cfg(feature = "server")]
 use std::fmt::Write as _;
 
-#[cfg(feature = "server")]
 pub mod capture;
-#[cfg(feature = "server")]
 pub mod sse;
 
 /// 日志级别白名单（大写）。levels 空 vec = 全部级别。
-#[cfg(feature = "server")]
 pub(crate) const VALID_LEVELS: [&str; 5] = ["ERROR", "WARN", "INFO", "DEBUG", "TRACE"];
 
 /// `get_logs` 单页条数上限。
-#[cfg(feature = "server")]
 const MAX_PAGE_LIMIT: i32 = 500;
 
 /// `export_logs` 总行数上限。
-#[cfg(feature = "server")]
 const EXPORT_MAX_ROWS: i64 = 10_000;
 
 /// 规范化后的日志筛选条件（levels 已白名单校验，target/query 已 trim）。
-#[cfg(feature = "server")]
 struct LogFilter {
     levels: Vec<String>,
     target: Option<String>,
     query: Option<String>,
 }
 
-#[cfg(feature = "server")]
 impl LogFilter {
     /// 规范化 + 白名单校验：级别 trim 后大写，不在白名单内返回 BadRequest。
     fn new(
@@ -101,7 +84,6 @@ impl LogFilter {
 }
 
 /// 把 conditions 拼成 WHERE 子句（无条件时为空串）。
-#[cfg(feature = "server")]
 fn where_clause(conditions: &[String]) -> String {
     if conditions.is_empty() {
         String::new()
@@ -110,22 +92,13 @@ fn where_clause(conditions: &[String]) -> String {
     }
 }
 
-/// 分页查询运行日志（id DESC 游标分页）。
-///
-/// - `levels`：级别白名单过滤，空 vec = 全部；
-/// - `target`：精确匹配 tracing target；
-/// - `query`：message 子串匹配（参数化 ILIKE）；
-/// - `before_id`：游标（`WHERE id < before_id`），None = 从最新开始；
-/// - `limit`：clamp 到 1..=500。
-#[server(GetLogs, endpoint = "get_logs", input = leptos::server_fn::codec::Json)]
-pub async fn get_logs(
+pub(crate) async fn load_history(
     levels: Vec<String>,
     target: Option<String>,
     query: Option<String>,
     before_id: Option<i64>,
     limit: i32,
 ) -> Result<LogsPage, ApiError> {
-    let _user = get_current_admin_user().await?;
     let filter = LogFilter::new(levels, target, query)?;
     let limit = limit.clamp(1, MAX_PAGE_LIMIT) as i64;
     let client = get_conn().await.map_err(AppError::db_conn)?;
@@ -176,13 +149,13 @@ pub async fn get_logs(
 }
 
 /// 导出运行日志为纯文本（每行 `[RFC3339] LEVEL target: message`），按 id ASC，上限 10000 行。
-#[server(ExportLogs, endpoint = "export_logs", input = leptos::server_fn::codec::Json)]
-pub async fn export_logs(
+pub(crate) async fn export_logs_request(
+    headers: Option<&http::HeaderMap>,
     levels: Vec<String>,
     target: Option<String>,
     query: Option<String>,
 ) -> Result<String, ApiError> {
-    let _user = get_current_admin_user().await?;
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let filter = LogFilter::new(levels, target, query)?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let (conditions, params) = filter.conditions();
@@ -217,17 +190,26 @@ pub async fn export_logs(
     Ok(out)
 }
 
-/// 日志 target 去重列表（moka 缓存 60s TTL）。
-#[server(GetLogTargets, endpoint = "get_log_targets", input = leptos::server_fn::codec::Json)]
-pub async fn get_log_targets() -> Result<Vec<String>, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn load_targets() -> Result<Vec<String>, ApiError> {
     let (cache_gen, cached) = crate::cache::get_log_targets().await;
     if let Some(cached) = cached {
         return Ok(cached);
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let rows = client
-        .query("SELECT DISTINCT target FROM logs ORDER BY target", &[])
+        .query(
+            // tracing 的模块名种类远少于日志行数。每次沿 target 索引找下一种，跳过重复项。
+            "WITH RECURSIVE targets(target) AS (
+                 (SELECT target FROM logs ORDER BY target LIMIT 1)
+                 UNION ALL
+                 SELECT next.target FROM targets current
+                 CROSS JOIN LATERAL (
+                     SELECT target FROM logs WHERE target > current.target ORDER BY target LIMIT 1
+                 ) next
+             )
+             SELECT target FROM targets ORDER BY target",
+            &[],
+        )
         .await
         .map_err(AppError::query)?;
     let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
@@ -236,9 +218,10 @@ pub async fn get_log_targets() -> Result<Vec<String>, ApiError> {
 }
 
 /// 读取日志查看器配置（缺失键回退默认值）。
-#[server(GetLogSettings, endpoint = "get_log_settings", input = leptos::server_fn::codec::Json)]
-pub async fn get_log_settings() -> Result<LogSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn get_log_settings_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<LogSettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
 
     let retention_days: i32 = client
@@ -268,12 +251,12 @@ pub async fn get_log_settings() -> Result<LogSettings, ApiError> {
 }
 
 /// 更新日志查看器配置（钳制到合法范围后写入）。
-#[server(UpdateLogSettings, endpoint = "update_log_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_log_settings(
+pub(crate) async fn update_log_settings_request(
+    headers: Option<&http::HeaderMap>,
     retention_days: i32,
     max_rows: i32,
 ) -> Result<LogSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
+    let _user = crate::api::auth::admin_user_request(headers).await?;
 
     let retention_days = LogSettings::clamp_retention(retention_days);
     let max_rows = LogSettings::clamp_max_rows(max_rows);

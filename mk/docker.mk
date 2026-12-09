@@ -44,7 +44,7 @@ GIT_BUILD_ARGS = --build-arg YGG_BUILD_GIT_DESCRIBE="$(GIT_DESCRIBE)" \
 # CN_MIRROR build-arg：传 CN_MIRROR=true 时透传 --build-arg CN_MIRROR=true，
 # 否则不传（Dockerfile 内 ARG CN_MIRROR=false 默认关闭国内镜像）。
 CN_BUILD_ARGS = $(if $(filter true,$(CN_MIRROR)),--build-arg CN_MIRROR=true)
-DOCKER_BUILD_ARGS = $(GIT_BUILD_ARGS) $(CN_BUILD_ARGS) --build-arg WASM_FRONTEND_JOBS="$(WASM_FRONTEND_JOBS)"
+DOCKER_BUILD_ARGS = $(GIT_BUILD_ARGS) $(CN_BUILD_ARGS)
 docker: ## 构建本机架构镜像并加载到本地 daemon
 	@docker buildx build --load $(DOCKER_BUILD_ARGS) \
 		-t yggdrasil:latest $(VERSION_TAG) .

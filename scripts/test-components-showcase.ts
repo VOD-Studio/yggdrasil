@@ -8,6 +8,7 @@
  * SHOWCASE_ONLY=post-footer checks responsive footer navigation, single/empty neighbors.
  * SHOWCASE_ONLY=post-header checks unscaled headers, breadcrumbs, draft/summary/tag variants.
  * SHOWCASE_ONLY=mermaid-lightbox checks real PostContent SVG lightbox lifecycle and SPA entry.
+ * SHOWCASE_ONLY=usage checks dynamic usage examples and copying.
  * Sensitive showcase requests are recorded, aborted, and fail the run.
  */
 import assert from 'node:assert/strict';
@@ -27,7 +28,8 @@ import {
   launchBrowser,
   type OpenPageOptions,
   runCli,
-  spaPush,
+  navigateTo,
+  waitPageReady,
   withPage,
 } from './lib/pw.ts';
 
@@ -77,7 +79,7 @@ const CARD_SHOTS = new Set(
 const CARD_EL_SHOTS = new Set(['asset-picker-modal', 'asset-upload-modal', 'code-runner']);
 const REMOVED_LAYOUT = ['admin-layout', 'frontend-layout', 'header', 'footer', 'search-icon-link'];
 const CATALOG: Catalog = JSON.parse(
-  fs.readFileSync(path.join(__dirname, '../src/pages/components_showcase_data.json'), 'utf8'),
+  fs.readFileSync(path.join(__dirname, '../src/web/showcase/data.json'), 'utf8'),
 );
 const MODES = new Map(CATALOG.components.map((c) => [c.slug, c.preview_mode]));
 const HEAVY = new Set(['tiptap-editor', 'code-mirror-editor', 'xterm-terminal']);
@@ -87,7 +89,7 @@ const SENSITIVE = new Set(
     ' ',
   ),
 );
-// 站内跳回 /about 时关于页自己的读取（直接访问时由 SSR 带下，不出现在基线里）。
+// 前台布局与图鉴本身可能发起的只读请求。
 const NORMAL_FRONTEND_READS = new Set(
   'getsitesettings getshowcasedata postsperyear listtags latestrelease'.split(' '),
 );
@@ -184,8 +186,9 @@ async function goto(page: Page, route: string) {
   await page.locator(ready).first().waitFor({ timeout: 90000 });
   await page.waitForFunction(
     () =>
-      (window as ScriptWindow).__routeTransitions?.entryId() &&
-      document.documentElement.dataset.hydrated === 'true',
+      document.documentElement.dataset.pageReady === 'true' ||
+      ((window as ScriptWindow).__routeTransitions?.entryId() &&
+        document.documentElement.dataset.hydrated === 'true'),
     null,
     { timeout: 90000 },
   );
@@ -198,7 +201,16 @@ async function navigateBy(page: Page, route: string, action: () => Promise<unkno
   await page.waitForURL(`${BASE}${route}`);
 }
 
-const push = (page: Page, route: string) => navigateBy(page, route, () => spaPush(page, route));
+async function push(page: Page, route: string) {
+  await waitPageReady(page);
+  const hasClientRouter = await page.evaluate(() =>
+    Boolean((window as ScriptWindow).__routeTransitions),
+  );
+  await navigateBy(page, route, () =>
+    hasClientRouter ? navigateTo(page, route) : page.evaluate((path) => location.assign(path), route),
+  );
+  await waitPageReady(page);
+}
 
 async function capture(target: Page | Locator, name: string) {
   const file = path.join(ARTIFACTS, `${name}.png`);
@@ -481,6 +493,12 @@ async function catalog(page: Page) {
   await search.fill('Checkbox');
   const checkboxCard = page.locator('#showcase-checkbox');
   assert.equal(await checkboxCard.evaluate((el) => getComputedStyle(el).cursor), 'pointer');
+  assert.deepEqual(
+    await checkboxCard.locator('input[type="checkbox"]').evaluateAll((inputs) =>
+      inputs.map((input) => (input as HTMLInputElement).checked),
+    ),
+    [true, false, true],
+  );
   await checkboxCard.locator('label').first().click();
   assert.equal(
     new URL(page.url()).pathname,
@@ -797,6 +815,34 @@ async function fillCommentAuthor(form: Locator) {
   await form.getByPlaceholder('邮箱（不公开）').fill('showcase@example.test');
 }
 
+async function usageExamples(page: Page) {
+  stage = 'usage';
+  const code = page.locator('#usage pre code');
+
+  await goto(page, '/about/components/checkbox');
+  assert.match(await code.textContent() ?? '', /let checked = false/);
+  await page.locator('#preview [role="tab"]').nth(2).click();
+  const dangerSnippet = await code.textContent();
+  assert.match(dangerSnippet ?? '', /let checked = true/);
+  assert.match(dangerSnippet ?? '', /let danger = true/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.locator('[data-showcase-copy]').click();
+  await page.getByRole('button', { name: '已复制' }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), dangerSnippet);
+  await page.locator('.showcase-reset').click();
+  assert.match(await code.textContent() ?? '', /let danger = false/);
+
+  await goto(page, '/about/components/alert-box');
+  await page.locator('#preview [role="tab"]').nth(1).click();
+  await page.getByPlaceholder('输入自定义提示文案…').fill('不要把 <标签> 当成 HTML');
+  assert.match(await code.textContent() ?? '', /data-tone="danger" role="alert"/);
+  assert.match(await code.textContent() ?? '', /\{\{ "不要把 <标签> 当成 HTML" \}\}/);
+  assert.equal(await code.locator('标签').count(), 0);
+  await page.locator('.showcase-reset').click();
+  assert.match(await code.textContent() ?? '', /data-tone="success" role="status"/);
+  pass('复选框与提示框的示例同步状态，复制和重置使用新示例');
+}
+
 async function interactions(page: Page, onlyModalResets = false) {
   stage = 'interactions';
 
@@ -869,37 +915,65 @@ async function interactions(page: Page, onlyModalResets = false) {
   await page.getByText('暂无评论').waitFor();
   await btn(page, '评论与待审核').click();
   await page.getByText('这条样例评论正在等待审核').waitFor();
+  await btn(page, '回复 青禾 的评论').first().click();
+  await page.getByRole('form', { name: '回复评论' }).locator('.ProseMirror').waitFor();
+  await btn(page, '收起回复').first().click();
+  await waitHidden(page.getByRole('form', { name: '回复评论' }));
   pass('comment list states');
+
+  await goto(page, '/about/components/comment-item');
+  await btn(page, '展开回复与草稿').click();
+  const itemReply = page.getByRole('form', { name: '回复评论' });
+  await itemReply.locator('.ProseMirror').fill('预览中的回复草稿');
+  await btn(itemReply, '取消').click();
+  await btn(page, '回复 青禾 的评论').first().click();
+  await itemReply.getByText('预览中的回复草稿').waitFor();
+  pass('comment item reply mode and draft');
+
+  await goto(page, '/about/components/comment-card-shell');
+  const shellReply = btn(page, '回复 青禾 的评论').first();
+  await shellReply.click();
+  const slot = page.getByText('children 插槽生效中：可挂载回复表单或快捷操作栏。');
+  await slot.waitFor();
+  await shellReply.click();
+  await waitHidden(slot);
+  pass('comment card shell slot and collapse');
 
   await goto(page, '/about/components/comment-form');
   const form = page.getByRole('form', { name: '发表评论' });
+  await btn(form, '发表', true).click();
+  await form.getByRole('alert').getByText('请填写评论内容').waitFor();
   await fillCommentAuthor(form);
   await form.locator('.ProseMirror').fill('这是一条本地演示评论。');
   await btn(form, '发表', true).click();
   await page.getByText('已加入本地演示列表').waitFor();
   await page.getByText('这是一条本地演示评论').waitFor();
+  await page.locator('.comment.is-pending').getByText('审核中').waitFor();
   await page.locator('.showcase-reset').click();
   assert.equal(await page.getByText('这是一条本地演示评论').count(), 0);
   pass('comment form local submit and reset');
 
   await goto(page, '/about/components/comment-section');
+  const commentCount = page.locator('.comment-count');
+  const initialCount = Number(await commentCount.textContent());
   const replyBtn = btn(page, '回复 青禾 的评论').first();
   await replyBtn.click();
   const reply = page.getByRole('form', { name: '回复评论' });
   await reply.locator('.ProseMirror').fill('本地回复草稿');
   await btn(reply, '取消').click();
   await replyBtn.click();
-  assert((await reply.locator('.ProseMirror').innerText()).includes('本地回复草稿'));
+  await reply.locator('.ProseMirror').getByText('本地回复草稿').waitFor();
   await fillCommentAuthor(reply);
   await btn(reply, '回复', true).click();
   await page.getByText('本地回复草稿').waitFor();
+  assert.equal(Number(await commentCount.textContent()), initialCount + 1);
   pass('comment reply draft survives cancel and submits locally');
 
   await goto(page, '/about/components/post-content');
   const content = page.locator('[data-showcase-preview="post-content"] .post-content');
-  const original = await content.innerText();
+  const original = await content.textContent();
   await btn(page, '切换文章样例').click();
-  assert.notEqual(await content.innerText(), original);
+  assert.notEqual(await content.textContent(), original);
   pass('article content switches inside preview');
 
   await goto(page, '/about/components/post-toc');
@@ -924,7 +998,7 @@ async function interactions(page: Page, onlyModalResets = false) {
   await page.getByText('1 / 3').waitFor();
   for (const name of ['放大', '向右旋转', '向左旋转']) await btn(page, name).click();
   // 灯箱工具栏压在页头导航上：关闭后指针若留在友链等站内链接上，Chromium 补发的 pointerover
-  // 会触发悬停预取，读取该页数据（如 /friends 的 list_friend_links）。先把指针移到页边空白处。
+  // 可能触发其它页面的悬停预取。先把指针移到页边空白处。
   await page.mouse.move(1, 500);
   await page.keyboard.press('Escape');
   await waitHidden(page.locator('.lightbox-overlay'));
@@ -1041,9 +1115,9 @@ async function mermaidLightbox(page: Page) {
       await close();
 
       // 整页加载清掉正文入口，再验证首次 SPA 进入及导航后的重新绑定。
-      await goto(page, '/about');
+      await goto(page, '/search');
       await spaReenter(item.theme, `mermaid-lightbox-${item.name}-spa`);
-      await push(page, '/about');
+      await push(page, '/search');
       await waitDetached(page.locator('.showcase-detail'));
       await spaReenter(item.theme);
 
@@ -1073,15 +1147,43 @@ async function lifecycle(page: Page) {
         1,
         `${slug} should own one instance`,
       );
-      await push(page, '/about');
-      await page.waitForFunction((n) => (window as ScriptWindow)[n]?._instances.size === 0, global);
+      const crossDocument = await page.evaluate((n) => {
+        const documentMode = document.documentElement.dataset.documentRoutes
+          ?.split(/\s+/)
+          .includes('/about/components/*');
+        if (documentMode) {
+          window.addEventListener(
+            'pagehide',
+            (event) => {
+              const remaining = (window as ScriptWindow)[n]?._instances.size ?? 0;
+              sessionStorage.setItem(
+                'showcase-regression-instances',
+                event.persisted ? '缓存' : String(remaining),
+              );
+            },
+            { once: true },
+          );
+        }
+        return documentMode;
+      }, global);
+      await push(page, '/search');
+      await page.waitForFunction(
+        (n) => ((window as ScriptWindow)[n]?._instances.size ?? 0) === 0,
+        global,
+      );
+      if (crossDocument) {
+        const remaining = await page.evaluate(() =>
+          sessionStorage.getItem('showcase-regression-instances'),
+        );
+        assert.equal(remaining, '0');
+      }
     }
   }
-  pass('browser instances return to zero after five SPA round trips each');
+  pass('browser instances return to zero after five navigation round trips each');
   await push(page, '/about/components/lightbox');
   await page.locator('.showcase-browser-lightbox-grid img').first().click();
   await page.locator('.lightbox-overlay').waitFor();
-  await push(page, '/about');
+  await push(page, '/search');
   await waitHidden(page.locator('.lightbox-overlay'));
   pass('leaving lightbox preview closes only its overlay');
 }
@@ -1157,7 +1259,7 @@ async function failureAndLateLoad(browser: Browser) {
     });
     await goto(page, '/about/components/xterm-terminal');
     await started;
-    await push(page, '/about');
+    await push(page, '/search');
     await page.waitForTimeout(1500);
     assert.equal(
       await page.evaluate(() => (window as ScriptWindow).XtermTerminal?._instances.size || 0),
@@ -1168,6 +1270,7 @@ async function failureAndLateLoad(browser: Browser) {
 }
 
 const FOCUSED_MODES: Record<string, [run: (page: Page) => Promise<void>, passMessage: string]> = {
+  usage: [usageExamples, '用法示例预览无业务请求、评论存储变化或浏览器错误'],
   'mermaid-lightbox': [mermaidLightbox, '流程图聚焦回归无业务请求、评论存储变化或浏览器错误'],
   'post-header': [
     postHeader,
@@ -1220,6 +1323,7 @@ async function main() {
         );
         await details(page, { width: 390, height: 844 }, 'dark', 'reduce', 'mobile-dark');
         await setView(page, { width: 1440, height: 1000 }, 'light', 'no-preference');
+        await usageExamples(page);
         await interactions(page);
         await lifecycle(page);
         await mermaidLightbox(page);

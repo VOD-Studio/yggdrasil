@@ -3,9 +3,7 @@
 //! 消息只用于展示，错误分类仅检查 [`ApiError`](crate::api::error::ApiError) 的枚举变体。
 //! 框架错误可能带原始响应或内部细节，不能直接展示。
 
-use leptos::prelude::ServerFnError;
-
-use crate::api::error::ApiError;
+use crate::api::error::{ApiError, FrameworkError};
 
 /// 服务端没给具体原因时的说法（`AppError` 对查询与事务错误统一返回它），不再重复展示。
 const GENERIC_REASON: &str = "操作失败";
@@ -25,13 +23,13 @@ pub fn error_reason(err: &ApiError) -> Option<String> {
             (!message.is_empty() && message != GENERIC_REASON).then(|| message.to_string())
         }
         ApiError::Unavailable => Some("服务暂时不可用".to_string()),
-        ApiError::Framework(ServerFnError::Request(_)) => {
+        ApiError::Framework(FrameworkError::Request(_)) => {
             Some("网络连接中断，请检查网络后重试".to_string())
         }
         // 响应体不是 server_fn 的错误编码时（反向代理返回 HTML 错误页等），解码失败，
         // 错误消息里带着原始响应体。正文不能展示，只按其中出现的状态码说明。
         ApiError::Framework(
-            ServerFnError::Deserialization(message) | ServerFnError::Response(message),
+            FrameworkError::Deserialization(message) | FrameworkError::Response(message),
         ) => {
             let reason = ["413", "429", "502", "503", "504"]
                 .iter()
@@ -90,7 +88,7 @@ mod tests {
 
     #[test]
     fn unparseable_client_failures_never_leak_internal_text() {
-        let err = ApiError::Framework(ServerFnError::Deserialization(
+        let err = ApiError::Framework(FrameworkError::Deserialization(
             "expected value at line 1".to_string(),
         ));
         let text = failure_message("发布失败", &err);
@@ -101,7 +99,7 @@ mod tests {
 
     #[test]
     fn non_json_error_pages_are_described_by_status() {
-        let too_large = ApiError::Framework(ServerFnError::Deserialization(
+        let too_large = ApiError::Framework(FrameworkError::Deserialization(
             "Invalid format: missing delimiter in \"<html><title>413 Request Entity Too Large</title>\""
                 .to_string(),
         ));
@@ -109,21 +107,21 @@ mod tests {
             error_reason(&too_large).as_deref(),
             Some("内容超过服务器允许的大小")
         );
-        let proxy = ApiError::Framework(ServerFnError::Response(
+        let proxy = ApiError::Framework(FrameworkError::Response(
             "<h1>502 Bad Gateway</h1>".to_string(),
         ));
         assert_eq!(
             failure_message("登录失败", &proxy),
             "登录失败：服务暂时不可用，请稍后再试"
         );
-        let busy = ApiError::Framework(ServerFnError::Deserialization(
+        let busy = ApiError::Framework(FrameworkError::Deserialization(
             "<h1>429 Too Many Requests</h1>".to_string(),
         ));
         assert_eq!(
             failure_message("登录失败", &busy),
             "登录失败：请求过于频繁，请稍后再试"
         );
-        let unknown = ApiError::Framework(ServerFnError::Deserialization(
+        let unknown = ApiError::Framework(FrameworkError::Deserialization(
             "<p>418 teapot</p>".to_string(),
         ));
         assert_eq!(
@@ -134,7 +132,7 @@ mod tests {
 
     #[test]
     fn request_errors_read_as_network_problems() {
-        let err = ApiError::Framework(ServerFnError::Request("connection reset".to_string()));
+        let err = ApiError::Framework(FrameworkError::Request("connection reset".to_string()));
         assert_eq!(
             failure_message("回复失败", &err),
             "回复失败：网络连接中断，请检查网络后重试"
@@ -143,7 +141,7 @@ mod tests {
 
     #[test]
     fn other_variants_have_no_reason() {
-        let err = ApiError::Framework(ServerFnError::Args("missing field".to_string()));
+        let err = ApiError::Framework(FrameworkError::Args("missing field".to_string()));
         assert_eq!(error_reason(&err), None);
         assert_eq!(failure_message("保存失败", &err), "保存失败，请稍后再试");
     }
@@ -154,8 +152,8 @@ mod tests {
         for error in [
             ApiError::BadRequest("not_found:文章不存在".into()),
             ApiError::Internal("not_found".into()),
-            ApiError::Framework(ServerFnError::Request("not_found:x".into())),
-            ApiError::Framework(ServerFnError::ServerError("not_found".into())),
+            ApiError::Framework(FrameworkError::Request("not_found:x".into())),
+            ApiError::Framework(FrameworkError::ServerError("not_found".into())),
         ] {
             assert!(!is_not_found(&error));
         }

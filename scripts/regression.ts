@@ -16,6 +16,11 @@ const suites: Record<string, string> = {
   notes: 'test-notes-editor.ts',
   backup: 'test-backup-ui.ts',
   runner: 'test-runner-ui.ts',
+  auth: 'test-auth-pages.ts',
+  'public-shell': 'test-public-shell.ts',
+  changelog: 'test-changelog-nav.ts',
+  'writing-guide': 'test-writing-guide.ts',
+  'public-rpc': 'test-public-rpc.ts',
 };
 if (mode !== 'database' && !suites[mode]) throw new Error(`Unknown suite: ${mode}`);
 
@@ -57,11 +62,22 @@ async function main() {
     return;
   }
 
-  const serverBin = path.join(ROOT, 'target/debug/yggdrasil');
-  const siteRoot = path.join(ROOT, 'target/site');
-  if (!fs.existsSync(serverBin) || !fs.existsSync(siteRoot)) {
-    throw new Error('Run make regression-build first');
+  const release = process.env.REGRESSION_RELEASE_DIR;
+  let serverBin = path.join(ROOT, 'target/debug/yggdrasil');
+  let siteRoot = path.join(ROOT, 'public');
+  if (release) {
+    const assembledServer = path.resolve(release, 'server');
+    serverBin = fs.existsSync(assembledServer)
+      ? assembledServer
+      : path.resolve(release, 'yggdrasil');
+    siteRoot = path.resolve(release, 'public');
   }
+  if (!fs.existsSync(serverBin) || !fs.existsSync(siteRoot)) {
+    throw new Error(
+      release ? `发布目录缺少程序或 public 目录：${release}` : 'Run make regression-build first',
+    );
+  }
+  const nativeRelease = !release || !fs.existsSync(path.join(siteRoot, 'pkg'));
   await guard.run(['createdb', 'ygg_browser_test'], { env: pg.pgEnv });
 
   const appPort = await freePort();
@@ -80,13 +96,19 @@ async function main() {
     APP_BASE_URL: base,
     COOKIE_SECURE: 'false',
     SSR_CACHE_SECS: '0',
-    LEPTOS_SITE_ROOT: siteRoot,
+    YGG_SITE_ROOT: siteRoot,
+    LEPTOS_SITE_ROOT: siteRoot, // 供 v1.5.2 基线使用。
     MCP_TOKEN_ENC_KEY: '42'.repeat(32),
     ADMIN_USERNAME: '',
     ADMIN_PASSWORD: '',
     ADMIN_EMAIL: '',
     CODE_RUNNER_LANGUAGES: 'python',
   };
+  if (mode === 'public-rpc') {
+    env.TRUSTED_PROXY_COUNT = '1';
+    env.RATE_LIMIT_STRICT_PER_SEC = '1';
+    env.RATE_LIMIT_STRICT_BURST = '5';
+  }
   let appEnv = env;
   if (mode === 'backup') {
     const psql = Bun.which('psql');
@@ -107,11 +129,12 @@ async function main() {
     hint: artifacts,
   });
 
-  const hash = createHash('sha256').update('regression-admin').digest('hex');
-  const fixture = path.join(guard.runtime, 'fixture.sql');
-  fs.writeFileSync(
-    fixture,
-    `INSERT INTO users(id,username,email,password_hash,role) VALUES(1,'regression','regression@test.invalid','unused','admin');
+  if (mode !== 'auth') {
+    const hash = createHash('sha256').update('regression-admin').digest('hex');
+    const fixture = path.join(guard.runtime, 'fixture.sql');
+    fs.writeFileSync(
+      fixture,
+      `INSERT INTO users(id,username,email,password_hash,role) VALUES(1,'regression','regression@test.invalid','unused','admin');
 INSERT INTO sessions(user_id,token_hash,expires_at) VALUES(1,'${hash}',NOW()+INTERVAL '1 hour');
 INSERT INTO posts(id,author_id,title,slug,summary,content_md,content_html,status,cover_image)
   VALUES(1,1,'回归测试文章','regression-post','摘要','回归正文','<p>回归正文</p>','draft','/uploads/fixture.webp');
@@ -119,10 +142,11 @@ SELECT setval('posts_id_seq',1); SELECT setval('users_id_seq',1);
 INSERT INTO assets(id,path,filename,mime,size_bytes,width,height)
   VALUES('00000000-0000-4000-8000-000000000001','fixture.webp','fixture.webp','image/webp',1,100,100);
 INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-000000000001',1);`,
-  );
-  await guard.run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_browser_test', '-f', fixture], {
-    env: pg.pgEnv,
-  });
+    );
+    await guard.run(['psql', '-v', 'ON_ERROR_STOP=1', '-d', 'ygg_browser_test', '-f', fixture], {
+      env: pg.pgEnv,
+    });
+  }
 
   await guard.run(['bun', path.join(ROOT, 'scripts', suites[mode])], {
     env: {
@@ -131,11 +155,19 @@ INSERT INTO asset_refs(asset_id,post_id) VALUES('00000000-0000-4000-8000-0000000
       VT_BASE: base,
       SHOWCASE_BASE: base,
       SHOWCASE_ARTIFACT_DIR: artifacts,
+      REGRESSION_AUTH_NATIVE: process.env.REGRESSION_AUTH_NATIVE ?? (nativeRelease ? '1' : '0'),
+      REGRESSION_PUBLIC_NATIVE: process.env.REGRESSION_PUBLIC_NATIVE ?? (nativeRelease ? '1' : '0'),
+      REGRESSION_CHANGELOG_NATIVE:
+        process.env.REGRESSION_CHANGELOG_NATIVE ?? (nativeRelease ? '1' : '0'),
+      CHANGELOG_BASE: base,
+      CHANGELOG_SCREENSHOTS: artifacts,
+      WRITING_QA_DIR: artifacts,
       ADMIN_POST_ID: '1',
       ADMIN_SESSION: 'regression-admin',
       ADMIN_ARTIFACT_DIR: artifacts,
       REGRESSION_ARTIFACT_DIR: artifacts,
       REGRESSION_RUNTIME: guard.runtime,
+      REGRESSION_DB_NAME: 'ygg_browser_test',
     },
   });
 

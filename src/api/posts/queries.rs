@@ -3,11 +3,12 @@
 //! 集中管理文章列表/详情查询的列清单、标签聚合片断以及跨 Web 与 MCP 复用的
 //! 查询函数，消除多处复制的 15 列 `SELECT` 与 `array_agg(t.name)`。
 
+use chrono::{DateTime, Utc};
 use tokio_postgres::Client;
 
 use super::helpers::{row_to_post_full, row_to_post_list_item};
 use crate::api::error::AppError;
-use crate::models::post::{Post, PostListItem, Tag};
+use crate::models::post::{Post, PostListItem, PostStatus, Tag};
 
 /// 文章列表项（[`PostListItem`]）所需列，带表别名 `p.`。
 pub(crate) const POST_LIST_COLS: &str = "p.id, p.author_id, p.title, p.slug, p.summary, p.status, \
@@ -146,6 +147,57 @@ pub(crate) async fn fetch_post_by_id(
     }
 }
 
+pub(crate) struct EditablePost {
+    pub(crate) id: i32,
+    pub(crate) title: String,
+    pub(crate) slug: String,
+    pub(crate) summary: Option<String>,
+    pub(crate) tags: Vec<String>,
+    pub(crate) cover_image: Option<String>,
+    pub(crate) content_md: String,
+    pub(crate) status: PostStatus,
+    pub(crate) published_at: Option<DateTime<Utc>>,
+    pub(crate) updated_at: DateTime<Utc>,
+}
+
+/// 写作页只需要 Markdown 和可编辑属性，避免读取或补渲染 HTML。
+pub(crate) async fn load_post_for_edit(post_id: i32) -> Result<Option<EditablePost>, AppError> {
+    let client = crate::db::pool::get_conn()
+        .await
+        .map_err(AppError::db_conn)?;
+    let row = client
+        .query_opt(
+            &format!(
+                "SELECT p.id, p.title, p.slug, p.summary, p.cover_image, p.content_md,
+                        p.status, p.published_at, p.updated_at, {POST_TAGS_AGG}
+                 {POST_TAGS_FROM}
+                 WHERE p.id = $1 AND p.deleted_at IS NULL
+                 GROUP BY p.id"
+            ),
+            &[&post_id],
+        )
+        .await
+        .map_err(AppError::query)?;
+    Ok(row.map(|row| {
+        let mut tags: Vec<String> = row.get("tags");
+        tags.retain(|tag| !tag.is_empty());
+        EditablePost {
+            id: row.get("id"),
+            title: row.get("title"),
+            slug: row.get("slug"),
+            summary: row.get("summary"),
+            tags,
+            cover_image: row.get("cover_image"),
+            content_md: row
+                .get::<_, Option<String>>("content_md")
+                .unwrap_or_default(),
+            status: PostStatus::from_str(row.get("status")).unwrap_or(PostStatus::Draft),
+            published_at: row.get("published_at"),
+            updated_at: row.get("updated_at"),
+        }
+    }))
+}
+
 /// 按 slug 读取单篇未删除文章（不带上下篇导航）。
 ///
 /// `published_only = true` 仅返回已发布文章（MCP `get_post`）；
@@ -155,15 +207,38 @@ pub(crate) async fn fetch_post_by_slug(
     slug: &str,
     published_only: bool,
 ) -> Result<Option<Post>, AppError> {
+    fetch_post_by_slug_with_markdown(client, slug, published_only, true).await
+}
+
+/// 预览只读取渲染结果；旧数据需要补渲染时才读取原文。
+pub(crate) async fn fetch_preview_by_slug(
+    client: &Client,
+    slug: &str,
+) -> Result<Option<Post>, AppError> {
+    fetch_post_by_slug_with_markdown(client, slug, false, false).await
+}
+
+async fn fetch_post_by_slug_with_markdown(
+    client: &Client,
+    slug: &str,
+    published_only: bool,
+    include_markdown: bool,
+) -> Result<Option<Post>, AppError> {
+    let columns = POST_FULL_COLS.replacen(
+        "p.content_md,",
+        "CASE WHEN $3 OR p.content_html IS NULL OR p.word_count <= 0 OR p.reading_time <= 0
+              THEN p.content_md END AS content_md,",
+        1,
+    );
     let row = client
         .query_opt(
             &format!(
-                "SELECT {POST_FULL_COLS}, {POST_TAGS_AGG}
+                "SELECT {columns}, {POST_TAGS_AGG}
                  {POST_TAGS_FROM}
                  WHERE p.slug = $1 AND (NOT $2 OR p.status = 'published') AND p.deleted_at IS NULL
                  GROUP BY p.id"
             ),
-            &[&slug, &published_only],
+            &[&slug, &published_only, &include_markdown],
         )
         .await
         .map_err(AppError::query)?;

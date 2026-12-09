@@ -1,0 +1,73 @@
+{% extends "layouts/public.html" %}
+{% import "components/icons.html" as icons %}
+{% import "pages/showcase/showcase_shared.html" as showcase %}
+{% import "components/editor/note_editor_settings.html" as notifications %}
+{% macro neighbor(item, class, hint) %}
+<a class="{{ class }}" href="/about/components/{{ item.slug }}"><span class="showcase-neighbor-hint">{{ hint }}</span><span class="showcase-neighbor-name">{{ item.label }} <code>{{ item.name }}</code></span></a>
+{% endmacro %}
+{% block public_head %}{{ showcase::assets(head) }}{% endblock %}
+{% block main %}
+<article class="showcase showcase-detail" data-showcase-detail="{{ spec.slug }}">
+    <nav class="breadcrumb" aria-label="面包屑">
+        <a href="/about">关于</a><span aria-hidden="true">/</span><a href="/about/components" data-showcase-return>组件图鉴</a><span aria-hidden="true">/</span><span aria-current="page">{{ spec.label }}</span>
+    </nav>
+    <div class="showcase-detail-layout">
+        <div class="showcase-detail-main">
+            <header class="showcase-detail-header page-enter">
+                <div class="showcase-detail-title"><h1>{{ spec.label }}</h1><code>{{ spec.name }}</code><span class="chip">{{ group }}</span></div>
+                <p class="showcase-detail-lead">{{ spec.description }}</p>
+            </header>
+            <section id="preview" class="showcase-live-panel page-enter" style="--enter-index: 1" aria-labelledby="showcase-preview-title">{{ preview|safe }}{{ showcase::variants(variants) }}{% if spec.slug == "code-runner" %}{{ showcase::demo_runner(runner) }}{% endif %}</section>
+            <section id="props" class="showcase-detail-section" aria-labelledby="showcase-props-title">
+                <h2 id="showcase-props-title">属性</h2>
+                {% if spec.props.is_empty() %}
+                <p class="showcase-detail-note">这个组件不接收属性。</p>
+                {% else %}
+                <div class="showcase-props-wrap">
+                    <table>
+                        <thead><tr><th>名称</th><th>类型</th><th>默认值</th><th>说明</th></tr></thead>
+                        <tbody>
+                            {% for prop in spec.props %}
+                            <tr><td><code>{{ prop[0] }}</code></td><td><code class="showcase-prop-type">{{ prop[1] }}</code></td><td>{% if prop[2] == "必填" %}<span class="showcase-prop-required">必填</span>{% else %}<code class="showcase-prop-default">{{ prop[2] }}</code>{% endif %}</td><td>{{ prop[3] }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% endif %}
+            </section>
+            {% if !spec.keys.is_empty() %}
+            <section id="keys" class="showcase-detail-section" aria-labelledby="showcase-keys-title">
+                <h2 id="showcase-keys-title">键盘</h2>
+                <dl class="showcase-key-list">{% for item in spec.keys %}<div><dt><kbd>{{ item[0] }}</kbd></dt><dd>{{ item[1] }}</dd></div>{% endfor %}</dl>
+            </section>
+            {% endif %}
+            <section id="usage" class="showcase-detail-section" aria-labelledby="showcase-usage-title">
+                <div class="showcase-section-head"><h2 id="showcase-usage-title">用法</h2><code class="showcase-source">{{ spec.source }}</code></div>
+                <figure class="showcase-code-panel">
+                    <div class="showcase-code-toolbar">
+                        <span>{{ usage }}</span>
+                        <button class="btn btn-sm btn-ghost" type="button" data-showcase-copy>{{ icons::icon(crate::components::ui::IconName::Copy, 15) }}<span>复制</span></button>
+                        <template data-showcase-copied>{{ icons::icon(crate::components::ui::IconName::Check, 15) }}</template>
+                    </div>
+                    <pre><code>{{ showcase::highlight(code) }}</code></pre>
+                </figure>
+            </section>
+            <nav class="showcase-neighbors" aria-label="相邻组件">
+                {% if let Some(item) = previous %}{{ neighbor(item, "", "← 上一个") }}{% endif %}
+                {% if let Some(item) = next %}{{ neighbor(item, "is-next", "下一个 →") }}{% endif %}
+            </nav>
+        </div>
+        <aside class="showcase-toc" aria-label="本页目录">
+            <p class="showcase-toc-label">本页</p>
+            <ol>
+                {% for (id, label) in sections %}
+                <li><a href="#{{ id }}"{% if loop.first %} class="is-active" aria-current="location"{% endif %}>{{ label }}</a></li>
+                {% endfor %}
+            </ol>
+            <p class="showcase-toc-states">状态：{{ spec.states }}</p>
+        </aside>
+    </div>
+</article>
+{{ showcase::helpers() }}
+{{ notifications::toasts() }}
+{% endblock %}

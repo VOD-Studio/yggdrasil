@@ -246,7 +246,7 @@ Markdown 源码中保留单个反斜杠；如果手写 JSON 参数，要按 JSON
 - `src/api/code_runner/languages.rs`、`src/infra/runner_config.rs`：运行语言、围栏参数和资源限制。
 - `src/components/code_runner/runner.rs`：阅读器运行交互。
 - `src/api/katex.rs`、`src/api/mhchem.rs`：公式与扩展宏。
-- `src/api/markdown/mermaid/`、`libs/yggdrasil-core/src/mermaid.ts`、`libs/yggdrasil-core/src/post-content.ts`：服务端图表渲染与配色、阅读页点击放大与代码块复制按钮。
+- `src/api/markdown/mermaid/` 提供服务端图表渲染与配色，`libs/yggdrasil-core/src/shared/reading/post-content.ts` 提供阅读页点击放大与代码块复制按钮。
 - `libs/lightbox/src/images.ts`：blur-up 懒加载与灯箱绑定条件。
 - `libs/tiptap-editor/src/editor-extensions.ts`：后台编辑器支持范围。
 - `src/mcp/tools/{posts,read,media,runner}.rs`：文章、素材与代码执行工具契约。

@@ -1,6 +1,5 @@
 //! 固定大小的公开归档分页，与首页列表的 50 条上限独立。
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 use crate::models::archive::ArchivePost;
 
@@ -12,7 +11,6 @@ pub struct ArchiveResponse {
     pub total: i64,
 }
 
-#[server(ListArchivePosts, endpoint = "list_archive_posts", input = leptos::server_fn::codec::Json)]
 pub async fn list_archive_posts(page: i32) -> Result<ArchiveResponse, ApiError> {
     use crate::api::error::AppError;
     let page = page.clamp(1, 10_000);
@@ -72,7 +70,6 @@ pub struct YearCount {
 
 /// 每年发布的篇数，按年份升序；中间没有文章的年份补 0。关于页的柱状图使用，
 /// 在服务端聚合并随文章列表缓存一起失效。
-#[server(PostsPerYear, endpoint = "posts_per_year", input = leptos::server_fn::codec::Json)]
 pub async fn posts_per_year() -> Result<Vec<YearCount>, ApiError> {
     use crate::api::error::AppError;
     let (cache_gen, cached) = crate::cache::get_year_counts().await;
@@ -97,7 +94,6 @@ pub async fn posts_per_year() -> Result<Vec<YearCount>, ApiError> {
 }
 
 /// 补齐首尾之间缺失的年份（篇数为 0），柱状图才不会跳年。
-#[cfg(any(feature = "server", test))]
 fn fill_years(counts: Vec<(i32, i64)>) -> Vec<YearCount> {
     let (Some(&(first, _)), Some(&(last, _))) = (counts.first(), counts.last()) else {
         return Vec::new();

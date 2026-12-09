@@ -3,60 +3,70 @@
 //! 支持按宽度/高度、缩略图、旋转角度、输出格式/质量动态处理图片，
 //! 使用内存（moka）+ 磁盘两级缓存加速响应。
 //! WebP 编解码走 `zenwebp`（`image` crate 未启用 WebP feature）。
-//! 本模块属于手动注册的 Axum 路由，仅在 `feature = "server"` 时可用。
 
-#[cfg(feature = "server")]
 use axum::{
     extract::{ConnectInfo, Extension, Path, Query},
     http::{header, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-#[cfg(feature = "server")]
 use bytes::Bytes;
-#[cfg(feature = "server")]
 use moka::future::Cache;
-#[cfg(feature = "server")]
 use moka::sync::Cache as SyncCache;
-#[cfg(feature = "server")]
 use serde::Deserialize;
-#[cfg(feature = "server")]
 use std::net::SocketAddr;
-#[cfg(feature = "server")]
 use std::sync::LazyLock;
 
-#[cfg(feature = "server")]
-fn etag_for(data: &[u8]) -> String {
-    use sha2::{Digest, Sha256};
-    let hash = Sha256::digest(data);
-    format!("\"{}\"", hex::encode(&hash[..16]))
-}
-
-#[cfg(feature = "server")]
-fn etag_matches(if_none_match: &str, etag: &str) -> bool {
-    let trimmed = if_none_match.trim();
-    if trimmed == "*" {
-        return true;
-    }
-    trimmed
-        .split(',')
-        .map(|s| s.trim().trim_start_matches("W/"))
-        .any(|candidate| candidate == etag)
-}
-
-#[cfg(feature = "server")]
 use crate::config::{MAX_IMAGE_DIMENSION, MAX_IMAGE_PIXELS};
-#[cfg(feature = "server")]
+use crate::utils::server::matches_if_none_match;
 const DEFAULT_JPEG_QUALITY: u8 = 85;
 
-#[cfg(feature = "server")]
 #[derive(Debug, Clone)]
-/// 缓存条目，保存处理后的图片字节与 Content-Type。
+/// 图片字节与对应的响应头。派生图复用同一份内容摘要，命中内存时无需读取正文。
 struct CachedImage {
     data: Bytes,
     content_type: HeaderValue,
+    etag: HeaderValue,
 }
 
-#[cfg(feature = "server")]
+impl CachedImage {
+    fn new(data: Bytes, content_type: HeaderValue) -> Self {
+        use sha2::{Digest, Sha256};
+        let hash = Sha256::digest(&data);
+        let etag = HeaderValue::from_str(&format!("\"{}\"", hex::encode(&hash[..16])))
+            .expect("图片 ETag 仅含十六进制字符和双引号");
+        Self {
+            data,
+            content_type,
+            etag,
+        }
+    }
+
+    fn response(self, cache_control: &'static str, headers: &HeaderMap) -> Response {
+        let (status, body) = if matches_if_none_match(headers, &self.etag) {
+            (StatusCode::NOT_MODIFIED, Bytes::new())
+        } else {
+            (StatusCode::OK, self.data)
+        };
+        (
+            status,
+            [
+                (header::CONTENT_TYPE, self.content_type),
+                (
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static(cache_control),
+                ),
+                (header::ETAG, self.etag),
+                (
+                    header::X_CONTENT_TYPE_OPTIONS,
+                    HeaderValue::from_static("nosniff"),
+                ),
+            ],
+            body,
+        )
+            .into_response()
+    }
+}
+
 static IMAGE_CACHE: LazyLock<Cache<String, CachedImage>> = LazyLock::new(|| {
     Cache::builder()
         .max_capacity(100)
@@ -64,7 +74,6 @@ static IMAGE_CACHE: LazyLock<Cache<String, CachedImage>> = LazyLock::new(|| {
         .build()
 });
 
-#[cfg(feature = "server")]
 /// 图片处理（解码/缩放/编码）的全局并发上限。
 ///
 /// 取 CPU 核数 clamp 到 [2, 8]：单图处理大致单线程吃满一个核，下限保证小
@@ -78,7 +87,6 @@ static IMAGE_PROCESSING_PERMITS: LazyLock<tokio::sync::Semaphore> = LazyLock::ne
     tokio::sync::Semaphore::new(cores.clamp(2, 8))
 });
 
-#[cfg(feature = "server")]
 #[derive(Debug, Deserialize, Clone, Hash, Eq, PartialEq, Default)]
 /// 图片处理查询参数。
 pub struct ImageParams {
@@ -96,7 +104,6 @@ pub struct ImageParams {
     pub quality: Option<u8>,
 }
 
-#[cfg(feature = "server")]
 impl ImageParams {
     fn is_empty(&self) -> bool {
         self.w.is_none()
@@ -184,7 +191,6 @@ impl ImageParams {
     }
 }
 
-#[cfg(feature = "server")]
 fn detect_format(path: &str) -> ImageFmt {
     // 仅对路径后缀做大小写不敏感匹配，避免 to_lowercase() 对整条路径的 String 分配。
     // path 形如 `uploads/2026/06/22/abc.webp`，rsplit('.') 取最后一段后缀即可。
@@ -203,10 +209,8 @@ fn detect_format(path: &str) -> ImageFmt {
 }
 
 /// detect_format 的轻量返回类型，避免在热路径上构造 image::ImageFormat。
-#[cfg(feature = "server")]
 type ImageFmt = image::ImageFormat;
 
-#[cfg(feature = "server")]
 fn content_type(format: image::ImageFormat) -> HeaderValue {
     match format {
         image::ImageFormat::Jpeg => HeaderValue::from_static("image/jpeg"),
@@ -217,62 +221,6 @@ fn content_type(format: image::ImageFormat) -> HeaderValue {
     }
 }
 
-#[cfg(feature = "server")]
-fn image_response(
-    data: Bytes,
-    content_type: HeaderValue,
-    cache_control: &'static str,
-    headers: &HeaderMap,
-) -> Response {
-    let etag = etag_for(&data);
-    let etag_value = HeaderValue::from_str(&etag)
-        .expect("etag 仅含 ASCII hex 与双引号，必然是合法的 HeaderValue");
-
-    if let Some(if_none_match) = headers
-        .get(header::IF_NONE_MATCH)
-        .and_then(|v| v.to_str().ok())
-    {
-        if etag_matches(if_none_match, &etag) {
-            return (
-                StatusCode::NOT_MODIFIED,
-                [
-                    (header::ETAG, etag_value.clone()),
-                    (
-                        header::CACHE_CONTROL,
-                        HeaderValue::from_static(cache_control),
-                    ),
-                    (header::CONTENT_TYPE, content_type),
-                    // nosniff 防止浏览器对 content-type 错配的图片字节做 MIME sniff（M2）。
-                    (
-                        header::X_CONTENT_TYPE_OPTIONS,
-                        HeaderValue::from_static("nosniff"),
-                    ),
-                ],
-            )
-                .into_response();
-        }
-    }
-
-    (
-        StatusCode::OK,
-        [
-            (header::CONTENT_TYPE, content_type),
-            (
-                header::CACHE_CONTROL,
-                HeaderValue::from_static(cache_control),
-            ),
-            (header::ETAG, etag_value),
-            (
-                header::X_CONTENT_TYPE_OPTIONS,
-                HeaderValue::from_static("nosniff"),
-            ),
-        ],
-        data,
-    )
-        .into_response()
-}
-
-#[cfg(feature = "server")]
 fn check_image_dimensions(width: u32, height: u32) -> Result<(), StatusCode> {
     if width == 0 || height == 0 {
         return Err(StatusCode::BAD_REQUEST);
@@ -291,7 +239,6 @@ fn check_image_dimensions(width: u32, height: u32) -> Result<(), StatusCode> {
     Ok(())
 }
 
-#[cfg(feature = "server")]
 /// 仅读取 header 校验上传图片的尺寸/像素是否超限，并返回 (width, height)。
 ///
 /// - 输入是原始字节 + MIME,内部按 MIME 分发只解析 header 拿尺寸(不解码像素)
@@ -324,7 +271,6 @@ pub(crate) fn upload_dimensions(data: &[u8], mime_type: &str) -> Result<(u32, u3
     Ok(dims)
 }
 
-#[cfg(feature = "server")]
 /// 按 MIME 只读 header 拿 (width, height)。失败返回损坏错误。
 fn read_dimensions_by_mime(data: &[u8], mime_type: &str) -> Result<(u32, u32), &'static str> {
     match mime_type {
@@ -349,7 +295,6 @@ fn read_dimensions_by_mime(data: &[u8], mime_type: &str) -> Result<(u32, u32), &
 /// - `VP8 `（lossy）：byte 26-27 width、28-29 height，`u16_le & 0x3FFF`
 /// - `VP8L`（lossless）：byte 21-24 为 `u32_le`，`width=(1+h)&0x3FFF`、`height=(1+(h>>14))&0x3FFF`
 /// - `VP8X`（extended）：byte 24-26 / 27-29 各为 24-bit LE，`+1` 得画布尺寸
-#[cfg(feature = "server")]
 fn read_webp_dimensions(data: &[u8]) -> Option<(u32, u32)> {
     // RIFF(4) + size(4) + WEBP(4) + chunk(4) = 16 字节签名；VP8X 尺寸到 byte 29。
     if data.len() < 30 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
@@ -382,14 +327,12 @@ fn read_webp_dimensions(data: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// 读 image crate 支持格式（jpeg/png/gif）的 header 拿尺寸。
-#[cfg(feature = "server")]
 fn read_image_dimensions(data: &[u8], format: image::ImageFormat) -> Option<(u32, u32)> {
     let reader = image::ImageReader::with_format(std::io::Cursor::new(data), format);
     reader.into_dimensions().ok()
 }
 
 /// 构造统一的 image::Limits（宽度/高度/分配上限），供 upload 与 image serving 共享。
-#[cfg(feature = "server")]
 pub(crate) fn image_reader_limits() -> image::Limits {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(*MAX_IMAGE_DIMENSION);
@@ -400,7 +343,6 @@ pub(crate) fn image_reader_limits() -> image::Limits {
 
 /// 仅扫描容器 header 检测多帧动图（WebP `ANMF` / GIF `NETSCAPE2.0`），不做像素解码。
 /// 单帧解码管线会丢帧，因此在处理入口识别后原样返回。
-#[cfg(feature = "server")]
 fn is_animated_image(data: &[u8], format: image::ImageFormat) -> bool {
     match format {
         image::ImageFormat::WebP => {
@@ -437,7 +379,6 @@ fn is_animated_image(data: &[u8], format: image::ImageFormat) -> bool {
     }
 }
 
-#[cfg(feature = "server")]
 fn process_image(
     img: image::DynamicImage,
     params: &ImageParams,
@@ -510,7 +451,6 @@ fn process_image(
     Ok((buf.into_inner(), ct))
 }
 
-#[cfg(feature = "server")]
 fn process_image_blocking(
     data: Vec<u8>,
     params: ImageParams,
@@ -552,7 +492,6 @@ fn process_image_blocking(
     process_image(img, &params, original_format)
 }
 
-#[cfg(feature = "server")]
 /// 校验请求路径不会逃出 uploads 目录。
 ///
 /// 两层校验：① 子串级拒绝 `..`/`\0`/绝对路径前缀；② 对已存在文件用 canonicalize
@@ -563,23 +502,22 @@ async fn is_path_safe(path: &str) -> bool {
         return false;
     }
     let candidate = std::path::Path::new("uploads").join(path);
-    let uploads_root = match tokio::fs::canonicalize("uploads").await {
-        Ok(p) => p,
-        Err(_) => return true, // uploads 目录不存在（测试环境），只靠第一层校验。
-    };
-    match tokio::fs::canonicalize(&candidate).await {
-        Ok(resolved) => resolved.starts_with(&uploads_root),
-        Err(_) => true, // 文件不存在，交由后续读取报 404。
-    }
+    tokio::task::spawn_blocking(move || {
+        let Ok(uploads_root) = std::fs::canonicalize("uploads") else {
+            // uploads 目录不存在时，只靠第一层校验。
+            return true;
+        };
+        // 文件不存在时，交由后续读取报 404。
+        std::fs::canonicalize(candidate).map_or(true, |resolved| resolved.starts_with(uploads_root))
+    })
+    .await
+    .unwrap_or(false)
 }
 
-#[cfg(feature = "server")]
 use axum::http::HeaderMap;
 
-#[cfg(feature = "server")]
 const CACHE_DIR: &str = "uploads/.cache";
 
-#[cfg(feature = "server")]
 /// 素材删除时清理其派生缓存。
 ///
 /// - 内存处理缓存 `IMAGE_CACHE`：key 形如 `{path}|w=..|thumb=..`，按前缀批量失效；
@@ -599,7 +537,6 @@ pub async fn invalidate_asset_caches(rel_path: &str) {
 ///
 /// 数据库恢复可能让同一路径对应不同的 assets/文件内容，不能只递增 SSR
 /// generation；必须同时删除磁盘 `.cache`，否则缓存命中会返回恢复前的图片。
-#[cfg(feature = "server")]
 pub async fn invalidate_all_caches() {
     IMAGE_CACHE.invalidate_all();
     IMAGE_DIMENSIONS_CACHE.invalidate_all();
@@ -610,7 +547,6 @@ pub async fn invalidate_all_caches() {
     }
 }
 
-#[cfg(feature = "server")]
 fn disk_cache_base(cache_key: &str) -> String {
     // 使用 SHA-256 生成稳定的磁盘缓存文件名，避免进程重启后 DefaultHasher 随机 seed
     // 导致旧缓存无法命中且文件无限累积。
@@ -620,7 +556,6 @@ fn disk_cache_base(cache_key: &str) -> String {
     format!("{}/cache_{}", CACHE_DIR, hash_hex)
 }
 
-#[cfg(feature = "server")]
 async fn read_disk_cache(cache_key: &str) -> Option<CachedImage> {
     let base = disk_cache_base(cache_key);
     let data = tokio::fs::read(format!("{}.dat", base)).await.ok()?;
@@ -629,13 +564,9 @@ async fn read_disk_cache(cache_key: &str) -> Option<CachedImage> {
         .ok()
         .unwrap_or_else(|| "application/octet-stream".to_string());
     let content_type = HeaderValue::from_str(&ct_str).ok()?;
-    Some(CachedImage {
-        data: Bytes::from(data),
-        content_type,
-    })
+    Some(CachedImage::new(Bytes::from(data), content_type))
 }
 
-#[cfg(feature = "server")]
 async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
     let base = disk_cache_base(cache_key);
     if let Err(e) = tokio::fs::create_dir_all(CACHE_DIR).await {
@@ -674,7 +605,6 @@ async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
     }
 }
 
-#[cfg(feature = "server")]
 async fn load_processed_image(
     cache: &Cache<String, CachedImage>,
     cache_key: &str,
@@ -692,19 +622,16 @@ async fn load_processed_image(
                 .await
                 .map_err(|_| StatusCode::NOT_FOUND)?;
             // 许可随阻塞任务存活；取消请求不能提前释放仍在处理 CPU 工作的额度。
-            let (processed, content_type) = tokio::task::spawn_blocking(move || {
+            let cached = tokio::task::spawn_blocking(move || -> Result<_, StatusCode> {
                 let _permit = permit;
-                process_image_blocking(data, params, path)
+                let (processed, content_type) = process_image_blocking(data, params, path)?;
+                Ok(CachedImage::new(Bytes::from(processed), content_type))
             })
             .await
             .map_err(|_| {
                 tracing::error!("Image processing task panicked");
                 StatusCode::INTERNAL_SERVER_ERROR
             })??;
-            let cached = CachedImage {
-                data: Bytes::from(processed),
-                content_type,
-            };
             write_disk_cache(cache_key, &cached).await;
             Ok(cached)
         })
@@ -712,7 +639,6 @@ async fn load_processed_image(
         .map_err(|status| *status)
 }
 
-#[cfg(feature = "server")]
 /// 图片访问与动态处理的 Axum handler。
 ///
 /// 路径/参数校验后：无参数原图直返（限流）；处理路径先查内存/磁盘缓存（命中不计费，
@@ -724,7 +650,7 @@ pub async fn serve_image(
     headers: HeaderMap,
 ) -> Response {
     let peer = connect_info.map(|Extension(ConnectInfo(addr))| addr);
-    let ip = crate::api::rate_limit::get_client_ip_with_peer(&headers, peer).await;
+    let request_ip = || crate::api::rate_limit::get_client_ip_with_peer(&headers, peer);
 
     if !is_path_safe(&path).await {
         return StatusCode::FORBIDDEN.into_response();
@@ -740,7 +666,7 @@ pub async fn serve_image(
     // No processing params: return raw file with long-lived cache headers.
     if params.is_empty() {
         // 原图直返不经过任何缓存层（每次真实读盘），保留限流防带宽滥用。
-        if let Err(resp) = crate::api::rate_limit::check_image_limit(&ip) {
+        if let Err(resp) = crate::api::rate_limit::check_image_limit(&request_ip().await) {
             return *resp;
         }
         // 原始分支也限制大小，避免读取超大文件撑爆内存（M3）。上限 20MB
@@ -751,12 +677,8 @@ pub async fn serve_image(
             Ok(_) => match tokio::fs::read(&file_path).await {
                 Ok(data) => {
                     let ct = content_type(detect_format(&path));
-                    image_response(
-                        Bytes::from(data),
-                        ct,
-                        "public, max-age=31536000, immutable",
-                        &headers,
-                    )
+                    CachedImage::new(Bytes::from(data), ct)
+                        .response("public, max-age=31536000, immutable", &headers)
                 }
                 Err(_) => StatusCode::NOT_FOUND.into_response(),
             },
@@ -765,41 +687,29 @@ pub async fn serve_image(
     }
 
     let cache_key = params.cache_key(&path);
+    const PROCESSED_CACHE_CONTROL: &str = "public, max-age=86400";
     if let Some(cached) = IMAGE_CACHE.get(&cache_key).await {
-        return image_response(
-            cached.data.clone(),
-            cached.content_type,
-            "public, max-age=86400",
-            &headers,
-        );
+        return cached.response(PROCESSED_CACHE_CONTROL, &headers);
     }
 
     if let Some(cached) = read_disk_cache(&cache_key).await {
-        let data = cached.data.clone();
-        let content_type = cached.content_type.clone();
-        let _ = IMAGE_CACHE.insert(cache_key.clone(), cached).await;
-        return image_response(data, content_type, "public, max-age=86400", &headers);
+        IMAGE_CACHE.insert(cache_key, cached.clone()).await;
+        return cached.response(PROCESSED_CACHE_CONTROL, &headers);
     }
 
     // 两层缓存均未命中的每个请求按各自 IP 计费；只合并后续生成，不共享限流错误。
-    if let Err(resp) = crate::api::rate_limit::check_image_limit(&ip) {
+    if let Err(resp) = crate::api::rate_limit::check_image_limit(&request_ip().await) {
         return *resp;
     }
 
     match load_processed_image(&IMAGE_CACHE, &cache_key, path, params).await {
-        Ok(cached) => image_response(
-            cached.data,
-            cached.content_type,
-            "public, max-age=86400",
-            &headers,
-        ),
+        Ok(cached) => cached.response(PROCESSED_CACHE_CONTROL, &headers),
         Err(status) => status.into_response(),
     }
 }
 
 /// 图片尺寸缓存（moka sync）。key = 相对路径如 "2026/06/22/x.webp"。
 /// 用 sync cache 而非 future cache：render_markdown_enhanced 是同步函数，不能 .await。
-#[cfg(feature = "server")]
 static IMAGE_DIMENSIONS_CACHE: LazyLock<SyncCache<String, (u32, u32)>> = LazyLock::new(|| {
     let ttl =
         std::time::Duration::from_secs(crate::config::image_limit().dimensions_cache_ttl_secs);
@@ -811,7 +721,6 @@ static IMAGE_DIMENSIONS_CACHE: LazyLock<SyncCache<String, (u32, u32)>> = LazyLoc
 /// - `rel_path`：相对路径如 "2026/06/22/x.webp"（不含 /uploads/ 前缀和 query）
 /// - 优先查缓存；miss 时读文件、解析 header、写入缓存
 /// - 失败返回 None（调用方回退到不设 aspect-ratio）
-#[cfg(feature = "server")]
 pub fn get_image_dimensions(rel_path: &str) -> Option<(u32, u32)> {
     if let Some(dims) = IMAGE_DIMENSIONS_CACHE.get(rel_path) {
         return Some(dims);
@@ -830,7 +739,6 @@ pub fn get_image_dimensions(rel_path: &str) -> Option<(u32, u32)> {
 }
 
 /// 按扩展名分发：webp 走 zenwebp header，gif/png/jpeg 走 image crate。
-#[cfg(feature = "server")]
 fn read_dimensions_from_bytes(data: &[u8], path: &str) -> Option<(u32, u32)> {
     let ext = std::path::Path::new(path)
         .extension()?
@@ -845,7 +753,7 @@ fn read_dimensions_from_bytes(data: &[u8], path: &str) -> Option<(u32, u32)> {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
     use image::ImageFormat as Fmt;
@@ -1184,60 +1092,49 @@ mod tests {
     fn image_response_and_etag_cases() {
         let data = Bytes::from_static(&[1, 2, 3]);
         let webp = HeaderValue::from_static("image/webp");
-        let ok = image_response(
-            data.clone(),
-            webp.clone(),
-            "public, max-age=86400",
-            &HeaderMap::new(),
-        );
+        let image = CachedImage::new(data.clone(), webp);
+        let ok = image
+            .clone()
+            .response("public, max-age=86400", &HeaderMap::new());
         assert_eq!(ok.status(), StatusCode::OK);
         assert_eq!(ok.headers()[header::CONTENT_TYPE], "image/webp");
         assert_eq!(ok.headers()[header::CACHE_CONTROL], "public, max-age=86400");
-        assert!(ok.headers()[header::ETAG]
-            .to_str()
-            .unwrap()
-            .starts_with('"'));
+        let etag = "\"039058c6f2c0cb492c533b0a4d14ef77\"";
+        assert_eq!(ok.headers()[header::ETAG], etag);
 
-        let etag = etag_for(&data);
         let mut req_headers = HeaderMap::new();
-        req_headers.insert(header::IF_NONE_MATCH, HeaderValue::from_str(&etag).unwrap());
-        let not_mod = image_response(data.clone(), webp, "public, max-age=86400", &req_headers);
-        assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
-        assert_eq!(not_mod.headers()[header::ETAG], etag.as_str());
-        assert_eq!(not_mod.headers()[header::CONTENT_TYPE], "image/webp");
+        for value in [etag.to_owned(), format!("\"old\", W/{etag}"), "*".into()] {
+            req_headers.insert(
+                header::IF_NONE_MATCH,
+                HeaderValue::from_str(&value).unwrap(),
+            );
+            let not_mod = image
+                .clone()
+                .response("public, max-age=86400", &req_headers);
+            assert_eq!(not_mod.status(), StatusCode::NOT_MODIFIED);
+            assert_eq!(not_mod.headers()[header::ETAG], etag);
+            assert_eq!(not_mod.headers()[header::CONTENT_TYPE], "image/webp");
+            assert_eq!(
+                not_mod.headers()[header::CACHE_CONTROL],
+                "public, max-age=86400"
+            );
+            assert_eq!(not_mod.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+        }
+        req_headers.insert(header::IF_NONE_MATCH, HeaderValue::from_static("\"old\""));
         assert_eq!(
-            not_mod.headers()[header::CACHE_CONTROL],
-            "public, max-age=86400"
+            image
+                .response("public, max-age=86400", &req_headers)
+                .status(),
+            StatusCode::OK
         );
 
-        let raw = image_response(
-            data,
-            HeaderValue::from_static("image/jpeg"),
-            "public, max-age=31536000, immutable",
-            &HeaderMap::new(),
-        );
+        let raw = CachedImage::new(data, HeaderValue::from_static("image/jpeg"))
+            .response("public, max-age=31536000, immutable", &HeaderMap::new());
         assert_eq!(raw.status(), StatusCode::OK);
         assert!(raw.headers()[header::CACHE_CONTROL]
             .to_str()
             .unwrap()
             .contains("immutable"));
-
-        assert_eq!(etag_for(b"hello"), etag_for(b"hello"));
-        assert_ne!(etag_for(b"hello"), etag_for(b"world"));
-        for (if_none_match, tag, expected) in [
-            ("\"abc\"", "\"abc\"", true),
-            ("\"abc\"", "\"def\"", false),
-            ("\"abc\", \"def\"", "\"def\"", true),
-            ("\"abc\", \"def\"", "\"ghi\"", false),
-            ("W/\"abc\"", "\"abc\"", true),
-            ("*", "\"anything\"", true),
-        ] {
-            assert_eq!(
-                etag_matches(if_none_match, tag),
-                expected,
-                "{if_none_match} vs {tag}"
-            );
-        }
     }
 
     /// 每个测试用独立的 TEST-NET-3 地址：governor 按 IP 分桶，互不影响，无需 serial。
@@ -1266,10 +1163,10 @@ mod tests {
         IMAGE_CACHE
             .insert(
                 key.clone(),
-                CachedImage {
-                    data: Bytes::from_static(b"cached"),
-                    content_type: HeaderValue::from_static("image/webp"),
-                },
+                CachedImage::new(
+                    Bytes::from_static(b"cached"),
+                    HeaderValue::from_static("image/webp"),
+                ),
             )
             .await;
 

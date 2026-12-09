@@ -19,8 +19,8 @@ import {
   launchBrowser,
   openPage,
   runCli,
-  spaPush,
-  waitHydrated,
+  navigateTo,
+  waitPageReady,
   withPage,
 } from './lib/pw.ts';
 import { runPsqlSync } from './lib/test-env.ts';
@@ -66,9 +66,9 @@ async function setView(page: Playwright.Page, preset: keyof typeof VIEW_PRESETS)
   await page.emulateMedia({ colorScheme: scheme, reducedMotion: motion });
 }
 
-async function gotoHydrated(page: Playwright.Page, route: string) {
+async function gotoReady(page: Playwright.Page, route: string) {
   await page.goto(`${base}${route}`);
-  await waitHydrated(page);
+  await waitPageReady(page);
 }
 
 async function verifyFrontSourceToggle(page: Playwright.Page) {
@@ -129,14 +129,14 @@ async function frontEditing(
   try {
     await withPage(browser, {}, async ({ page: visitor }) => {
       visitor.on('pageerror', (e) => report.errors.push(`visitor: ${e.message}`));
-      await gotoHydrated(visitor, '/notes');
+      await gotoReady(visitor, '/notes');
       assert.equal(await visitor.locator('.notes-compose').count(), 0);
       assert.equal(await visitor.locator('.note-moment-edit, .note-document-actions').count(), 0);
       assert.equal(await visitor.locator('link[href*="admin.css"]').count(), 0);
       pass('visitors get no front-end editing controls or admin styles');
 
       await setView(page, 'desktop-light');
-      await gotoHydrated(page, '/notes');
+      await gotoReady(page, '/notes');
       const box = page.getByLabel('写一条随记');
       await box.fill(`${prefix} 第一条随记`);
       await page.getByLabel('随记标签').fill('回归, 前台');
@@ -176,7 +176,7 @@ async function frontEditing(
 
       const slug = sql(`SELECT slug FROM notes WHERE id=${republished.id}`);
       const retitled = `${prefix} 改过的标题`;
-      await gotoHydrated(page, `/notes/${slug}`);
+      await gotoReady(page, `/notes/${slug}`);
       await btn(page, '编辑').click();
       const title = page.getByLabel('笔记标题');
       await title.waitFor();
@@ -187,7 +187,7 @@ async function frontEditing(
       await editClosed();
       await page.getByText('有未发布的修改', { exact: true }).waitFor();
       assert.notEqual(await page.locator('.note-document-title').textContent(), retitled);
-      await gotoHydrated(visitor, `/notes/${slug}`);
+      await gotoReady(visitor, `/notes/${slug}`);
       assert.notEqual(await visitor.locator('.note-document-title').textContent(), retitled);
       await btn(page, '编辑').click();
       await btn(page, '发布更新').click();
@@ -199,7 +199,7 @@ async function frontEditing(
       await visitor.getByRole('heading', { name: retitled }).waitFor();
       pass('reading page keeps the public version until the in-place edit is published');
 
-      await gotoHydrated(page, '/notes');
+      await gotoReady(page, '/notes');
       await box.fill(`${prefix} 展开的正文`);
       await page.getByRole('button', { name: '展开完整编辑器' }).click();
       const card = page.locator('.note-edit-card');
@@ -261,7 +261,7 @@ async function frontEditing(
         async ({ page: mobile }) => {
           mobile.on('pageerror', (e) => report.errors.push(`mobile: ${e.message}`));
           await setView(mobile, 'mobile-dark');
-          await gotoHydrated(mobile, new URL(page.url()).pathname);
+          await gotoReady(mobile, new URL(page.url()).pathname);
           await btn(mobile, '编辑').tap();
           await verifyFrontSourceToggle(mobile);
           pass('手机前台编辑按钮完整显示，能在富文本和源码之间切换');
@@ -322,7 +322,12 @@ async function batchNotes(page: Playwright.Page, spy: FaultInjector) {
   const act = async (label: string, confirm?: string) => {
     const writesBefore = spy.count('batchactonnotes');
     const response = page.waitForResponse((r) => apiName(r.url()) === 'batchactonnotes');
-    const refreshed = page.waitForResponse((r) => apiName(r.url()) === 'listownednotes' && r.ok());
+    const refreshed = page.waitForResponse(
+      (r) =>
+        r.ok() &&
+        (apiName(r.url()) === 'listownednotes' ||
+          new URL(r.url()).pathname === '/admin/fragments/notes'),
+    );
     await btn(toolbar, label).click();
     if (confirm) {
       const dialog = page.getByRole('alertdialog');
@@ -356,12 +361,15 @@ async function batchNotes(page: Playwright.Page, spy: FaultInjector) {
       );
     }
     await page.goto(`${base}/admin/notes`);
-    const filtered = page.waitForResponse(
-      (r) =>
-        apiName(r.url()) === 'listownednotes' &&
-        r.ok() &&
-        r.request().postDataJSON().filter.query === prefix,
-    );
+    const filtered = page.waitForResponse((response) => {
+      if (!response.ok()) return false;
+      const url = new URL(response.url());
+      if (url.pathname === '/admin/fragments/notes') return url.searchParams.get('q') === prefix;
+      return (
+        apiName(response.url()) === 'listownednotes' &&
+        response.request().postDataJSON().filter.query === prefix
+      );
+    });
     await search.fill(prefix);
     await filtered;
     await selection(0).waitFor();
@@ -593,6 +601,9 @@ async function main() {
   try {
     await page.goto(`${base}/admin/notes/new`);
     await bodyEditor.waitFor();
+    const nativeEditor = (await page.locator('[data-note-editor-initial]').count()) > 0;
+    const goEditor = (route: string) =>
+      nativeEditor ? page.goto(`${base}${route}`) : navigateTo(page, route);
     await titleInput.fill('第一版');
     await bodyEditor.fill('正文保持私密');
     await saved(page);
@@ -619,10 +630,10 @@ async function main() {
     failEditorLoad.resolve();
     const retryEditor = btn(page, '重新加载');
     await retryEditor.waitFor();
-    await loading.waitFor({ state: 'detached' });
+    await loading.waitFor({ state: 'hidden' });
     await retryEditor.click();
     await bodyEditor.waitFor();
-    await loading.waitFor({ state: 'detached' });
+    await loading.waitFor({ state: 'hidden' });
     assert.equal(await bodyEditor.innerText(), '正文保持私密');
     pass('笔记正文加载时显示骨架，加载失败后可重试并恢复正文');
 
@@ -674,7 +685,7 @@ async function main() {
     await dialog.locator('.md-content').getByText('正文保持私密', { exact: true }).waitFor();
     await shot(page, 'notes-desktop-history');
     await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'detached' });
+    await dialog.waitFor({ state: 'hidden' });
     assert(await preview.evaluate((el) => el === document.activeElement));
     assert.equal(await titleInput.inputValue(), '只修改工作稿');
     assert.equal(await bodyEditor.textContent(), '工作稿的新正文');
@@ -722,7 +733,7 @@ async function main() {
     assert.equal(await titleInput.inputValue(), '本地冲突内容');
     pass('reload offers and restores the unsaved session draft');
 
-    await spaPush(page, `/admin/notes/edit/${id}`);
+    await goEditor(`/admin/notes/edit/${id}`);
     await bodyEditor.waitFor();
     for (const preset of ['desktop-dark', 'mobile-light'] as const) {
       await setView(page, preset);
@@ -732,7 +743,7 @@ async function main() {
     const leavingSave = page.waitForRequest((r) => isApi(r, 'savenote'));
     await titleInput.fill('离开旧笔记时的请求');
     await leavingSave;
-    await spaPush(page, '/admin/notes/new');
+    await goEditor('/admin/notes/new');
     await page.waitForURL('**/admin/notes/new');
     await bodyEditor.waitFor();
     await page.waitForTimeout(1000);

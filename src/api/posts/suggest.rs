@@ -3,47 +3,44 @@
 //! 与全文搜索不同：只匹配标题、摘要与标签名，最多返回 8 条，按「标题命中 >
 //! 摘要命中 > 标签命中」再按发布时间排序。面板逐字查询，所以另配一档宽松限流
 //! （见 `rate_limit::check_suggest_limit`），结果写入短 TTL 缓存，并随文章写操作失效。
-//! Leptos server function，注册在 `/api` 路径下。
+//! Axum 提供 `/api/suggest_posts`，旧浏览器继续调用同一端点。
 
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 
 use super::types::PostSuggestionResponse;
-#[cfg(feature = "server")]
 use super::types::{PostSuggestion, SUGGESTION_LIMIT};
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 查询长度上限：超出时视为无效查询，直接返回空。
-#[cfg(feature = "server")]
 const MAX_QUERY_CHARS: usize = 100;
 
-/// 文章建议的 SQL：`$1` 为已转义 LIKE 通配符的查询词。
-#[cfg(feature = "server")]
-const SUGGEST_SQL: &str = "SELECT p.slug, p.title, p.summary, p.published_at,
-        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags,
-        CASE
-            WHEN p.title ILIKE '%' || $1 || '%' ESCAPE '\\' THEN 0
-            WHEN COALESCE(p.summary, '') ILIKE '%' || $1 || '%' ESCAPE '\\' THEN 1
-            ELSE 2
-        END AS rank
-     FROM posts p
-     LEFT JOIN post_tags pt ON p.id = pt.post_id
-     LEFT JOIN tags t ON pt.tag_id = t.id
-     WHERE p.status = 'published' AND p.deleted_at IS NULL
-       AND (p.title ILIKE '%' || $1 || '%' ESCAPE '\\'
-            OR COALESCE(p.summary, '') ILIKE '%' || $1 || '%' ESCAPE '\\'
-            OR EXISTS (
-                SELECT 1 FROM post_tags pt2 JOIN tags t2 ON t2.id = pt2.tag_id
-                WHERE pt2.post_id = p.id AND t2.name ILIKE '%' || $1 || '%' ESCAPE '\\'))
-     GROUP BY p.id
-     ORDER BY rank, p.published_at DESC NULLS LAST
-     LIMIT $2";
+/// 分别从文章和标签找到候选，再只为最终入选的文章加载完整标签。
+/// `$1` 是已转义 LIKE 通配符并包裹 `%` 的查询模式。
+const SUGGEST_SQL: &str = "WITH matches AS (
+        SELECT id, CASE WHEN title ILIKE $1 ESCAPE '\\' THEN 0 ELSE 1 END AS rank
+        FROM posts
+        WHERE status = 'published' AND deleted_at IS NULL
+          AND (title ILIKE $1 ESCAPE '\\' OR summary ILIKE $1 ESCAPE '\\')
+        UNION ALL
+        SELECT pt.post_id, 2
+        FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
+        WHERE t.name ILIKE $1 ESCAPE '\\'
+     ), picks AS (
+        SELECT p.id, MIN(m.rank) AS rank
+        FROM matches m JOIN posts p ON p.id = m.id
+        WHERE p.status = 'published' AND p.deleted_at IS NULL
+        GROUP BY p.id
+        ORDER BY rank, p.published_at DESC NULLS LAST, p.id
+        LIMIT $2
+     )
+     SELECT p.slug, p.title, p.summary, p.published_at,
+        ARRAY(SELECT t.name FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
+              WHERE pt.post_id = p.id ORDER BY t.name) AS tags
+     FROM picks JOIN posts p ON p.id = picks.id
+     ORDER BY picks.rank, p.published_at DESC NULLS LAST, p.id";
 
 /// 执行建议查询（不经缓存与限流），供接口与数据库回归测试共用。
-#[cfg(feature = "server")]
 pub(crate) async fn query_suggestions(
     client: &deadpool_postgres::Client,
     query: &str,
@@ -52,9 +49,9 @@ pub(crate) async fn query_suggestions(
     if q.is_empty() || q.chars().count() > MAX_QUERY_CHARS {
         return Ok(Vec::new());
     }
-    let escaped = crate::utils::server::escape_like_pattern(q);
+    let pattern = format!("%{}%", crate::utils::server::escape_like_pattern(q));
     let rows = client
-        .query(SUGGEST_SQL, &[&escaped, &SUGGESTION_LIMIT])
+        .query(SUGGEST_SQL, &[&pattern, &SUGGESTION_LIMIT])
         .await
         .map_err(AppError::query)?;
     Ok(rows
@@ -69,15 +66,14 @@ pub(crate) async fn query_suggestions(
         .collect())
 }
 
-/// 搜索面板的文章建议。
-///
-/// 空查询或超长查询返回空结果；被限流时同样返回空，让面板保留上一次结果。
-#[server(SuggestPosts, endpoint = "suggest_posts", input = leptos::server_fn::codec::Json)]
-pub async fn suggest_posts(query: String) -> Result<PostSuggestionResponse, ApiError> {
+pub(crate) async fn suggest_posts_request(
+    headers: Option<&http::HeaderMap>,
+    query: String,
+) -> Result<PostSuggestionResponse, ApiError> {
     use crate::api::rate_limit;
 
-    if let Some(headers) = crate::request_ctx::request_headers() {
-        let ip = rate_limit::get_client_ip(&headers).await;
+    if let Some(headers) = headers {
+        let ip = rate_limit::get_client_ip(headers).await;
         if rate_limit::check_suggest_limit(&ip).is_err() {
             return Ok(PostSuggestionResponse { posts: Vec::new() });
         }
@@ -97,7 +93,7 @@ pub async fn suggest_posts(query: String) -> Result<PostSuggestionResponse, ApiE
     Ok(PostSuggestionResponse { posts })
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -109,15 +105,7 @@ mod tests {
     }
 
     async fn suggestions_rank_and_filter_impl() {
-        let _guard = crate::db::TEST_DATABASE_LOCK.lock().await;
-        let mut client = get_conn().await.unwrap();
-        let database: String = client
-            .query_one("SELECT current_database()", &[])
-            .await
-            .unwrap()
-            .get(0);
-        assert_eq!(database, "ygg_mcp_test", "requires isolated test database");
-        crate::db::migrate::run_on_conn(&mut client).await.unwrap();
+        let (_guard, client) = crate::db::fresh_db("ygg_mcp_test", "").await;
         client
             .batch_execute(
                 "TRUNCATE users RESTART IDENTITY CASCADE;
@@ -129,11 +117,14 @@ mod tests {
                      (1,'执行器','by-summary','谈谈 waker 的唤醒','正文','published','2026-03-01'),
                      (1,'调度笔记','by-tag','无关摘要','正文','published','2026-05-01'),
                      (1,'Waker 草稿','draft','未发布','正文','draft',NULL),
+                     (1,'Waker 回收站','deleted',NULL,'正文','published','2026-06-01'),
                      (1,'完成度 100%','percent','含百分号','正文','published','2025-12-01');
-                 INSERT INTO tags(name) VALUES ('suggest-waker');
+                 UPDATE posts SET deleted_at = NOW() WHERE slug = 'deleted';
+                 INSERT INTO tags(name) VALUES ('suggest-waker'), ('suggest-waker-alt'), ('suggest-z');
                  INSERT INTO post_tags(post_id, tag_id)
                      SELECT p.id, t.id FROM posts p, tags t
-                     WHERE p.slug = 'by-tag' AND t.name = 'suggest-waker';",
+                     WHERE (p.slug = 'by-tag' AND t.name LIKE 'suggest-%')
+                        OR (p.slug IN ('by-title', 'draft', 'deleted') AND t.name = 'suggest-waker');",
             )
             .await
             .unwrap();
@@ -142,7 +133,10 @@ mod tests {
             |posts: Vec<PostSuggestion>| posts.into_iter().map(|p| p.slug).collect::<Vec<_>>();
         // 标题命中优先，其次摘要，最后标签；草稿不出现，大小写不敏感。
         let found = query_suggestions(&client, "waker").await.unwrap();
-        assert_eq!(found[2].tags, vec!["suggest-waker".to_string()]);
+        assert_eq!(
+            found[2].tags,
+            ["suggest-waker", "suggest-waker-alt", "suggest-z"]
+        );
         assert_eq!(slugs(found), ["by-title", "by-summary", "by-tag"]);
         // LIKE 通配符按字面匹配。
         assert_eq!(
@@ -165,7 +159,6 @@ mod tests {
 }
 
 /// 404 页「也许你在找」：从地址里拆出的词。
-#[cfg_attr(not(feature = "server"), allow(dead_code))]
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PathRecommendations {
     /// 参与匹配的词（去掉了路由前缀、数字与过短的片段）。
@@ -174,18 +167,15 @@ pub struct PathRecommendations {
 }
 
 /// 404 推荐最多列出的文章数。
-#[cfg(feature = "server")]
 const PATH_RECOMMEND_LIMIT: i64 = 3;
 
 /// 地址里不代表内容的段：路由前缀与常见文件名。
-#[cfg(any(feature = "server", test))]
 const ROUTE_WORDS: [&str; 10] = [
     "post", "posts", "page", "tags", "tag", "notes", "book", "about", "index", "html",
 ];
 
 /// 把地址拆成用于匹配的词：按 `/ - _ .` 与空白切分，解码百分号编码，
 /// 去掉路由前缀、纯数字与不足两个字符的片段，最多保留 5 个、去重。
-#[cfg(any(feature = "server", test))]
 fn path_words(path: &str) -> Vec<String> {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let decoded = percent_decode(path);
@@ -208,7 +198,6 @@ fn path_words(path: &str) -> Vec<String> {
 }
 
 /// 解码 `%XX`；不是合法 UTF-8 时退回原文。
-#[cfg(any(feature = "server", test))]
 fn percent_decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -232,7 +221,6 @@ fn percent_decode(text: &str) -> String {
 
 /// 按地址里的词匹配已发布文章的标题与 slug，命中词多的排前，最多 3 篇。
 /// 地址里没有可用的词时不查询。公开接口，结果不缓存（只在 404 时调用）。
-#[server(RecommendForPath, endpoint = "recommend_for_path", input = leptos::server_fn::codec::Json)]
 pub async fn recommend_for_path(path: String) -> Result<PathRecommendations, ApiError> {
     let words = path_words(&path);
     if words.is_empty() {

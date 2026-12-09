@@ -1,14 +1,9 @@
 //! 后台统计接口：侧栏导航项右侧的数量。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
-use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 侧栏数量。
@@ -24,19 +19,20 @@ pub struct AdminNavCounts {
     pub pending_comments: i64,
 }
 
-/// 获取侧栏数量。需要 admin 权限。
-#[server(GetAdminNavCounts, endpoint = "get_admin_nav_counts", input = leptos::server_fn::codec::Json)]
-pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
-    crate::api::auth::get_current_admin_user().await?;
+pub(crate) async fn load_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
     let stats = crate::api::posts::load_post_stats().await?;
+    load_admin_nav_counts_for(stats.total).await
+}
 
+/// 文章页已经读取文章统计时，复用同一份总数。
+pub(crate) async fn load_admin_nav_counts_for(posts: i64) -> Result<AdminNavCounts, ApiError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let row = client
         .query_one(
             "SELECT
-                (SELECT COUNT(*) FROM assets) AS assets,
-                (SELECT COUNT(*) FROM comments
-                  WHERE deleted_at IS NULL AND status IN ('pending', 'approved')) AS comments",
+                    (SELECT COUNT(*) FROM assets) AS assets,
+                    (SELECT COUNT(*) FROM comments
+                      WHERE deleted_at IS NULL AND status IN ('pending', 'approved')) AS comments",
             &[],
         )
         .await
@@ -59,7 +55,7 @@ pub async fn get_admin_nav_counts() -> Result<AdminNavCounts, ApiError> {
     };
 
     Ok(AdminNavCounts {
-        posts: stats.total,
+        posts,
         assets: row.get("assets"),
         comments: row.get("comments"),
         pending_comments,

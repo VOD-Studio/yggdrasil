@@ -1,5 +1,4 @@
 //! 启动期一次性加载的进程级配置（Tier B：重启生效）。
-#![cfg(any(feature = "server", test))]
 
 use crate::models::settings::{
     ImageLimitSettings, RateLimitSettings, RunnerSettings, SsrCacheSettings, WebpSettings,
@@ -11,7 +10,6 @@ macro_rules! tier_b_config {
         $(
             static $static_name: OnceLock<$ty> = OnceLock::new();
 
-            #[cfg(feature = "server")]
             pub fn $setter(cfg: $ty) {
                 if $static_name.set(cfg).is_err() {
                     tracing::warn!(concat!($label, " config already initialized, ignoring subsequent set"));
@@ -51,14 +49,12 @@ tier_b_config!(
     (RUNNER_CFG, set_runner, runner, RunnerSettings, "runner"),
 );
 
-#[cfg(feature = "server")]
 pub static MAX_IMAGE_DIMENSION: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
     let val = image_limit().max_dimension;
     tracing::info!("Image dimension limit loaded from DB: {}", val);
     val
 });
 
-#[cfg(feature = "server")]
 pub static MAX_IMAGE_PIXELS: std::sync::LazyLock<u32> = std::sync::LazyLock::new(|| {
     let val = image_limit().max_pixels.min(u32::MAX as u64) as u32;
     tracing::info!("Image pixel limit loaded from DB: {}", val);

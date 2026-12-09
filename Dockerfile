@@ -86,14 +86,10 @@ RUN if [ "$CN_MIRROR" = "true" ]; then \
 
 WORKDIR /build
 
-# 独立文档出口共用 Bun 与宿主 Rust，WASM 工具只装到应用构建阶段。
+# 独立文档出口共用 Bun 与宿主 Rust。
 FROM doc-toolchain AS toolchain
 
-# Release WASM is compiled with a pinned nightly (-Zbuild-std, panic=immediate-abort;
-# see WASM_NIGHTLY in the Makefile). Keep this ARG in sync with that variable.
-ARG WASM_NIGHTLY=nightly-2026-12-02
-
-# 服务端按构建器架构使用对应的 musl 标准库，WASM 使用固定 nightly。
+# 服务端按构建器架构使用对应的 musl 标准库。
 RUN ARCH="$(dpkg --print-architecture)" \
     && case "$ARCH" in \
         amd64) MUSL_TARGET=x86_64-unknown-linux-musl  ;; \
@@ -104,12 +100,7 @@ RUN ARCH="$(dpkg --print-architecture)" \
         export RUSTUP_DIST_SERVER="${RS_PROXY}" \
         && export RUSTUP_UPDATE_ROOT="${RS_PROXY}/rustup"; \
     fi \
-    && rustup target add "$MUSL_TARGET" \
-    && rustup toolchain install "$WASM_NIGHTLY" --profile minimal \
-        --component rust-src --target wasm32-unknown-unknown
-
-# --- cargo-leptos: 前端构建（wasm-bindgen、分包、CSS）。版本与 Makefile 同步。 ---
-RUN cargo install cargo-leptos --version 0.3.13 --locked
+    && rustup target add "$MUSL_TARGET"
 
 # --- cargo-chef: 用于把 Rust 依赖编译与源码编译分离成独立的 Docker 层。
 # 改一行 .rs 不再触发 576 个依赖的全量重编。CI 端用 GHA cache (type=gha)
@@ -155,8 +146,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # 跨 run 持久化 cooker 层——改一行 .rs 时,依赖编译从 ~10min 降到 ~0s,只编 app(~2min)。
 #
 # cook 必须用与最终 cargo build 完全相同的 target/features/rustflags,
-# 否则产物目录不匹配、缓存形同虚设。这里镜像后端(server musl release),
-# WASM 前端走 cargo-leptos 不经 cargo-chef(它另走 wasm32 target)。
+# 以便正式 musl 构建直接复用编译缓存。
 FROM toolchain AS builder
 COPY --from=planner /build/recipe.json recipe.json
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
@@ -169,13 +159,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     esac \
     && export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     && export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
-    && export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static --cfg erase_components" \
+    && export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" \
     && cargo chef cook --release --locked --target "$MUSL_TARGET" --recipe-path recipe.json
-# 不再 cook host(dev) target: 下方 cargo doc 用 --no-deps(不编依赖),host cook 无服务对象;
-# 且 cargo-chef 0.1.77 在 host cook 的 skeleton 模式下对 archmage-macros 等 proc-macro
-# 报 "target does not support these crate types"(0.8.2 CI 实证,amd64/arm64 runner 均挂此)。
-# server 依赖已由上方 musl release cook 完整预热;cargo doc 走正常 cargo 流程按需自编
-# proc-macro(host),不触发 cargo-chef 该 bug。
 
 # 只复制发布安装需要的清单与补丁，依赖层可跨源码改动复用。
 COPY libs/package.json libs/bunfig.toml libs/bun.lock libs/
@@ -191,6 +176,9 @@ RUN cd libs && bun install --frozen-lockfile --omit=dev
 # Copy the rest of the source tree and build everything. 依赖已由 cooker 编好,
 # 此后的 cargo build/doc 只增量编译 app 代码。
 COPY . .
+
+# 先生成前端文件，再注入每次提交都会变化的元数据。发布清单仍记录准确版本。
+RUN bun scripts/check-build.ts make build-assets RELEASE_LIBS_READY=1
 
 # Build-time git info, injected by the caller via --build-arg. `.dockerignore`
 # excludes `.git/`, so build.rs can't run `git` inside the container — these
@@ -212,35 +200,13 @@ ENV YGG_BUILD_GIT_DESCRIBE=${YGG_BUILD_GIT_DESCRIBE}
 ENV YGG_BUILD_GIT_HASH=${YGG_BUILD_GIT_HASH}
 ENV YGG_BUILD_GIT_COMMIT_DATE=${YGG_BUILD_GIT_COMMIT_DATE}
 
-# Build the JS libs, syntax-highlight CSS, KaTeX CSS + fonts and site CSS
-# stylesheet. These steps produce the contents of the public/ directory.
-# Shared with make build / build-linux via the build-assets target, so the
-# pipeline cannot drift (katex-css was once missing here, which left math
-# rendering as bare spans without KaTeX fonts).
-RUN make build-assets RELEASE_LIBS_READY=1
-
-# 用 cargo-leptos 构建分包前端（wasm/js/css → target/site，hash.txt → target/release）。
-# make build-frontend 使用固定 nightly + build-std（见 Makefile 的 LEPTOS_WASM_ENV）。
-# 服务端由下方的 plain cargo 以 musl 目标构建。
-# --mount 缓存 wasm32 的 cargo registry/git/target：前端构建不经 cargo-chef，
-# 改一行 .rs 也会全量重下重编 ~400 个 wasm 依赖；mount 让它们跨 build 持久化。
-# cache mount 只在本 RUN 期间存在，因此 hash.txt 在同一 RUN 内先拷到 /build/hash.txt，
-# 再由 build-release.ts 把 target/site 与 hash.txt 装配进 /build/dist。
-# 与 cook/cargo build 的 server musl 产物互不干扰——后者在镜像层 /build/target，
-# 本 RUN 的 cache 卷覆盖该路径但只装 wasm32 子目录与站点产物。
-ARG WASM_FRONTEND_JOBS=2
-RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
-    --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
-    --mount=type=cache,target=/build/target,sharing=locked \
-    make build-frontend && \
-    cp target/release/hash.txt /build/hash.txt && \
-    bun scripts/build-release.ts --out /build/dist --hash /build/hash.txt
+RUN bun scripts/build-release.ts --out /build/dist
 
 # 与本地发布共用预压缩规则；查找或压缩失败时立即终止构建。
 RUN --mount=type=cache,id=ygg-precompress,target=/build/target/precompress-cache \
     make precompress RELEASE_OUT=/build/dist
 
-# 校验发布产物：清单摘要、hash.txt 指向的产物、分包清单闭包与 .br 旁车。
+# 校验发布清单与预压缩资源。
 RUN bun scripts/build-release.ts --verify --out /build/dist
 
 # Build the server as a fully static musl binary, **natively for the buildx
@@ -259,8 +225,8 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     esac \
     && export CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
     && export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=musl-gcc \
-    && export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static --cfg erase_components" \
-    && cargo build --release --locked --target "$MUSL_TARGET" --bin yggdrasil
+    && export RUSTFLAGS="-C target-feature=+crt-static -C relocation-model=static" \
+    && bun scripts/check-build.ts cargo build --release --locked --target "$MUSL_TARGET" --bin yggdrasil
 
 # Ensure the uploads/backups directories exist for runtime. backups/ holds DB
 # dump files written by the backup feature; without a nobody-owned dir here the
@@ -285,7 +251,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,target=/usr/local/cargo/git,sharing=locked \
     --mount=type=cache,id=rustdoc-target-${TARGETARCH},target=/build/doc-target,sharing=locked \
     --mount=type=cache,id=ygg-precompress,target=/build/target/precompress-cache \
-    make doc-release DOC_TARGET_DIR=doc-target DOC_OUT=dist-doc/doc
+    bun scripts/check-build.ts make doc-release DOC_TARGET_DIR=doc-target DOC_OUT=dist-doc/doc
 
 FROM scratch AS rustdoc
 COPY --from=doc-builder /build/dist-doc/doc /doc
@@ -308,15 +274,13 @@ WORKDIR /app
 # Copy the static musl server binary and the bundled public assets.
 COPY --from=builder --chown=65534:65534 /build/server /app/server
 COPY --from=builder --chown=65534:65534 /build/dist/public /app/public
-# 服务端启动时从可执行文件同目录读取 hash.txt，校验前端产物与二进制配套。
-COPY --from=builder --chown=65534:65534 /build/dist/hash.txt /app/hash.txt
 COPY --from=builder --chown=65534:65534 /build/uploads /app/uploads
 COPY --from=builder --chown=65534:65534 /build/backups /app/backups
 
 # The app checks for DATABASE_URL on startup even though this image is intended
 # to run without a real database. A placeholder is enough to let the server boot.
 ENV DATABASE_URL=postgres://postgres:postgres@localhost:5432/yggdrasil
-ENV LEPTOS_SITE_ROOT=/app/public
+ENV YGG_SITE_ROOT=/app/public
 ENV IP=0.0.0.0
 ENV PORT=3000
 ENV RUST_LOG=info

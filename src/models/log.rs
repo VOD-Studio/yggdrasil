@@ -1,10 +1,8 @@
-//! 运行日志查看器的共享 DTO（server / wasm 双目标）。
+//! 运行日志查看器在历史查询和实时流中使用的数据结构。
 //!
 //! `LogEntry` 同时用于历史查询（`get_logs` 分页）与 SSE 实时事件
 //! （`/api/logs/stream` 的 `log` 事件负载；实时事件尚未落库，`id` 恒为 0）。
 
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -13,16 +11,12 @@ pub const DEFAULT_LOGS_RETENTION_DAYS: i32 = 7;
 /// 默认日志最大行数：超出后按 id 从新到旧裁剪。
 pub const DEFAULT_LOGS_MAX_ROWS: i32 = 100_000;
 /// 保留天数下限（天）。
-#[cfg(feature = "server")]
 pub const MIN_LOGS_RETENTION_DAYS: i32 = 1;
 /// 保留天数上限（天）。防止误填超大值导致永不清理。
-#[cfg(feature = "server")]
 pub const MAX_LOGS_RETENTION_DAYS: i32 = 90;
 /// 最大行数下限。防止误填过小值把日志表裁空。
-#[cfg(feature = "server")]
 pub const MIN_LOGS_MAX_ROWS: i32 = 1_000;
 /// 最大行数上限。防止误填超大值导致表无限增长。
-#[cfg(feature = "server")]
 pub const MAX_LOGS_MAX_ROWS: i32 = 1_000_000;
 
 /// 单条日志记录。
@@ -31,7 +25,6 @@ pub struct LogEntry {
     /// 数据库主键（按 id 游标分页）。SSE 实时事件尚未落库，恒为 0。
     pub id: i64,
     /// 事件捕获时刻（UTC）。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub ts: DateTime<Utc>,
     /// 级别大写：ERROR / WARN / INFO / DEBUG / TRACE。
     pub level: String,
@@ -72,13 +65,11 @@ impl Default for LogSettings {
 
 impl LogSettings {
     /// 将保留天数钳制到合法范围 [MIN, MAX]。
-    #[cfg(feature = "server")]
     pub fn clamp_retention(days: i32) -> i32 {
         days.clamp(MIN_LOGS_RETENTION_DAYS, MAX_LOGS_RETENTION_DAYS)
     }
 
     /// 将最大行数钳制到合法范围 [MIN, MAX]。
-    #[cfg(feature = "server")]
     pub fn clamp_max_rows(rows: i32) -> i32 {
         rows.clamp(MIN_LOGS_MAX_ROWS, MAX_LOGS_MAX_ROWS)
     }

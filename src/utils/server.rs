@@ -1,10 +1,24 @@
-//! 服务端共享工具（仅 `feature = "server"` 编译）。
+//! 服务端共享工具。
 //!
 //! 集中跨模块重复的服务端常量与工具函数（issue #7 重复常量去重）。
 
-#![cfg(feature = "server")]
-
+use http::{header, HeaderMap, HeaderValue};
 use sha2::{Digest, Sha256};
+
+/// 以弱比较判断请求的 If-None-Match 是否匹配已有响应的 ETag。
+pub(crate) fn matches_if_none_match(request: &HeaderMap, etag: &HeaderValue) -> bool {
+    let etag = etag.to_str().unwrap_or_default();
+    let opaque = etag.strip_prefix("W/").unwrap_or(etag);
+    request
+        .get(header::IF_NONE_MATCH)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| {
+            value.split(',').any(|tag| {
+                let tag = tag.trim();
+                tag == "*" || tag.strip_prefix("W/").unwrap_or(tag) == opaque
+            })
+        })
+}
 
 /// 明文 token / 任意字符串 → SHA-256 hex。
 ///

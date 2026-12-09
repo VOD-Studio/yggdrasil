@@ -5,14 +5,13 @@ import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { brotliCompress, constants } from 'node:zlib';
+import { needsBrotliSidecar } from './lib/brotli-assets.ts';
 
 const root = process.argv[2];
 if (!root) {
   throw new Error('用法：bun scripts/precompress.ts <发布站点目录>');
 }
 
-// 图片与字体已有压缩，.d.ts 和调试映射也无需生成旁车。
-const asset = /\.(?:js|css|wasm|svg|html|json|xml|webmanifest)$/;
 const directories = [root];
 const files: string[] = [];
 for (const dir of directories) {
@@ -20,7 +19,7 @@ for (const dir of directories) {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) {
       directories.push(path);
-    } else if (entry.isFile() && asset.test(entry.name)) {
+    } else if (entry.isFile() && needsBrotliSidecar(entry.name)) {
       files.push(path);
     }
   }
@@ -63,7 +62,9 @@ function cachedCompression(data: Buffer): Promise<Buffer> {
   const hash = new Bun.CryptoHasher('sha256').update(data).digest('hex');
   const active = inFlight.get(hash);
   if (active) return active;
-  const work = readOrCompress(join(cacheDir, `${hash}.br`), data).finally(() => inFlight.delete(hash));
+  const work = readOrCompress(join(cacheDir, `${hash}.br`), data).finally(() =>
+    inFlight.delete(hash),
+  );
   inFlight.set(hash, work);
   return work;
 }

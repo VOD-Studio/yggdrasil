@@ -1,5 +1,3 @@
-#![cfg(feature = "server")]
-
 //! mhchem 化学公式转译器：把 `\ce{...}` / `\pu{...}` 预转译为标准 LaTeX，
 //! 再交给 katex 渲染。
 //!

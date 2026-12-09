@@ -1,0 +1,60 @@
+{% extends "layouts/admin_shell.html" %}
+{% import "components/icons.html" as icons %}
+{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "components/feedback/load_error.html" as error %}
+
+{% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
+{% block admin_main %}
+<div class="admin-comments" data-comment-admin>
+    <div class="admin-page-head"><div><h1>评论</h1><p data-comment-summary>{{ panel.info() }}</p></div></div>
+    <div class="admin-toolbar">
+        <div class="segmented-wrap">
+            <div class="segmented" role="tablist" aria-label="评论状态" data-comment-tabs>
+                <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
+                {% for (value, label, count) in panel.tabs %}
+                <button type="button" class="segmented-item" role="tab" data-status="{{ value }}" {% if panel.status.as_str() == *value %}aria-selected="true" data-active="true" tabindex="0"{% else %}aria-selected="false" tabindex="-1"{% endif %}>
+                    <span class="segmented-label">{{ label }}</span><span class="segmented-count" {% if panel.failed %}hidden{% endif %}>{{ count }}</span>
+                </button>
+                {% endfor %}
+            </div>
+        </div>
+        <span class="ygg-cb" {% if panel.rows.is_empty() %}hidden{% endif %}><input type="checkbox" aria-label="选择本页全部评论" data-comment-select-all><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+    </div>
+    {{ panel|safe }}
+    <div class="batch-bar" role="toolbar" aria-label="批量操作" data-comment-batch hidden>
+        <span class="batch-bar-count">已选 0 条</span>
+        <button type="button" class="btn btn-sm btn-ghost" data-comment-bulk="approved">通过</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-comment-bulk="spam">标为垃圾</button>
+        <button type="button" class="btn btn-sm btn-ghost batch-bar-danger" data-comment-bulk="trash">移到回收站</button>
+        <button type="button" class="btn btn-sm btn-ghost" data-comment-bulk="restore" hidden>恢复</button>
+        <span class="batch-bar-sep" aria-hidden="true"></span>
+        <span class="tooltip-wrap">
+            <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="取消选择" data-comment-action="clear">{{ icons::icon(crate::components::ui::IconName::X, 16) }}</button>
+            <span class="tooltip" role="tooltip" data-placement="top" data-align="center">取消选择</span>
+        </span>
+    </div>
+    <template data-comment-reply>
+        <form class="composer composer-sm admin-comment-reply">
+            <textarea class="composer-input" rows="2"></textarea>
+            <button class="composer-send" type="submit" aria-label="发送回复" disabled>{{ icons::icon(crate::components::ui::IconName::Send, 16) }}</button>
+        </form>
+    </template>
+    <template data-comment-error>{{ error::load_error("评论加载失败", "") }}</template>
+    <template data-comment-skeleton>
+        <div class="admin-panel admin-comment-list" aria-hidden="true">
+            {% for _ in 0..5 %}
+            <div class="admin-comment">
+                <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:1rem;--skeleton-radius:0.25rem"></div>
+                <div class="skeleton" style="--skeleton-height:30px;--skeleton-width:30px;--skeleton-radius:9999px"></div>
+                <div class="admin-comment-body">
+                    <div class="skeleton" style="--skeleton-height:0.875rem;--skeleton-width:10rem;--skeleton-radius:0.25rem"></div>
+                    <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:calc(4 / 5 * 100%);--skeleton-radius:0.25rem;--skeleton-margin-top:0.625rem"></div>
+                    <div class="skeleton" style="--skeleton-height:0.75rem;--skeleton-width:12rem;--skeleton-radius:0.25rem;--skeleton-margin-top:0.75rem"></div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </template>
+    {{ toasts::toasts() }}
+</div>
+{% endblock %}

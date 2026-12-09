@@ -1,26 +1,15 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
 use crate::api::error::ApiError;
 use crate::models::settings::RunnerSettings;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
-#[cfg(feature = "server")]
 use crate::models::settings as m;
 
-#[cfg(feature = "server")]
 fn parse_allow_network(value: &str) -> bool {
     let value = value.to_lowercase();
     value == "true" || value == "1" || value == "yes"
 }
 
-#[cfg(feature = "server")]
 macro_rules! runner_numeric_ops {
     ($(($field:ident : $ty:ty, $db:literal, $env:literal, $def:expr, $clamp:path, $exp:literal)),+ $(,)?) => {
         /// 启动时用 `CODE_RUNNER_*` 环境变量播种代码运行器配置。
@@ -62,6 +51,7 @@ macro_rules! runner_numeric_ops {
             })
         }
 
+        #[allow(clippy::too_many_arguments)]
         async fn save_runner_settings(
             client: &tokio_postgres::Client,
             allow_network: bool,
@@ -88,7 +78,6 @@ macro_rules! runner_numeric_ops {
     };
 }
 
-#[cfg(feature = "server")]
 runner_numeric_ops! {
     (max_concurrent: u32, "runner_max_concurrent", "CODE_RUNNER_MAX_CONCURRENT", m::DEFAULT_RUNNER_MAX_CONCURRENT, RunnerSettings::clamp_max_concurrent, "正整数"),
     (max_cpu_cores: f64, "runner_max_cpu_cores", "CODE_RUNNER_MAX_CPU_CORES", m::DEFAULT_RUNNER_MAX_CPU_CORES, RunnerSettings::clamp_max_cpu_cores, "浮点数"),
@@ -101,16 +90,18 @@ runner_numeric_ops! {
 }
 
 /// 读取代码运行器配置（面板用）。
-#[server(GetRunnerSettings, endpoint = "get_runner_settings", input = leptos::server_fn::codec::Json)]
-pub async fn get_runner_settings() -> Result<RunnerSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn get_runner_settings_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<RunnerSettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
     Ok(load_runner_settings(&client).await?)
 }
 
 /// 更新代码运行器配置（修改后需重启进程生效）。
-#[server(UpdateRunnerSettings, endpoint = "update_runner_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_runner_settings(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn update_runner_settings_request(
+    headers: Option<&http::HeaderMap>,
     allow_network: bool,
     max_concurrent: u32,
     max_cpu_cores: f64,
@@ -122,7 +113,7 @@ pub async fn update_runner_settings(
     task_ttl_secs: u32,
     languages: Option<String>,
 ) -> Result<RunnerSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let settings = save_runner_settings(
         &client,
@@ -142,7 +133,7 @@ pub async fn update_runner_settings(
     Ok(settings)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::parse_allow_network;
 

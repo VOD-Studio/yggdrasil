@@ -14,9 +14,6 @@ pub mod friend_link;
 /// 运行日志查看器的共享 DTO。
 pub mod log;
 /// MCP 服务器访问令牌模型与作用域枚举。
-/// allow(dead_code)：`McpToken` 的 `user_id`/`token_enc`/`token_hash` 在任何构建下都没有
-/// 读取方；WASM 构建里 `McpToken`、`TokenScope::from_db`/`grants` 也只有服务端调用方。
-#[allow(dead_code)]
 pub mod mcp_token;
 /// 随记、主题笔记、版本与笔记本。
 pub mod note;
@@ -26,9 +23,6 @@ pub mod post;
 pub mod public_note;
 /// 公开阅读页的精简传输模型。
 pub mod public_post;
-/// 浏览器端 `DateTime<Utc>` 的严格 RFC 3339 反序列化（不带 chrono 通用解析器）。
-#[cfg(any(target_arch = "wasm32", test))]
-pub mod rfc3339;
 /// 回收站与站点配置模型。
 pub mod settings;
 /// 分享图的展示内容与图片地址版本号。

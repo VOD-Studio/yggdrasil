@@ -1,7 +1,5 @@
 //! WebP 编解码模块。
 //!
-//! 本模块仅在 `server` feature 启用时编译。
-//!
 //! ## `zenwebp` 与 `image` crate 的分工
 //!
 //! - `image` crate：负责通用图像格式（JPEG、PNG、GIF 等）的解码、缩放、旋转以及
@@ -12,11 +10,9 @@
 //!
 //! 简言之：`image` 处理“除 WebP 外的图像操作”，`zenwebp` 处理“WebP 专有编解码”。
 
-#[cfg(feature = "server")]
 use std::sync::LazyLock;
 
 /// WebP 编解码过程中可能产生的错误。
-#[cfg(feature = "server")]
 #[derive(Debug)]
 pub enum WebpError {
     /// 编码失败。
@@ -25,7 +21,6 @@ pub enum WebpError {
     Decode(String),
 }
 
-#[cfg(feature = "server")]
 impl std::fmt::Display for WebpError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -35,11 +30,9 @@ impl std::fmt::Display for WebpError {
     }
 }
 
-#[cfg(feature = "server")]
 impl std::error::Error for WebpError {}
 
 /// WebP 有损编码配置。
-#[cfg(feature = "server")]
 #[derive(Debug, Clone)]
 pub struct WebpConfig {
     /// 质量系数，范围 0.0–100.0。
@@ -53,7 +46,6 @@ pub struct WebpConfig {
 /// 值由 main.rs 在启动时从 settings 表加载并写入 `config::WEBP_CFG`；
 /// 未设置时（如单元测试）回退默认值 quality=85.0、method=2。
 /// 修改面板值后需重启进程生效。
-#[cfg(feature = "server")]
 pub static WEBP_CONFIG: LazyLock<WebpConfig> = LazyLock::new(|| {
     let cfg = crate::config::webp();
     tracing::info!(
@@ -70,7 +62,6 @@ pub static WEBP_CONFIG: LazyLock<WebpConfig> = LazyLock::new(|| {
 /// 将 `image::DynamicImage` 编码为 WebP 字节流。
 ///
 /// 直接处理 `Rgba8` 与 `Rgb8` 两种像素布局，其他格式先转换为 `Rgba8` 再编码。
-#[cfg(feature = "server")]
 pub fn encode(img: &image::DynamicImage, quality: f32, method: u8) -> Result<Vec<u8>, WebpError> {
     use zenwebp::{EncodeRequest, LossyConfig, PixelLayout};
 
@@ -108,7 +99,6 @@ pub fn encode(img: &image::DynamicImage, quality: f32, method: u8) -> Result<Vec
 ///
 /// 根据 alpha 通道信息决定返回 `ImageRgba8` 还是 `ImageRgb8`。
 /// 解码前会校验像素总数，防止超大图片导致内存问题。
-#[cfg(feature = "server")]
 pub fn decode(data: &[u8]) -> Result<image::DynamicImage, WebpError> {
     use zenwebp::WebPDecoder;
 
@@ -151,7 +141,7 @@ pub fn decode(data: &[u8]) -> Result<image::DynamicImage, WebpError> {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

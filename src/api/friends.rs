@@ -1,4 +1,4 @@
-//! 友链管理：Leptos server functions。
+//! 友链管理：JSON API。
 //!
 //! 前台 `/friends` 读取可见友链（`list_friend_links`，走 moka 缓存 + SSR 缓存失效，
 //! 与文章/标签同架构）；后台 `/admin/friends` 做完整 CRUD。
@@ -7,25 +7,15 @@
 //! 排序用整数 `sort_order`（越小越靠前）；删除为物理删除（无回收站/软删除，
 //! 友链无审计需求）。
 
-#![allow(clippy::unused_unit, deprecated)]
-
 use crate::api::error::ApiError;
 use crate::models::friend_link::FriendLink;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
 use crate::api::assets::refs::{self, AvatarLock, AvatarOwner};
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::cache;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
 /// 前台友链列表（仅活跃，按 sort_order 升序）。公开接口，无需登录。
-#[server(ListFriendLinks, endpoint = "list_friend_links", input = leptos::server_fn::codec::Json)]
 pub async fn list_friend_links() -> Result<Vec<FriendLink>, ApiError> {
     let (cache_gen, cached) = cache::get_friend_links().await;
     if let Some(links) = cached {
@@ -49,9 +39,10 @@ pub async fn list_friend_links() -> Result<Vec<FriendLink>, ApiError> {
 }
 
 /// 后台友链列表（含停用项，按 sort_order 升序）。仅 admin。
-#[server(ListAllFriendLinks, endpoint = "list_all_friend_links", input = leptos::server_fn::codec::Json)]
-pub async fn list_all_friend_links() -> Result<Vec<FriendLink>, ApiError> {
-    let _admin = get_current_admin_user().await?;
+pub(crate) async fn list_all_friend_links_request(
+    headers: Option<&http::HeaderMap>,
+) -> Result<Vec<FriendLink>, ApiError> {
+    let _admin = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let rows = client
         .query(
@@ -67,17 +58,19 @@ pub async fn list_all_friend_links() -> Result<Vec<FriendLink>, ApiError> {
 }
 
 /// 新增友链。仅 admin。
-#[server(CreateFriendLink, endpoint = "create_friend_link", input = leptos::server_fn::codec::Json)]
-pub async fn create_friend_link(
+pub(crate) async fn create_friend_link_request(
+    headers: Option<&http::HeaderMap>,
     name: String,
     url: String,
     avatar_url: Option<String>,
     description: String,
     sort_order: i32,
+    is_active: Option<bool>,
 ) -> Result<FriendLink, ApiError> {
-    let _admin = get_current_admin_user().await?;
+    let _admin = crate::api::auth::admin_user_request(headers).await?;
     let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
     let (name, url, description) = trim_fields(name, url, description);
+    let is_active = is_active.unwrap_or(true);
 
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let tx = client.transaction().await.map_err(AppError::tx)?;
@@ -89,11 +82,18 @@ pub async fn create_friend_link(
     let row = tx
         .query_one(
             "INSERT INTO friend_links \
-                (name, url, avatar_url, description, sort_order) \
-             VALUES ($1, $2, $3, $4, $5) \
+                (name, url, avatar_url, description, sort_order, is_active) \
+             VALUES ($1, $2, $3, $4, $5, $6) \
              RETURNING id, name, url, avatar_url, description, sort_order, is_active, \
                        created_at, updated_at",
-            &[&name, &url, &avatar_url, &description, &sort_order],
+            &[
+                &name,
+                &url,
+                &avatar_url,
+                &description,
+                &sort_order,
+                &is_active,
+            ],
         )
         .await
         .map_err(AppError::tx)?;
@@ -105,8 +105,9 @@ pub async fn create_friend_link(
 }
 
 /// 更新友链（含启用状态）。仅 admin。
-#[server(UpdateFriendLink, endpoint = "update_friend_link", input = leptos::server_fn::codec::Json)]
-pub async fn update_friend_link(
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn update_friend_link_request(
+    headers: Option<&http::HeaderMap>,
     id: i32,
     name: String,
     url: String,
@@ -115,7 +116,7 @@ pub async fn update_friend_link(
     sort_order: i32,
     is_active: bool,
 ) -> Result<FriendLink, ApiError> {
-    let _admin = get_current_admin_user().await?;
+    let _admin = crate::api::auth::admin_user_request(headers).await?;
     let avatar_url = validate_link(&name, &url, avatar_url.as_deref(), &description)?;
     let (name, url, description) = trim_fields(name, url, description);
 
@@ -165,9 +166,11 @@ pub async fn update_friend_link(
 }
 
 /// 删除友链（物理删除，幂等）。仅 admin。
-#[server(DeleteFriendLink, endpoint = "delete_friend_link", input = leptos::server_fn::codec::Json)]
-pub async fn delete_friend_link(id: i32) -> Result<(), ApiError> {
-    let _admin = get_current_admin_user().await?;
+pub(crate) async fn delete_friend_link_request(
+    headers: Option<&http::HeaderMap>,
+    id: i32,
+) -> Result<(), ApiError> {
+    let _admin = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
     client
         .execute("DELETE FROM friend_links WHERE id = $1", &[&id])
@@ -180,7 +183,6 @@ pub async fn delete_friend_link(id: i32) -> Result<(), ApiError> {
 /// 是否为安全的本地素材路径：`/uploads/` 之后非空，且不含二次 `/` 开头、`..`、`\0`。
 ///
 /// 友链头像与用户头像共用这条规则（见 `crate::api::profile`）。
-#[cfg(feature = "server")]
 pub(crate) fn is_local_asset_url(value: &str) -> bool {
     let Some(path) = value.strip_prefix("/uploads/") else {
         return false;
@@ -197,7 +199,6 @@ pub(crate) fn is_local_asset_url(value: &str) -> bool {
 /// - `avatar_url`：`None` 或 trim 后为空 → 归一化为 `None`；否则必须为 http(s) 链接或
 ///   安全的 `/uploads/` 素材路径；
 /// - `description` trim 后 ≤ 200 字符。
-#[cfg(feature = "server")]
 fn validate_link(
     name: &str,
     url: &str,
@@ -249,7 +250,6 @@ fn validate_link(
 }
 
 /// 归一化 name / url / description 的空白（校验通过后调用）。
-#[cfg(feature = "server")]
 fn trim_fields(name: String, url: String, description: String) -> (String, String, String) {
     (
         name.trim().to_string(),
@@ -259,7 +259,6 @@ fn trim_fields(name: String, url: String, description: String) -> (String, Strin
 }
 
 /// 把 `friend_links` 行解析为 [`FriendLink`]。
-#[cfg(feature = "server")]
 fn row_to_friend_link(row: &tokio_postgres::Row) -> FriendLink {
     FriendLink {
         id: row.get("id"),
@@ -274,7 +273,7 @@ fn row_to_friend_link(row: &tokio_postgres::Row) -> FriendLink {
     }
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

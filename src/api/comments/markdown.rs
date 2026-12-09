@@ -1,14 +1,10 @@
 //! 评论 Markdown 渲染与 HTML 清洗。
 //!
 //! 对评论内容做轻量 Markdown 解析，限制标签白名单并转义危险字符。
-//! 仅在 `feature = "server"` 启用的服务端构建中实际执行渲染。
-
-#![allow(clippy::unused_unit, deprecated)]
 
 /// 清洗评论 HTML，移除危险标签与属性。
 ///
 /// 实际委托给 `crate::api::sanitizer::clean_comment_html` 实现。
-#[cfg(feature = "server")]
 pub(crate) fn clean_comment_html(input: &str) -> String {
     crate::api::sanitizer::clean_comment_html(input)
 }
@@ -18,7 +14,6 @@ pub(crate) fn clean_comment_html(input: &str) -> String {
 /// 支持表格与删除线；标题统一渲染为 `<strong>` 以避免层级混乱；
 /// 代码块若指定语言则调用服务端高亮，否则转义 HTML；
 /// 最终调用 `clean_comment_html` 过滤危险内容。
-#[cfg(feature = "server")]
 pub fn render_comment_markdown(md: &str) -> String {
     use pulldown_cmark::{CodeBlockKind, Event, Options, Tag, TagEnd};
 
@@ -89,7 +84,7 @@ pub fn render_comment_markdown(md: &str) -> String {
     clean_comment_html(&html)
 }
 
-#[cfg(all(test, feature = "server"))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

@@ -1,148 +1,16 @@
-//! 跨平台时间/睡眠工具。
-//!
-//! 根据目标架构分别实现：
-//! - `wasm32`：通过 `js_sys` 调用 JavaScript 的 `setTimeout` / `Date.now()`。
-//! - 其他平台：使用 `tokio::time::sleep` / `chrono::Utc`。
-//!
-//! 相对时间分档的核心实现由前后端共享；服务端通过 `relative_label_from_millis`
-//! 适配预渲染，前端通过 `format_relative_time_iso` 适配待审核评论，二者都复用
-//! `relative_label_inner`，保证分档口径一致。
+//! 模板与评论接口使用的日期、UTC 时间和相对时间格式。
 
 use chrono::{DateTime, Datelike, Timelike};
 
-/// 异步睡眠指定毫秒数。
-///
-/// WASM 端用 `js_sys::Promise` + `web_sys::Window::set_timeout_*` 构造，
-/// 避免 `js_sys::eval` 字符串求值。全项目统一的 sleep 入口。
-///
-/// `setTimeout` 的 delay 参数是 i32，超过 `i32::MAX` 会被浏览器立即触发；这里 clamp
-/// 到安全上限，既避免 `u32 -> i32` 转换溢出 panic，也贴合 setTimeout 的合法范围。
-#[cfg(target_arch = "wasm32")]
-pub async fn sleep_ms(ms: u32) {
-    use wasm_bindgen::JsCast;
-    use wasm_bindgen_futures::JsFuture;
-    let promise = js_sys::Promise::new(&mut |resolve, _| {
-        // ms 是 u32，setTimeout 接受 i32；clamp 到 i32::MAX（约 24.8 天）避免溢出。
-        let delay = ms.min(i32::MAX as u32) as i32;
-        let window = web_sys::window().expect("sleep_ms 必须在浏览器上下文中调用：无 window");
-        window
-            .set_timeout_with_callback_and_timeout_and_arguments_0(&resolve.unchecked_into(), delay)
-            .expect("setTimeout with a number delay cannot fail per WebIDL");
-    });
-    let _ = JsFuture::from(promise).await;
-}
-
-/// 异步睡眠指定毫秒数（原生 tokio 版本）。
-///
-/// 仅在 `server` feature 启用且非 wasm32 目标下编译。`tokio` 是 server-only 的
-/// optional 依赖（见 Cargo.toml），不可用 `#[cfg(not(target_arch = "wasm32"))]`——
-/// 那样会在「非 wasm32 主机 + 仅 web feature」组合下误激活，此时 tokio 未引入，
-/// 导致编译失败（此 bug 曾被 `[dev-dependencies] tokio` 掩盖，发布构建才暴露）。
-#[cfg(all(feature = "server", not(target_arch = "wasm32")))]
-pub async fn sleep_ms(ms: u32) {
-    tokio::time::sleep(std::time::Duration::from_millis(ms as u64)).await;
-}
-
-/// `sleep_ms` 的占位 stub，仅用于「非 wasm32 且非 server」的无效构建组合。
-///
-/// 此组合（如非 wasm32 主机执行 `cargo build --features web`）不是有效部署目标——
-/// web feature 的真实构建目标就是 wasm32，会走上面的 JS setTimeout 分支。
-/// 此 stub 仅保证符号可编译，永远不会在有效运行时被调用；若被调用说明部署配置错误。
-#[cfg(all(not(feature = "server"), not(target_arch = "wasm32")))]
-pub async fn sleep_ms(_ms: u32) {
-    panic!("sleep_ms 在非 wasm32 且非 server 的无效构建组合下被调用：请检查 feature 配置");
-}
-
-/// 获取当前时间戳（毫秒）。
-///
-/// WASM 端使用 `js_sys::Date::now()`，服务端回退到 `chrono::Utc`。
-pub fn now_millis() -> i64 {
-    #[cfg(target_arch = "wasm32")]
-    {
-        js_sys::Date::now() as i64
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        chrono::Utc::now().timestamp_millis()
-    }
-}
-
-/// 把 UTC 时间换到浏览器本地时区（按该时刻的偏移，跨夏令时也准确）。
-///
-/// 非 wasm32 按 UTC 返回：后台页面只在浏览器里渲染时间。
+/// 服务端输出 UTC，交互脚本按浏览器时区更新需要本地化的标签。
 pub fn to_local(dt: DateTime<chrono::Utc>) -> DateTime<chrono::FixedOffset> {
-    #[cfg(target_arch = "wasm32")]
-    let offset_secs = {
-        let date = js_sys::Date::new(&(dt.timestamp_millis() as f64).into());
-        -(date.get_timezone_offset() as i32) * 60
-    };
-    #[cfg(not(target_arch = "wasm32"))]
-    let offset_secs = 0;
-    let offset = chrono::FixedOffset::east_opt(offset_secs)
-        .unwrap_or_else(|| chrono::FixedOffset::east_opt(0).expect("zero offset"));
-    dt.with_timezone(&offset)
+    dt.fixed_offset()
 }
 
-/// 浏览器本地的当前时间。
 pub fn local_now() -> DateTime<chrono::FixedOffset> {
-    to_local(DateTime::from_timestamp_millis(now_millis()).unwrap_or_else(chrono::Utc::now))
+    chrono::Utc::now().fixed_offset()
 }
 
-/// UTC "HH:MM" → 浏览器本地 "HH:MM"（按当天时区偏移换算）。
-///
-/// 非 wasm32 原样返回（SSR 不渲染设置值，此分支不会出现在用户可见路径）。
-/// 供备份设置卡片在挂载回填时使用——服务端只存 UTC，面板按本地时区显示。
-pub fn utc_hhmm_to_local(t: &str) -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let mut parts = t.split(':');
-        let h = parts
-            .next()
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        let m = parts
-            .next()
-            .and_then(|s| s.parse::<u32>().ok())
-            .unwrap_or(0);
-        let d = js_sys::Date::new_0();
-        d.set_utc_hours(h);
-        d.set_utc_minutes(m);
-        d.set_utc_seconds(0);
-        d.set_utc_milliseconds(0);
-        format!("{:02}:{:02}", d.get_hours(), d.get_minutes())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        t.to_string()
-    }
-}
-
-/// 浏览器本地 "HH:MM" → UTC "HH:MM"。空串/非法输入回退 "04:00"
-/// （服务端 normalize 会再兜底一次）。非 wasm32 原样返回（只有设置页保存时调用）。
-pub fn local_hhmm_to_utc(t: &str) -> String {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let mut parts = t.split(':');
-        let Some(h) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
-            return "04:00".to_string();
-        };
-        let Some(m) = parts.next().and_then(|s| s.parse::<u32>().ok()) else {
-            return "04:00".to_string();
-        };
-        let d = js_sys::Date::new_0();
-        d.set_hours(h);
-        d.set_minutes(m);
-        d.set_seconds(0);
-        d.set_milliseconds(0);
-        format!("{:02}:{:02}", d.get_utc_hours(), d.get_utc_minutes())
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        t.to_string()
-    }
-}
-
-#[cfg(any(feature = "server", test))]
 /// 相对时间分档：根据"距现在的毫秒数"返回 (相对文本, 绝对日期 YYYY-MM-DD)。
 ///
 /// 分档规则与服务端 `format_relative_time` 完全一致，前端在展示待审核评论时复用，
@@ -241,7 +109,7 @@ fn hms_millis_parts(h: u32, m: u32, s: u32, ms: u32) -> String {
 pub fn format_relative_time_iso(created_iso: &str) -> String {
     let dt = DateTime::parse_from_rfc3339(created_iso).ok();
     let delta_millis = match &dt {
-        Some(d) => now_millis() - d.timestamp_millis(),
+        Some(d) => chrono::Utc::now().timestamp_millis() - d.timestamp_millis(),
         None => return "刚刚".to_string(),
     };
     relative_label_inner(delta_millis, dt.as_ref()).0

@@ -3,8 +3,6 @@
 //! 定义文章状态、文章结构体、标签、统计信息以及前后导航结构体。
 //! Post 结构体在服务端渲染、客户端展示以及缓存层之间共享。
 
-#[cfg(target_arch = "wasm32")]
-use super::rfc3339;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -43,7 +41,6 @@ impl PostStatus {
     }
 
     /// 将字符串解析为 PostStatus，无法识别时返回 None。
-    #[cfg(feature = "server")]
     // 返回值不是 Result（未知值回退/None），不能实现 std::str::FromStr。
     #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
@@ -76,17 +73,13 @@ pub struct Post {
     pub status: PostStatus,
     /// 正式发布时间，None 表示尚未发布。
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
     /// 创建时间。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 最后更新时间。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 软删除时间，None 表示未删除。仅回收站查询填充。
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub deleted_at: Option<DateTime<Utc>>,
     /// 关联标签列表。
     pub tags: Vec<String>,
@@ -106,7 +99,7 @@ pub struct Post {
 
 /// 页眉展示所需的最小字段集（P4.2）。
 ///
-/// [`crate::components::post::post_header::PostHeader`] 及其内部元信息组件只读取这些字段；
+/// 文章页标题与元信息模板只读取这些字段；
 /// 以小型 props 传递可避免为页眉复制/深比较完整正文（content_html 可能达数百 KB）。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PostHeaderData {
@@ -173,17 +166,13 @@ pub struct PostListItem {
     pub status: PostStatus,
     /// 正式发布时间，None 表示尚未发布。
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub published_at: Option<DateTime<Utc>>,
     /// 创建时间。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub created_at: DateTime<Utc>,
     /// 最后更新时间。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 软删除时间，None 表示未删除。仅回收站查询填充。
     #[serde(default)]
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de_opt"))]
     pub deleted_at: Option<DateTime<Utc>>,
     /// 关联标签列表。
     pub tags: Vec<String>,
@@ -195,7 +184,6 @@ pub struct PostListItem {
     pub word_count: u32,
 }
 
-#[cfg(any(feature = "server", test))]
 /// Feed 条目 DTO（RSS 2.0 / JSON Feed 共享）。
 ///
 /// 与 `PostListItem` 不同，这里携带已渲染的 `content_html` 全文，
@@ -211,10 +199,8 @@ pub struct FeedItem {
     /// 渲染后的 HTML 内容，可选（历史文章可能为空）。
     pub content_html: Option<String>,
     /// 正式发布时间（已发布文章必有值，行映射时回退 updated_at）。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub published_at: DateTime<Utc>,
     /// 最后更新时间。
-    #[cfg_attr(target_arch = "wasm32", serde(deserialize_with = "rfc3339::de"))]
     pub updated_at: DateTime<Utc>,
     /// 关联标签列表。
     pub tags: Vec<String>,
@@ -272,7 +258,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[cfg(feature = "server")]
     fn post_status_from_str() {
         assert_eq!(PostStatus::from_str("draft"), Some(PostStatus::Draft));
         assert_eq!(
@@ -290,7 +275,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "server")]
     fn post_status_roundtrip() {
         for status in [PostStatus::Draft, PostStatus::Published] {
             assert_eq!(PostStatus::from_str(status.as_str()), Some(status.clone()));

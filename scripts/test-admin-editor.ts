@@ -24,7 +24,7 @@ import {
   launchBrowser,
   openPage,
   runCli,
-  spaPush,
+  navigateTo,
   waitSettled,
 } from './lib/pw.ts';
 
@@ -98,6 +98,22 @@ const requests: { stage: string; method: string; path: string }[] = [];
 const pageErrors: { stage: string; message: string }[] = [];
 const layout: Layout[] = [];
 let stage = 'startup';
+let nativeWrite = false;
+
+function fixtureSql(statement: string) {
+  assert.equal(process.env.REGRESSION_DB_NAME, 'ygg_browser_test');
+  assert(process.env.REGRESSION_RUNTIME && process.env.PGHOST && process.env.PGPORT);
+  const result = Bun.spawnSync([
+    'psql',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-d',
+    'ygg_browser_test',
+    '-c',
+    statement,
+  ]);
+  assert.equal(result.exitCode, 0, result.stderr.toString());
+}
 let currentPage: Playwright.Page | undefined;
 
 const btn = (scope: Playwright.Page | Playwright.Locator, name: string) =>
@@ -172,8 +188,15 @@ async function verifyEditorScrollAcrossModes(page: Playwright.Page) {
 }
 
 async function spa(page: Playwright.Page, route: string) {
-  await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
-  await spaPush(page, route);
+  const native = await page.locator('html[data-page-ready="true"]').count();
+  if (native) {
+    const link = page.locator(`.admin-side-slot a[href="${route}"]`);
+    if (await link.count()) await link.click();
+    else await page.goto(`${BASE}${route}`);
+  } else {
+    await page.waitForFunction(() => Boolean((window as ScriptWindow).__routeTransitions?.push));
+    await navigateTo(page, route);
+  }
   await page.waitForURL(`${BASE}${route}`);
   await waitSettled(page);
 }
@@ -184,6 +207,9 @@ const editorCounts = (page: Playwright.Page) =>
     destroys: (window as ScriptWindow).__adminRegression.editorDestroys,
     active: (window as ScriptWindow).TiptapEditor?._instances?.size || 0,
   }));
+
+const editorDocument = (page: Playwright.Page) =>
+  page.evaluate(() => (window as ScriptWindow).__adminRegression.document);
 
 const editorMarkdown = (page: Playwright.Page) =>
   page.evaluate(() =>
@@ -268,6 +294,16 @@ function instrumentAdmin() {
       return super.close();
     }
   };
+  w.addEventListener('DOMContentLoaded', () => {
+    w.addEventListener('pagehide', () => {
+      if (location.pathname === '/admin/logs') {
+        sessionStorage.setItem(
+          'admin-regression-logs-closed',
+          String(stats.streams.length > 0 && stats.streams.every((stream) => stream.closed)),
+        );
+      }
+    });
+  });
 }
 
 async function withAdminPage<T>(
@@ -377,17 +413,70 @@ async function verifyAuth(browser: Playwright.Browser) {
   }
 }
 
+async function verifyNativeAuth(browser: Playwright.Browser) {
+  stage = 'auth-ssr';
+  const options = { viewport: { width: 1440, height: 1000 }, scheme: 'light' } as const;
+  await withAdminPage(browser, options, async ({ page }) => {
+    await page.context().clearCookies();
+    await page.goto(`${BASE}${EDIT_PATH}`);
+    await page.waitForURL(`${BASE}/login`);
+    assert.equal(await page.locator('#write-title').count(), 0);
+  });
+  if (process.env.REGRESSION_DB_NAME === 'ygg_browser_test') {
+    await withAdminPage(browser, options, async ({ page }) => {
+      fixtureSql('ALTER TABLE sessions RENAME TO unavailable_sessions');
+      try {
+        const response = await page.goto(`${BASE}${EDIT_PATH}`);
+        assert.equal(response?.headers()['cache-control'], 'private, no-store');
+        await page.getByRole('group', { name: '登录状态验证失败' }).waitFor();
+        assert.equal(await page.locator('#write-title').count(), 0);
+      } finally {
+        fixtureSql('ALTER TABLE unavailable_sessions RENAME TO sessions');
+      }
+      await btn(page, '重新加载').click();
+      await editorReady(page);
+    });
+  }
+  pass('native admin gate protects document and supports retry after a session database failure');
+}
+
+async function postFixture(page: Playwright.Page) {
+  const json = await page.locator('template[data-write-initial]').evaluate((el: HTMLTemplateElement) =>
+    el.content.textContent,
+  );
+  const { draft } = JSON.parse(json!) as {
+    draft: Omit<PostFixture, 'content_md' | 'tags'> & { content: string; tags: string };
+  };
+  return {
+    ...draft,
+    content_md: draft.content,
+    tags: draft.tags.split(',').map((tag) => tag.trim()).filter(Boolean),
+  };
+}
+
 async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   const titleInput = page.locator('#write-title');
   const summaryInput = page.locator('#write-summary');
   const waitEditorsCleared = () =>
-    page.waitForFunction(() => (window as ScriptWindow).TiptapEditor._instances.size === 0);
+    page.waitForFunction(() => !(window as ScriptWindow).TiptapEditor?._instances.size);
 
   stage = 'editor-backfill';
-  const read = page.waitForResponse((response) => isApi(response, 'getpostbyid'));
-  await page.goto(`${BASE}${EDIT_PATH}`, { waitUntil: 'domcontentloaded', timeout: 90000 });
-  const fixture = ((await (await read).json()) as { post: PostFixture | null }).post;
+  const read = nativeWrite
+    ? undefined
+    : page.waitForResponse((response) => isApi(response, 'getpostbyid'));
+  const pageResponse = await page.goto(`${BASE}${EDIT_PATH}`, {
+    waitUntil: 'domcontentloaded',
+    timeout: 90000,
+  });
+  const fixture = read
+    ? ((await (await read).json()) as { post: PostFixture | null }).post
+    : await postFixture(page);
   assert(fixture, 'test article must exist');
+  if (nativeWrite) {
+    assert.equal(pageResponse?.headers()['cache-control'], 'private, no-store');
+    assert((await pageResponse?.text())?.includes('data-write-initial'));
+    assert(!requests.some((r) => r.stage === stage && r.path.endsWith('/get_post_by_id')));
+  }
   await editorReady(page);
   assert.equal(await titleInput.inputValue(), fixture.title);
   assert.equal(await page.locator('#write-slug').inputValue(), fixture.slug);
@@ -444,7 +533,7 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   );
   assert.deepEqual(await editorCounts(page), { creates: 1, destroys: 0, active: 1 });
   assert.equal(
-    await page.locator('.write-cover-loading').count(),
+    await page.locator('.write-cover-loading:visible').count(),
     0,
     'body changes must not restart the loaded cover preview',
   );
@@ -498,43 +587,88 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   );
   await page.locator('.write-status', { hasText: '已保存' }).waitFor();
   assert.equal(new URL(page.url()).pathname, EDIT_PATH, 'saving keeps the editor open');
+  const initialDocument = await editorDocument(page);
   await spa(page, '/admin/posts');
   await waitEditorsCleared();
-  assert.deepEqual(await editorCounts(page), { creates: 1, destroys: 1, active: 0 });
-  const reread = page.waitForResponse((response) => isApi(response, 'getpostbyid'));
+  const sameDocument = (await editorDocument(page)) === initialDocument;
+  assert.deepEqual(
+    await editorCounts(page),
+    sameDocument ? { creates: 1, destroys: 1, active: 0 } : { creates: 0, destroys: 0, active: 0 },
+  );
+  const reread = nativeWrite
+    ? undefined
+    : page.waitForResponse((response) => isApi(response, 'getpostbyid'));
   await spa(page, EDIT_PATH);
-  const persisted = ((await (await reread).json()) as { post: PostFixture }).post;
+  const persisted = reread
+    ? ((await (await reread).json()) as { post: PostFixture }).post
+    : await postFixture(page);
+  assert(persisted);
   await editorReady(page);
   assert.equal(persisted.title, TITLE);
   assert(persisted.content_md.includes(BODY));
   assert.deepEqual([...persisted.tags].sort(), ['Rust', '测试', '表单'].sort());
   assert.equal(persisted.summary, '后台浏览器回归摘要');
   assert.equal(persisted.cover_image, fixture.cover_image);
-  assert.deepEqual(await editorCounts(page), { creates: 2, destroys: 1, active: 1 });
+  assert.deepEqual(
+    await editorCounts(page),
+    sameDocument ? { creates: 2, destroys: 1, active: 1 } : { creates: 1, destroys: 0, active: 1 },
+  );
   await page.getByRole('link', { name: '返回文章列表', exact: true }).click();
   await page.waitForURL(`${BASE}/admin/posts`);
   await waitEditorsCleared();
-  assert.deepEqual(await editorCounts(page), { creates: 2, destroys: 2, active: 0 });
-  pass('real retry persists one form snapshot; SPA remount/unmount creates and destroys handles');
+  assert.deepEqual(
+    await editorCounts(page),
+    sameDocument ? { creates: 2, destroys: 2, active: 0 } : { creates: 0, destroys: 0, active: 0 },
+  );
+  pass('real retry persists one snapshot; leaving and reopening retain one active editor');
 
   stage = 'load-failure-retry';
-  spy.failOnce('getpostbyid', 503, 'Acceptance load failure');
-  await spa(page, EDIT_PATH);
-  await heading(page, '文章加载失败').waitFor();
-  assert.equal(await page.locator('#tiptap-editor .ProseMirror').count(), 0);
-  await screenshot(page, 'light-load-failure');
-  await btn(page, '重新加载').click();
-  await editorReady(page);
-  assert.equal(await titleInput.inputValue(), TITLE);
-  pass('failed load presents retry and then initializes the real article');
+  const fixtureDatabase = process.env.REGRESSION_DB_NAME === 'ygg_browser_test';
+  if (!nativeWrite || fixtureDatabase) {
+    if (nativeWrite) fixtureSql('ALTER TABLE post_tags RENAME TO unavailable_post_tags');
+    else spy.failOnce('getpostbyid', 503, 'Acceptance load failure');
+    try {
+      await spa(page, EDIT_PATH);
+      await heading(page, '文章加载失败').waitFor();
+      assert.equal(await page.locator('#tiptap-editor .ProseMirror').count(), 0);
+      await screenshot(page, 'light-load-failure');
+    } finally {
+      if (nativeWrite) fixtureSql('ALTER TABLE unavailable_post_tags RENAME TO post_tags');
+    }
+    await btn(page, '重新加载').click();
+    await editorReady(page);
+    assert.equal(await titleInput.inputValue(), TITLE);
+    pass('failed load presents retry and then initializes the real article');
+  }
 
   stage = 'mcp-copy';
   await spa(page, '/admin/mcp');
   await heading(page, 'MCP 接入').waitFor();
   await btn(page, '新建令牌').click();
+  let tokenRequest: Promise<Playwright.Request> | undefined;
+  if (nativeWrite) {
+    const lifetime = page.getByRole('radiogroup', { name: '有效期' });
+    const thirtyDays = lifetime.getByRole('radio', { name: '30 天' });
+    assert.equal(await thirtyDays.getAttribute('aria-checked'), 'true');
+    await thirtyDays.press('Home');
+    const oneDay = lifetime.getByRole('radio', { name: '1 天' });
+    assert.equal(await oneDay.getAttribute('aria-checked'), 'true');
+    assert(await oneDay.evaluate((radio) => radio === document.activeElement));
+    await oneDay.press('Escape');
+    await page.locator('.mcp-form').waitFor({ state: 'detached' });
+    await btn(page, '新建令牌').click();
+    assert.equal(await thirtyDays.getAttribute('aria-checked'), 'true');
+    await thirtyDays.press('ArrowRight');
+    assert.equal(await lifetime.getByRole('radio', { name: '90 天' }).getAttribute('aria-checked'), 'true');
+    tokenRequest = page.waitForRequest((request) => apiName(request.url()) === 'createmcptoken');
+  }
   await page.getByLabel('名称').fill('browser-regression');
   await btn(page, '创建令牌').click();
   await heading(page, '令牌已创建').waitFor();
+  if (tokenRequest) {
+    assert.equal((await tokenRequest).postDataJSON().lifetime, 'days90');
+    pass('MCP 有效期支持键盘操作，重开恢复默认值，并提交当前选中项');
+  }
   await btn(page, '显示令牌').click();
   const plaintext = await page.locator('#mcp-plaintext').inputValue();
   assert.match(plaintext, /^ygg_/);
@@ -544,6 +678,28 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   assert((await page.evaluate(() => navigator.clipboard.readText())).includes(plaintext));
   await screenshot(page, 'light-mcp-config');
   pass('MCP token creation shows plaintext, client configs and copies a real agent prompt');
+  await btn(page, '完成').click();
+  await page.locator('.mcp-token-dialog').waitFor({ state: 'detached' });
+
+  if (nativeWrite && fixtureDatabase) {
+    stage = 'preview-viewport';
+    await spa(page, `/admin/preview/${encodeURIComponent(persisted.slug)}`);
+    const preview = page.locator('[data-preview-source]');
+    const track = preview.getByRole('radiogroup', { name: '预览宽度' });
+    const desktop = track.getByRole('radio', { name: '桌面' });
+    const mobile = track.getByRole('radio', { name: '手机' });
+    await desktop.press('ArrowRight');
+    assert.equal(await preview.getAttribute('data-width'), 'mobile');
+    assert.equal(await mobile.getAttribute('aria-checked'), 'true');
+    await preview.getByRole('button', { name: '发布', exact: true }).click();
+    await preview.getByRole('link', { name: '查看文章' }).waitFor();
+    assert.equal(await preview.getAttribute('data-width'), 'mobile');
+    assert.equal(await mobile.getAttribute('aria-checked'), 'true');
+    await mobile.press('Home');
+    assert.equal(await preview.getAttribute('data-width'), 'desktop');
+    assert(await desktop.evaluate((radio) => radio === document.activeElement));
+    pass('文章预览支持键盘切换，发布后替换片段时保留选中的预览宽度');
+  }
 
   stage = 'assets-smoke';
   await spa(page, '/admin/assets');
@@ -593,11 +749,13 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
     'filter remount must close earlier EventSource instances',
   );
   await screenshot(page, 'light-logs-filter');
+  const nativeLogs = (await page.locator('html[data-page-ready="true"]').count()) > 0;
   await spa(page, '/admin/posts');
   assert(
-    await page.evaluate(() =>
-      (window as ScriptWindow).__adminRegression.streams.every((stream) => stream.closed),
-    ),
+    await page.evaluate((native) => {
+      if (native) return sessionStorage.getItem('admin-regression-logs-closed') === 'true';
+      return (window as ScriptWindow).__adminRegression.streams.every((stream) => stream.closed);
+    }, nativeLogs),
     'leaving logs must close the remaining EventSource',
   );
   pass('log level/search filtering reconnects once and closes prior streams on remount/unmount');
@@ -666,7 +824,7 @@ async function verifyLayoutVariants(browser: Playwright.Browser) {
       );
       assert(metrics.documentWidth <= metrics.width, 'no horizontal page scroll');
       await screenshot(page, `${variant.name}-editor`);
-      const drawer = page.locator('[data-vt-scroll="admin-write-settings"]');
+      const drawer = page.locator('[data-vt-scroll="admin-write-settings"]:visible');
       if (variant.name === 'mobile') {
         assert(metrics.editorWidth >= 180, 'narrow screens must start with a usable editor');
         assert.equal(await drawer.count(), 0, 'narrow screens start with the drawer closed');
@@ -700,7 +858,12 @@ async function main() {
   const browser = await launchBrowser({ sandbox: false });
   let failure: string | undefined;
   try {
-    await verifyAuth(browser);
+    const response = await fetch(`${BASE}${EDIT_PATH}`, {
+      headers: { Cookie: `session=${SESSION}` },
+    });
+    nativeWrite = (await response.text()).includes('data-write-initial');
+    if (nativeWrite) await verifyNativeAuth(browser);
+    else await verifyAuth(browser);
     await withAdminPage(
       browser,
       { viewport: { width: 1440, height: 1000 }, scheme: 'light' },

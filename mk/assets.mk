@@ -67,7 +67,7 @@ DEV_ASSET_DIR := target/dev-assets
 DEV_ASSET_JOBS ?= 4
 DEV_LIBS := $(patsubst libs/%/package.json,%,$(wildcard libs/*/package.json))
 DEV_COMMON_INPUTS := mk/assets.mk libs/package.json libs/bun.lock libs/bunfig.toml libs/tsconfig.base.json $(wildcard libs/patches/*) libs/patches $(wildcard libs/*.ts) $(wildcard libs/node_modules/.bun)
-dev_lib_inputs = libs/$(1) $(shell find libs/$(1)/src -type f -o -type d) $(wildcard libs/$(1)/*config*.ts) libs/$(1)/tsconfig.json libs/$(1)/package.json
+dev_lib_inputs = libs/$(1) $(shell find libs/$(1)/src -type f -o -type d) $(wildcard libs/$(1)/*.ts) libs/$(1)/tsconfig.json libs/$(1)/package.json
 
 CODEMIRROR_MANIFEST := public/codemirror/.vite/manifest.json
 CODEMIRROR_JS := $(addprefix public/codemirror/,$(shell if [ -f $(CODEMIRROR_MANIFEST) ]; then sed -n 's/.*"file": "\(.*\.js\)",\{0,1\}$$/\1/p' $(CODEMIRROR_MANIFEST); fi))
@@ -76,7 +76,9 @@ DEV_OUTPUTS_codemirror-editor += $(CODEMIRROR_JS) $(addsuffix .map,$(CODEMIRROR_
 DEV_OUTPUTS_lightbox := public/lightbox/lightbox.js public/lightbox/lightbox.js.map public/lightbox/lightbox.css
 DEV_OUTPUTS_tiptap-editor := public/tiptap/editor.js public/tiptap/editor.js.map public/tiptap/editor.css public/tiptap/comment.js public/tiptap/comment.js.map public/tiptap/comment.css public/tiptap/math-renderer.js public/tiptap/math-renderer.js.map public/tiptap/code-highlighter.js public/tiptap/code-highlighter.js.map
 DEV_OUTPUTS_xterm-terminal := public/xterm/terminal.js public/xterm/terminal.js.map public/xterm/terminal.css
-DEV_OUTPUTS_yggdrasil-core := public/yggdrasil-core/yggdrasil-core.js public/yggdrasil-core/yggdrasil-core.js.map public/yggdrasil-core/yggdrasil-enhance.js public/yggdrasil-core/yggdrasil-enhance.js.map
+CORE_OUTPUTS_MANIFEST := $(DEV_ASSET_DIR)/yggdrasil-core.outputs
+CORE_OUTPUTS := $(shell cat $(wildcard $(CORE_OUTPUTS_MANIFEST)) </dev/null)
+DEV_OUTPUTS_yggdrasil-core := $(CORE_OUTPUTS_MANIFEST) $(CORE_OUTPUTS)
 
 define dev_lib_rule
 $(DEV_ASSET_DIR)/$(1).stamp: $(call dev_lib_inputs,$(1)) $(DEV_COMMON_INPUTS)
@@ -86,6 +88,7 @@ $(DEV_ASSET_DIR)/$(1).stamp: $(call dev_lib_inputs,$(1)) $(DEV_COMMON_INPUTS)
 $(if $(filter-out $(wildcard $(DEV_OUTPUTS_$(1))),$(DEV_OUTPUTS_$(1))),$(DEV_ASSET_DIR)/$(1).stamp: dev-assets-force)
 endef
 $(foreach lib,$(DEV_LIBS),$(eval $(call dev_lib_rule,$(lib))))
+$(DEV_ASSET_DIR)/yggdrasil-core.stamp: libs/yggdrasil-core/entries.json
 
 # 引用 shared 的库在其源码变化后重建。
 $(addprefix $(DEV_ASSET_DIR)/,$(addsuffix .stamp,$(filter-out shared,$(DEV_LIBS)))): $(DEV_ASSET_DIR)/shared.stamp

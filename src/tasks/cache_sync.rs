@@ -256,7 +256,7 @@ mod tests {
             crate::api::posts::list_tags().await.unwrap().tags[0].post_count,
             0
         );
-        assert!(crate::pages::archives::list_public_tags()
+        assert!(crate::api::posts::list_public_tags()
             .await
             .unwrap()
             .tags

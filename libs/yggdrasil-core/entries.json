@@ -1,0 +1,153 @@
+[
+  {
+    "file": "enhance",
+    "source": "shared/reading/enhance",
+    "description": "正文增强脚本（mermaid、目录、changelog、瀑布流）。"
+  },
+  { "file": "auth", "source": "pages/auth/auth", "description": "登录与注册页的表单交互。" },
+  { "file": "public", "source": "shell/public", "description": "原生公共页面的外壳。" },
+  {
+    "file": "palette",
+    "source": "shell/search-palette",
+    "format": "es",
+    "description": "全站搜索面板，首次打开时加载。"
+  },
+  {
+    "file": "changelog",
+    "source": "pages/changelog/changelog-page",
+    "description": "更新日志版本目录。"
+  },
+  {
+    "file": "writing",
+    "source": "pages/about/writing-guide",
+    "description": "写作指南的配置切换、复制和展开。"
+  },
+  {
+    "file": "friends",
+    "source": "pages/friends/friends-page",
+    "description": "友链头像、复制与列表重试。"
+  },
+  {
+    "file": "archives",
+    "source": "pages/archives/archive-page",
+    "description": "归档与标签详情的展开、分页和重试。"
+  },
+  {
+    "file": "home",
+    "source": "pages/home/home-page",
+    "description": "首页的搜索提交、历史位置和文章区重试。"
+  },
+  {
+    "file": "search-page",
+    "source": "pages/search/search-page",
+    "description": "全文搜索的输入与结果交互。"
+  },
+  { "file": "article", "source": "pages/article/article", "description": "阅读页评论和历史位置。" },
+  {
+    "file": "article-runner",
+    "source": "pages/article/article-runner",
+    "description": "阅读页中的可运行代码块。"
+  },
+  {
+    "file": "notebook",
+    "source": "pages/notes/notebook",
+    "description": "笔记本目录的分页与原地重试。"
+  },
+  {
+    "file": "note-reader",
+    "source": "pages/notes/note-reader",
+    "description": "阅读页站长一侧的编辑入口。"
+  },
+  {
+    "file": "note-inline-editor",
+    "source": "pages/notes/notes-inline-editor",
+    "format": "es",
+    "description": "笔记就地编辑器，由编辑入口在需要时加载。"
+  },
+  {
+    "file": "notes-stream",
+    "source": "pages/notes/notes-stream",
+    "description": "笔记流的类型、标签、查询和加载更多。"
+  },
+  {
+    "file": "notes-stream-owner",
+    "source": "pages/notes/notes-stream-owner",
+    "description": "笔记流的站长发布与原地编辑入口。"
+  },
+  {
+    "file": "admin-shell",
+    "source": "admin/shell/admin-shell",
+    "description": "后台外壳、抽屉和导航。"
+  },
+  {
+    "file": "admin-palette",
+    "source": "admin/shell/admin-palette",
+    "format": "es",
+    "description": "后台命令面板，打开时加载。"
+  },
+  {
+    "file": "dashboard",
+    "source": "admin/dashboard/dashboard",
+    "description": "仪表盘柱图、浏览器时区和原地重试。"
+  },
+  {
+    "file": "admin-friends",
+    "source": "admin/friends/admin-friends",
+    "description": "友链后台表单与排序。"
+  },
+  {
+    "file": "asset-picker",
+    "source": "shared/assets/notes-asset-picker",
+    "format": "es",
+    "description": "后台单选素材窗口，打开后才下载。"
+  },
+  {
+    "file": "friend-write-feedback",
+    "source": "shared/friends/friend-write-feedback",
+    "format": "es",
+    "description": "换页时仍未收到友链提交结果，才读取反馈。"
+  },
+  {
+    "file": "admin-runner",
+    "source": "admin/runner/admin-runner",
+    "description": "后台试运行的语言切换和资源覆盖。"
+  },
+  {
+    "file": "admin-profile",
+    "source": "admin/profile/admin-profile",
+    "description": "个人资料的保存、上传和密码表单。"
+  },
+  {
+    "file": "admin-logs",
+    "source": "admin/logs/admin-logs",
+    "description": "日志筛选、历史分页与实时流。"
+  },
+  {
+    "file": "admin-posts",
+    "source": "admin/posts/admin-posts",
+    "description": "文章分页、筛选、行菜单与回收站操作。"
+  },
+  {
+    "file": "admin-comments",
+    "source": "admin/comments/admin-comments",
+    "description": "后台评论筛选、审核与回复。"
+  },
+  {
+    "file": "admin-mcp",
+    "source": "admin/mcp/admin-mcp",
+    "description": "后台令牌、权限与客户端配置。"
+  },
+  {
+    "file": "admin-preview",
+    "source": "admin/posts/admin-preview",
+    "description": "文章预览宽度切换与发布。"
+  },
+  { "file": "admin-write", "source": "admin/posts/admin-write" },
+  { "file": "admin-notes", "source": "admin/notes/admin-notes" },
+  { "file": "admin-note-editor", "source": "admin/notes/admin-note-editor" },
+  { "file": "admin-notebooks", "source": "admin/notes/admin-notebooks" },
+  { "file": "admin-assets", "source": "admin/assets/admin-assets" },
+  { "file": "admin-system", "source": "admin/system/admin-system" },
+  { "file": "admin-settings", "source": "admin/settings/admin-settings" },
+  { "file": "showcase", "source": "pages/showcase/showcase" }
+]

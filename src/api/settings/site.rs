@@ -1,18 +1,9 @@
-// 与 posts 模块一致：Leptos `#[server]` 宏触发 deprecated/unit/too_many_arguments 提示。
-#![allow(clippy::unused_unit, deprecated, clippy::too_many_arguments)]
-
 use crate::api::error::ApiError;
 use crate::models::settings::SiteSettings;
-use leptos::prelude::*;
 
-#[cfg(feature = "server")]
-use crate::api::auth::get_current_admin_user;
-#[cfg(feature = "server")]
 use crate::api::error::AppError;
-#[cfg(feature = "server")]
 use crate::db::pool::get_conn;
 
-#[cfg(feature = "server")]
 const SITE_KEYS: [&str; 5] = [
     "site_github_url",
     "site_home_title",
@@ -22,7 +13,6 @@ const SITE_KEYS: [&str; 5] = [
 ];
 
 /// 读取站点公开配置（公开接口，先查 moka 缓存，未命中查库回填）。
-#[server(GetSiteSettings, endpoint = "get_site_settings", input = leptos::server_fn::codec::Json)]
 pub async fn get_site_settings() -> Result<SiteSettings, ApiError> {
     let (cache_gen, cached) = crate::cache::get_site_settings().await;
     if let Some(cached) = cached {
@@ -55,6 +45,14 @@ pub struct SiteCard {
 }
 
 impl SiteCard {
+    pub(crate) fn from_settings(settings: &SiteSettings, base_url: &str) -> Self {
+        Self {
+            name: "Yggdrasil".to_string(),
+            url: base_url.trim().trim_end_matches('/').to_string(),
+            description: settings.description().to_string(),
+        }
+    }
+
     /// RSS 订阅地址。
     pub fn feed_url(&self) -> String {
         format!("{}/feed.xml", self.url)
@@ -62,26 +60,18 @@ impl SiteCard {
 }
 
 /// 读取友链交换信息：站名、站点地址与简介（公开接口）。
-#[server(GetSiteCard, endpoint = "get_site_card", input = leptos::server_fn::codec::Json)]
 pub async fn get_site_card() -> Result<SiteCard, ApiError> {
     let settings = get_site_settings().await?;
-    let url = crate::api::settings::runtime_security_settings()
-        .await
-        .app_base_url
-        .trim()
-        .trim_end_matches('/')
-        .to_string();
-    Ok(SiteCard {
-        name: "Yggdrasil".to_string(),
-        url,
-        description: settings.description().to_string(),
-    })
+    let security = crate::api::settings::runtime_security_settings().await;
+    Ok(SiteCard::from_settings(&settings, &security.app_base_url))
 }
 
 /// 更新站点公开配置（仅 admin，写入前规范化并原子落库，写后失效站点与 SSR 缓存）。
-#[server(UpdateSiteSettings, endpoint = "update_site_settings", input = leptos::server_fn::codec::Json)]
-pub async fn update_site_settings(settings: SiteSettings) -> Result<SiteSettings, ApiError> {
-    let _user = get_current_admin_user().await?;
+pub(crate) async fn update_site_settings_request(
+    headers: Option<&http::HeaderMap>,
+    settings: SiteSettings,
+) -> Result<SiteSettings, ApiError> {
+    let _user = crate::api::auth::admin_user_request(headers).await?;
     let settings = settings.normalized();
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
