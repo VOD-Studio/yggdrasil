@@ -3,56 +3,57 @@ import { createRequire } from 'node:module';
 import { type IconNode, iconBody, iconNode } from '../shared/src/icons.ts';
 import { type IifeLib, iifeLib } from '../vite-iife.ts';
 
-interface EntryOptions {
-  source?: string;
-  format?: IifeLib['format'];
-}
+const publicEntry = ['public', 'shell/public'] as const;
 
-export const entries: readonly (readonly [file: string, options?: EntryOptions])[] = [
-  ['enhance'],
-  ['auth'],
-  ['public'],
-  ['palette', { source: 'search-palette', format: 'es' }],
-  ['changelog', { source: 'changelog-page' }],
-  ['writing', { source: 'writing-guide' }],
-  ['friends', { source: 'friends-page' }],
-  ['archives', { source: 'archive-page' }],
-  ['home', { source: 'home-page' }],
-  ['search-page'],
-  ['article'],
-  ['article-runner'],
-  ['notebook'],
-  ['note-reader'],
-  ['note-inline-editor', { source: 'notes-inline-editor', format: 'es' }],
-  ['notes-stream'],
-  ['notes-stream-owner'],
-  ['admin-shell'],
-  ['admin-palette', { format: 'es' }],
-  ['dashboard'],
-  ['admin-friends'],
-  ['asset-picker', { source: 'notes-asset-picker', format: 'es' }],
-  ['friend-write-feedback', { format: 'es' }],
-  ['admin-runner'],
-  ['admin-profile'],
-  ['admin-logs'],
-  ['admin-posts'],
-  ['admin-comments'],
-  ['admin-mcp'],
-  ['admin-preview'],
-  ['admin-write'],
-  ['admin-notes'],
-  ['admin-note-editor'],
-  ['admin-notebooks'],
-  ['admin-assets'],
-  ['admin-system'],
-  ['admin-settings'],
-  ['showcase'],
+export const entries: readonly (readonly [
+  file: string,
+  source: string,
+  format?: IifeLib['format'],
+])[] = [
+  ['enhance', 'shared/reading/enhance'],
+  ['auth', 'pages/auth/auth'],
+  publicEntry,
+  ['palette', 'shell/search-palette', 'es'],
+  ['changelog', 'pages/changelog/changelog-page'],
+  ['writing', 'pages/about/writing-guide'],
+  ['friends', 'pages/friends/friends-page'],
+  ['archives', 'pages/archives/archive-page'],
+  ['home', 'pages/home/home-page'],
+  ['search-page', 'pages/search/search-page'],
+  ['article', 'pages/article/article'],
+  ['article-runner', 'pages/article/article-runner'],
+  ['notebook', 'pages/notes/notebook'],
+  ['note-reader', 'pages/notes/note-reader'],
+  ['note-inline-editor', 'pages/notes/notes-inline-editor', 'es'],
+  ['notes-stream', 'pages/notes/notes-stream'],
+  ['notes-stream-owner', 'pages/notes/notes-stream-owner'],
+  ['admin-shell', 'admin/shell/admin-shell'],
+  ['admin-palette', 'admin/shell/admin-palette', 'es'],
+  ['dashboard', 'admin/dashboard/dashboard'],
+  ['admin-friends', 'admin/friends/admin-friends'],
+  ['asset-picker', 'shared/assets/notes-asset-picker', 'es'],
+  ['friend-write-feedback', 'shared/friends/friend-write-feedback', 'es'],
+  ['admin-runner', 'admin/runner/admin-runner'],
+  ['admin-profile', 'admin/profile/admin-profile'],
+  ['admin-logs', 'admin/logs/admin-logs'],
+  ['admin-posts', 'admin/posts/admin-posts'],
+  ['admin-comments', 'admin/comments/admin-comments'],
+  ['admin-mcp', 'admin/mcp/admin-mcp'],
+  ['admin-preview', 'admin/posts/admin-preview'],
+  ['admin-write', 'admin/posts/admin-write'],
+  ['admin-notes', 'admin/notes/admin-notes'],
+  ['admin-note-editor', 'admin/notes/admin-note-editor'],
+  ['admin-notebooks', 'admin/notes/admin-notebooks'],
+  ['admin-assets', 'admin/assets/admin-assets'],
+  ['admin-system', 'admin/system/admin-system'],
+  ['admin-settings', 'admin/settings/admin-settings'],
+  ['showcase', 'pages/showcase/showcase'],
 ];
 
 function searchPaletteMarkup(): string {
   const require = createRequire(import.meta.url);
   const icons = require('lucide-static/icon-nodes.json') as Record<string, IconNode>;
-  return readFileSync(new URL('src/search-palette.html', import.meta.url), 'utf8').replace(
+  return readFileSync(new URL('src/shell/search-palette.html', import.meta.url), 'utf8').replace(
     /<!-- icon: ([a-z-]+) (\d+)(?: ([a-z-]+))? -->/g,
     (_, name: string, size: string, className = '') => {
       const icon = iconNode(icons, name);
@@ -62,7 +63,7 @@ function searchPaletteMarkup(): string {
   );
 }
 
-export function entryConfig(file: string, { source = file, format }: EntryOptions = {}) {
+export function entryConfig(file: string, source: string, format?: IifeLib['format']) {
   const suffix = file
     .split('-')
     .map((part) => part[0].toUpperCase() + part.slice(1))
@@ -83,4 +84,4 @@ export function entryConfig(file: string, { source = file, format }: EntryOption
   });
 }
 
-export default entryConfig('public');
+export default entryConfig(...publicEntry);

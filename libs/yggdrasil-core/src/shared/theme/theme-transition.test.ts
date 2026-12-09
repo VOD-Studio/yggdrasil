@@ -1,0 +1,299 @@
+/**
+ * theme-transition 测试。
+ *
+ * happy-dom 不提供 document.startViewTransition,天然覆盖降级路径(瞬切 dark class)。
+ * 主路径通过 mock startViewTransition 验证:调用它、设 CSS 变量。
+ *
+ * 注意:startThemeTransition 只接收 (x, y),目标主题(亮/暗)从 DOM 的 dark class
+ * 现状推导(取反),不依赖外部传入——避免与调用方状态不同步。
+ *
+ * 主题变更事件(THEME_CHANGE_EVENT):验证 VT 回调 + 降级路径都同步 dispatch,
+ * 且事件在 applyDarkClass 之前触发(编辑器换肤先于 class 翻转,同一 reflow 捕获)。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { beginTransition } from '../navigation/view-transition-lifecycle';
+import {
+  clearNativeTransitions,
+  type NativeTransition,
+  stubNativeTransitions,
+} from '../navigation/view-transition-test-helpers';
+import { applyResolvedTheme, startThemeTransition, THEME_CHANGE_EVENT } from './theme-transition';
+
+describe('startThemeTransition', () => {
+  beforeEach(() => {
+    document.documentElement.classList.remove('dark');
+    document.documentElement.classList.remove('is-theme-transitioning');
+    document.documentElement.style.cssText = '';
+    vi.restoreAllMocks();
+  });
+  afterEach(() => {
+    document.documentElement.classList.remove('dark');
+    document.documentElement.classList.remove('is-theme-transitioning');
+    document.documentElement.style.cssText = '';
+  });
+
+  it('降级:无 startViewTransition 时,亮→暗(无 dark class 时 add)', () => {
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    startThemeTransition(100, 200);
+
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+  });
+
+  it('降级:无 startViewTransition 时,暗→亮(有 dark class 时 remove)', () => {
+    document.documentElement.classList.add('dark');
+
+    startThemeTransition(100, 200);
+
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+  });
+
+  it('主路径:有 startViewTransition 时调用它,注入变量,callback 切换 dark class', async () => {
+    const cbRef: { cb: (() => Promise<void>) | null } = { cb: null };
+    const readyP = Promise.resolve();
+    const finishedP = Promise.resolve();
+    const startVT = vi.fn((cb: () => Promise<void>) => {
+      cbRef.cb = cb;
+      return { ready: readyP, finished: finishedP, skipTransition: () => {} };
+    });
+    Object.defineProperty(document, 'startViewTransition', {
+      value: startVT,
+      configurable: true,
+      writable: true,
+    });
+
+    startThemeTransition(100, 200);
+
+    expect(startVT).toHaveBeenCalledTimes(1);
+
+    // CSS 变量应注入
+    expect(document.documentElement.style.getPropertyValue('--tt-x')).toBe('100px');
+    expect(document.documentElement.style.getPropertyValue('--tt-y')).toBe('200px');
+    expect(document.documentElement.style.getPropertyValue('--tt-r')).toMatch(/^\d+(\.\d+)?px$/);
+
+    // is-theme-transitioning 应在 VT 之前添加
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(true);
+
+    // callback 里根据 DOM 现状(无 dark)切到 dark(callback 现为 async,需 await)
+    await cbRef.cb?.();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    // finished 后移除 is-theme-transitioning 和 CSS 变量
+    await finishedP;
+    await Promise.resolve();
+    // happy-dom microtask 可能需要额外 tick
+    await new Promise((r) => setTimeout(r, 0));
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--tt-x')).toBe('');
+
+    clearNativeTransitions();
+  });
+
+  it('reduced-motion:即使有 startViewTransition 也走降级(瞬切)', () => {
+    const startVT = vi.fn(() => ({
+      ready: Promise.resolve(),
+      finished: Promise.resolve(),
+      skipTransition: () => {},
+    }));
+    Object.defineProperty(document, 'startViewTransition', {
+      value: startVT,
+      configurable: true,
+      writable: true,
+    });
+    vi.stubGlobal(
+      'matchMedia',
+      vi.fn((q: string) => ({
+        matches: q.includes('reduce'),
+        media: q,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      })),
+    );
+
+    startThemeTransition(0, 0);
+
+    expect(startVT).not.toHaveBeenCalled();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    clearNativeTransitions();
+  });
+
+  it('主路径:VT callback 内 dispatch 主题变更事件,且先于 dark class 翻转', async () => {
+    const cbRef: { cb: (() => Promise<void>) | null } = { cb: null };
+    Object.defineProperty(document, 'startViewTransition', {
+      value: (cb: () => Promise<void>) => {
+        cbRef.cb = cb;
+        return { ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: () => {} };
+      },
+      configurable: true,
+      writable: true,
+    });
+
+    // 记录事件触发时刻的 dark class 状态——验证事件在 applyDarkClass 之前 dispatch
+    const eventSnapshots: { isDark: boolean; darkClassAtDispatch: boolean }[] = [];
+    const listener = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { isDark: boolean };
+      eventSnapshots.push({
+        isDark: detail.isDark,
+        darkClassAtDispatch: document.documentElement.classList.contains('dark'),
+      });
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, listener);
+
+    // 亮→暗:无 dark class,isDark=true
+    startThemeTransition(0, 0);
+    await cbRef.cb?.();
+
+    expect(eventSnapshots).toHaveLength(1);
+    expect(eventSnapshots[0].isDark).toBe(true);
+    // 事件触发时 dark class 尚未翻转(仍是 light)——证明事件先于 applyDarkClass
+    expect(eventSnapshots[0].darkClassAtDispatch).toBe(false);
+    // callback 执行完后 dark class 已翻转
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    window.removeEventListener(THEME_CHANGE_EVENT, listener);
+    clearNativeTransitions();
+  });
+
+  it('降级路径:无 VT 时也 dispatch 主题变更事件(亮→暗)', () => {
+    const calls: boolean[] = [];
+    const listener = (e: Event) => {
+      calls.push((e as CustomEvent).detail.isDark);
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, listener);
+
+    // 亮→暗
+    startThemeTransition(0, 0);
+    expect(calls).toEqual([true]);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    // 暗→亮
+    startThemeTransition(0, 0);
+    expect(calls).toEqual([true, false]);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    window.removeEventListener(THEME_CHANGE_EVENT, listener);
+  });
+
+  it('applyResolvedTheme:同步 dispatch 主题变更事件 + 翻 dark class', () => {
+    const calls: { isDark: boolean; darkClassAtDispatch: boolean }[] = [];
+    const listener = (e: Event) => {
+      const detail = (e as CustomEvent).detail as { isDark: boolean };
+      calls.push({
+        isDark: detail.isDark,
+        darkClassAtDispatch: document.documentElement.classList.contains('dark'),
+      });
+    };
+    window.addEventListener(THEME_CHANGE_EVENT, listener);
+
+    applyResolvedTheme(true);
+    expect(calls).toEqual([{ isDark: true, darkClassAtDispatch: false }]);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    applyResolvedTheme(false);
+    expect(calls).toEqual([
+      { isDark: true, darkClassAtDispatch: false },
+      { isDark: false, darkClassAtDispatch: true },
+    ]);
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+    window.removeEventListener(THEME_CHANGE_EVENT, listener);
+  });
+});
+
+describe('theme and route transition interruptions', () => {
+  const nativeTransitions: NativeTransition[] = [];
+
+  beforeEach(() => {
+    vi.unstubAllGlobals();
+    document.documentElement.className = '';
+    document.documentElement.style.cssText = '';
+    nativeTransitions.length = 0;
+    stubNativeTransitions((transition) => nativeTransitions.push(transition));
+  });
+
+  afterEach(() => {
+    beginTransition('route').finish();
+    clearNativeTransitions();
+    document.documentElement.className = '';
+    document.documentElement.style.cssText = '';
+    vi.unstubAllGlobals();
+  });
+
+  it('two clicks before the first update commit both toggles, and stale callbacks cannot revert the latest color', async () => {
+    startThemeTransition(10, 20);
+    startThemeTransition(30, 40);
+    const [first, second] = nativeTransitions;
+    expect(first.skip).toHaveBeenCalledOnce();
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+
+    await second.update();
+    await first.update();
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--tt-x')).toBe('30px');
+
+    first.finished.resolve();
+    await Promise.resolve();
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(true);
+    second.finished.resolve();
+    await Promise.resolve();
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
+  });
+
+  it('navigation commits a pending theme before taking over its snapshots', async () => {
+    startThemeTransition(10, 20);
+    const route = beginTransition('route');
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--tt-r')).toBe('');
+    await nativeTransitions[0].update();
+    nativeTransitions[0].finished.resolve();
+    await Promise.resolve();
+    expect(route.isCurrent()).toBe(true);
+  });
+
+  it('theme changes cancel route ownership before native capture', () => {
+    const route = beginTransition('route');
+    const cleanup = vi.fn();
+    route.onCancel(cleanup);
+    startThemeTransition(10, 20);
+    expect(cleanup).toHaveBeenCalledOnce();
+    expect(route.isCurrent()).toBe(false);
+  });
+
+  it('system preference overrides pending manual callbacks', async () => {
+    startThemeTransition(10, 20);
+    applyResolvedTheme(false);
+    await nativeTransitions[0].update();
+    expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
+  });
+
+  it('failed native promises clean scoped styles without unhandled rejections', async () => {
+    startThemeTransition(10, 20);
+    await nativeTransitions[0].update();
+    nativeTransitions[0].ready.reject(new Error('capture failed'));
+    nativeTransitions[0].done.reject(new Error('update failed'));
+    nativeTransitions[0].finished.reject(new Error('update failed'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
+    expect(document.documentElement.style.getPropertyValue('--tt-x')).toBe('');
+  });
+
+  it('native setup failures still commit the theme and remove snapshot styles', () => {
+    Object.defineProperty(document, 'startViewTransition', {
+      configurable: true,
+      value: () => {
+        throw new Error('native setup failed');
+      },
+    });
+    startThemeTransition(10, 20);
+    expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.classList.contains('is-theme-transitioning')).toBe(false);
+  });
+});

@@ -416,7 +416,7 @@
       "keys": [
         ["Escape", "关闭浮层"]
       ],
-      "source": "libs/yggdrasil-core/src/showcase-preview.ts",
+      "source": "libs/yggdrasil-core/src/pages/showcase/showcase-preview.ts",
       "code": "const fixture: Fixture = (key) =>\n  root\n    .querySelector<HTMLTemplateElement>(`[data-preview-fixture=\"${key}\"]`)\n    ?.content.cloneNode(true) as DocumentFragment | undefined;\n\nbindShowcaseOverlay(content, 'popover', fixture, signal);",
       "preview_mode": "interactive",
       "usage_kind": "browser"

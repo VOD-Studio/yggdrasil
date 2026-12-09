@@ -29,7 +29,7 @@ const SECTIONS: [(&str, &str); 4] = [
     ("keys", "键盘"),
     ("usage", "用法"),
 ];
-const MASONRY: &str = include_str!("../../libs/yggdrasil-core/src/showcase-preload.js");
+const MASONRY: &str = include_str!("../../libs/yggdrasil-core/src/pages/showcase/showcase-preload.js");
 
 #[derive(Deserialize, Serialize)]
 pub(crate) struct Catalogue {

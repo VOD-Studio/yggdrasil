@@ -97,7 +97,7 @@ pub const LIGHTBOX_CSS: &str = "/lightbox/lightbox.css";
 pub const VERSIONS_ELEMENT_ID: &str = "ygg-asset-versions";
 
 /// 参与版本化的全部资源。编辑器和终端由 libs 按需加载，地址写在
-/// `libs/yggdrasil-core/src/browser-library.ts`。
+/// `libs/yggdrasil-core/src/shared/browser-library.ts`。
 pub const ALL: &[&str] = &[
     STYLE_CSS,
     ADMIN_CSS,

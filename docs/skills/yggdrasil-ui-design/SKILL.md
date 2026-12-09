@@ -33,9 +33,9 @@ description: 在 Yggdrasil 仓库中新增或修改前台、后台界面，调�
 
 - 可聚焦元素一律 `outline: none` + `box-shadow: var(--shadow-focus)`；无效输入用 danger 环。
 - 图标按钮必须有 `label`（同时是读屏名称和悬浮提示）。
-- 弹窗复用 `libs/yggdrasil-core/src/modal.ts` 的 `mountModal`，保留焦点锁定、Esc 关闭和焦点归还。危险确认用 `role="alertdialog"`。
+- 弹窗复用 `libs/yggdrasil-core/src/shared/ui/modal.ts` 的 `mountModal`，保留焦点锁定、Esc 关闭和焦点归还。危险确认用 `role="alertdialog"`。
 - 文本输入的键盘处理检查 `event.isComposing`、`Process` 和 `keyCode === 229`，组合输入期间抑制回车、方向键和 Esc 快捷动作。
-- 底部抽屉复用 `libs/yggdrasil-core/src/sheet.ts`，沿用 4px 死区、80px 关闭阈值和 heavy 弹簧；后台侧栏沿用 `admin-shell.ts` 的行为。
+- 底部抽屉复用 `libs/yggdrasil-core/src/shared/ui/sheet.ts`，沿用 4px 死区、80px 关闭阈值和 heavy 弹簧；后台侧栏沿用 `admin-shell.ts` 的行为。
 - 手机触控目标不小于 44px；手机布局的宽度上限统一为 767px。
 - 用户可见的错误必须是可读中文，不能直接拼接 server function 错误。
 - 加载态：用骨架时结构要与真实布局对齐，并经过 `DelayedSkeleton`（200ms 内不显示）。
@@ -50,7 +50,7 @@ description: 在 Yggdrasil 仓库中新增或修改前台、后台界面，调�
 - 元素在居中时若通过 `transform` 做动画，静态定位和关键帧都使用 `transform: translateX(-50%)` 保持居中。独立的 `translate` 与 `transform` 同时位移会叠加。
 - 滚动驱动动画（`animation-timeline: scroll()`）的基础样式必须是「未滚动」态，关键帧只写 `to`；路由替换正文的那一帧时间线可能失效。
 - 在 JS 中读弹簧时长要换算单位：`parseFloat(d) * (d.endsWith('ms') ? 1 : 1000)`，因为压缩后的 CSS 可能写成 `.41s`。
-- 页面导航与主题切换复用 `libs/yggdrasil-core` 中的 `early-navigation.js`、`style.css`、`view-transition-lifecycle.ts` 和 `theme-transition.ts`。跨文档转场保留实时页头，并单独捕获栏目胶囊或文章标题。
+- 页面导航复用 `libs/yggdrasil-core/src/shared/navigation/` 的 `early-navigation.js`、`view-transitions.css` 和 `view-transition-lifecycle.ts`。主题切换复用 `shared/theme/theme-transition.ts`。跨文档转场保留实时页头，并单独捕获栏目胶囊或文章标题。
 - 每个新动画都要写 `@media (prefers-reduced-motion: reduce)` 降级：去掉位移和缩放，只保留 120–150ms 淡入或直接切换。JS 动画用 `@yggdrasil/shared` 的 `prefersReducedMotion()` 拦截。
 - `transitionend` 要配兜底计时器，并在进入下一阶段前清理。
 
