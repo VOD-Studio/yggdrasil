@@ -1,0 +1,65 @@
+{% import "components/icons.html" as icons %}
+{% import "components/feedback/load_error.html" as error %}
+
+{% macro shift(icon, direction, title, disabled) %}
+<span class="tooltip-wrap">
+    <button class="btn btn-sm btn-ghost btn-icon" type="button" aria-label="{{ direction }}「{{ title }}」" data-book-shift="{{ direction }}"{% if disabled %} disabled{% endif %}>{{ icons::icon(icon, 16) }}</button>
+    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">{{ direction }}「{{ title }}」</span>
+</span>
+{% endmacro %}
+
+{% macro order_row(title, state, id, position, first, last) %}
+<li data-book-entry="{{ id }}">
+    <span class="admin-notebook-row-n">{% if position < 10 %}0{% endif %}{{ position }}</span>
+    <span class="admin-notebook-row-text"><span class="admin-notebook-row-title">{{ title }}</span><span class="admin-notebook-row-state">{{ state }}</span></span>
+    {{ shift(crate::components::ui::IconName::ChevronUp, "上移", title, first) }}
+    {{ shift(crate::components::ui::IconName::ChevronDown, "下移", title, last) }}
+</li>
+{% endmacro %}
+
+{% if book.is_none() && !new %}
+<div class="admin-panel admin-notebook-editor admin-notebook-blank" data-book-editor><p>选择左侧的笔记本进行编辑。</p></div>
+{% else %}
+<section class="admin-panel admin-notebook-editor" aria-labelledby="notebook-editor-h" data-book-editor data-new="{{ new }}" data-archived="{{ self.archived() }}"{% if let Some(book) = book %} data-book-editor-id="{{ book.id }}"{% endif %}>
+    <div class="admin-notebook-fields">
+        <h2 id="notebook-editor-h">{% if new %}新建笔记本{% else %}编辑笔记本{% endif %}</h2>
+        <div><label class="field-label" for="notebook-title">名称</label><input class="field field-block field-input" id="notebook-title" type="text" maxlength="100" required value="{{ self.title() }}"></div>
+        <div><label class="field-label" for="notebook-description">简介</label><textarea class="field field-textarea" id="notebook-description" rows="2" maxlength="1000" placeholder="一两句话说明这本笔记写什么">{{ self.description() }}</textarea></div>
+        <div class="admin-notebook-switch">
+            <button type="button" class="switch" role="switch" aria-label="公开展示这个笔记本" aria-checked="{{ self.public() }}" data-book-action="public"{% if self.archived() %} disabled{% endif %}><span class="switch-thumb"></span></button>
+            <div><p>公开展示这个笔记本</p><p class="admin-notebook-hint">{% if self.archived() %}已归档的笔记本须先恢复，才能公开。{% else %}访客只能看到其中已发布的笔记。{% endif %}</p></div>
+        </div>
+    </div>
+    {% if !new %}
+    <div class="admin-notebook-order">
+        <div class="admin-notebook-order-head">
+            <div><h3>目录顺序</h3><span>上移或下移调整阅读顺序，保存后生效</span></div>
+            {% if !self.archived() %}
+            <button class="btn btn-sm btn-outline" type="button" data-book-action="pick"><span class="btn-label">{{ icons::icon(crate::components::ui::IconName::Plus, 16) }}添加笔记</span></button>
+            {% endif %}
+        </div>
+        <div data-book-order-error{% if order.is_some() %} hidden{% endif %}>{{ error::load_error("目录加载失败", "") }}</div>
+        <p class="admin-notebook-hint" data-book-order-empty{% if !self.order_empty() %} hidden{% endif %}>这个笔记本还没有笔记。</p>
+        <ol class="admin-notebook-rows" data-book-order{% if order.is_none() || self.order_empty() %} hidden{% endif %}>
+            {% if let Some(entries) = order %}{% for entry in entries %}
+                {{ order_row(entry.title, entry.state_label(), entry.id, loop.index, loop.first, loop.last) }}
+            {% endfor %}{% endif %}
+        </ol>
+    </div>
+    {% endif %}
+    <div class="admin-notebook-foot">
+        {% if new %}
+        <button class="btn btn-ghost" type="button" data-book-action="cancel-new">取消</button>
+        {% else %}
+        <div class="admin-notebook-archive">
+            {% if self.archived() %}
+            <button class="admin-notebook-link" type="button" data-book-action="restore">恢复这个笔记本</button><p>恢复后目录保持私密，需要时再打开公开。</p>
+            {% else %}
+            <button class="admin-notebook-link" type="button" data-book-action="confirm-archive">归档这个笔记本</button><p>归档会隐藏公开目录，不删除笔记，也不撤回笔记自身的发布或 AI 授权。</p>
+            {% endif %}
+        </div>
+        {% endif %}
+        <button class="btn btn-primary" type="button" data-book-action="save" disabled>{% if new %}创建笔记本{% else %}已保存{% endif %}</button>
+    </div>
+</section>
+{% endif %}

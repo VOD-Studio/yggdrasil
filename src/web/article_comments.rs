@@ -8,7 +8,7 @@ use crate::models::comment::PublicComment;
 use crate::static_assets;
 
 #[derive(Template)]
-#[template(path = "article_comment_rows.html")]
+#[template(path = "pages/article/article_comment_rows.html")]
 pub(super) struct CommentRows {
     rows: Vec<CommentRow>,
     count: i64,

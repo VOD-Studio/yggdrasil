@@ -1,0 +1,3 @@
+{% extends "layouts/admin_shell.html" %}
+{% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
+{% block admin_main %}{{ dashboard|safe }}{% endblock %}

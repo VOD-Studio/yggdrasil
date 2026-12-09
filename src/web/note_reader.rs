@@ -126,7 +126,7 @@ async fn fragment(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response
 }
 
 #[derive(Template)]
-#[template(path = "note_reader.html")]
+#[template(path = "pages/notes/note_reader.html")]
 struct ReaderPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -168,7 +168,7 @@ impl ReaderAssets {
 }
 
 #[derive(Template)]
-#[template(path = "note_reader_view.html")]
+#[template(path = "pages/notes/note_reader_view.html")]
 struct Reading<'a> {
     note: &'a PublicNote,
     title: String,

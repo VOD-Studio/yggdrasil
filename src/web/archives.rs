@@ -159,7 +159,7 @@ enum IndexPosts<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "archives.html")]
+#[template(path = "pages/archives/archives.html")]
 struct IndexPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -174,7 +174,7 @@ struct IndexPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "archive_fragment.html")]
+#[template(path = "pages/archives/archive_fragment.html")]
 struct IndexFragment<'a> {
     first: bool,
     listing: Listing<'a>,

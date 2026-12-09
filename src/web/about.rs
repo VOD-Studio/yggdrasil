@@ -64,7 +64,7 @@ pub(super) async fn page(
 }
 
 #[derive(Template)]
-#[template(path = "about.html")]
+#[template(path = "pages/about/about.html")]
 struct AboutPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,

@@ -104,7 +104,7 @@ pub(super) async fn fragment(
 }
 
 #[derive(Template)]
-#[template(path = "admin_write.html")]
+#[template(path = "admin/posts/admin_write.html")]
 struct WriteDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -124,7 +124,7 @@ impl<'a> WriteDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_write_editor.html")]
+#[template(path = "admin/posts/admin_write_editor.html")]
 struct WriteFrame<'a> {
     initial: Option<WriteInitial>,
     route: &'a str,

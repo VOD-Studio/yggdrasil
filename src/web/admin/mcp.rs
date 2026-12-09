@@ -93,7 +93,7 @@ struct ConfigView {
 }
 
 #[derive(Template)]
-#[template(path = "admin_mcp.html")]
+#[template(path = "admin/mcp/admin_mcp.html")]
 struct McpDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -103,7 +103,7 @@ struct McpDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_mcp_tokens.html")]
+#[template(path = "admin/mcp/admin_mcp_tokens.html")]
 struct TokensView {
     rows: Vec<TokenRow>,
     failed: bool,

@@ -115,7 +115,7 @@ struct Client {
 }
 
 #[derive(Template)]
-#[template(path = "writing_guide.html")]
+#[template(path = "pages/about/writing_guide.html")]
 struct WritingPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -138,7 +138,7 @@ struct WritingPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "page_load_failure.html")]
+#[template(path = "pages/errors/page_load_failure.html")]
 struct WritingFailure<'a> {
     doc: Document<'a>,
     shell: PublicShell,

@@ -197,7 +197,7 @@ fn payload<T: Serialize, E>(settings: Result<T, E>) -> Option<Settings> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_settings.html")]
+#[template(path = "admin/settings/admin_settings.html")]
 struct SettingsPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,

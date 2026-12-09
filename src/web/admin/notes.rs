@@ -93,7 +93,7 @@ pub(super) async fn fragment(
 }
 
 #[derive(Template)]
-#[template(path = "admin_notes.html")]
+#[template(path = "admin/notes/admin_notes.html")]
 struct NotesDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -104,7 +104,7 @@ struct NotesDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_notes_rows.html")]
+#[template(path = "admin/notes/admin_notes_rows.html")]
 struct Rows {
     page: i32,
     pages: i32,

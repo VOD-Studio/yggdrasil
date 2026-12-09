@@ -75,7 +75,7 @@ async fn listing() -> Response {
 }
 
 #[derive(Template)]
-#[template(path = "friends.html")]
+#[template(path = "pages/friends/friends.html")]
 struct FriendsPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -85,7 +85,7 @@ struct FriendsPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "friends_listing.html")]
+#[template(path = "pages/friends/friends_listing.html")]
 struct FriendsListing<'a> {
     links: Option<&'a [FriendLink]>,
     retry_path: &'static str,

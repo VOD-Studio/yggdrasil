@@ -150,7 +150,7 @@ impl PreviewAssets {
 }
 
 #[derive(Template)]
-#[template(path = "admin_preview.html")]
+#[template(path = "admin/posts/admin_preview.html")]
 struct PreviewDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -160,7 +160,7 @@ struct PreviewDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_preview_body.html")]
+#[template(path = "admin/posts/admin_preview_body.html")]
 struct PreviewBody<'a> {
     content: Option<PreviewView<'a>>,
 }

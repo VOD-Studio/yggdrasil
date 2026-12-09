@@ -1,0 +1,2 @@
+{% import "pages/notes/notebook_states.html" as states %}
+<template data-notebook-rows data-total="{{ total }}">{{ states::entries(self) }}</template>

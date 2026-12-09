@@ -48,7 +48,7 @@ pub(super) async fn fragment(user: Option<Extension<SessionUser>>, headers: Head
 }
 
 #[derive(Template)]
-#[template(path = "admin_dashboard.html")]
+#[template(path = "admin/dashboard/admin_dashboard.html")]
 struct DashboardPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -57,7 +57,7 @@ struct DashboardPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_dashboard_content.html")]
+#[template(path = "admin/dashboard/admin_dashboard_content.html")]
 struct Dashboard {
     version: &'static str,
     name: String,

@@ -78,7 +78,7 @@ pub(super) struct GridQuery {
 }
 
 #[derive(Template)]
-#[template(path = "admin_notebooks.html")]
+#[template(path = "admin/notes/admin_notebooks.html")]
 struct NotebookDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -88,7 +88,7 @@ struct NotebookDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_notebooks_grid.html")]
+#[template(path = "admin/notes/admin_notebooks_grid.html")]
 struct Grid {
     all: Vec<Notebook>,
     active: usize,
@@ -143,7 +143,7 @@ impl Grid {
 }
 
 #[derive(Template)]
-#[template(path = "admin_notebook_editor.html")]
+#[template(path = "admin/notes/admin_notebook_editor.html")]
 struct Editor {
     book: Option<Notebook>,
     new: bool,

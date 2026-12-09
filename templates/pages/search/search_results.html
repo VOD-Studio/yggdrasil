@@ -1,0 +1,60 @@
+{% import "components/feedback/load_error.html" as feedback %}
+
+{% macro marked(parts) -%}
+    {%- for (part, matched) in parts.iter() -%}
+        {%- if matched -%}<mark>{{ part }}</mark>{%- else -%}<span>{{ part }}</span>{%- endif -%}
+    {%- endfor -%}
+{%- endmacro %}
+
+{% macro output(body) -%}
+    {% match body.content %}
+    {% when Content::Suggestions(tags) %}
+        {% if !tags.is_empty() %}
+        <div class="search-suggest page-enter">
+            <h2 class="search-suggest-title">试试这些标签</h2>
+            <div class="search-suggest-list">
+                {% for tag in tags %}
+                <button type="button" class="chip" data-search-tag="{{ tag.name }}">{{ tag.name }} <span class="chip-count">{{ tag.post_count }}</span></button>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+    {% when Content::Empty %}
+        <div class="search-empty page-enter">
+            <img class="mascot search-empty-mascot" src="{{ crate::components::mascot::Mascot::Panic.src() }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+            <p class="search-empty-title">没有找到「{{ body.query }}」</p>
+            <p class="search-empty-description">换个更短的关键词，或者从归档里按标签找找。</p>
+            <a class="btn btn-secondary btn-sm" href="/archives">浏览归档</a>
+        </div>
+    {% when Content::Results(rows) %}
+        <div class="search-toolbar">
+            <p class="search-count tabular-nums" aria-hidden="true">「{{ body.query }}」找到 <strong>{{ rows.len() }}</strong>{% if rows.len() >= 50 %} 篇以上{% else %} 篇{% endif %}</p>
+            <div class="segmented-wrap search-sort">
+                <div class="segmented" role="tablist" aria-label="排序">
+                    <span class="segmented-thumb" aria-hidden="true" style="opacity: 0;"></span>
+                    <button type="button" class="segmented-item" role="tab" aria-selected="true" tabindex="0" data-active="true" data-order-choice="relevance"><span class="segmented-label">相关度</span></button>
+                    <button type="button" class="segmented-item" role="tab" aria-selected="false" tabindex="-1" data-order-choice="latest"><span class="segmented-label">最新</span></button>
+                </div>
+            </div>
+        </div>
+        <ol class="search-results" data-order="relevance">
+            {% for row in rows %}
+            <li data-relevance-rank="{{ loop.index0 }}" data-latest-rank="{{ row.latest_rank }}">
+                <a id="search-result-{{ loop.index0 }}" class="search-result" data-vt-post-link="{{ row.id }}" href="{{ row.href }}">
+                    <span class="search-result-title" data-vt-post-id="{{ row.id }}" data-vt-role="title">{{ marked(row.title) }}</span>
+                    {% if let Some(summary) = row.summary.as_ref() %}<span class="search-result-summary">{{ marked(summary) }}</span>{% endif %}
+                    <span class="search-result-meta">
+                        <time class="tabular-nums">{{ row.date }}</time>
+                        <span class="tabular-nums">{{ row.reading_time }} 分钟</span>
+                        {% if !row.tags.is_empty() %}<span class="search-result-tags">
+                            {% for (name, matched) in row.tags.iter() %}<span class="search-result-tag{% if matched %} is-hit{% endif %}">{{ name }}</span>{% endfor %}
+                        </span>{% endif %}
+                    </span>
+                </a>
+            </li>
+            {% endfor %}
+        </ol>
+    {% when Content::Failed %}
+        {{ feedback::load_error("搜索暂时未能完成", "page-enter") }}
+    {% endmatch %}
+{%- endmacro %}

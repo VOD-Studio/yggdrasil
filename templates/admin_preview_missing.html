@@ -1,9 +1,0 @@
-{% import "icons.html" as icons %}
-{% macro missing() %}
-<div class="admin-panel" data-preview-missing><section class="empty-state">
-    <span class="empty-state-icon">{{ icons::icon(crate::components::ui::IconName::FileX, 20) }}</span>
-    <h2 class="empty-state-title">找不到这篇文章</h2>
-    <p class="empty-state-description">它可能已被移到回收站或彻底删除。</p>
-    <button class="btn btn-secondary empty-state-action" type="button" data-preview-exit>返回文章</button>
-</section></div>
-{% endmacro %}

@@ -73,7 +73,7 @@ pub(super) async fn fragment(
 }
 
 #[derive(Template)]
-#[template(path = "admin_comments.html")]
+#[template(path = "admin/comments/admin_comments.html")]
 struct CommentsDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -82,7 +82,7 @@ struct CommentsDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_comments_rows.html")]
+#[template(path = "admin/comments/admin_comments_rows.html")]
 struct CommentsPanel {
     status: String,
     page: i32,

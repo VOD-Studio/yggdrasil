@@ -40,7 +40,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
 }
 
 #[derive(Template)]
-#[template(path = "admin_profile.html")]
+#[template(path = "admin/profile/admin_profile.html")]
 struct ProfilePage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,

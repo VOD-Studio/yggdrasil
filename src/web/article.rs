@@ -73,7 +73,7 @@ async fn comment_rows(Path(id): Path<i32>) -> Response {
 }
 
 #[derive(Template)]
-#[template(path = "article.html")]
+#[template(path = "pages/article/article.html")]
 struct ArticlePage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -238,7 +238,7 @@ pub(super) enum BodySection<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "runner_block.html")]
+#[template(path = "components/reading/runner_block.html")]
 pub(super) struct Runnable<'a> {
     index: usize,
     language: &'a str,

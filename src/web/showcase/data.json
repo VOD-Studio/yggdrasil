@@ -1016,7 +1016,7 @@
         ["↵", "打开当前项；⌘↵ 在新标签页打开文章"],
         ["Esc", "有内容时清空，再按一次关闭"]
       ],
-      "source": "templates/public.html",
+      "source": "templates/layouts/public.html",
       "code": "<a href=\"/search\" data-open-search aria-keyshortcuts=\"Meta+K Control+K\">\n  搜索\n</a>",
       "preview_mode": "interactive",
       "usage_kind": "html"

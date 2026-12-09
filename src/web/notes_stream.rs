@@ -151,7 +151,7 @@ async fn card_fragment(
 }
 
 #[derive(Template)]
-#[template(path = "notes_stream.html")]
+#[template(path = "pages/notes/notes_stream.html")]
 struct StreamPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -235,7 +235,7 @@ fn note_fragments(data: &NotePage) -> Vec<Fragments> {
 }
 
 #[derive(Template)]
-#[template(path = "notes_stream_rows.html")]
+#[template(path = "pages/notes/notes_stream_rows.html")]
 struct StreamRows<'a> {
     days: Vec<StreamDay<'a>>,
     filtered: bool,

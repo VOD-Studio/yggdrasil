@@ -1,0 +1,28 @@
+{% import "pages/notes/notebook_states.html" as states %}
+
+<div data-notebook-listing>
+    {% if let Some(rows) = rows %}
+        {% if rows.entries.is_empty() %}
+        <section class="empty-state">
+            <img class="mascot empty-state-mascot" src="{{ crate::components::mascot::Mascot::Doze.src() }}" width="256" height="256" decoding="async" loading="lazy" alt="" aria-hidden="true">
+            <h2 class="empty-state-title">这个笔记本还是空的</h2>
+            <p class="empty-state-description">发布的笔记加入后会按顺序列在这里。</p>
+        </section>
+        {% else %}
+        {% if let Some(first) = rows.entries.first() %}<template data-notebook-start>{{ states::start(first.href) }}</template>{% endif %}
+        <ol class="notebook-entries page-enter" style="--enter-index: 1">{{ states::entries(rows) }}</ol>
+        {% if rows.has_more() %}
+        <div class="notes-more">
+            <button class="btn btn-secondary" type="button" data-notebook-action="more" data-page="2">
+                <span class="btn-label">加载更多</span>
+                {{ states::spinner() }}
+            </button>
+            <p class="notes-more-error" role="alert" hidden>没能加载更多笔记，再试一次。</p>
+        </div>
+        {% endif %}
+        <p class="notebook-note">只列出已发布的笔记。</p>
+        {% endif %}
+    {% else %}
+        {{ states::failure("目录暂时没能加载", "listing") }}
+    {% endif %}
+</div>

@@ -70,7 +70,7 @@ pub(super) async fn page(
 }
 
 #[derive(Template)]
-#[template(path = "admin_runner.html")]
+#[template(path = "admin/runner/admin_runner.html")]
 struct RunnerPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,

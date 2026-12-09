@@ -12,7 +12,7 @@ use crate::static_assets;
 use super::{render, Document};
 
 #[derive(Template)]
-#[template(path = "article_failed.html")]
+#[template(path = "pages/article/article_failed.html")]
 struct ReadingFailed<'a> {
     doc: Document<'a>,
     shell: PublicShell,

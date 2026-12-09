@@ -29,7 +29,7 @@ pub(in crate::web::admin) async fn execute(
 }
 
 #[derive(Template)]
-#[template(path = "admin_system_sql_result.html")]
+#[template(path = "admin/system/admin_system_sql_result.html")]
 struct SqlOutput {
     result: SqlResult,
 }

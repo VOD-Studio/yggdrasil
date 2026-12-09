@@ -101,7 +101,7 @@ pub(super) async fn preview(user: Option<Extension<SessionUser>>, Path(id): Path
 }
 
 #[derive(Template)]
-#[template(path = "admin_note_edit.html")]
+#[template(path = "admin/notes/admin_note_edit.html")]
 struct EditorDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -110,7 +110,7 @@ struct EditorDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_note_edit_frame.html")]
+#[template(path = "admin/notes/admin_note_edit_frame.html")]
 struct EditorFrame {
     initial: Option<Initial>,
     retry: Option<String>,
@@ -176,7 +176,7 @@ impl Initial {
 }
 
 #[derive(Template)]
-#[template(path = "admin_note_preview.html")]
+#[template(path = "admin/notes/admin_note_preview.html")]
 struct Preview<'a> {
     title: String,
     date: String,

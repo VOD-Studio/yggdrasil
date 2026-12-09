@@ -1,5 +1,5 @@
 /* ======== 后台设置 ========
-   模板见 templates/admin_settings.html：左侧分区目录，右侧分区卡片，底部浮起保存条。
+   模板见 templates/admin/settings/admin_settings.html：左侧分区目录，右侧分区卡片，底部浮起保存条。
    页面在主内容区内部滚动（#settings-scroll），scroll-spy 以它为容器。 */
 .settings-page {
   flex: 1;

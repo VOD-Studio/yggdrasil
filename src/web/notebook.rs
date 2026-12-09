@@ -110,7 +110,7 @@ async fn entries(Path(id): Path<i32>, Query(query): Query<EntriesQuery>) -> Resp
 }
 
 #[derive(Template)]
-#[template(path = "notebook.html")]
+#[template(path = "pages/notes/notebook.html")]
 struct NotebookPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -119,7 +119,7 @@ struct NotebookPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "notebook_catalog.html")]
+#[template(path = "pages/notes/notebook_catalog.html")]
 struct Catalog {
     id: i32,
     catalog: CatalogState,
@@ -162,7 +162,7 @@ impl Catalog {
 }
 
 #[derive(Template)]
-#[template(path = "notebook_listing.html")]
+#[template(path = "pages/notes/notebook_listing.html")]
 struct Listing {
     rows: Option<Rows>,
 }
@@ -176,7 +176,7 @@ impl Listing {
 }
 
 #[derive(Template)]
-#[template(path = "notebook_rows.html")]
+#[template(path = "pages/notes/notebook_rows.html")]
 struct Rows {
     entries: Vec<Entry>,
     total: i64,

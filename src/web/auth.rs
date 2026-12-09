@@ -115,7 +115,7 @@ const REGISTER_FIELDS: [Field; 4] = [
 ];
 
 #[derive(Template)]
-#[template(path = "auth.html")]
+#[template(path = "pages/auth/auth.html")]
 struct AuthPage<'a> {
     doc: Document<'a>,
     title: &'static str,

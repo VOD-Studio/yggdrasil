@@ -188,7 +188,7 @@ impl<'a> AdminShell<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_auth_error.html")]
+#[template(path = "admin/shared/admin_auth_error.html")]
 struct AuthErrorPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,

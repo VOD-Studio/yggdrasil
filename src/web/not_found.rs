@@ -56,7 +56,7 @@ struct Recommendation {
 }
 
 #[derive(Template)]
-#[template(path = "not_found.html")]
+#[template(path = "pages/errors/not_found.html")]
 struct NotFoundPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,

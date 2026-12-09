@@ -94,7 +94,7 @@ pub(super) struct GridQuery {
 }
 
 #[derive(Template)]
-#[template(path = "admin_assets.html")]
+#[template(path = "admin/assets/admin_assets.html")]
 struct AssetDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -104,7 +104,7 @@ struct AssetDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_assets_grid.html")]
+#[template(path = "admin/assets/admin_assets_grid.html")]
 struct Grid {
     page: i32,
     data: Option<AssetCardPage>,
@@ -231,7 +231,7 @@ impl Grid {
 }
 
 #[derive(Template)]
-#[template(path = "admin_asset_detail.html")]
+#[template(path = "admin/assets/admin_asset_detail.html")]
 struct AssetDetail {
     file: AssetDto,
     size: String,

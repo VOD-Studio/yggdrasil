@@ -83,7 +83,7 @@ pub(super) async fn fragment(
 }
 
 #[derive(Template)]
-#[template(path = "admin_logs.html")]
+#[template(path = "admin/logs/admin_logs.html")]
 struct LogsDocument<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -94,7 +94,7 @@ struct LogsDocument<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_logs_rows.html")]
+#[template(path = "admin/logs/admin_logs_rows.html")]
 struct LogsView {
     entries: Vec<LogEntry>,
     cursor: Option<i64>,

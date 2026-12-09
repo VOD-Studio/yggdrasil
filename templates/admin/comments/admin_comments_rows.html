@@ -1,0 +1,72 @@
+{% import "components/icons.html" as icons %}
+{% import "components/feedback/load_error.html" as error %}
+<div data-comment-rows data-status="{{ status }}" data-page="{{ page }}" data-pending="{{ counts.pending }}" data-approved="{{ counts.approved }}" data-spam="{{ counts.spam }}" data-trash="{{ counts.trash }}" data-failed="{{ failed }}" style="display:contents">
+    <template data-comment-info>{{ self.info() }}</template>
+    {% if failed %}
+        {{ error::load_error("评论加载失败", "") }}
+    {% else if rows.is_empty() %}
+    {% let (icon, title, description) = self.empty() %}
+    <div class="admin-panel"><section class="empty-state">
+        {% if status == "pending" %}
+        <img class="mascot empty-state-mascot" src="/images/mascot/peace.webp" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+        {% else %}
+        <span class="empty-state-icon">{{ icons::icon(icon, 20) }}</span>
+        {% endif %}
+        <h2 class="empty-state-title">{{ title }}</h2>
+        <p class="empty-state-description">{{ description }}</p>
+    </section></div>
+    {% else %}
+    <div class="admin-panel admin-comment-list">
+        {% for row in rows %}
+        <article class="admin-comment" data-comment-id="{{ row.comment.id }}" data-comment-post="{{ row.comment.post_id }}" data-comment-author="{{ row.comment.author_name }}" {% if row.comment.parent_id.is_some() %}data-reply="true"{% endif %}>
+            <span class="ygg-cb"><input type="checkbox" aria-label="{{ row.selection_label }}" data-comment-select><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+            {% if row.comment.avatar_url.is_empty() %}
+            <span class="admin-comment-avatar" aria-hidden="true">{{ row.initial }}</span>
+            {% else %}
+            <img class="admin-comment-avatar" src="{{ row.comment.avatar_url }}" alt="" loading="lazy">
+            {% endif %}
+            <div class="admin-comment-body">
+                <div class="admin-comment-head">
+                    <span class="admin-comment-author">{{ row.comment.author_name }}</span>
+                    {% if let Some(site) = row.site %}<span class="admin-comment-site">{{ site }}</span>{% endif %}
+                    {% if let Some(to) = row.comment.reply_to %}<span class="admin-comment-to">回复 {{ to }}</span>{% endif %}
+                    <time datetime="{{ row.iso() }}">{{ row.date() }}</time>
+                </div>
+                {% if !row.text.is_empty() %}<p class="admin-comment-text">{{ row.text }}</p>{% endif %}
+                {% if !row.images.is_empty() %}
+                <div class="admin-comment-images">
+                    {% for image in row.images %}
+                    <a href="{{ image }}" target="_blank" rel="noopener"><img src="{{ image }}?thumb=240x240" alt="评论图片" loading="lazy"></a>
+                    {% endfor %}
+                </div>
+                {% endif %}
+                <div class="admin-comment-foot">
+                    <a class="admin-comment-post" href="/post/{{ row.comment.post_slug }}" target="_blank" rel="noopener">于《{{ row.comment.post_title }}》</a>
+                    <div class="admin-comment-actions">
+                        {% for (action, label) in row.actions %}
+                        <button type="button" class="btn btn-xs btn-ghost" data-comment-action="{{ action }}" {% if *action == "trash" %}data-danger="true"{% endif %} {% if *action == "reply" %}aria-expanded="false"{% endif %}>{{ label }}</button>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </article>
+        {% endfor %}
+        <nav class="table-pager" aria-label="分页导航">
+            <span class="table-pager-range">{{ self.range() }}</span>
+            {% if self.pages() > 1 %}
+            <div class="table-pager-controls">
+                <span class="tooltip-wrap">
+                    <button type="button" aria-label="上一页" class="btn btn-sm btn-ghost btn-icon" data-comment-action="previous" {% if page <= 1 %}disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::ChevronLeft, 16) }}</button>
+                    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">上一页</span>
+                </span>
+                <span class="table-pager-page" aria-current="page">{{ page }} / {{ self.pages() }}</span>
+                <span class="tooltip-wrap">
+                    <button type="button" aria-label="下一页" class="btn btn-sm btn-ghost btn-icon" data-comment-action="next" {% if page >= self.pages() %}disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::ChevronRight, 16) }}</button>
+                    <span class="tooltip" role="tooltip" data-placement="top" data-align="end">下一页</span>
+                </span>
+            </div>
+            {% endif %}
+        </nav>
+    </div>
+    {% endif %}
+</div>

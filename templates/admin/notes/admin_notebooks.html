@@ -1,0 +1,31 @@
+{% extends "layouts/admin_shell.html" %}
+{% import "components/icons.html" as icons %}
+{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "admin/notes/admin_notebooks_picker.html" as picker %}
+{% import "admin/notes/admin_notebook_editor.html" as editor %}
+{% import "components/feedback/load_error.html" as error %}
+
+{% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
+
+{% block admin_main %}
+<div class="admin-notebooks" data-admin-notebooks>
+    <div class="admin-page-head"><div><h1>笔记本</h1><p>把相关的记录放在一起，按你的思路排列。</p></div>
+        <div class="admin-page-actions"><button class="btn btn-primary" type="button" data-book-action="new">{{ icons::icon(crate::components::ui::IconName::Plus, 16) }}新建笔记本</button></div>
+    </div>
+    {{ grid|safe }}
+    <template data-book-editor-new>{{ create|safe }}</template>
+    <template data-book-editor-blank><div class="admin-panel admin-notebook-editor admin-notebook-blank" data-book-editor><p>选择左侧的笔记本进行编辑。</p></div></template>
+    <template data-book-editor-error><div class="admin-panel admin-notebook-editor" data-book-editor>{{ error::load_error("笔记本加载失败", "") }}</div></template>
+    <template data-book-order-row>{{ editor::order_row("", "", "", 0, false, false) }}</template>
+    <template data-book-archive-confirm>
+        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
+            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-label="归档这个笔记本？">
+                <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Archive, 18) }}</span><div><h2>归档这个笔记本？</h2><p>公开目录会隐藏，笔记本身不受影响：已发布的笔记仍然公开，AI 授权也保留。之后可以在「已归档」里恢复。</p></div></div>
+                <div class="confirm-dialog-actions"><button class="btn btn-ghost" type="button" data-book-action="cancel-archive">取消</button><button class="btn btn-danger" type="button" data-book-action="archive">归档</button></div>
+            </div>
+        </div>
+    </template>
+    {{ picker::picker() }}
+    {{ toasts::toasts() }}
+</div>
+{% endblock %}

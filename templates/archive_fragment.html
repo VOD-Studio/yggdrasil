@@ -1,7 +1,0 @@
-{% import "archive_listing.html" as archive %}
-{% if first %}
-{{ archive::summary(listing) }}
-{{ archive::body(listing, labels) }}
-{% else %}
-{{ archive::years(listing) }}
-{% endif %}

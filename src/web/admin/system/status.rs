@@ -7,7 +7,7 @@ use crate::api::database::{
 use crate::utils::format_bytes;
 
 #[derive(Template)]
-#[template(path = "admin_system_status.html")]
+#[template(path = "admin/system/admin_system_status.html")]
 pub(super) struct StatusView {
     title: &'static str,
     metrics: Vec<Metric>,

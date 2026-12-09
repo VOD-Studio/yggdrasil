@@ -1,0 +1,69 @@
+{% extends "layouts/public.html" %}
+{% import "components/reading/article_header.html" as parts %}
+{% import "pages/article/article_comments.html" as comments %}
+{% import "components/reading/article_toc.html" as toc %}
+
+{% block share_meta %}
+<meta name="description" content="{{ meta.description }}">
+<meta property="og:site_name" content="Yggdrasil">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:type" content="article">
+<meta property="og:title" content="{{ meta.title }}">
+<meta property="og:description" content="{{ meta.description }}">
+<meta property="og:url" content="{{ meta.url }}">
+<meta property="og:image" content="{{ meta.image }}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="{{ meta.title }}">
+<meta name="twitter:card" content="summary_large_image">
+<meta property="article:published_time" content="{{ meta.published }}">
+{% for tag in article.tags %}<meta property="article:tag" content="{{ tag.title }}">{% endfor %}
+{% endblock %}
+
+{% block public_head %}
+{% if let Some(highlight) = assets.highlight %}<link rel="stylesheet" href="{{ highlight }}">{% endif %}
+{% if let Some(katex) = assets.katex %}<link rel="stylesheet" href="{{ katex }}">{% endif %}
+<link rel="stylesheet" href="{{ assets.lightbox_css }}">
+<script defer src="{{ assets.enhance }}"></script>
+{% if assets.has_media %}<script defer src="{{ assets.lightbox_js }}"></script>{% endif %}
+<script id="ygg-asset-versions" type="application/json">{{ assets.versions|safe }}</script>
+<template id="article-secondary-scripts">
+    {% if !assets.has_media %}<script src="{{ assets.lightbox_js }}"></script>{% endif %}
+    <script src="{{ assets.article }}"></script>
+</template>
+<script type="module">
+    // 模块在文档和样式就绪后执行，让首屏样式先用带宽。
+    const assets = document.getElementById('article-secondary-scripts');
+    for (const source of assets.content.querySelectorAll('script[src]')) {
+        const script = document.createElement('script');
+        // 并行下载，保留灯箱先于评论初始化的执行顺序。
+        script.async = false;
+        script.src = source.getAttribute('src');
+        document.head.append(script);
+    }
+</script>
+{% if let Some(url) = assets.runner %}<script defer src="{{ url }}"></script>{% endif %}
+{% endblock %}
+
+{% block main %}
+<div class="post-layout">
+    <article class="post-single animate-page-enter" data-vt-detail="{{ article.id }}">
+        {{ parts::header(article, false) }}
+        {% if let Some(image) = article.cover %}{{ parts::cover(image, article.id) }}{% endif %}
+        <div class="post-content md-content">
+            {% if let Some(sections) = sections.as_ref() %}
+                {% for part in sections %}
+                    {% match part %}
+                    {% when BodySection::Html(html) %}<div>{{ html|safe }}</div>
+                    {% when BodySection::Runnable(block) %}{{ block|safe }}
+                    {% endmatch %}
+                {% endfor %}
+            {% else if !body.trim().is_empty() %}<div>{{ body|safe }}</div>{% endif %}
+        </div>
+        {{ parts::footer(article) }}
+        {{ comments::section(article.id) }}
+    </article>
+    {% if let Some(contents) = article.toc %}{{ toc::sidebar(contents) }}{% endif %}
+</div>
+{% endblock %}

@@ -173,7 +173,7 @@ impl Desk<'_> {
 }
 
 #[derive(Template)]
-#[template(path = "home.html")]
+#[template(path = "pages/home/home.html")]
 struct HomePage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -187,7 +187,7 @@ struct HomePage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "home_fragment.html")]
+#[template(path = "pages/home/home_fragment.html")]
 struct HomeFragment<'a> {
     listing: Listing<'a>,
     current: i32,

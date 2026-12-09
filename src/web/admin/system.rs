@@ -53,7 +53,7 @@ pub(super) async fn status(Path(tab): Path<String>, _: Extension<SessionUser>) -
 }
 
 #[derive(Template)]
-#[template(path = "admin_system.html")]
+#[template(path = "admin/system/admin_system.html")]
 struct SystemPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,

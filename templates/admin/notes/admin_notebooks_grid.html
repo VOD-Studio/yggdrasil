@@ -1,0 +1,41 @@
+{% import "components/icons.html" as icons %}
+{% import "components/feedback/load_error.html" as error %}
+
+<div data-book-grid-root data-archived="{{ archived }}" data-size="{{ all.len() }}" style="display:contents">
+    {% if failed %}
+    {{ error::load_error("笔记本加载失败", "") }}
+    {% else %}
+    <div class="admin-panel" data-book-empty{% if !all.is_empty() %} hidden{% endif %}>
+        <section class="empty-state">
+            <span class="empty-state-icon">{{ icons::icon(crate::components::ui::IconName::BookOpen, 20) }}</span>
+            <h2 class="empty-state-title">还没有笔记本</h2>
+            <p class="empty-state-description">把相关笔记放进笔记本，按你的顺序排列。</p>
+            <button class="btn btn-secondary empty-state-action" type="button" data-book-action="new">新建笔记本</button>
+        </section>
+    </div>
+    <div class="admin-notebooks-grid" data-book-grid{% if all.is_empty() %} hidden{% endif %}>
+        <section class="admin-panel admin-notebooks-list" aria-label="笔记本列表">
+            <div class="admin-notebooks-tabs" role="tablist" aria-label="笔记本状态">
+                <button type="button" role="tab" aria-selected="{{ !archived }}" data-book-tab="active">使用中<span>{{ active }}</span></button>
+                <button type="button" role="tab" aria-selected="{{ archived }}" data-book-tab="archived">已归档<span>{{ self.archived_count() }}</span></button>
+            </div>
+            <ul>
+            {% for book in all %}
+                {% if book.archived_at.is_some() == archived %}
+                <li><button class="admin-notebook-item" type="button" aria-pressed="{{ self.selected(book.id) }}" data-book-id="{{ book.id }}">
+                    <span class="admin-notebook-item-text">
+                        <span class="admin-notebook-item-title">{{ book.title }}</span>
+                        <span class="admin-notebook-item-meta" data-book-count>{{ book.note_count }} 篇 · {% if archived %}已归档{% else if book.is_public %}公开{% else %}私密{% endif %}</span>
+                    </span>
+                    {% if book.is_public && !archived %}<span class="admin-notebook-item-dot" title="公开"></span>{% endif %}
+                </button></li>
+                {% endif %}
+            {% endfor %}
+            </ul>
+            {% if shown == 0 %}<p class="admin-notebooks-empty">{% if archived %}没有已归档的笔记本。{% else %}没有使用中的笔记本。{% endif %}</p>{% endif %}
+        </section>
+        {{ editor|safe }}
+    </div>
+    <template data-book-known>{% for book in all %}<span data-known-id="{{ book.id }}"></span>{% endfor %}</template>
+    {% endif %}
+</div>

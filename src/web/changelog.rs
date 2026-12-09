@@ -114,7 +114,7 @@ pub(super) async fn page(
 }
 
 #[derive(Template)]
-#[template(path = "changelog.html")]
+#[template(path = "pages/changelog/changelog.html")]
 struct ChangelogPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -125,7 +125,7 @@ struct ChangelogPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "changelog_content.html", whitespace = "minimize")]
+#[template(path = "pages/changelog/changelog_content.html", whitespace = "minimize")]
 struct ChangelogContent<'a> {
     versions: &'a [VersionEntry],
     since: Option<String>,

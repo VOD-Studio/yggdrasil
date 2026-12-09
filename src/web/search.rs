@@ -76,7 +76,7 @@ async fn fragment(Query(params): Query<Vec<(String, String)>>, headers: HeaderMa
 }
 
 #[derive(Template)]
-#[template(path = "search_page.html")]
+#[template(path = "pages/search/search_page.html")]
 struct SearchPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -86,7 +86,7 @@ struct SearchPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "search_fragment.html")]
+#[template(path = "pages/search/search_fragment.html")]
 struct SearchFragment {
     body: SearchBody,
 }

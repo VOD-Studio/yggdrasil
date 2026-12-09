@@ -98,7 +98,7 @@ pub(super) struct QueryList {
 }
 
 #[derive(Template)]
-#[template(path = "admin_posts.html")]
+#[template(path = "admin/posts/admin_posts.html")]
 struct PostsPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -108,7 +108,7 @@ struct PostsPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_posts_table.html")]
+#[template(path = "admin/posts/admin_posts_table.html")]
 struct PostTable {
     trash: bool,
     title: &'static str,

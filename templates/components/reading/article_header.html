@@ -1,0 +1,58 @@
+{% import "components/icons.html" as icons %}
+
+{% macro header(article, draft) -%}
+<header class="post-header">
+    <nav class="post-crumbs" aria-label="面包屑">
+        <a href="/" data-vt-return="true">文章</a>
+        {% if let Some(tag) = article.tags.first() %}
+        <span class="post-crumbs-sep" aria-hidden="true">/</span>
+        <a href="{{ tag.href }}">{{ tag.title }}</a>
+        {% endif %}
+    </nav>
+    <h1 class="post-title" data-vt-post-id="{{ article.id }}" data-vt-role="title">{{ article.title }}{% if draft %}<span class="badge badge-warning post-draft">草稿</span>{% endif %}</h1>
+    {% if let Some(summary) = article.summary %}<p class="post-lede">{{ summary }}</p>{% endif %}
+    <p class="post-meta" aria-label="文章元信息">
+        <time class="post-meta-date" datetime="{{ article.datetime }}">{{ article.date }}</time>
+        <span class="tabular-nums">{{ article.reading_time }} 分钟</span>
+        <span class="tabular-nums">{{ article.word_count }} 字</span>
+    </p>
+    {% if !article.tags.is_empty() %}
+    <ul class="post-tags" aria-label="文章标签">
+        {% for tag in article.tags %}<li><a class="chip" href="{{ tag.href }}">{{ tag.title }}</a></li>{% endfor %}
+    </ul>
+    {% endif %}
+</header>
+{%- endmacro %}
+
+{% macro cover(image, id) -%}
+<figure class="entry-cover" data-vt-post-id="{{ id }}" data-vt-role="cover">
+    <span class="blur-img entry-cover-blur lightbox-single" style="{{ image.ratio_style }}">
+        {% if let Some(placeholder) = image.placeholder %}<img class="blur-img-placeholder" src="{{ placeholder }}" alt="">{% endif %}
+        <img class="blur-img-full" alt="封面图片" fetchpriority="high"{% if let Some(sizes) = image.sizes %} sizes="{{ sizes }}"{% endif %}{% if let Some(srcset) = image.srcset %} srcset="{{ srcset }}"{% endif %} src="{{ image.source }}" data-src="{{ image.source }}">
+    </span>
+</figure>
+{%- endmacro %}
+
+{% macro footer(article) -%}
+{% if article.previous.is_some() || article.next.is_some() %}
+<footer class="post-footer">
+    <nav class="post-nav" aria-label="上一篇与下一篇">
+        {% if let Some(previous) = article.previous %}
+        <a class="post-nav-card prev" href="{{ previous.href }}">
+            <span class="post-nav-label">{{ icons::icon(crate::components::ui::IconName::ArrowLeft, 13) }}上一篇</span>
+            <span class="post-nav-title">{{ previous.title }}</span>
+        </a>
+        {% endif %}
+        {% if let Some(next) = article.next %}
+        <a class="post-nav-card next" href="{{ next.href }}">
+            <span class="post-nav-label">下一篇{{ icons::icon(crate::components::ui::IconName::ArrowRight, 13) }}</span>
+            <span class="post-nav-title">{{ next.title }}</span>
+        </a>
+        {% endif %}
+        {% if article.previous.is_some() != article.next.is_some() %}
+        <img class="mascot post-nav-mascot" src="{{ crate::components::mascot::Mascot::Sit.src() }}" alt="" aria-hidden="true" width="256" height="256" decoding="async" loading="lazy">
+        {% endif %}
+    </nav>
+</footer>
+{% endif %}
+{%- endmacro %}

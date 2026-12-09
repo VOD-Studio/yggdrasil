@@ -46,7 +46,7 @@ pub(super) async fn fragment(user: Option<Extension<SessionUser>>, headers: Head
 }
 
 #[derive(Template)]
-#[template(path = "admin_friends.html")]
+#[template(path = "admin/friends/admin_friends.html")]
 struct FriendsPage<'a> {
     doc: Document<'a>,
     shell: AdminShell<'a>,
@@ -55,7 +55,7 @@ struct FriendsPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "admin_friends_list.html")]
+#[template(path = "admin/friends/admin_friends_list.html")]
 struct FriendList {
     rows: Option<Vec<FriendRow>>,
     next_order: i32,

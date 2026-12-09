@@ -1,0 +1,89 @@
+{% import "components/icons.html" as icons %}
+{% import "components/feedback/load_error.html" as error %}
+{% import "components/editor/admin_write_skeleton.html" as loading %}
+
+{% if let Some(initial) = initial %}
+<div class="write-page note-editor" data-note-edit>
+    <template data-note-editor-initial>{{ initial.json() }}</template>
+    <header class="write-head">
+        <div class="write-head-left">
+            <a class="btn btn-ghost" href="/admin/notes">{{ icons::icon(crate::components::ui::IconName::ArrowLeft, 16) }}<span class="write-hide-narrow">笔记管理</span><span class="sr-only">返回</span></a>
+        </div>
+        <div class="write-head-actions">
+            <span class="write-status" data-tone="muted" data-note-save-state>
+                <span class="write-status-dot" aria-hidden="true"></span>
+                <span role="status" aria-live="polite">{% if let Some(note) = initial.note %}工作稿 v{{ note.version }} · 已保存{% else %}新笔记 · 尚未保存{% endif %}</span>
+            </span>
+            <button class="write-status" type="button" data-tone="danger" data-state="failed" data-note-action="retry-save" hidden><span class="write-status-dot" aria-hidden="true"></span><span role="status">保存失败 · 点此重试</span></button>
+            <a class="btn btn-ghost write-hide-narrow" target="_blank" rel="noopener" data-note-public-link hidden>查看公开页面{{ icons::icon(crate::components::ui::IconName::ArrowUpRight, 14) }}</a>
+            <button class="btn btn-ghost write-hide-narrow" type="button" aria-pressed="false" data-note-action="preview"{% if initial.note.is_none() %} disabled{% endif %}>预览</button>
+            <button class="btn btn-ghost" type="button" aria-pressed="false" aria-controls="note-drawer" aria-label="设置" data-note-action="settings">{{ icons::icon(crate::components::ui::IconName::PanelRight, 15) }}<span class="write-hide-narrow">设置</span></button>
+            <button class="btn btn-secondary" type="button" title="⌘S" data-note-action="save">保存草稿</button>
+        </div>
+    </header>
+    <div class="write-banner" role="alert" data-note-recovery hidden>
+        {{ icons::icon(crate::components::ui::IconName::RotateCcwClock, 18) }}
+        <div><p class="write-banner-title">这个标签页留有未保存的内容</p>
+            <p>恢复只修改工作稿，不会发布；若服务端已有新版本，请先核对内容。选择之前编辑器暂停输入。</p>
+            <div class="write-banner-actions">
+                <button class="btn btn-primary btn-sm" type="button" data-note-action="restore-local">恢复未保存内容</button>
+                <button class="btn btn-ghost btn-sm" type="button" data-note-action="ignore-local">使用服务端版本</button>
+            </div>
+        </div>
+    </div>
+    <div class="write-body">
+        <main class="write-main" data-vt-scroll="admin-note-content">
+            <div class="write-doc">
+                <p class="write-notice" role="alert" data-note-save-error hidden><span></span></p>
+                <p class="write-notice" role="alert" data-note-cache-failed hidden>浏览器无法保存本地恢复副本，请先保存到服务端再离开。</p>
+                <div class="note-trashed" role="status" data-note-trashed hidden>
+                    {{ icons::icon(crate::components::ui::IconName::Trash, 16) }}
+                    <p>这条笔记在回收站中。恢复后可继续编辑，公开与知识库收录需要重新确认。</p>
+                    <button class="btn btn-primary btn-sm" type="button" data-note-action="restore">恢复笔记</button>
+                </div>
+                <div style="display:contents" data-note-editing>
+                    <div class="segmented-wrap note-kind-tabs">
+                        <div class="segmented" role="tablist" aria-label="笔记类型" data-note-kind-tabs>
+                            <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
+                            <button class="segmented-item" type="button" role="tab" data-note-kind="moment"><span class="segmented-label">随记</span></button>
+                            <button class="segmented-item" type="button" role="tab" data-note-kind="topic"><span class="segmented-label">主题笔记</span></button>
+                        </div>
+                    </div>
+                    <label class="sr-only" for="note-title">笔记标题</label>
+                    <textarea class="write-title note-title" id="note-title" rows="1" maxlength="200" placeholder="标题可选，先记下来…">{% if let Some(note) = initial.note %}{{ note.title }}{% endif %}</textarea>
+                    <div class="write-editor-wrap">
+                        <div class="library-load-failure" role="alert" data-note-editor-load-error hidden><span>加载失败，请检查网络后重试。</span><button type="button" data-note-action="retry-library">重新加载</button></div>
+                        <p class="write-notice" role="alert" data-note-editor-error hidden>编辑器初始化失败，请刷新后重试</p>
+                        <div data-note-upload-errors style="display:contents"></div>
+                        <div class="note-editor-skeleton" role="status" aria-label="正在加载正文编辑器" hidden>
+                            {{ loading::skeleton_box("1rem", "100%", "0.25rem", "") }}{{ loading::skeleton_box("1rem", "92%", "0.25rem", "") }}{{ loading::skeleton_box("1rem", "75%", "0.25rem", "") }}
+                        </div>
+                        <div id="note-tiptap" class="write-editor"></div>
+                    </div>
+                </div>
+                <div data-note-preview-slot style="display:contents"></div>
+            </div>
+        </main>
+        <div id="note-drawer" class="write-drawer-slot" hidden></div>
+        <template data-note-tags-template>
+            <section class="note-side-section">
+                <label class="note-side-title" for="note-tags">标签</label>
+                <input class="field field-block field-input" id="note-tags" type="text" placeholder="Rust, 排错, 读书">
+            </section>
+        </template>
+    </div>
+</div>
+{% else %}
+<div class="write-missing">
+    {% if let Some(url) = retry %}
+    <div data-note-edit-retry="{{ url }}">{{ error::load_error("笔记加载失败", "") }}</div>
+    <template data-note-edit-retry-skeleton>{{ loading::skeleton() }}</template>
+    {% else %}
+    <section class="empty-state">
+        <span class="empty-state-icon">{{ icons::icon(crate::components::ui::IconName::FileX, 20) }}</span>
+        <h2 class="empty-state-title">找不到这条笔记</h2><p class="empty-state-description">它可能已被彻底删除。</p>
+        <button class="btn btn-secondary empty-state-action" type="button" data-note-edit-exit>返回笔记</button>
+    </section>
+    {% endif %}
+</div>
+{% endif %}

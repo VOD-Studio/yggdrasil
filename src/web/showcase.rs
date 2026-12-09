@@ -238,7 +238,7 @@ async fn shell(doc: &Document<'_>, share: Option<Extension<ShareContext>>) -> Pu
 }
 
 #[derive(Template)]
-#[template(path = "showcase_gallery.html")]
+#[template(path = "pages/showcase/showcase_gallery.html")]
 struct Gallery<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -251,7 +251,7 @@ struct Gallery<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "showcase_detail.html")]
+#[template(path = "pages/showcase/showcase_detail.html")]
 struct Detail<'a> {
     doc: Document<'a>,
     shell: PublicShell,
@@ -269,7 +269,7 @@ struct Detail<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "showcase_missing.html")]
+#[template(path = "pages/showcase/showcase_missing.html")]
 struct Missing<'a> {
     doc: Document<'a>,
     shell: PublicShell,
