@@ -26,9 +26,23 @@
 {% if let Some(katex) = assets.katex %}<link rel="stylesheet" href="{{ katex }}">{% endif %}
 <link rel="stylesheet" href="{{ assets.lightbox_css }}">
 <script defer src="{{ assets.enhance }}"></script>
-<script defer src="{{ assets.lightbox_js }}"></script>
+{% if assets.has_media %}<script defer src="{{ assets.lightbox_js }}"></script>{% endif %}
 <script id="ygg-asset-versions" type="application/json">{{ assets.versions|safe }}</script>
-<script defer src="{{ assets.article }}"></script>
+<template id="article-secondary-scripts">
+    {% if !assets.has_media %}<script src="{{ assets.lightbox_js }}"></script>{% endif %}
+    <script src="{{ assets.article }}"></script>
+</template>
+<script type="module">
+    // 模块在文档和样式就绪后执行，让首屏样式先用带宽。
+    const assets = document.getElementById('article-secondary-scripts');
+    for (const source of assets.content.querySelectorAll('script[src]')) {
+        const script = document.createElement('script');
+        // 并行下载，保留灯箱先于评论初始化的执行顺序。
+        script.async = false;
+        script.src = source.getAttribute('src');
+        document.head.append(script);
+    }
+</script>
 {% if let Some(url) = assets.runner %}<script defer src="{{ url }}"></script>{% endif %}
 {% endblock %}
 

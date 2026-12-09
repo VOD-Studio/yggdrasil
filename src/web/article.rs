@@ -100,7 +100,7 @@ impl<'a> ArticlePage<'a> {
             shell,
             article: Article::new(post, true),
             meta,
-            assets: ReadingAssets::new(body, fragments.is_some()),
+            assets: ReadingAssets::new(body, fragments.is_some(), post.cover_image.is_some()),
             body,
             sections: fragments.map(body_sections),
         }
@@ -203,6 +203,7 @@ struct ReadingAssets {
     enhance: String,
     lightbox_js: String,
     lightbox_css: String,
+    has_media: bool,
     highlight: Option<String>,
     katex: Option<String>,
     article: String,
@@ -211,12 +212,13 @@ struct ReadingAssets {
 }
 
 impl ReadingAssets {
-    fn new(body: &str, runner: bool) -> Self {
+    fn new(body: &str, runner: bool, has_cover: bool) -> Self {
         let styles = MarkdownStyles::for_html(body);
         Self {
             enhance: static_assets::url(static_assets::ENHANCE_JS),
             lightbox_js: static_assets::url(static_assets::LIGHTBOX_JS),
             lightbox_css: static_assets::url(static_assets::LIGHTBOX_CSS),
+            has_media: has_cover || body.contains("<img") || body.contains("mermaid-diagram"),
             article: static_assets::url(static_assets::ARTICLE_JS),
             runner: runner.then(|| static_assets::url(static_assets::ARTICLE_RUNNER_JS)),
             versions: static_assets::versions_json(),

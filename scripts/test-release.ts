@@ -233,7 +233,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
       deviceScaleFactor: 1,
     },
     async ({ page }) => {
-      const log = watchPage(page);
+      const log = watchPage(page, { base });
       const css = await holdRoute(page, '**/style.css*');
       const core = await holdRoute(page, '**/yggdrasil-public.js*');
       const article = await holdRoute(page, '**/yggdrasil-article.js*');
@@ -241,6 +241,10 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
         await page.goto(`${base}/post/split-c`, { waitUntil: 'commit' });
         await page.locator('.post-content pre').waitFor({ state: 'attached' });
         check('阅读页样式就绪前不启动 WASM 请求', log.wasm.length === 0);
+        check(
+          '阅读页样式就绪前不下载评论脚本',
+          log.requests.every((url) => !url.includes('/yggdrasil-article.js')),
+        );
         css.resolve();
         await page.locator('.post-content pre').waitFor({ state: 'visible' });
         await page.waitForFunction(
