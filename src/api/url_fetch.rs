@@ -155,19 +155,16 @@ pub(crate) async fn fetch_and_ingest(
     // 7. 走共享入库流水线（magic bytes 二次验真 + 尺寸 + 去重 + 转码 + 落盘）。
     process_image_upload(data, original_filename, alt)
         .await
-        .map_err(|e| match e {
-            UploadError::TooLarge => FetchError::TooLarge,
-            other => {
-                let ctx = match other {
-                    UploadError::Empty => "空响应",
-                    UploadError::BadType => "非图片或格式不支持",
-                    UploadError::Oversized => "图片尺寸超限",
-                    UploadError::Corrupt => "图片损坏",
-                    UploadError::TooLarge => "文件过大",
-                    UploadError::Internal(_) => "入库失败",
-                };
-                FetchError::BadStatus(ctx.into())
-            }
+        .map_err(|error| {
+            let message = match error {
+                UploadError::TooLarge => return FetchError::TooLarge,
+                UploadError::Empty => "空响应",
+                UploadError::BadType => "非图片或格式不支持",
+                UploadError::Oversized => "图片尺寸超限",
+                UploadError::Corrupt => "图片损坏",
+                UploadError::Internal(_) => "入库失败",
+            };
+            FetchError::BadStatus(message.into())
         })
 }
 
