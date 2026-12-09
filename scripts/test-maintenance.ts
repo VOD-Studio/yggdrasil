@@ -75,14 +75,6 @@ async function verifyAssetRebuild() {
 
 async function main() {
   await verifyAssetRebuild();
-  const status = await adminApi('get_db_status');
-  assert(Number.isInteger(status.total_connections) && status.total_connections > 0);
-  assert(
-    status.active_connections.some((connection: { query_duration_secs: number | null }) =>
-      Number.isFinite(connection.query_duration_secs),
-    ),
-    '连接统计应返回可用的数值型查询时长',
-  );
   const browser = await launchBrowser();
   const report = {
     pages: [] as { name: string; route: string }[],
@@ -126,6 +118,15 @@ async function main() {
               fullPage: true,
             });
             report.pages.push({ name, route });
+            if (route === '/admin/system') {
+              await page.getByRole('tab', { name: '数据库', exact: true }).click();
+              const metric = page.locator('.sys-metric').filter({
+                has: page.getByText('连接', { exact: true }),
+              });
+              await metric.getByText(/^[1-9]\d* \/ [1-9]\d*$/).waitFor();
+              const connections = page.getByRole('region', { name: '活跃连接' });
+              await connections.getByRole('cell', { name: /^\d+\.\d 秒$/ }).first().waitFor();
+            }
           }
           const missing = await page.goto(`${base}/post/missing-regression-post`);
           assert.equal(missing?.status(), 404);
