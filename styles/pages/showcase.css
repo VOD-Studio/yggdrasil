@@ -1,7 +1,6 @@
 /* 组件图鉴：目录（卡片网格与右侧详情栏）和详情页（预览台、属性、键盘、用法与本页目录）。
    预览内部的样例沿用下方的 --sc-* 变量，它们映射到全站 token。 */
 .showcase {
-  --sc-surface: var(--color-surface-2);
   --sc-line: var(--color-hairline);
   --sc-serif: var(--font-serif);
   --sc-mono: var(--font-mono);

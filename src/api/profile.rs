@@ -1,8 +1,6 @@
 //! 个人信息（当前登录账号的资料与密码）的 JSON 接口。
 //!
 //! 支撑 `/admin/profile` 页面：
-//! - `get_profile`：读取当前用户公开信息 + `ADMIN_*` 环境变量是否激活
-//!   （激活时邮箱/密码会在重启后被 env 覆盖，页面据此显示提示横幅）；
 //! - `update_profile`：修改邮箱 / 显示名称 / 头像（username 为登录凭据，只读）；
 //! - `change_password`：校验当前密码后改密，bump `session_generation` 使
 //!   其他设备会话全部失效，同时刷新当前 token 的会话缓存保留本端登录；
@@ -23,15 +21,6 @@ use crate::auth::session;
 use crate::db::pool::get_conn;
 use crate::models::user::PublicUser;
 use crate::models::user::SessionUser;
-
-/// 个人信息查询响应。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct GetProfileResponse {
-    /// 当前登录用户的公开信息。
-    pub user: PublicUser,
-    /// `ADMIN_*` 环境变量是否激活（激活时邮箱/密码重启后以 env 为准）。
-    pub admin_env_active: bool,
-}
 
 /// 资料更新响应。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
