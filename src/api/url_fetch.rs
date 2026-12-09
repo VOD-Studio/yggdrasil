@@ -161,7 +161,7 @@ pub(crate) async fn fetch_and_ingest(
                 UploadError::BadType => "非图片或格式不支持",
                 UploadError::Oversized => "图片尺寸超限",
                 UploadError::Corrupt => "图片损坏",
-                UploadError::Internal(_) => "入库失败",
+                UploadError::Internal => "入库失败",
             };
             FetchError::BadStatus(message.into())
         })

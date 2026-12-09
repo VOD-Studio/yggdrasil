@@ -6,13 +6,14 @@
 
 use axum::extract::{ConnectInfo, Extension, Multipart};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::Response;
-use axum::{response::IntoResponse, Json};
+use axum::Json;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
 
 const ALLOWED_MIME_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
 use crate::utils::server::MAX_FILE_SIZE;
+
+type UploadResponse = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
 /// 构造统一的 JSON 错误响应：`{ "success": false, "error": msg }`（备份导入复用）。
 pub(crate) fn upload_error<T: serde::Serialize>(
@@ -31,10 +32,7 @@ async fn client_ip(
 }
 
 /// Web 端单文件 multipart 读取与入库（admin 与评论上传共用）。
-async fn handle_web_upload(
-    mut multipart: Multipart,
-    log_ctx: &str,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn handle_web_upload(mut multipart: Multipart, log_ctx: &str) -> UploadResponse {
     let field = match multipart.next_field().await {
         Ok(Some(f)) => f,
         Ok(None) => return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件")),
@@ -62,17 +60,14 @@ async fn handle_web_upload(
         }
     };
 
-    match process_image_upload(data, original_filename, None).await {
-        Ok(out) => Ok(Json(json!({
-            "success": true,
-            "url": out.url,
-            "reused": out.reused
-        }))),
-        Err(e) => {
-            let (status, msg) = e.status_and_msg();
-            Err(upload_error(status, msg))
-        }
-    }
+    let out = process_image_upload(data, original_filename, None)
+        .await
+        .map_err(UploadError::into_http_error)?;
+    Ok(Json(json!({
+        "success": true,
+        "url": out.url,
+        "reused": out.reused
+    })))
 }
 
 /// Web 端图片上传 handler（cookie 鉴权 admin）；`ConnectInfo` 可选以兼容单测。
@@ -80,7 +75,7 @@ pub async fn upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     multipart: Multipart,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> UploadResponse {
     let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_upload_limit(&ip) {
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
@@ -98,7 +93,7 @@ pub async fn comment_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     multipart: Multipart,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> UploadResponse {
     let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_comment_upload_limit(&ip) {
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
@@ -107,37 +102,35 @@ pub async fn comment_upload_image(
     handle_web_upload(multipart, "Comment").await
 }
 
-fn mcp_upload_error<T: serde::Serialize>(status: StatusCode, msg: T) -> Response {
-    upload_error(status, msg).into_response()
-}
-
 /// MCP 端图片上传 handler（bearer 鉴权 + 独立限流，不经 JSON-RPC 以绕开 4MiB 限制）。
 pub async fn mcp_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
     mut multipart: Multipart,
-) -> Response {
+) -> UploadResponse {
     // 0. 解析 bearer 要查库：先按 IP 限流，伪造令牌洪泛在此拦下。
     let ip = client_ip(connect_info, &headers).await;
     if let Err(msg) = crate::api::rate_limit::check_mcp_preauth_limit(&ip) {
-        return mcp_upload_error(StatusCode::TOO_MANY_REQUESTS, msg);
+        return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
     // 1. bearer → principal（含 scope 校验：media 需要 write）。
-    let principal = match crate::mcp::auth::resolve_bearer_principal(&headers).await {
-        Ok(p) => p,
-        Err(status) => return mcp_upload_error(status, "未授权或令牌无效"),
-    };
+    let principal = crate::mcp::auth::resolve_bearer_principal(&headers)
+        .await
+        .map_err(|status| upload_error(status, "未授权或令牌无效"))?;
     if !principal
         .scope
         .grants(crate::models::mcp_token::TokenScope::Write)
     {
-        return mcp_upload_error(StatusCode::FORBIDDEN, "权限不足：需要 write 作用域");
+        return Err(upload_error(
+            StatusCode::FORBIDDEN,
+            "权限不足：需要 write 作用域",
+        ));
     }
 
     // 2. token-keyed 限流（与 /mcp 中间件的 MCP_LIMITER 隔离：上传单独配额）。
     if let Err(msg) = crate::mcp::auth::check_mcp_upload_limit(&principal.token_id) {
-        return mcp_upload_error(StatusCode::TOO_MANY_REQUESTS, msg);
+        return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
     // 3. 支持 file + 可选 alt，字段顺序不限；不接受重复字段。
@@ -147,55 +140,54 @@ pub async fn mcp_upload_image(
         let field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
-            Err(_) => return mcp_upload_error(StatusCode::BAD_REQUEST, "文件读取失败"),
+            Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败")),
         };
         if field.name() == Some("alt") {
             if alt.is_some() {
-                return mcp_upload_error(StatusCode::BAD_REQUEST, "alt 字段重复");
+                return Err(upload_error(StatusCode::BAD_REQUEST, "alt 字段重复"));
             }
             alt = match field.text().await {
                 Ok(value) => Some(value),
-                Err(_) => return mcp_upload_error(StatusCode::BAD_REQUEST, "alt 读取失败"),
+                Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "alt 读取失败")),
             };
         } else if field.name() == Some("file") || field.file_name().is_some() {
             if file.is_some() {
-                return mcp_upload_error(StatusCode::BAD_REQUEST, "每次只允许上传一个文件");
+                return Err(upload_error(
+                    StatusCode::BAD_REQUEST,
+                    "每次只允许上传一个文件",
+                ));
             }
             if !ALLOWED_MIME_TYPES.contains(&field.content_type().unwrap_or("")) {
-                return mcp_upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型");
+                return Err(upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"));
             }
             let filename = field.file_name().map(str::to_string);
             let data = match field.bytes().await {
                 Ok(data) => data,
-                Err(_) => return mcp_upload_error(StatusCode::BAD_REQUEST, "文件读取失败"),
+                Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败")),
             };
             file = Some((data, filename));
         } else {
-            return mcp_upload_error(StatusCode::BAD_REQUEST, "未知的上传字段");
+            return Err(upload_error(StatusCode::BAD_REQUEST, "未知的上传字段"));
         }
     }
     let Some((data, original_filename)) = file else {
-        return mcp_upload_error(StatusCode::BAD_REQUEST, "未找到文件");
+        return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件"));
     };
 
     // 4. 共享入库流水线。
-    match process_image_upload(data, original_filename, alt).await {
-        Ok(out) => Json(json!({
-            "success": true,
-            "url": out.url,
-            "asset_id": out.asset_id,
-            "alt": out.alt,
-            "reused": out.reused,
-            "width": out.width,
-            "height": out.height,
-            "mime": out.mime
-        }))
-        .into_response(),
-        Err(e) => {
-            let (status, msg) = e.status_and_msg();
-            mcp_upload_error(status, msg)
-        }
-    }
+    let out = process_image_upload(data, original_filename, alt)
+        .await
+        .map_err(UploadError::into_http_error)?;
+    Ok(Json(json!({
+        "success": true,
+        "url": out.url,
+        "asset_id": out.asset_id,
+        "alt": out.alt,
+        "reused": out.reused,
+        "width": out.width,
+        "height": out.height,
+        "mime": out.mime
+    })))
 }
 
 /// 单条图片入库的结果。
@@ -222,28 +214,28 @@ pub(crate) enum UploadError {
     TooLarge,  // 超过 MAX_FILE_SIZE
     Oversized, // 像素超过 MAX_IMAGE_PIXELS
     Corrupt,   // GIF/WebP 解码失败
-    /// 内部错误：携带静态上下文标签供 Debug 诊断（status_and_msg 统一返回脱敏消息）。
-    #[allow(dead_code)]
-    Internal(&'static str),
+    /// 内部错误详情已记录在日志中。
+    Internal,
 }
 
 impl UploadError {
-    /// 包装底层错误：服务端日志记完整 `{e}`，客户端只见静态 `ctx`。
+    /// 在服务端记录内部错误的上下文与详情。
     fn internal<E: std::fmt::Display>(e: E, ctx: &'static str) -> Self {
         tracing::error!("upload {ctx}: {e}");
-        UploadError::Internal(ctx)
+        UploadError::Internal
     }
 
-    /// 映射到 (HTTP 状态, 脱敏消息)。
-    fn status_and_msg(&self) -> (StatusCode, &'static str) {
-        match self {
+    /// 将错误映射为 HTTP 状态和脱敏的 JSON 响应。
+    fn into_http_error(self) -> (StatusCode, Json<Value>) {
+        let (status, message) = match self {
             UploadError::Empty => (StatusCode::BAD_REQUEST, "空文件"),
             UploadError::BadType => (StatusCode::BAD_REQUEST, "不支持的文件类型"),
             UploadError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "文件超过大小限制"),
             UploadError::Oversized => (StatusCode::BAD_REQUEST, "图片尺寸超过上限"),
             UploadError::Corrupt => (StatusCode::BAD_REQUEST, "图片文件损坏或格式不正确"),
-            UploadError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "文件保存失败"),
-        }
+            UploadError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "文件保存失败"),
+        };
+        upload_error(status, message)
     }
 }
 
