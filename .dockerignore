@@ -52,6 +52,7 @@ scripts/
 !scripts/build-release.ts
 !scripts/precompress.ts
 !scripts/check-build.ts
+!scripts/lib/brotli-assets.ts
 
 # ---------------------------------------------------------------------------
 # Agent / IDE / CI tooling — never needed by the build.
