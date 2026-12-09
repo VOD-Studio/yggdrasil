@@ -645,9 +645,30 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   await spa(page, '/admin/mcp');
   await heading(page, 'MCP 接入').waitFor();
   await btn(page, '新建令牌').click();
+  let tokenRequest: Promise<Playwright.Request> | undefined;
+  if (nativeWrite) {
+    const lifetime = page.getByRole('radiogroup', { name: '有效期' });
+    const thirtyDays = lifetime.getByRole('radio', { name: '30 天' });
+    assert.equal(await thirtyDays.getAttribute('aria-checked'), 'true');
+    await thirtyDays.press('Home');
+    const oneDay = lifetime.getByRole('radio', { name: '1 天' });
+    assert.equal(await oneDay.getAttribute('aria-checked'), 'true');
+    assert(await oneDay.evaluate((radio) => radio === document.activeElement));
+    await oneDay.press('Escape');
+    await page.locator('.mcp-form').waitFor({ state: 'detached' });
+    await btn(page, '新建令牌').click();
+    assert.equal(await thirtyDays.getAttribute('aria-checked'), 'true');
+    await thirtyDays.press('ArrowRight');
+    assert.equal(await lifetime.getByRole('radio', { name: '90 天' }).getAttribute('aria-checked'), 'true');
+    tokenRequest = page.waitForRequest((request) => apiName(request.url()) === 'createmcptoken');
+  }
   await page.getByLabel('名称').fill('browser-regression');
   await btn(page, '创建令牌').click();
   await heading(page, '令牌已创建').waitFor();
+  if (tokenRequest) {
+    assert.equal((await tokenRequest).postDataJSON().lifetime, 'days90');
+    pass('MCP 有效期支持键盘操作，重开恢复默认值，并提交当前选中项');
+  }
   await btn(page, '显示令牌').click();
   const plaintext = await page.locator('#mcp-plaintext').inputValue();
   assert.match(plaintext, /^ygg_/);
@@ -659,6 +680,26 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   pass('MCP token creation shows plaintext, client configs and copies a real agent prompt');
   await btn(page, '完成').click();
   await page.locator('.mcp-token-dialog').waitFor({ state: 'detached' });
+
+  if (nativeWrite && fixtureDatabase) {
+    stage = 'preview-viewport';
+    await spa(page, `/admin/preview/${encodeURIComponent(persisted.slug)}`);
+    const preview = page.locator('[data-preview-source]');
+    const track = preview.getByRole('radiogroup', { name: '预览宽度' });
+    const desktop = track.getByRole('radio', { name: '桌面' });
+    const mobile = track.getByRole('radio', { name: '手机' });
+    await desktop.press('ArrowRight');
+    assert.equal(await preview.getAttribute('data-width'), 'mobile');
+    assert.equal(await mobile.getAttribute('aria-checked'), 'true');
+    await preview.getByRole('button', { name: '发布', exact: true }).click();
+    await preview.getByRole('link', { name: '查看文章' }).waitFor();
+    assert.equal(await preview.getAttribute('data-width'), 'mobile');
+    assert.equal(await mobile.getAttribute('aria-checked'), 'true');
+    await mobile.press('Home');
+    assert.equal(await preview.getAttribute('data-width'), 'desktop');
+    assert(await desktop.evaluate((radio) => radio === document.activeElement));
+    pass('文章预览支持键盘切换，发布后替换片段时保留选中的预览宽度');
+  }
 
   stage = 'assets-smoke';
   await spa(page, '/admin/assets');

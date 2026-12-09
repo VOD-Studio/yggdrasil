@@ -3,6 +3,7 @@ import { loadBrowserLibrary } from '../../shared/browser-library';
 import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { bindSegmented } from '../../shared/ui/segmented';
 
 window.__loadBrowserLibrary = loadBrowserLibrary;
 
@@ -10,7 +11,7 @@ const life = new AbortController();
 const { signal } = life;
 let root = document.querySelector<HTMLElement>('[data-preview-source]');
 let width = 'desktop';
-let observer: ResizeObserver | undefined;
+let viewportControls: AbortController | undefined;
 let publishing = false;
 
 function enableStyles(scope: HTMLElement) {
@@ -42,60 +43,24 @@ function enhance(scope: HTMLElement) {
 }
 
 function configure(scope: HTMLElement) {
-  observer?.disconnect();
   const track = scope.querySelector<HTMLElement>('.preview-viewport-switch .segmented')!;
-  const thumb = track.querySelector<HTMLElement>('.segmented-thumb')!;
-  const choices = [...track.querySelectorAll<HTMLButtonElement>('[data-preview-width]')!];
-  const current = () =>
-    Math.max(
-      0,
-      choices.findIndex((choice) => choice.dataset.previewWidth === width),
-    );
-  const measure = () => {
-    const button = choices[current()];
-    thumb.style.transform = `translate(${button.offsetLeft}px, ${button.offsetTop}px)`;
-    thumb.style.width = `${button.offsetWidth}px`;
-    thumb.style.height = `${button.offsetHeight}px`;
-    thumb.style.opacity = '1';
-    track.dataset.ready = 'true';
-  };
-  function select(index: number) {
-    width = choices[index].dataset.previewWidth!;
-    scope.dataset.width = width;
-    for (const [i, choice] of choices.entries()) {
-      choice.tabIndex = i === index ? 0 : -1;
-      choice.setAttribute('aria-checked', String(i === index));
-      if (i === index) choice.dataset.active = 'true';
-      else delete choice.dataset.active;
-    }
-    measure();
-  }
-  for (const [index, choice] of choices.entries())
-    choice.addEventListener('click', () => select(index));
-  track.addEventListener('keydown', (event) => {
-    const last = choices.length - 1;
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? last
-          : event.key === 'ArrowLeft'
-            ? (current() + last) % choices.length
-            : event.key === 'ArrowRight'
-              ? (current() + 1) % choices.length
-              : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    select(next);
-    choices[next].focus();
-  });
-  observer = new ResizeObserver(measure);
-  observer.observe(track);
-  select(current());
+  viewportControls = new AbortController();
+  scope.dataset.width = width;
+  bindSegmented(
+    track,
+    viewportControls.signal,
+    (value) => {
+      width = value;
+      scope.dataset.width = value;
+    },
+    width,
+  );
 }
 
 function replace(scope: HTMLElement, next: HTMLElement) {
   if (signal.aborted || root !== scope) return;
+  viewportControls?.abort();
+  viewportControls = undefined;
   window.__disposeNativeRunners?.(scope);
   window.__disposeTocSidebar?.();
   scope.replaceWith(next);
@@ -105,7 +70,6 @@ function replace(scope: HTMLElement, next: HTMLElement) {
     enhance(next);
   } else {
     root = null;
-    observer?.disconnect();
   }
 }
 
@@ -171,7 +135,7 @@ window.addEventListener(
     if (root) window.__disposeNativeRunners?.(root);
     window.__disposeTocSidebar?.();
     if (!event.persisted) {
-      observer?.disconnect();
+      viewportControls?.abort();
       life.abort();
     }
   },

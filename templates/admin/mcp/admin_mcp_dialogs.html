@@ -48,7 +48,7 @@
                             <div class="segmented" role="radiogroup" aria-label="有效期">
                                 <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
                                 {% for (key, label) in [("days1", "1 天"), ("days7", "7 天"), ("days30", "30 天"), ("days90", "90 天"), ("never", "永不过期")] %}
-                                <button class="segmented-item" type="button" role="radio" aria-checked="{{ loop.index == 3 }}" tabindex="{% if loop.index == 3 %}0{% else %}-1{% endif %}" data-mcp-lifetime="{{ key }}" {% if loop.index == 3 %}data-active="true"{% endif %}><span class="segmented-label">{{ label }}</span></button>
+                                <button class="segmented-item" type="button" role="radio" aria-checked="{{ loop.index == 3 }}" tabindex="{% if loop.index == 3 %}0{% else %}-1{% endif %}" data-segmented-value="{{ key }}" {% if loop.index == 3 %}data-active="true"{% endif %}><span class="segmented-label">{{ label }}</span></button>
                                 {% endfor %}
                             </div>
                         </div>

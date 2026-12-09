@@ -2,6 +2,7 @@ import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { mountModal } from '../../shared/ui/modal';
+import { bindSegmented } from '../../shared/ui/segmented';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 
@@ -186,58 +187,6 @@ function showDialog(name: string) {
   return { overlay, close, request: request.signal };
 }
 
-function bindLifetime(panel: HTMLElement) {
-  const track = panel.querySelector<HTMLElement>('.segmented')!;
-  const choices = [...track.querySelectorAll<HTMLButtonElement>('[data-mcp-lifetime]')];
-  const thumb = track.querySelector<HTMLElement>('.segmented-thumb')!;
-  let active = 2;
-  const measure = () => {
-    const button = choices[active];
-    if (!button.offsetWidth) return;
-    thumb.style.transform = `translate(${button.offsetLeft}px, ${button.offsetTop}px)`;
-    thumb.style.width = `${button.offsetWidth}px`;
-    thumb.style.height = `${button.offsetHeight}px`;
-    thumb.style.opacity = '1';
-    track.dataset.ready = 'true';
-  };
-  const select = (index: number) => {
-    active = index;
-    for (const [i, choice] of choices.entries()) {
-      choice.tabIndex = i === index ? 0 : -1;
-      choice.setAttribute('aria-checked', String(i === index));
-      if (i === index) choice.dataset.active = 'true';
-      else delete choice.dataset.active;
-    }
-    measure();
-  };
-  for (const [index, choice] of choices.entries())
-    choice.addEventListener('click', () => select(index));
-  track.addEventListener('keydown', (event) => {
-    const last = choices.length - 1;
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? last
-          : event.key === 'ArrowLeft'
-            ? (active + last) % choices.length
-            : event.key === 'ArrowRight'
-              ? (active + 1) % choices.length
-              : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    select(next);
-    choices[next].focus();
-  });
-  const observer = new ResizeObserver(measure);
-  observer.observe(track);
-  measure();
-  return {
-    current: () => choices[active].dataset.mcpLifetime!,
-    dispose: () => observer.disconnect(),
-  };
-}
-
 function edit(summary?: TokenSummary) {
   const creating = !summary;
   const { overlay, close, request } = showDialog('editor');
@@ -250,8 +199,9 @@ function edit(summary?: TokenSummary) {
   overlay.querySelector<HTMLElement>('[data-mcp-name-section]')!.hidden = !creating;
   const lifetimeSection = overlay.querySelector<HTMLElement>('.mcp-lifetime')!;
   lifetimeSection.hidden = !creating;
-  const lifetime = creating ? bindLifetime(lifetimeSection) : undefined;
-  request.addEventListener('abort', () => lifetime?.dispose(), { once: true });
+  const lifetime = creating
+    ? bindSegmented(lifetimeSection.querySelector<HTMLElement>('.segmented')!, request)
+    : undefined;
   const name = overlay.querySelector<HTMLInputElement>('#mcp-token-name')!;
   const nameError = overlay.querySelector<HTMLElement>('[data-mcp-name-error]')!;
   const booksError = overlay.querySelector<HTMLElement>('[data-mcp-books-error]')!;
@@ -359,7 +309,7 @@ function edit(summary?: TokenSummary) {
           {
             name: name.value.trim(),
             scope,
-            lifetime: lifetime!.current(),
+            lifetime: lifetime!.value,
             notes,
           },
           signal,

@@ -1,7 +1,8 @@
 export function bindSegmented(
   group: HTMLElement,
   signal: AbortSignal,
-  change: (value: string) => void,
+  change?: (value: string) => void,
+  initialValue?: string,
 ) {
   const options = [...group.querySelectorAll<HTMLButtonElement>('[data-segmented-value]')];
   const thumb = group.querySelector<HTMLElement>('.segmented-thumb')!;
@@ -28,7 +29,7 @@ export function bindSegmented(
       else delete option.dataset.active;
     }
     measure();
-    if (report) change(options[next].dataset.segmentedValue!);
+    if (report) change?.(options[next].dataset.segmentedValue!);
   }
   group.addEventListener(
     'click',
@@ -59,8 +60,13 @@ export function bindSegmented(
   const resize = new ResizeObserver(() => measure());
   resize.observe(group);
   signal.addEventListener('abort', () => resize.disconnect(), { once: true });
-  measure();
+  const initial = options.findIndex((option) => option.dataset.segmentedValue === initialValue);
+  if (initial < 0 || initial === current) measure();
+  else select(initial, false);
   return {
+    get value() {
+      return options[current].dataset.segmentedValue!;
+    },
     set(value: string) {
       const next = options.findIndex((option) => option.dataset.segmentedValue === value);
       select(Math.max(next, 0), false);
