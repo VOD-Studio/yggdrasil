@@ -16,6 +16,7 @@ import {
 } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { brotliDecompressSync } from 'node:zlib';
+import { needsBrotliSidecar } from './lib/brotli-assets.ts';
 
 interface Asset {
   path: string;
@@ -44,7 +45,6 @@ const out = flag('--out', join(ROOT, 'target/release-dist'));
 const site = flag('--site', join(ROOT, 'public'));
 const server = flag('--server', '');
 const manifestName = 'release-manifest.json';
-const compressible = /\.(?:js|css|svg|html|json|xml|webmanifest)$/;
 const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
 const legacyFiles = new Set([
   'codemirror/editor.js',
@@ -96,7 +96,7 @@ function verify(directory: string) {
     if (path.startsWith('pkg/') || legacyFiles.has(path) || /\.wasm(?:\.br)?$/.test(path)) {
       throw new Error(`发布包含旧前端产物 ${path}`);
     }
-    if (compressible.test(path) && !hasFile(directory, path + '.br')) {
+    if (needsBrotliSidecar(path) && !hasFile(directory, path + '.br')) {
       throw new Error(`缺少 Brotli 旁车 ${path}.br`);
     }
     if (path.endsWith('.br') || path === manifestName) continue;
@@ -108,7 +108,7 @@ function verify(directory: string) {
       throw new Error(`资产摘要或大小不匹配 ${path}`);
     }
     if (
-      compressible.test(path) &&
+      needsBrotliSidecar(path) &&
       sha256(brotliDecompressSync(readFileSync(join(directory, path + '.br')))) !== entry.sha256
     ) {
       throw new Error(`Brotli 旁车与原件不匹配 ${path}`);
