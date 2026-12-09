@@ -304,14 +304,17 @@ fn spawn_background_tasks_once() {
 fn previous_public_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("YGG_PREVIOUS_PUBLIC_DIR").filter(|v| !v.is_empty())?;
     let dir = PathBuf::from(dir);
-    if !dir.is_dir() {
-        tracing::warn!(
-            dir = %dir.display(),
-            "YGG_PREVIOUS_PUBLIC_DIR 不是目录，旧发布资源保留窗口停用"
-        );
-        return None;
+    // 部署会为新容器切换符号链接。已启动的应用继续使用启动时选定的资源。
+    match dir.canonicalize() {
+        Ok(path) if path.is_dir() => Some(path),
+        _ => {
+            tracing::warn!(
+                dir = %dir.display(),
+                "YGG_PREVIOUS_PUBLIC_DIR 不是目录，旧发布资源保留窗口停用"
+            );
+            None
+        }
     }
-    Some(dir)
 }
 
 /// 站点根目录。旧部署使用的 LEPTOS_SITE_ROOT 继续作为兼容别名。

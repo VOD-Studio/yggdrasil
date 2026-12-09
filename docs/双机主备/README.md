@@ -35,6 +35,8 @@ flowchart LR
 | rua | Compose 运行 `monitor` 和 `backup`，归档独立保存 | — |
 
 - **角色文件** `/root/docker/yggdrasil/ROLE`：CI 的 deploy-xun / deploy-rua 先读它。deploy-rua 和 `RUA_*` 保留原有名称，发布目标是 lxq。primary 重建 app、健康检查、失败回滚；standby 只预拉 app 与 runner 镜像。deploy-rua 排在 deploy-xun 之后，standby 只在 xun 部署成功后预拉，保证故障切换时启动的版本与 xun 一致。
+- **镜像交付**：CI 按已验收的镜像摘要拉取应用，单次拉取最多 150 秒，应用和 runner 镜像共用 12 分钟拉取预算。lxq 的预拉结果写入 Actions 作业摘要。lxq 已接管为 primary 时，部署或就绪检查失败会标记作业失败并尝试回滚。
+- **旧页面资源**：升级到 2.0 前，将本目录的两份 Compose 同步到对应节点。CI 与本地部署会从现有镜像提取上一发行版的静态资源到部署目录的 `previous-public/`。Compose 只读挂载该目录，启动时通过 `YGG_PREVIOUS_PUBLIC_DIR` 加载旧资源；回滚时一并恢复资源指针。热备预拉同样准备该目录，接管时随应用挂载。
 - **复制**：lxq 的 `pg-tunnel.service` 用 SSH 本地转发把 xun 的 `127.0.0.1:5432` 映射到 lxq 的 podman 网关 `10.89.0.1:15432`，热备库经它流复制。xun 设 `max_slot_wal_keep_size = 2GB`，lxq 长时间断线时复制槽会被作废而不是写满 xun 的磁盘。
 - **文件**：xun 的 `ygg-standby-sync.timer` 每分钟推送一次。uploads 镜像同步（`--delete`，排除 `.cache/` 与 rsync 临时文件），backups 只增不删；lxq 的 `ygg-backup-prune.timer` 每天删除 30 天前的备份，所以 lxq 保留的备份历史比 xun（只留最近 2 份）更长。
 - **SSH**：两台之间没有 shell 互信。lxq 的 key 在 xun 的 `authorized_keys` 中限定为 `restrict,port-forwarding,permitopen="127.0.0.1:5432",command="/bin/false"`，只能建隧道。xun 的 `/etc/yggdrasil/lxq-sync.ssh.conf` 中的 `lxq-standby-sync` 别名指向当前 lxq 实例，且固定主机密钥。两把同步 key（`id_ygg_sync_uploads`、`id_ygg_sync_backups`）在 lxq 上用 `rrsync -wo` 限定为对应目录只写。

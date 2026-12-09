@@ -37,6 +37,8 @@ try {
     MCP_TOKEN_ENC_KEY: '37'.repeat(32),
   };
   const oldPublic = path.join(oldRoot, 'public');
+  const previousPublic = path.join(guard.runtime, 'previous-public');
+  fs.symlinkSync(oldPublic, previousPublic, 'dir');
   const previous = await startAppServer(guard, {
     bin: path.join(oldRoot, 'yggdrasil'),
     cwd: guard.runtime,
@@ -78,13 +80,20 @@ try {
         env: {
           ...env,
           YGG_SITE_ROOT: path.join(newRoot, 'public'),
-          YGG_PREVIOUS_PUBLIC_DIR: oldPublic,
+          YGG_PREVIOUS_PUBLIC_DIR: previousPublic,
         },
         base,
         stdoutLog: path.join(artifacts, 'new.log'),
         stderrLog: path.join(artifacts, 'new-error.log'),
         label: '待发布版本',
       });
+
+      // 热备预拉或下一次部署可以更新指针，运行中的应用应继续使用启动时的资源。
+      const staging = path.join(guard.runtime, 'next-public');
+      fs.mkdirSync(staging);
+      const stagedLink = path.join(guard.runtime, 'next-link');
+      fs.symlinkSync(staging, stagedLink, 'dir');
+      fs.renameSync(stagedLink, previousPublic);
 
       await page.locator('main a[href="/about/components"]').first().click();
       await page.waitForURL(`${base}/about/components`);

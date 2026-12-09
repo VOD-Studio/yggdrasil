@@ -23,6 +23,7 @@ services:
       KITE_PLAYER_PLAYLISTS: ${KITE_PLAYER_PLAYLISTS:-}
       COOKIE_SECURE: "true"
       TRUSTED_PROXY_COUNT: "1"
+      YGG_PREVIOUS_PUBLIC_DIR: /app/previous-public/current
       # 动态响应 brotli/gzip（质量 7）；预压缩 .br 静态资源不受影响
       COMPRESSION_ALGORITHMS: "br, gzip"
       RUST_LOG: info
@@ -43,6 +44,7 @@ services:
     volumes:
       - uploads_data:/app/uploads
       - backups_data:/app/backups
+      - ./previous-public:/app/previous-public:ro
       - /run/podman/podman.sock:/var/run/docker.sock
     networks:
       - backend
