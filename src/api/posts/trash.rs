@@ -6,7 +6,7 @@ use crate::api::error::ApiError;
 
 use super::types::CreatePostResponse;
 use crate::api::error::AppError;
-use crate::api::slug::ensure_unique_slug;
+use crate::api::slug::{finish_slug_write, slug_write_savepoint};
 use crate::db::pool::get_conn;
 
 use crate::tasks::cache_sync::sync_after_write;
@@ -42,32 +42,18 @@ async fn restore_one_in_tx(
     };
 
     let current_slug: String = row.get("slug");
-    let mut attempt = 0;
+    let mut retries = 0;
     loop {
-        let sp = tx
-            .savepoint("post_slug_restore")
-            .await
-            .map_err(AppError::tx)?;
-        let new_slug = ensure_unique_slug(&sp, &current_slug, Some(post_id)).await?;
-        match sp
+        let (sp, candidate) =
+            slug_write_savepoint(tx, "post_slug_restore", &current_slug, Some(post_id)).await?;
+        let result = sp
             .execute(
                 "UPDATE posts SET deleted_at = NULL, slug = $1 WHERE id = $2 AND deleted_at IS NOT NULL",
-                &[&new_slug, &post_id],
+                &[&candidate, &post_id],
             )
-            .await
-        {
-            Ok(n) => {
-                sp.commit().await.map_err(AppError::tx)?;
-                return Ok((n > 0).then_some(new_slug));
-            }
-            Err(err)
-                if crate::api::slug::is_slug_unique_violation(&err)
-                    && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
-            {
-                sp.rollback().await.map_err(AppError::tx)?;
-                attempt += 1;
-            }
-            Err(err) => return Err(AppError::tx(err)),
+            .await;
+        if let Some(updated) = finish_slug_write(sp, result, &mut retries).await? {
+            return Ok((updated > 0).then_some(candidate));
         }
     }
 }

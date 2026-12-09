@@ -2,9 +2,11 @@
 //!
 //! 将标题转换为小写、仅含字母数字与连字符/下划线的 URL 友好形式，
 //! 并检测数据库中是否已存在，必要时追加数字后缀。
-//! 仅在 `feature = "server"` 时访问数据库。
 
+use deadpool_postgres::Transaction;
 use pinyin::ToPinyin;
+
+use crate::api::error::AppError;
 
 /// 将标题转换为 URL 友好的 slug。
 ///
@@ -108,18 +110,47 @@ pub fn is_slug_unique_violation(error: &tokio_postgres::Error) -> bool {
     })
 }
 
+/// 建立保存点，并在其中查询本次写入的候选 slug。
+pub(crate) async fn slug_write_savepoint<'a>(
+    tx: &'a mut Transaction<'_>,
+    name: &str,
+    base: &str,
+    exclude_id: Option<i32>,
+) -> Result<(Transaction<'a>, String), AppError> {
+    let savepoint = tx.savepoint(name).await.map_err(AppError::tx)?;
+    let slug = ensure_unique_slug(&savepoint, base, exclude_id).await?;
+    Ok((savepoint, slug))
+}
+
+/// 成功则提交保存点。并发占用同一候选时回滚，返回 `None` 让调用方重新选名。
+pub(crate) async fn finish_slug_write<T>(
+    savepoint: Transaction<'_>,
+    result: Result<T, tokio_postgres::Error>,
+    retries: &mut usize,
+) -> Result<Option<T>, AppError> {
+    match result {
+        Ok(value) => {
+            savepoint.commit().await.map_err(AppError::tx)?;
+            Ok(Some(value))
+        }
+        Err(error) if is_slug_unique_violation(&error) && *retries + 1 < SLUG_RETRY_LIMIT => {
+            savepoint.rollback().await.map_err(AppError::tx)?;
+            *retries += 1;
+            Ok(None)
+        }
+        Err(error) => Err(AppError::tx(error)),
+    }
+}
+
 /// 确保生成的 slug 在数据库中唯一。
 ///
 /// 若 `exclude_id` 不为空，则排除该文章自身；当冲突时依次尝试 `base-2`、`base-3` ……
-/// 读已提交隔离级别下并发事务可能选中相同候选，调用方应在 `SAVEPOINT` 内执行写入，
-/// 命中 [`is_slug_unique_violation`] 时回滚 savepoint 并重新调用本函数选取下一个后缀。
+/// 并发事务可能选中相同候选，写入时由 [`finish_slug_write`] 处理冲突。
 pub async fn ensure_unique_slug(
-    tx: &deadpool_postgres::Transaction<'_>,
+    tx: &Transaction<'_>,
     base: &str,
     exclude_id: Option<i32>,
-) -> Result<String, crate::api::error::AppError> {
-    use crate::api::error::AppError;
-
+) -> Result<String, AppError> {
     let mut candidate = base.to_string();
     let mut suffix = 2;
 

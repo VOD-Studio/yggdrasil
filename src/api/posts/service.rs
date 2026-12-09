@@ -7,6 +7,7 @@ use tokio_postgres::types::ToSql;
 
 use super::{helpers, validation};
 use crate::api::error::AppError;
+use crate::api::slug::{finish_slug_write, slug_write_savepoint};
 use crate::db::pool::get_conn;
 use crate::models::post::PostStatus;
 use crate::tasks::cache_sync::sync_after_write;
@@ -115,14 +116,11 @@ pub(crate) async fn create(
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let mut tx = client.transaction().await.map_err(AppError::tx)?;
     let (slug, row) = {
-        let mut attempt = 0;
+        let mut retries = 0;
         loop {
-            let sp = tx
-                .savepoint("post_slug_create")
-                .await
-                .map_err(AppError::tx)?;
-            let candidate = crate::api::slug::ensure_unique_slug(&sp, &base_slug, None).await?;
-            match sp
+            let (sp, candidate) =
+                slug_write_savepoint(&mut tx, "post_slug_create", &base_slug, None).await?;
+            let result = sp
                 .query_one(
                     "INSERT INTO posts (author_id, title, slug, summary, content_md, content_html, toc_html, status, published_at, cover_image, word_count, reading_time, created_at)
                      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id, updated_at",
@@ -142,20 +140,9 @@ pub(crate) async fn create(
                         &created_at,
                     ],
                 )
-                .await
-            {
-                Ok(row) => {
-                    sp.commit().await.map_err(AppError::tx)?;
-                    break (candidate, row);
-                }
-                Err(err)
-                    if crate::api::slug::is_slug_unique_violation(&err)
-                        && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
-                {
-                    sp.rollback().await.map_err(AppError::tx)?;
-                    attempt += 1;
-                }
-                Err(err) => return Err(AppError::tx(err).into()),
+                .await;
+            if let Some(row) = finish_slug_write(sp, result, &mut retries).await? {
+                break (candidate, row);
             }
         }
     };
@@ -403,31 +390,18 @@ pub(crate) async fn update(
         Vec::new()
     };
     let (slug, row) = if let (Some(base), Some(slug_idx)) = (slug_base.as_deref(), slug_param_idx) {
-        let mut attempt = 0;
+        let mut retries = 0;
         loop {
-            let sp = tx
-                .savepoint("post_slug_update")
-                .await
-                .map_err(AppError::tx)?;
-            let candidate = crate::api::slug::ensure_unique_slug(&sp, base, Some(post_id)).await?;
+            let (sp, candidate) =
+                slug_write_savepoint(&mut tx, "post_slug_update", base, Some(post_id)).await?;
             params[slug_idx] = Box::new(candidate.clone());
             let refs: Vec<&(dyn ToSql + Sync)> = params
                 .iter()
                 .map(|p| p.as_ref() as &(dyn ToSql + Sync))
                 .collect();
-            match sp.query_one(&update_sql, &refs).await {
-                Ok(row) => {
-                    sp.commit().await.map_err(AppError::tx)?;
-                    break (candidate, row);
-                }
-                Err(err)
-                    if crate::api::slug::is_slug_unique_violation(&err)
-                        && attempt + 1 < crate::api::slug::SLUG_RETRY_LIMIT =>
-                {
-                    sp.rollback().await.map_err(AppError::tx)?;
-                    attempt += 1;
-                }
-                Err(err) => return Err(AppError::tx(err).into()),
+            let result = sp.query_one(&update_sql, &refs).await;
+            if let Some(row) = finish_slug_write(sp, result, &mut retries).await? {
+                break (candidate, row);
             }
         }
     } else {
