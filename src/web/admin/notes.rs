@@ -9,10 +9,10 @@ use chrono::{DateTime, Datelike, FixedOffset};
 use serde::Deserialize;
 
 use crate::api::admin_stats;
-use crate::api::notes::store::{self, OwnerNoteRow};
 use crate::components::admin_layout::AdminPage;
 use crate::models::note::{NoteFilter, NoteKind, NOTES_PER_PAGE};
 use crate::models::user::SessionUser;
+use crate::notes::store::{self, OwnerNoteRow};
 use crate::static_assets;
 use crate::utils::time::{hm, md, to_local, ymd};
 use crate::web::{render, Document};

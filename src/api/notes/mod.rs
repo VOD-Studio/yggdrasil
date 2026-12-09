@@ -4,7 +4,9 @@ use crate::models::note::*;
 use crate::models::public_note::PublicNote;
 pub mod attachments;
 pub(crate) mod owner;
-pub mod store;
+
+/// 保留原有 Rust 模块路径。共享业务实现位于 [`crate::notes::store`]。
+pub use crate::notes::store;
 
 pub async fn list_notes(filter: NoteFilter) -> Result<NotePage, ApiError> {
     Ok(store::list(store::Access::Public, filter).await?)

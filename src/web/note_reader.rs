@@ -6,12 +6,13 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{routing::get, Extension, Router};
 
-use crate::api::{auth, notes, settings};
+use crate::api::{auth, error::AppError, settings};
 use crate::components::enhance_assets::MarkdownStyles;
 use crate::components::post::post_content::{split_content_fragments_cached, ContentFragment};
 use crate::models::note::NoteContext;
 use crate::models::public_note::PublicNote;
 use crate::models::share::ShareContext;
+use crate::notes::store;
 use crate::routes::{match_route, Route, RouteTarget};
 use crate::static_assets;
 use crate::utils::time::{md, ymd};
@@ -40,8 +41,8 @@ async fn page(
     };
     let share = share.map(|Extension(value)| value).unwrap_or_default();
     let (note, context, owner, settings) = tokio::join!(
-        notes::get_note(slug.clone()),
-        notes::get_note_context(slug, book.and_then(|book| book.parse::<i32>().ok())),
+        store::get_public(&slug),
+        store::context(&slug, book.and_then(|book| book.parse::<i32>().ok())),
         viewer(&headers),
         settings::get_site_settings(),
     );
@@ -69,9 +70,7 @@ async fn page(
                 assets,
             })
         }
-        Err(error) if crate::utils::error::is_not_found(&error) => {
-            not_found::page(route, Some(share)).await
-        }
+        Err(AppError::NotFound(_)) => not_found::page(route, Some(share)).await,
         Err(_) => super::public::load_failed(route, share, github),
     }
 }
@@ -102,8 +101,8 @@ async fn fragment(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response
         return StatusCode::NOT_FOUND.into_response();
     };
     let (note, context, owner) = tokio::join!(
-        notes::get_note(slug.clone()),
-        notes::get_note_context(slug, book.and_then(|book| book.parse::<i32>().ok())),
+        store::get_public(&slug),
+        store::context(&slug, book.and_then(|book| book.parse::<i32>().ok())),
         viewer(&headers),
     );
     let response = match note {
@@ -117,9 +116,7 @@ async fn fragment(OriginalUri(uri): OriginalUri, headers: HeaderMap) -> Response
                 owner,
             ))
         }
-        Err(error) if crate::utils::error::is_not_found(&error) => {
-            StatusCode::NOT_FOUND.into_response()
-        }
+        Err(AppError::NotFound(_)) => StatusCode::NOT_FOUND.into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     ([(header::CACHE_CONTROL, "no-store")], response).into_response()

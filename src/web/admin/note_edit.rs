@@ -9,12 +9,12 @@ use serde::Serialize;
 
 use crate::api::admin_stats;
 use crate::api::error::AppError;
-use crate::api::notes::store::{self, Access, OwnerNotebookOption};
 use crate::components::admin_layout::AdminPage;
 use crate::components::enhance_assets::MarkdownStyles;
 use crate::components::post::post_content::split_content_fragments_cached;
 use crate::models::note::{Note, NoteRevision};
 use crate::models::user::SessionUser;
+use crate::notes::store::{self, Access, OwnerNotebookOption};
 use crate::static_assets;
 use crate::utils::time::{md, ymd};
 use crate::web::article::{body_sections, BodySection};

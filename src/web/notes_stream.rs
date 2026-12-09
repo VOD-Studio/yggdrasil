@@ -8,14 +8,16 @@ use axum::{routing::get, Extension, Router};
 use chrono::{DateTime, NaiveDate, Utc};
 use serde::Deserialize;
 
-use crate::api::error::ApiError;
-use crate::api::{notes, settings};
+use crate::api::error::AppError;
+use crate::api::settings;
+use crate::cache;
 use crate::components::enhance_assets::MarkdownStyles;
 use crate::components::post::post_content::{split_content_fragments_cached, ContentFragment};
 use crate::models::note::{
     Note, NoteFilter, NoteKind, NotePage, NoteStats, Notebook, NOTES_PER_PAGE,
 };
 use crate::models::share::ShareContext;
+use crate::notes::store::{self, Access};
 use crate::routes::Route;
 use crate::static_assets;
 use crate::utils::time::{hm, md};
@@ -42,9 +44,9 @@ async fn page(
         .map_or(uri.path(), |route| route.as_str());
     let filter = StreamQuery::default().filter();
     let (data, books, stats, owner, settings) = tokio::join!(
-        notes::list_notes(filter.clone()),
-        notes::list_notebooks(),
-        notes::note_stats(),
+        store::list(Access::Public, filter.clone()),
+        cache::public_notebooks(),
+        cache::note_stats(),
         viewer(&headers),
         settings::get_site_settings(),
     );
@@ -93,8 +95,8 @@ impl StreamQuery {
 async fn fragment(Query(query): Query<StreamQuery>, headers: HeaderMap) -> Response {
     let filter = query.filter();
     let (data, books, owner) = tokio::join!(
-        notes::list_notes(filter.clone()),
-        notes::list_notebooks(),
+        store::list(Access::Public, filter.clone()),
+        cache::public_notebooks(),
         viewer(&headers),
     );
     let response = if filter.page > 1 && data.is_err() {
@@ -120,16 +122,14 @@ async fn card_fragment(
 ) -> Response {
     let filter = query.filter();
     let (note, books, owner) = tokio::join!(
-        notes::store::get(notes::store::Access::Public, Some(id), None, None),
-        notes::list_notebooks(),
+        store::get(Access::Public, Some(id), None, None),
+        cache::public_notebooks(),
         viewer(&headers),
     );
-    let result = note
-        .map(|note| NotePage {
-            notes: vec![note],
-            total: 1,
-        })
-        .map_err(ApiError::from);
+    let result = note.map(|note| NotePage {
+        notes: vec![note],
+        total: 1,
+    });
     let response = match &result {
         Ok(data) => {
             let fragments = note_fragments(data);
@@ -142,9 +142,7 @@ async fn card_fragment(
                 owner.is_some(),
             ))
         }
-        Err(error) if crate::utils::error::is_not_found(error) => {
-            StatusCode::NOT_FOUND.into_response()
-        }
+        Err(AppError::NotFound(_)) => StatusCode::NOT_FOUND.into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     ([(header::CACHE_CONTROL, "no-store")], response).into_response()
@@ -251,7 +249,7 @@ struct StreamRows<'a> {
 
 impl<'a> StreamRows<'a> {
     fn new(
-        data: &'a Result<NotePage, ApiError>,
+        data: &'a Result<NotePage, AppError>,
         fragments: &'a [Fragments],
         books: &'a [Notebook],
         filter: &NoteFilter,

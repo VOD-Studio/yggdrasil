@@ -1,4 +1,4 @@
-//! 后台和 MCP 共用的笔记规则；所有读取在 SQL 层选择已授权的版本。
+//! 各入口共用的笔记规则；所有读取在 SQL 层选择已授权的版本。
 use chrono::{DateTime, Utc};
 
 use crate::api::error::AppError;
@@ -594,7 +594,7 @@ pub async fn save(
     save_with_notebooks(owner_id, draft, allowed_books, None).await
 }
 
-pub(super) async fn save_with_notebooks(
+pub(crate) async fn save_with_notebooks(
     owner_id: i32,
     mut draft: NoteDraft,
     allowed_books: Option<&[i32]>,
@@ -1377,7 +1377,7 @@ mod tests {
                 .await
                 .unwrap();
             let read_media = || {
-                super::super::attachments::read(
+                crate::api::notes::attachments::read(
                     axum::http::HeaderMap::new(),
                     axum::extract::Path(image_id.to_string()),
                 )

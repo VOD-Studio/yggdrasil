@@ -1,11 +1,11 @@
 //! 笔记知识库。笔记授权与文章作用域正交；保存工作稿与公开、收录为独立工具。
 use super::common::{ok_json, require_scope};
 use crate::api::error::ApiError;
-use crate::api::notes::store::{self, Access};
 use crate::models::{
     mcp_token::{NoteGrant, TokenScope},
     note::*,
 };
+use crate::notes::store::{self, Access};
 use rmcp::handler::server::{tool::Extension, wrapper::Parameters};
 use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router, ErrorData as McpError};

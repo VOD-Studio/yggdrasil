@@ -64,7 +64,9 @@ impl<'a> Document<'a> {
             route,
             css: static_assets::url(static_assets::STYLE_CSS),
             theme_script: crate::theme::THEME_PRELOAD_SCRIPT,
-            navigation_script: include_str!("../../libs/yggdrasil-core/src/shared/navigation/early-navigation.js"),
+            navigation_script: include_str!(
+                "../../libs/yggdrasil-core/src/shared/navigation/early-navigation.js"
+            ),
             transition_style: DOCUMENT_TRANSITION_STYLE,
         }
     }

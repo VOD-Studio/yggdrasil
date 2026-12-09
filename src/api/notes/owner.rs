@@ -4,7 +4,7 @@ use crate::api::error::ApiError;
 use crate::models::note::*;
 
 use crate::api::auth::admin_user_request;
-use crate::api::notes::store;
+use crate::notes::store;
 
 macro_rules! owner_endpoints {
     ($( $name:ident($($arg:ident: $ty:ty),*) -> $result:ty => |$id:ident| $call:expr; )*) => {

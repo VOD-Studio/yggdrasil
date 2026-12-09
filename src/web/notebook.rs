@@ -7,10 +7,11 @@ use axum::response::{IntoResponse, Response};
 use axum::{routing::get, Extension, Router};
 use serde::Deserialize;
 
-use crate::api::notes::store::notebook_entries_offset;
-use crate::api::{notes, settings};
+use crate::api::settings;
+use crate::cache;
 use crate::models::note::{display_title, NoteKind, Notebook, NotebookPageEntries};
 use crate::models::share::ShareContext;
+use crate::notes::store::{list_notebook_entries, notebook_entries_offset};
 use crate::routes::Route;
 use crate::static_assets;
 use crate::utils::time::md;
@@ -56,11 +57,11 @@ async fn page(
 }
 
 async fn load_catalog(id: i32, entries_failed: bool) -> Catalog {
-    let (books, entries) = tokio::join!(notes::list_notebooks(), async {
+    let (books, entries) = tokio::join!(cache::public_notebooks(), async {
         if entries_failed {
             None
         } else {
-            notes::list_notebook_entries(id, 1).await.ok()
+            list_notebook_entries(id, 1).await.ok()
         }
     });
     let catalog = match books {
@@ -101,7 +102,7 @@ struct EntriesQuery {
 
 async fn entries(Path(id): Path<i32>, Query(query): Query<EntriesQuery>) -> Response {
     let page = query.page.unwrap_or(1).clamp(1, 100_000);
-    let response = match notes::list_notebook_entries(id, page).await {
+    let response = match list_notebook_entries(id, page).await {
         Ok(result) if page == 1 => render(&Listing::new(id, Some(result))),
         Ok(result) => render(&Rows::new(id, page, result)),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),

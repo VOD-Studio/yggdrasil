@@ -66,13 +66,11 @@ static PUBLIC_NOTEBOOKS_CACHE: LazyLock<PublicNoteCache<Vec<Notebook>>> =
     LazyLock::new(PublicNoteCache::new);
 
 pub(crate) async fn note_stats() -> Result<NoteStats, ApiError> {
-    NOTE_STATS_CACHE
-        .get(crate::api::notes::store::stats(8))
-        .await
+    NOTE_STATS_CACHE.get(crate::notes::store::stats(8)).await
 }
 
 pub(crate) async fn public_notebooks() -> Result<Vec<Notebook>, ApiError> {
-    use crate::api::notes::store::{notebooks, Access};
+    use crate::notes::store::{notebooks, Access};
     PUBLIC_NOTEBOOKS_CACHE.get(notebooks(Access::Public)).await
 }
 

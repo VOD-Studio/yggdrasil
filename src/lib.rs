@@ -15,6 +15,7 @@ pub mod infra;
 pub mod mcp;
 pub mod middleware;
 pub mod models;
+pub mod notes;
 pub mod og;
 pub mod routes;
 pub mod shutdown;

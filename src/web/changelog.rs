@@ -125,7 +125,10 @@ struct ChangelogPage<'a> {
 }
 
 #[derive(Template)]
-#[template(path = "pages/changelog/changelog_content.html", whitespace = "minimize")]
+#[template(
+    path = "pages/changelog/changelog_content.html",
+    whitespace = "minimize"
+)]
 struct ChangelogContent<'a> {
     versions: &'a [VersionEntry],
     since: Option<String>,

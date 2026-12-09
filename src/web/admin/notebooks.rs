@@ -8,10 +8,10 @@ use axum::Extension;
 use serde::Deserialize;
 
 use crate::api::admin_stats;
-use crate::api::notes::store::{self, Access};
 use crate::components::admin_layout::AdminPage;
 use crate::models::note::{Notebook, NotebookEntry};
 use crate::models::user::SessionUser;
+use crate::notes::store::{self, Access};
 use crate::static_assets;
 use crate::web::{render, Document};
 
