@@ -197,7 +197,19 @@ pub(crate) async fn load_targets() -> Result<Vec<String>, ApiError> {
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let rows = client
-        .query("SELECT DISTINCT target FROM logs ORDER BY target", &[])
+        .query(
+            // tracing 的模块名种类远少于日志行数。每次沿 target 索引找下一种，跳过重复项。
+            "WITH RECURSIVE targets(target) AS (
+                 (SELECT target FROM logs ORDER BY target LIMIT 1)
+                 UNION ALL
+                 SELECT next.target FROM targets current
+                 CROSS JOIN LATERAL (
+                     SELECT target FROM logs WHERE target > current.target ORDER BY target LIMIT 1
+                 ) next
+             )
+             SELECT target FROM targets ORDER BY target",
+            &[],
+        )
         .await
         .map_err(AppError::query)?;
     let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();

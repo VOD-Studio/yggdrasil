@@ -177,7 +177,10 @@ async function main() {
   const only = config.only ? new RegExp(config.only) : null;
   const selected = ({ name }: { name: string }) => !only || only.test(name);
   const browserRoutes = browserMode ? BROWSER_ROUTES.filter((r) => selected({ name: r })) : [];
-  const workloads = browserMode ? [] : WORKLOADS.filter(selected);
+  // 日志基准用到 2.0 后台片段和成批历史记录，通过 BENCH_ONLY 选跑。
+  const workloads = browserMode
+    ? []
+    : WORKLOADS.filter((w) => selected(w) && (only || !w.name.startsWith('logs ')));
   const scenarios: Scenario[] = (browserMode ? [] : (['cached', 'ssr'] as const))
     .flatMap((mode) =>
       ROUTES.map((route) => ({
@@ -366,6 +369,9 @@ ${workloads.length ? 'CREATE EXTENSION pg_stat_statements; ANALYZE;' : ''}`;
       ['psql', '-Xq', '-o', '/dev/null', '-v', 'ON_ERROR_STOP=1', '-d', t.database, '-f', seedFile],
       { env: pg.pgEnv },
     );
+    if (workloads.some((w) => w.kind === 'logs' || w.kind === 'logs-page')) {
+      await sqlFor(t, 'VACUUM (ANALYZE) logs');
+    }
     let cursor: number | null = 0;
     let rebuilt = 0;
     let failed = 0;

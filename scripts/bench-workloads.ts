@@ -8,10 +8,16 @@ const LEGACY_NOTEBOOK_PAGE = '/api/list_notebook_entries';
 const REORDER_ROUTE = '/api/reorder_notebook';
 const SEARCH_ROUTE = '/api/search/results-html';
 const LEGACY_SEARCH_ROUTE = '/api/search_posts';
+const LOGS_ROUTE = '/admin/fragments/logs';
 const UPDATE_ROUTE = '/api/update_post';
 const REFILL_ROUTE = '/post/bench-refill';
 const SEARCH_GROUPS = 9;
 const SEARCH_POSTS = 6_000;
+const LOG_COUNTS = { default: 100_000, maximum: 1_000_000 };
+const LOG_SAMPLE_COUNT = 6;
+const LOG_TARGETS = 24;
+const LOG_ID_OFFSET = 1_000;
+const LOG_RARE_OFFSET = 5_000;
 const NOTE_COUNT = 44;
 const BURST_SIZE = 16;
 const SAVE_SAMPLES = 6;
@@ -62,6 +68,9 @@ export const WORKLOADS = [
   },
   { name: 'search 搜索结果', kind: 'search', route: SEARCH_ROUTE },
   { name: 'search burst 搜索结果', kind: 'search-burst', route: SEARCH_ROUTE },
+  { name: 'logs rare 日志稀有词', kind: 'logs', route: LOGS_ROUTE, common: false },
+  { name: 'logs common 日志常见词', kind: 'logs', route: LOGS_ROUTE, common: true },
+  { name: 'logs page 日志首屏', kind: 'logs-page', route: '/admin/logs' },
   { name: 'markdown edit /api/update_post', kind: 'markdown', route: UPDATE_ROUTE },
   { name: 'write /api/update_post unchanged', kind: 'write', route: UPDATE_ROUTE, changed: false },
   { name: 'write /api/update_post changed', kind: 'write', route: UPDATE_ROUTE, changed: true },
@@ -74,6 +83,7 @@ export const FIXTURE_SCALE = {
   notebookReorderSizes: [REORDER_SMALL, REORDER_LARGE, REORDER_LARGEST],
   searchPosts: SEARCH_POSTS,
   searchGroups: SEARCH_GROUPS,
+  logRows: process.env.BENCH_LOG_SCALE === 'maximum' ? LOG_COUNTS.maximum : LOG_COUNTS.default,
   searchBurstConcurrency: BURST_SIZE,
   refillConcurrency: BURST_SIZE,
   tagWriteSamples: SAVE_SAMPLES,
@@ -135,7 +145,21 @@ export function workloadFixtures(workloads: Workload[], browser: boolean) {
     `INSERT INTO posts(id, author_id, title, slug, content_md, content_html, status, published_at)
        VALUES(71, 1, '${REFILL_MARKER}', 'bench-refill', '${REFILL_MARKER}',
          repeat('<p>${REFILL_MARKER}</p>', 15000), 'published', NOW()-INTERVAL '80 days');`;
-  return [notes, reorder, tags, search, write, writeTags, refill].filter(Boolean).join('\n');
+  const logs =
+    (has('logs') || has('logs-page')) &&
+    `INSERT INTO settings (key, value) VALUES ('logs_max_rows', '${FIXTURE_SCALE.logRows}')
+       ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value;
+     INSERT INTO logs(id, ts, level, target, message)
+       SELECT g+${LOG_ID_OFFSET}, date_trunc('day', NOW()) + g*INTERVAL '1 millisecond',
+         CASE WHEN incident OR g%17=0 THEN 'WARN' ELSE 'INFO' END,
+         'bench::worker_' || (g%${LOG_TARGETS}),
+         CASE WHEN incident THEN 'Request failed: upstream deadline exceeded, incident=deadline-x' || (g-${LOG_RARE_OFFSET})
+         ELSE 'Request completed method=GET path=/post/example status=200 duration_ms=' || (g%800) ||
+              ' request_id=' || substr(md5(g::text), 1, 12) END
+       FROM generate_series(1, ${FIXTURE_SCALE.logRows}) g
+       CROSS JOIN LATERAL (SELECT g BETWEEN ${LOG_RARE_OFFSET + 1} AND ${LOG_RARE_OFFSET + LOG_SAMPLE_COUNT} AS incident) mark;
+     SELECT setval('logs_id_seq', ${LOG_ID_OFFSET + FIXTURE_SCALE.logRows});`;
+  return [notes, reorder, tags, search, write, writeTags, refill, logs].filter(Boolean).join('\n');
 }
 
 interface Sample {
@@ -309,6 +333,51 @@ async function sampleSearchBurst(target: Target, samples: Sample[]) {
   return { sqlCalls: calls, burstMs };
 }
 
+async function sampleLogs(target: Target, common: boolean, samples: Sample[]) {
+  const history = async (i: number) => {
+    const last = LOG_ID_OFFSET + FIXTURE_SCALE.logRows - i * 200;
+    const query = new URLSearchParams(
+      common
+        ? { q: 'Request completed', before: String(last + 1) }
+        : { q: `deadline-x${i}`, levels: 'ERROR,WARN,INFO' },
+    );
+    const response = await request(target, `${LOGS_ROUTE}?${query}`, undefined, true);
+    assert.equal(response.status, 200, LOGS_ROUTE);
+    const html = response.text();
+    assert(html.includes('data-failed="false"'), LOGS_ROUTE);
+    const ids = Array.from(html.matchAll(/data-id="(\d+)"/g), (match) => Number(match[1]));
+    assert.deepEqual(
+      ids,
+      common
+        ? Array.from({ length: 200 }, (_, n) => last - 199 + n)
+        : [LOG_ID_OFFSET + LOG_RARE_OFFSET + i],
+    );
+    return response.sample;
+  };
+  if (common) await history(0);
+  const pattern = 'SELECT id, ts, level, target, message FROM logs';
+  const before = await countQueries(target, pattern);
+  for (let i = 1; i <= LOG_SAMPLE_COUNT; i++) samples.push(await history(i));
+  const calls = (await countQueries(target, pattern)) - before;
+  assert.equal(calls, samples.length, '每页应执行一次日志查询');
+  return calls;
+}
+
+async function sampleLogsPage(target: Target, samples: Sample[]) {
+  const pattern = 'target FROM logs';
+  const before = await countQueries(target, pattern);
+  const response = await request(target, '/admin/logs', undefined, true);
+  assert.equal(response.status, 200, '/admin/logs');
+  const html = response.text();
+  for (let n = 0; n < LOG_TARGETS; n++) {
+    assert(html.includes(`value="bench::worker_${n}"`), `缺少日志模块 bench::worker_${n}`);
+  }
+  samples.push(response.sample);
+  const calls = (await countQueries(target, pattern)) - before;
+  assert.equal(calls, 1, '每轮首次打开日志页应查询一次模块列表');
+  return calls;
+}
+
 async function sampleMarkdownEdit(target: Target, samples: Sample[]) {
   const slug = 'bench-all-features';
   const fixture = await Bun.file(
@@ -460,6 +529,12 @@ export async function measureWorkload(
       break;
     case 'search-burst':
       ({ sqlCalls, burstMs } = await sampleSearchBurst(target, samples));
+      break;
+    case 'logs':
+      sqlCalls = await sampleLogs(target, workload.common, samples);
+      break;
+    case 'logs-page':
+      sqlCalls = await sampleLogsPage(target, samples);
       break;
     case 'markdown':
       sqlCalls = await sampleMarkdownEdit(target, samples);
