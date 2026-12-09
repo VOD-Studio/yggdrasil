@@ -1430,29 +1430,6 @@
   }
 
   .lucide { flex-shrink: 0; }
-  .loading-spinner { width: 0.875rem; height: 0.875rem; }
-
-  .chip-link {
-    display: inline-flex;
-    align-items: center;
-    padding-block: 0.25rem;
-    color: var(--color-fg-2);
-    text-decoration: underline;
-    text-decoration-color: var(--color-hairline);
-    text-underline-offset: 0.25rem;
-    transition: color 150ms cubic-bezier(0.4, 0, 0.2, 1),
-      text-decoration-color 150ms cubic-bezier(0.4, 0, 0.2, 1);
-  }
-
-  @media (hover: hover) {
-    .chip-link:hover { color: var(--color-fg); text-decoration-color: var(--color-clay); }
-  }
-
-  .chip-link:focus-visible {
-    box-shadow: none;
-    outline: 2px solid var(--color-clay);
-    outline-offset: 4px;
-  }
 
   .library-load-failure {
     display: flex;
