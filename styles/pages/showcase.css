@@ -341,7 +341,6 @@
 .showcase-runner-demo { min-height: 185px; }
 .showcase-runner-demo .runner-editor { min-height: 105px; max-height: 115px; overflow: hidden; }
 .showcase-runner-demo .runner-editor .cm-editor { min-height: 105px; }
-.showcase-card-preview--code-runner { align-items: flex-start; }
 .showcase-card-preview--code-runner .showcase-runner-demo { max-height: 230px; overflow: hidden; }
 .showcase-card-preview--code-runner .runner-editor,
 .showcase-card-preview--code-runner .runner-editor .cm-editor { height: 56px; min-height: 56px; max-height: 56px; }
@@ -352,8 +351,6 @@
 .showcase-runner-demo .runner { margin-top: 0; margin-bottom: 0; }
 
 .showcase-sql-demo { width: 100%; min-width: 0; }
-.showcase-card-preview--sql-result-table { align-items: flex-start; }
-.showcase-card-preview--sql-result-table .showcase-sql-demo { width: 100%; }
 .showcase-sql-query { min-width: 0; overflow: hidden; color: var(--color-fg-2); font-family: var(--font-mono); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }
 .showcase-sql-demo .sys-section-head { flex-wrap: nowrap; }
 .showcase-sql-demo .sys-section-head span { flex-shrink: 0; }
