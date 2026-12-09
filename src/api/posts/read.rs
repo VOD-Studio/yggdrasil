@@ -4,14 +4,59 @@
 
 use crate::api::error::ApiError;
 use std::sync::Arc;
+use tokio_postgres::types::Type;
 
-use super::helpers::row_to_post_full;
-use super::queries::{POST_TAGS_AGG, POST_TAGS_FROM};
+use super::helpers::{post_reading_stats, row_to_post_full};
+use super::queries::POST_TAGS_FROM;
 use super::types::PublicPostResponse;
 use super::types::{PostOutline, OUTLINE_PREVIEW_LIMIT};
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
+use crate::models::share::PostShareCard;
 use crate::models::{post::Post, public_post::PublicPost};
+
+/// 生成分享图只需卡片文字。未缓存的旧文章即使没有 HTML，也只在需要时读取源码计算时长。
+pub(crate) async fn load_post_share_card(slug: &str) -> Result<Option<PostShareCard>, AppError> {
+    let (generation, card) = crate::cache::get_post_share_card(slug).await;
+    if card.is_some() {
+        return Ok(card);
+    }
+    let (_, cached) = crate::cache::get_post_by_slug(slug).await;
+    let card = match cached {
+        Some(post) => Some(PostShareCard::from_public_post(&post)),
+        None => read_post_share_card(slug).await?,
+    };
+    if let Some(card) = &card {
+        crate::cache::set_post_share_card(generation, slug, card.clone()).await;
+    }
+    Ok(card)
+}
+
+async fn read_post_share_card(slug: &str) -> Result<Option<PostShareCard>, AppError> {
+    let client = get_conn().await.map_err(AppError::db_conn)?;
+    let row = client
+        .query_typed_opt(
+            "SELECT title, summary, COALESCE(published_at, created_at) AS date, word_count, reading_time,
+                    CASE WHEN word_count <= 0 OR reading_time <= 0 THEN content_md END AS content_md,
+                    (SELECT t.name FROM post_tags pt JOIN tags t ON t.id=pt.tag_id
+                     WHERE pt.post_id=p.id AND t.name<>'' ORDER BY pt.tag_id LIMIT 1) AS tag
+             FROM posts p WHERE slug=$1 AND status='published' AND deleted_at IS NULL",
+            &[(&slug, Type::VARCHAR)],
+        )
+        .await
+        .map_err(AppError::query)?;
+    Ok(row.map(|row| {
+        let content_md: Option<&str> = row.get("content_md");
+        let (_, reading_time) = post_reading_stats(&row, content_md.unwrap_or_default());
+        PostShareCard::from_fields(
+            row.get("title"),
+            row.get("summary"),
+            row.get("date"),
+            reading_time,
+            row.get("tag"),
+        )
+    }))
+}
 
 /// 读取公开文章的投影。
 pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
@@ -49,7 +94,7 @@ async fn read_published_post(slug: &str) -> Result<Option<Post>, AppError> {
                     p.content_html, p.toc_html,
                     p.status, p.published_at, p.created_at, p.updated_at, p.cover_image,
                     p.word_count, p.reading_time,
-                    {POST_TAGS_AGG},
+                    COALESCE(array_agg(t.name ORDER BY pt.tag_id) FILTER (WHERE t.name IS NOT NULL), '{{}}') AS tags,
                     prev.title AS prev_title, prev.slug AS prev_slug,
                     next.title AS next_title, next.slug AS next_slug
                  {POST_TAGS_FROM}
@@ -142,6 +187,37 @@ mod tests {
         assert_eq!(outline.total, 8);
         assert_eq!(outline.headings.len(), OUTLINE_PREVIEW_LIMIT);
         assert_eq!(outline.headings[0], "第 1 节");
+    }
+
+    #[test]
+    #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
+    fn share_card_matches_reader_without_stored_html() {
+        crate::db::TEST_DATABASE_RUNTIME.block_on(async {
+            let (_guard, client) = crate::db::fresh_db(
+                "ygg_mcp_test",
+                "TRUNCATE users, tags RESTART IDENTITY CASCADE;
+                 INSERT INTO users (id, username, email, password_hash, role)
+                 VALUES (1, 'og_admin', 'og@example.com', 'unused', 'admin');
+                 INSERT INTO posts (id, author_id, title, slug, content_md, status, created_at)
+                 VALUES (1, 1, '带旧正文', 'old-card', '## 你好', 'published', '2026-05-01T00:00:00Z'),
+                        (2, 1, '草稿', 'draft-card', '正文', 'draft', '2026-05-01T00:00:00Z');
+                 INSERT INTO tags (id, name) VALUES (1, '第一项'), (2, '第二项');
+                 INSERT INTO post_tags (post_id, tag_id) VALUES (1, 2), (1, 1);",
+            )
+            .await;
+            crate::cache::invalidate_all_post_caches();
+            let card = load_post_share_card("old-card").await.unwrap().unwrap();
+            let post = load_public_post("old-card").await.unwrap().unwrap();
+            assert_eq!(card, PostShareCard::from_public_post(&post));
+            assert!(card.meta.ends_with("第一项"));
+            assert!(load_post_share_card("draft-card").await.unwrap().is_none());
+            client
+                .execute("UPDATE posts SET deleted_at=NOW() WHERE id=1", &[])
+                .await
+                .unwrap();
+            crate::cache::invalidate_all_post_caches();
+            assert!(load_post_share_card("old-card").await.unwrap().is_none());
+        });
     }
 
     #[test]

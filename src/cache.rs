@@ -22,6 +22,7 @@ use crate::models::note::{NoteStats, Notebook};
 use crate::models::post::{PostListItem, PostStats, Tag};
 use crate::models::public_post::PublicPost;
 use crate::models::settings::{ImageCacheSettings, SecuritySettings, SiteSettings};
+use crate::models::share::PostShareCard;
 use crate::models::user::SessionUser;
 
 // ============================================================================
@@ -310,6 +311,8 @@ define_caches! {
         get = get_archive(page: i32), set = set_archive => page;
     mapped SINGLE_POST_CACHE: String => Arc<PublicPost>, cap = 200, ttl = 600, stats = Some("单篇文章"),
         get = get_post_by_slug(slug: &str), set = set_post_by_slug => slug.to_string();
+    mapped POST_SHARE_CACHE: String => PostShareCard, cap = 200, ttl = 600, stats = None,
+        get = get_post_share_card(slug: &str), set = set_post_share_card => slug.to_string();
     mapped COMMENT_CACHE: i32 => Vec<PublicComment>, cap = 200, ttl = 60, stats = Some("评论"),
         get = get_comments_by_post(post_id: i32), set = set_comments_by_post => post_id;
     mapped pub SESSION_CACHE: String => SessionUser, cap = 1000, ttl = 300, stats = Some("会话用户"),
@@ -463,6 +466,7 @@ pub fn invalidate_all_post_caches() {
     invalidate_suggestions();
     invalidate_feed();
     SINGLE_POST_CACHE.invalidate_all();
+    POST_SHARE_CACHE.invalidate_all();
     TAG_POSTS_CACHE.invalidate_all();
 }
 

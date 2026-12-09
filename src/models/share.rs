@@ -6,6 +6,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::post::Post;
+use super::public_post::PublicPost;
 
 /// 分享元信息的站点数据，由中间件放入请求扩展，供 HTML 模板渲染。
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -30,6 +31,16 @@ pub struct PostShareCard {
 
 impl PostShareCard {
     pub fn from_post(post: &Post) -> Self {
+        Self::from_fields(
+            &post.title,
+            post.summary.as_deref(),
+            post.published_at.unwrap_or(post.created_at),
+            post.reading_time,
+            post.tags.first().map(String::as_str),
+        )
+    }
+
+    pub(crate) fn from_public_post(post: &PublicPost) -> Self {
         Self::from_fields(
             &post.title,
             post.summary.as_deref(),

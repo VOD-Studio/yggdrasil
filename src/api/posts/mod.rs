@@ -37,7 +37,7 @@ pub use list::list_tags;
 pub use list::{get_posts_by_tag, list_published_posts};
 pub use read::get_public_post_by_slug;
 pub use read::latest_post_outline;
-pub(crate) use read::load_public_post;
+pub(crate) use read::{load_post_share_card, load_public_post};
 pub(crate) use search::search_posts_request;
 pub(crate) use stats::load_post_stats;
 pub(crate) use suggest::suggest_posts_request;

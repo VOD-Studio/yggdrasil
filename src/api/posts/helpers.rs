@@ -66,14 +66,7 @@ pub(crate) async fn row_to_post_full(row: &tokio_postgres::Row) -> Result<Post, 
     let content_md = row
         .get::<_, Option<String>>("content_md")
         .unwrap_or_default();
-    let stored_word_count: i32 = row.get("word_count");
-    let stored_reading_time: i32 = row.get("reading_time");
-    let (word_count, reading_time) = if stored_word_count > 0 && stored_reading_time > 0 {
-        (stored_word_count as u32, stored_reading_time as u32)
-    } else {
-        let wc = count_words(&content_md);
-        (wc, reading_time(wc))
-    };
+    let (word_count, reading_time) = post_reading_stats(row, &content_md);
 
     let content_html: Option<String> = row.get("content_html");
     let toc_html_row: Option<String> = row.get("toc_html");
@@ -121,6 +114,17 @@ pub(crate) async fn row_to_post_full(row: &tokio_postgres::Row) -> Result<Post, 
         prev_post,
         next_post,
     })
+}
+
+pub(super) fn post_reading_stats(row: &tokio_postgres::Row, content_md: &str) -> (u32, u32) {
+    let stored_word_count: i32 = row.get("word_count");
+    let stored_reading_time: i32 = row.get("reading_time");
+    if stored_word_count > 0 && stored_reading_time > 0 {
+        (stored_word_count as u32, stored_reading_time as u32)
+    } else {
+        let word_count = count_words(content_md);
+        (word_count, reading_time(word_count))
+    }
 }
 
 /// 在事务中批量同步新旧标签的差集。更新时调用方已锁定文章行。

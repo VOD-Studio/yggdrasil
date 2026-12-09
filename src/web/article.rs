@@ -178,13 +178,7 @@ struct ArticleMeta {
 impl ArticleMeta {
     fn new(post: &PublicPost, share: &ShareContext) -> Self {
         let published = post.published_at.unwrap_or(post.created_at);
-        let card = PostShareCard::from_fields(
-            &post.title,
-            post.summary.as_deref(),
-            published,
-            post.reading_time,
-            post.tags.first().map(String::as_str),
-        );
+        let card = PostShareCard::from_public_post(post);
         Self {
             url: format!("{}/post/{}", share.base_url, post.slug),
             image: format!("{}{}", share.base_url, card.image_path(&post.slug)),
