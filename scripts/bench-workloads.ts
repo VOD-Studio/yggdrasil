@@ -8,6 +8,7 @@ const LEGACY_NOTEBOOK_PAGE = '/api/list_notebook_entries';
 const REORDER_ROUTE = '/api/reorder_notebook';
 const SEARCH_ROUTE = '/api/search/results-html';
 const LEGACY_SEARCH_ROUTE = '/api/search_posts';
+const SUGGEST_ROUTE = '/api/suggest_posts';
 const LOGS_ROUTE = '/admin/fragments/logs';
 const UPDATE_ROUTE = '/api/update_post';
 const REFILL_ROUTE = '/post/bench-refill';
@@ -68,6 +69,8 @@ export const WORKLOADS = [
   },
   { name: 'search 搜索结果', kind: 'search', route: SEARCH_ROUTE },
   { name: 'search burst 搜索结果', kind: 'search-burst', route: SEARCH_ROUTE },
+  { name: 'suggest 搜索面板稀有词', kind: 'suggest', route: SUGGEST_ROUTE, common: false },
+  { name: 'suggest 搜索面板常见词', kind: 'suggest', route: SUGGEST_ROUTE, common: true },
   { name: 'logs rare 日志稀有词', kind: 'logs', route: LOGS_ROUTE, common: false },
   { name: 'logs common 日志常见词', kind: 'logs', route: LOGS_ROUTE, common: true },
   { name: 'logs page 日志首屏', kind: 'logs-page', route: '/admin/logs' },
@@ -91,7 +94,7 @@ export const FIXTURE_SCALE = {
 
 export function workloadFixtures(workloads: Workload[], browser: boolean) {
   const has = (kind: Workload['kind']) => workloads.some((item) => item.kind === kind);
-  const hasSearch = has('search') || has('search-burst');
+  const hasSearch = has('search') || has('search-burst') || has('suggest');
   const notes =
     (browser || has('notes')) &&
     `INSERT INTO notebooks(id, owner_id, title, is_public) VALUES(1, 1, '${NOTE_MARKER}', TRUE);
@@ -333,6 +336,37 @@ async function sampleSearchBurst(target: Target, samples: Sample[]) {
   return { sqlCalls: calls, burstMs };
 }
 
+async function sampleSuggestions(target: Target, common: boolean, samples: Sample[]) {
+  const suggest = async (i: number) => {
+    const id = 1000 + i;
+    const group = common ? i : id % SEARCH_GROUPS;
+    const response = await request(target, SUGGEST_ROUTE, {
+      query: common ? `benchsearch${group}` : `benchsearch${group} ${id}`,
+    });
+    assert.equal(response.status, 200, SUGGEST_ROUTE);
+    const { posts } = JSON.parse(response.text());
+    const expectedIds = common
+      ? Array.from({ length: 8 }, (_, n) => (group || SEARCH_GROUPS) + n * SEARCH_GROUPS)
+      : [id];
+    assert.deepEqual(
+      posts.map((post: { slug: string }) => post.slug),
+      expectedIds.map((id) => `bench-search-${id}`),
+    );
+    assert(
+      posts.every((post: { tags: string[] }) => post.tags.length === 8),
+      SUGGEST_ROUTE,
+    );
+    return response.sample;
+  };
+  await suggest(0);
+  const pattern = 'SELECT p.slug, p.title, p.summary, p.published_at';
+  const before = await countQueries(target, pattern);
+  for (let i = 1; i <= SAVE_SAMPLES; i++) samples.push(await suggest(i));
+  const calls = (await countQueries(target, pattern)) - before;
+  assert.equal(calls, samples.length, '每个建议关键词应执行一次 PostgreSQL 检索');
+  return calls;
+}
+
 async function sampleLogs(target: Target, common: boolean, samples: Sample[]) {
   const history = async (i: number) => {
     const last = LOG_ID_OFFSET + FIXTURE_SCALE.logRows - i * 200;
@@ -529,6 +563,9 @@ export async function measureWorkload(
       break;
     case 'search-burst':
       ({ sqlCalls, burstMs } = await sampleSearchBurst(target, samples));
+      break;
+    case 'suggest':
+      sqlCalls = await sampleSuggestions(target, workload.common, samples);
       break;
     case 'logs':
       sqlCalls = await sampleLogs(target, workload.common, samples);

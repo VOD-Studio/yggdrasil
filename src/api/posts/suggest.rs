@@ -15,26 +15,30 @@ use crate::db::pool::get_conn;
 /// 查询长度上限：超出时视为无效查询，直接返回空。
 const MAX_QUERY_CHARS: usize = 100;
 
-/// 文章建议的 SQL：`$1` 为已转义 LIKE 通配符的查询词。
-const SUGGEST_SQL: &str = "SELECT p.slug, p.title, p.summary, p.published_at,
-        COALESCE(array_agg(t.name ORDER BY t.name) FILTER (WHERE t.name IS NOT NULL), '{}') AS tags,
-        CASE
-            WHEN p.title ILIKE '%' || $1 || '%' ESCAPE '\\' THEN 0
-            WHEN COALESCE(p.summary, '') ILIKE '%' || $1 || '%' ESCAPE '\\' THEN 1
-            ELSE 2
-        END AS rank
-     FROM posts p
-     LEFT JOIN post_tags pt ON p.id = pt.post_id
-     LEFT JOIN tags t ON pt.tag_id = t.id
-     WHERE p.status = 'published' AND p.deleted_at IS NULL
-       AND (p.title ILIKE '%' || $1 || '%' ESCAPE '\\'
-            OR COALESCE(p.summary, '') ILIKE '%' || $1 || '%' ESCAPE '\\'
-            OR EXISTS (
-                SELECT 1 FROM post_tags pt2 JOIN tags t2 ON t2.id = pt2.tag_id
-                WHERE pt2.post_id = p.id AND t2.name ILIKE '%' || $1 || '%' ESCAPE '\\'))
-     GROUP BY p.id
-     ORDER BY rank, p.published_at DESC NULLS LAST
-     LIMIT $2";
+/// 分别从文章和标签找到候选，再只为最终入选的文章加载完整标签。
+/// `$1` 是已转义 LIKE 通配符并包裹 `%` 的查询模式。
+const SUGGEST_SQL: &str = "WITH matches AS (
+        SELECT id, CASE WHEN title ILIKE $1 ESCAPE '\\' THEN 0 ELSE 1 END AS rank
+        FROM posts
+        WHERE status = 'published' AND deleted_at IS NULL
+          AND (title ILIKE $1 ESCAPE '\\' OR summary ILIKE $1 ESCAPE '\\')
+        UNION ALL
+        SELECT pt.post_id, 2
+        FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
+        WHERE t.name ILIKE $1 ESCAPE '\\'
+     ), picks AS (
+        SELECT p.id, MIN(m.rank) AS rank
+        FROM matches m JOIN posts p ON p.id = m.id
+        WHERE p.status = 'published' AND p.deleted_at IS NULL
+        GROUP BY p.id
+        ORDER BY rank, p.published_at DESC NULLS LAST, p.id
+        LIMIT $2
+     )
+     SELECT p.slug, p.title, p.summary, p.published_at,
+        ARRAY(SELECT t.name FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
+              WHERE pt.post_id = p.id ORDER BY t.name) AS tags
+     FROM picks JOIN posts p ON p.id = picks.id
+     ORDER BY picks.rank, p.published_at DESC NULLS LAST, p.id";
 
 /// 执行建议查询（不经缓存与限流），供接口与数据库回归测试共用。
 pub(crate) async fn query_suggestions(
@@ -45,9 +49,9 @@ pub(crate) async fn query_suggestions(
     if q.is_empty() || q.chars().count() > MAX_QUERY_CHARS {
         return Ok(Vec::new());
     }
-    let escaped = crate::utils::server::escape_like_pattern(q);
+    let pattern = format!("%{}%", crate::utils::server::escape_like_pattern(q));
     let rows = client
-        .query(SUGGEST_SQL, &[&escaped, &SUGGESTION_LIMIT])
+        .query(SUGGEST_SQL, &[&pattern, &SUGGESTION_LIMIT])
         .await
         .map_err(AppError::query)?;
     Ok(rows
@@ -113,11 +117,14 @@ mod tests {
                      (1,'执行器','by-summary','谈谈 waker 的唤醒','正文','published','2026-03-01'),
                      (1,'调度笔记','by-tag','无关摘要','正文','published','2026-05-01'),
                      (1,'Waker 草稿','draft','未发布','正文','draft',NULL),
+                     (1,'Waker 回收站','deleted',NULL,'正文','published','2026-06-01'),
                      (1,'完成度 100%','percent','含百分号','正文','published','2025-12-01');
-                 INSERT INTO tags(name) VALUES ('suggest-waker');
+                 UPDATE posts SET deleted_at = NOW() WHERE slug = 'deleted';
+                 INSERT INTO tags(name) VALUES ('suggest-waker'), ('suggest-waker-alt'), ('suggest-z');
                  INSERT INTO post_tags(post_id, tag_id)
                      SELECT p.id, t.id FROM posts p, tags t
-                     WHERE p.slug = 'by-tag' AND t.name = 'suggest-waker';",
+                     WHERE (p.slug = 'by-tag' AND t.name LIKE 'suggest-%')
+                        OR (p.slug IN ('by-title', 'draft', 'deleted') AND t.name = 'suggest-waker');",
             )
             .await
             .unwrap();
@@ -126,7 +133,10 @@ mod tests {
             |posts: Vec<PostSuggestion>| posts.into_iter().map(|p| p.slug).collect::<Vec<_>>();
         // 标题命中优先，其次摘要，最后标签；草稿不出现，大小写不敏感。
         let found = query_suggestions(&client, "waker").await.unwrap();
-        assert_eq!(found[2].tags, vec!["suggest-waker".to_string()]);
+        assert_eq!(
+            found[2].tags,
+            ["suggest-waker", "suggest-waker-alt", "suggest-z"]
+        );
         assert_eq!(slugs(found), ["by-title", "by-summary", "by-tag"]);
         // LIKE 通配符按字面匹配。
         assert_eq!(

@@ -144,6 +144,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "040",
         include_str!("../../migrations/040_log_message_search.sql"),
     ),
+    (
+        "041",
+        include_str!("../../migrations/041_post_suggestion_search.sql"),
+    ),
     // 新增迁移在此追加，同时在 migrations/ 下创建对应 .sql 文件。
 ];
 
