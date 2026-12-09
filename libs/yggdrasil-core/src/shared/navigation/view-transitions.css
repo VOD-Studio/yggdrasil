@@ -14,7 +14,7 @@ html:not(.is-theme-transitioning)::view-transition-new(root) {
   mix-blend-mode: normal;
 }
 
-/* 前台没有共享元素的导航只捕获正文，页头保持实时、可点击，允许中途切换栏目或主题。
+/* 普通前台导航单独捕获正文，页头保持可点击，允许中途切换栏目或主题。
    栏目之间按方向（forward/backward）横向滑动，其余（fade）原地淡入淡出。 */
 html[data-vt-section] {
   --vt-section-offset: 16px;
@@ -38,9 +38,30 @@ html[data-vt-section] [data-vt-shell='frontend-header'] a {
   transition: none;
 }
 
-/* 跨文档时用快照延续当前栏目胶囊，页头和页脚仍留在实时页面中。 */
-html[data-vt-document-section] .site-nav .nav-indicator {
-  view-transition-name: vt-section-pill;
+/* 分别捕获胶囊和文字，链接留在实时页头中接收点击。 */
+@supports (view-transition-class: vt-section-nav) {
+  html[data-vt-document-section] .site-nav .nav-label {
+    view-transition-name: var(--nav-label-transition);
+    view-transition-class: vt-section-nav;
+  }
+
+  html[data-vt-document-section] .site-nav .nav-indicator {
+    view-transition-name: vt-section-pill;
+  }
+}
+
+html[data-vt-document-section]::view-transition-group(.vt-section-nav) {
+  animation: none;
+  z-index: 1;
+}
+
+html[data-vt-document-section]::view-transition-old(.vt-section-nav) {
+  display: none;
+}
+
+html[data-vt-document-section]::view-transition-new(.vt-section-nav) {
+  animation: none;
+  mix-blend-mode: normal;
 }
 
 html[data-vt-document-section]::view-transition-group(vt-section-pill) {

@@ -95,6 +95,13 @@ declare global {
   var __vtCalls: TransitionCall[];
   var __vtDocument: string;
   var __vtDocumentTitles: { from: string; to: string; both: boolean }[];
+  var __vtDocumentSection: {
+    from: string;
+    to: string;
+    pillAnimating: boolean;
+    labelsAbovePill: boolean;
+    linksClickable: boolean;
+  };
   var __vtFrames: TransitionFrame[];
 }
 
@@ -178,14 +185,40 @@ async function instrument(page: Page, { unsupported = false }: InstrumentOptions
         const to = new URL(activation.entry.url).pathname;
         void event.viewTransition?.ready.then(
           () => {
-            if (!document.documentElement.hasAttribute('data-vt-document-post')) return;
+            const root = document.documentElement;
+            if (root.hasAttribute('data-vt-document-section')) {
+              const pill = getComputedStyle(root, '::view-transition-group(vt-section-pill)');
+              const labels = [...document.querySelectorAll('.site-nav .nav-label')];
+              const links = [...document.querySelectorAll('.site-nav a')];
+              window.__vtDocumentSection = {
+                from,
+                to,
+                pillAnimating: parseFloat(pill.width) > 0 && parseFloat(pill.animationDuration) > 0,
+                labelsAbovePill:
+                  labels.length === links.length &&
+                  labels.every((label) => {
+                    const name = getComputedStyle(label).viewTransitionName;
+                    const group = getComputedStyle(root, `::view-transition-group(${name})`);
+                    const text = getComputedStyle(root, `::view-transition-new(${name})`);
+                    return (
+                      parseFloat(text.width) > 0 &&
+                      text.animationName === 'none' &&
+                      Number(group.zIndex) > (Number(pill.zIndex) || 0)
+                    );
+                  }),
+                linksClickable: links.every((link) => {
+                  const { x, y, width, height } = link.getBoundingClientRect();
+                  return (
+                    document.elementFromPoint(x + width / 2, y + height / 2)?.closest('a') === link
+                  );
+                }),
+              };
+            }
+            if (!root.hasAttribute('data-vt-document-post')) return;
             const both = ['old', 'new'].every(
               (side) =>
                 parseFloat(
-                  getComputedStyle(
-                    document.documentElement,
-                    `::view-transition-${side}(vt-post-title)`,
-                  ).width,
+                  getComputedStyle(root, `::view-transition-${side}(vt-post-title)`).width,
                 ) > 0,
             );
             window.__vtDocumentTitles.push({ from, to, both });
@@ -566,7 +599,27 @@ async function runPublic(state: BrowserState) {
     JSON.stringify(await documentTitleRoundTrip(page, 'a[data-vt-post-link]', true)),
   );
 
-  await push(page, '/notes');
+  if (await page.locator('html[data-page-ready="true"]').count()) {
+    for (const [from, to] of [
+      ['/', '/notes'],
+      ['/notes', '/archives'],
+      ['/archives', '/'],
+    ]) {
+      await page.locator(`.site-nav a[href="${to}"]`).click();
+      await ready(page, to);
+      assert.deepEqual(await page.evaluate(() => __vtDocumentSection), {
+        from,
+        to,
+        pillAnimating: true,
+        labelsAbovePill: true,
+        linksClickable: true,
+      });
+      assert.equal(await page.locator('.site-nav a[aria-current="page"]').getAttribute('href'), to);
+    }
+    console.log('PASS 栏目转场期间导航文字位于滑动胶囊上方');
+  } else {
+    await push(page, '/notes');
+  }
   await push(page, '/search');
   const searchInput = page.locator('#article-search');
   await searchInput.fill(SEARCH_QUERY);

@@ -32,7 +32,7 @@
             <a class="wordmark" href="/"><span class="wordmark-mark" aria-hidden="true"></span>Yggdrasil</a>
             <nav class="site-nav" aria-label="主导航">
                 {% for item in shell.nav %}
-                <a class="nav-item" href="{{ item.route }}"{% if item.is_active %} aria-current="page"{% endif %}>{% if item.is_active %}<span class="nav-indicator" aria-hidden="true"></span>{% endif %}{{ item.label }}</a>
+                <a class="nav-item" href="{{ item.route }}"{% if item.is_active %} aria-current="page"{% endif %}>{% if item.is_active %}<span class="nav-indicator" aria-hidden="true"></span>{% endif %}<span class="nav-label" style="--nav-label-transition: vt-section-nav-{{ loop.index }}">{{ item.label }}</span></a>
                 {% endfor %}
             </nav>
             <div class="site-actions">
