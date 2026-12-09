@@ -83,29 +83,6 @@ impl Ord for TokenScope {
     }
 }
 
-/// mcp_tokens 表一行（不含明文；密文在 `token_enc`）。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-pub struct McpToken {
-    pub id: String,
-    pub user_id: i32,
-    pub name: String,
-    pub scope: TokenScope,
-    pub notes: NoteGrant,
-    /// AES-GCM 密文 hex（nonce ‖ ct ‖ tag）。仅服务端解密使用，不向前端暴露。
-    #[serde(skip)]
-    pub token_enc: String,
-    /// 明文 SHA-256 hex。仅服务端查找用，不向前端暴露。
-    #[serde(skip)]
-    pub token_hash: String,
-    pub created_at: chrono::DateTime<chrono::Utc>,
-    #[serde(default)]
-    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(default)]
-    pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
-    #[serde(default)]
-    pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
 /// 列表响应 DTO：不含任何密钥材料，仅展示用元数据。
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct McpTokenSummary {
@@ -121,21 +98,6 @@ pub struct McpTokenSummary {
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     #[serde(default)]
     pub revoked_at: Option<chrono::DateTime<chrono::Utc>>,
-}
-
-impl From<McpToken> for McpTokenSummary {
-    fn from(t: McpToken) -> Self {
-        Self {
-            id: t.id,
-            name: t.name,
-            scope: t.scope,
-            notes: t.notes,
-            created_at: t.created_at,
-            expires_at: t.expires_at,
-            last_used_at: t.last_used_at,
-            revoked_at: t.revoked_at,
-        }
-    }
 }
 
 /// 独立于文章权限的笔记授权。None 表示全部笔记本，空列表不授权任何笔记本。

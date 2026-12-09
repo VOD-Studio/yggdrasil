@@ -16,7 +16,6 @@ use crate::db::pool::get_conn;
 use crate::highlight::server::highlight_code;
 use crate::mcp::auth::{hash_token, TOKEN_PREFIX};
 use crate::mcp::crypto::{decrypt_token, encrypt_token};
-use crate::models::mcp_token::McpToken;
 
 /// 令牌有效期预设：管理员在 UI 上从下拉菜单选择。
 ///
@@ -88,16 +87,15 @@ pub(crate) async fn create_mcp_token_request(
             "INSERT INTO mcp_tokens \
                 (id, user_id, name, scope, token_enc, token_hash, expires_at, notes_read, notes_write, notebook_ids) \
              VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
-             RETURNING id::text, user_id, name, scope, created_at, expires_at, \
+             RETURNING id::text, name, scope, created_at, expires_at, \
                        last_used_at, revoked_at, notes_read, notes_write, notebook_ids",
             &[&id, &admin.id, &name, &scope_str, &enc, &hash, &expires_at, &notes.read, &notes.write, &notes.notebook_ids],
         )
         .await
         .map_err(AppError::query)?;
 
-    let token = row_to_mcp_token_meta(&row);
     Ok(CreateTokenResponse {
-        summary: token.into(),
+        summary: row_to_token_summary(&row),
         plaintext,
     })
 }
@@ -335,7 +333,7 @@ pub(crate) async fn load_token_summaries(user_id: i32) -> Result<Vec<McpTokenSum
 
     let rows = client
         .query(
-            "SELECT id::text, user_id, name, scope, created_at, expires_at, \
+            "SELECT id::text, name, scope, created_at, expires_at, \
                     last_used_at, revoked_at, notes_read, notes_write, notebook_ids \
              FROM mcp_tokens \
              WHERE user_id = $1 \
@@ -345,11 +343,7 @@ pub(crate) async fn load_token_summaries(user_id: i32) -> Result<Vec<McpTokenSum
         .await
         .map_err(AppError::query)?;
 
-    Ok(rows
-        .iter()
-        .map(row_to_mcp_token_meta)
-        .map(McpTokenSummary::from)
-        .collect())
+    Ok(rows.iter().map(row_to_token_summary).collect())
 }
 
 pub(crate) async fn load_token_secret(user_id: i32, id: &str) -> Result<Option<String>, ApiError> {
@@ -396,28 +390,25 @@ pub(crate) async fn revoke_mcp_token_request(
     Ok(())
 }
 
-/// 把数据库行解析为令牌元数据（不含明文；密文/哈希已 `#[serde(skip)]`，这里置空）。
+/// 把数据库行解析为令牌列表的元数据。
 ///
 /// `scope` 列存的是字符串；非法值（理论不可能，除非手工改库）按 read 兜底并记日志，
 /// 不 panic。
-fn row_to_mcp_token_meta(row: &tokio_postgres::Row) -> McpToken {
+fn row_to_token_summary(row: &tokio_postgres::Row) -> McpTokenSummary {
     let scope_str: String = row.get("scope");
     let scope = TokenScope::from_db(&scope_str).unwrap_or_else(|| {
         tracing::warn!(scope = %scope_str, "mcp_tokens.scope 非法值，兜底为 read");
         TokenScope::Read
     });
-    McpToken {
+    McpTokenSummary {
         id: row.get("id"),
-        user_id: row.get("user_id"),
         name: row.get("name"),
         scope,
-        notes: crate::models::mcp_token::NoteGrant {
+        notes: NoteGrant {
             read: row.get("notes_read"),
             write: row.get("notes_write"),
             notebook_ids: row.get("notebook_ids"),
         },
-        token_enc: String::new(),
-        token_hash: String::new(),
         created_at: row.get("created_at"),
         expires_at: row.get("expires_at"),
         last_used_at: row.get("last_used_at"),
