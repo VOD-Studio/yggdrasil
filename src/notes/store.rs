@@ -1,5 +1,6 @@
 //! 各入口共用的笔记规则；所有读取在 SQL 层选择已授权的版本。
 use chrono::{DateTime, Utc};
+use tokio_postgres::types::Type;
 
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
@@ -306,40 +307,44 @@ pub(crate) fn notebook_entries_offset(page: i32) -> i64 {
 }
 
 pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEntries, AppError> {
-    const FROM: &str = "FROM notebook_notes bn
-        JOIN notebooks b ON b.id=bn.notebook_id
-        JOIN notes n ON n.id=bn.note_id
-        JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
-        WHERE b.id=$1 AND b.is_public AND b.archived_at IS NULL AND n.deleted_at IS NULL";
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let total = client
-        .query_one(&format!("SELECT COUNT(*) {FROM}"), &[&id])
-        .await
-        .map_err(AppError::query)?
-        .get(0);
     let offset = notebook_entries_offset(page);
-    let notes = client
-        .query(
+    // 总数和当前页共用一次筛选与同一份快照；空页仍返回总数。
+    let rows = client
+        .query_typed(
             &format!(
-                "SELECT n.id, n.slug, r.kind, r.title, r.summary, r.created_at,
+                "WITH matching AS MATERIALIZED (
+                     SELECT n.id, r.version, r.created_at, bn.position
+                     FROM notebook_notes bn
+                     JOIN notebooks b ON b.id=bn.notebook_id
+                     JOIN notes n ON n.id=bn.note_id
+                     JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
+                     WHERE b.id=$1 AND b.is_public AND b.archived_at IS NULL AND n.deleted_at IS NULL
+                 ), result_page AS (
+                     SELECT * FROM matching ORDER BY position, created_at DESC, id DESC
+                     LIMIT {NOTEBOOK_PAGE_SIZE} OFFSET $2
+                 )
+                 SELECT p.id, n.slug, r.kind, r.title, r.summary, p.created_at, totals.total,
                         CASE WHEN r.kind='topic' THEN r.toc_html ELSE '' END AS toc_html
-                 {FROM} ORDER BY bn.position, r.created_at DESC, n.id DESC LIMIT {NOTEBOOK_PAGE_SIZE} OFFSET $2"
+                 FROM (SELECT COUNT(*) AS total FROM matching) totals
+                 LEFT JOIN result_page p ON true
+                 LEFT JOIN notes n ON n.id=p.id
+                 LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
+                 ORDER BY p.position, p.created_at DESC, p.id DESC"
             ),
-            &[&id, &offset],
+            &[(&id, Type::INT4), (&offset, Type::INT8)],
         )
         .await
-        .map_err(AppError::query)?
-        .iter()
-        .map(|row| NotebookNote {
-            id: row.get("id"),
-            slug: row.get("slug"),
-            kind: note_kind(row),
-            title: row.get("title"),
-            summary: row.get("summary"),
-            sections: note_sections(row.get("toc_html")),
-            updated_at: row.get("created_at"),
-        })
-        .collect();
+        .map_err(AppError::query)?;
+    let (notes, total) = crate::api::posts::queries::split_page_rows(&rows, |row| NotebookNote {
+        id: row.get("id"),
+        slug: row.get("slug"),
+        kind: note_kind(row),
+        title: row.get("title"),
+        summary: row.get("summary"),
+        sections: note_sections(row.get("toc_html")),
+        updated_at: row.get("created_at"),
+    });
     Ok(NotebookPageEntries { notes, total })
 }
 
@@ -1477,7 +1482,13 @@ mod tests {
             );
 
             assert!(archive_notebook(2, public, true).await.is_err());
+            let entries = list_notebook_entries(public, 1).await.unwrap();
+            let past_end = list_notebook_entries(public, 100_000).await.unwrap();
+            assert!(entries.total > 0);
+            assert_eq!(past_end.total, entries.total);
+            assert!(past_end.notes.is_empty());
             archive_notebook(1, public, true).await.unwrap();
+            assert_eq!(list_notebook_entries(public, 1).await.unwrap().total, 0);
             assert!(notebooks(Access::Public).await.unwrap().iter().all(|b| b.id != public));
             let archived = find_book(1, public).await;
             assert!(archived.archived_at.is_some() && !archived.is_public);
