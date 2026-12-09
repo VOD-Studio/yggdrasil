@@ -507,6 +507,10 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     );
 
     const homeBody = await (await fetch(`${base}/`)).text();
+    check(
+      '3 首页与文章首屏不加载后台样式',
+      !homeBody.includes('href="/admin.css') && !head.includes('href="/admin.css'),
+    );
     for (const route of ['/about/components', '/about/components/button']) {
       const markup = await (await fetch(`${base}${route}`)).text();
       check(

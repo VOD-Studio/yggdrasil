@@ -212,22 +212,39 @@ mod tests {
 
     #[test]
     fn admin_pages() {
-        assert_eq!(
-            match_route("/admin"),
-            Some(RouteTarget::Admin(AdminPage::Dashboard))
-        );
-        assert_eq!(
-            match_route("/admin/comments/2"),
-            Some(RouteTarget::Admin(AdminPage::Comments))
-        );
-        assert_eq!(
-            match_route("/admin/write/5"),
-            Some(RouteTarget::Admin(AdminPage::WriteEdit))
-        );
-        assert_eq!(
-            match_route("/admin/notes/edit/9"),
-            Some(RouteTarget::Admin(AdminPage::EditNote))
-        );
+        use crate::routes::Route;
+
+        for (route, expected) in [
+            (Route::Admin, AdminPage::Dashboard),
+            (Route::Write, AdminPage::Write),
+            (Route::WriteEdit { id: 7 }, AdminPage::WriteEdit),
+            (
+                Route::PostPreview { slug: "a b".into() },
+                AdminPage::Preview,
+            ),
+            (Route::Posts, AdminPage::Posts),
+            (Route::PostsTrash, AdminPage::PostsTrash),
+            (Route::AdminNotes, AdminPage::Notes),
+            (Route::NewNote, AdminPage::NewNote),
+            (Route::EditNote { id: 3 }, AdminPage::EditNote),
+            (Route::AdminNotebooks, AdminPage::Notebooks),
+            (Route::Assets, AdminPage::Assets),
+            (Route::FriendsAdmin, AdminPage::Friends),
+            (Route::AdminComments, AdminPage::Comments),
+            (Route::AdminCommentsPage { page: 2 }, AdminPage::Comments),
+            (Route::System, AdminPage::System),
+            (Route::Runner, AdminPage::Runner),
+            (Route::Mcp, AdminPage::Mcp),
+            (Route::Logs, AdminPage::Logs),
+            (Route::SiteSettingsPage, AdminPage::Settings),
+            (Route::Profile, AdminPage::Profile),
+        ] {
+            assert_eq!(
+                match_route(&route.to_string()),
+                Some(RouteTarget::Admin(expected)),
+                "{route}"
+            );
+        }
         assert_eq!(match_route("/admin/unknown"), None);
     }
 

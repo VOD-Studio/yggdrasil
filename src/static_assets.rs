@@ -173,11 +173,6 @@ pub fn url(path: &'static str) -> String {
     }
 }
 
-/// 该路径是否需要后台样式：后台 `/admin…` 与组件图鉴 `/about/components…`。
-pub fn needs_admin_css(path: &str) -> bool {
-    crate::routes::is_admin_path(path) || crate::routes::is_showcase_path(path)
-}
-
 pub use server::{is_current, versions_json};
 pub(crate) use server::{load_release, read_previous_versions};
 
@@ -402,20 +397,5 @@ mod tests {
             None => std::env::remove_var("LEPTOS_SITE_ROOT"),
         }
         std::fs::remove_dir_all(&root).unwrap();
-    }
-
-    #[test]
-    fn admin_css_only_for_admin_and_showcase_paths() {
-        for path in [
-            "/admin",
-            "/admin/posts",
-            "/about/components",
-            "/about/components/button",
-        ] {
-            assert!(needs_admin_css(path), "{path}");
-        }
-        for path in ["/administrator", "/about", "/about/componentsx", "/"] {
-            assert!(!needs_admin_css(path), "{path}");
-        }
     }
 }

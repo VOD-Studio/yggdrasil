@@ -1,8 +1,7 @@
 //! 站内页面的地址生成与匹配。
 //!
-//! 路由匹配由 `crate::app` 里的 `<Routes>` 表完成；这里的 [`Route`] 让调用方用
-//! 类型安全的变体拼地址（`<a href=Route::PostDetail { slug }.to_string()>`、
-//! `crate::navigation::push(&route.to_string())`），避免散落的字符串拼接。
+//! Axum 在 `crate::web` 中注册页面处理器。[`Route`] 为模板和重定向生成地址，
+//! [`match_route`] 识别公共页面参数与需要规范化尾斜杠的页面路径。
 //!
 //! 动态路径段与查询值分别使用 [`PATH_ASCII_SET`]、[`QUERY_ASCII_SET`] 做百分号编码，
 //! 查询参数值为空时整个 `?key=` 省略。

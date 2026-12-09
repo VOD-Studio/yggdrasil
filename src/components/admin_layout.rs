@@ -4,7 +4,7 @@ use crate::api::admin_stats::AdminNavCounts;
 use crate::components::ui::{Crumb, IconName};
 use crate::routes::Route;
 
-/// 首屏恢复侧栏宽度与折叠状态，避免 交互初始化前侧栏跳一下。外壳挂载后改由
+/// 首屏恢复侧栏宽度与折叠状态，避免交互初始化前侧栏跳动。外壳挂载后改由
 /// 根元素的 `data-sidebar` 与 `--admin-sidebar-w` 决定。
 pub(crate) const SIDEBAR_PRELOAD_SCRIPT: &str = r#"
 (function() {
@@ -19,9 +19,7 @@ pub(crate) const SIDEBAR_PRELOAD_SCRIPT: &str = r#"
 })();
 "#;
 
-/// 后台页面种类：由 `/admin` 下的路径字符串分类，替代原先对 `Route` 枚举的匹配。
-///
-/// 用于侧栏激活项、面包屑、页面标题和布局。
+/// 后台处理器选择页面种类，供侧栏、面包屑、页头与布局使用。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AdminPage {
     /// 仪表盘（`/admin`）。
@@ -62,46 +60,9 @@ pub enum AdminPage {
     Settings,
     /// 个人资料。
     Profile,
-    /// 其余路径（未匹配的后台地址）。
-    Other,
 }
 
 impl AdminPage {
-    /// 按路径（不含查询串）分类；末尾斜杠忽略。
-    pub fn from_path(path: &str) -> Self {
-        let path = path.trim_end_matches('/');
-        let Some(rest) = path.strip_prefix("/admin") else {
-            return AdminPage::Other;
-        };
-        let mut segments = rest.split('/').skip(1);
-        let first = segments.next();
-        let second = segments.next();
-        let third = segments.next();
-        match (first, second, third, segments.next()) {
-            (None, ..) if rest.is_empty() => AdminPage::Dashboard,
-            (Some("write"), None, ..) => AdminPage::Write,
-            (Some("write"), Some(_), None, _) => AdminPage::WriteEdit,
-            (Some("preview"), Some(_), None, _) => AdminPage::PostPreview,
-            (Some("posts"), None, ..) => AdminPage::Posts,
-            (Some("posts"), Some("trash"), None, _) => AdminPage::PostsTrash,
-            (Some("notes"), None, ..) => AdminPage::AdminNotes,
-            (Some("notes"), Some("new"), None, _) => AdminPage::NewNote,
-            (Some("notes"), Some("edit"), Some(_), None) => AdminPage::EditNote,
-            (Some("notebooks"), None, ..) => AdminPage::AdminNotebooks,
-            (Some("assets"), None, ..) => AdminPage::Assets,
-            (Some("friends"), None, ..) => AdminPage::FriendsAdmin,
-            (Some("comments"), None, ..) => AdminPage::AdminComments,
-            (Some("comments"), Some(_), None, _) => AdminPage::AdminComments,
-            (Some("system"), None, ..) => AdminPage::System,
-            (Some("runner"), None, ..) => AdminPage::Runner,
-            (Some("mcp"), None, ..) => AdminPage::Mcp,
-            (Some("logs"), None, ..) => AdminPage::Logs,
-            (Some("settings"), None, ..) => AdminPage::Settings,
-            (Some("profile"), None, ..) => AdminPage::Profile,
-            _ => AdminPage::Other,
-        }
-    }
-
     /// 写文章与笔记编辑器自带页头。
     pub(crate) fn is_write(self) -> bool {
         matches!(
@@ -201,7 +162,7 @@ impl AdminSection {
             AdminPage::System => AdminSection::System,
             AdminPage::Logs => AdminSection::Logs,
             AdminPage::Runner => AdminSection::Runner,
-            AdminPage::Profile | AdminPage::Other => return None,
+            AdminPage::Profile => return None,
         })
     }
 
@@ -233,10 +194,6 @@ pub(crate) fn admin_crumbs(page: AdminPage) -> (Vec<Crumb>, &'static str) {
         AdminPage::AdminNotebooks => sub(AdminSection::Notes, "笔记本"),
         AdminPage::NewNote => sub(AdminSection::Notes, "新建笔记"),
         AdminPage::EditNote => sub(AdminSection::Notes, "编辑笔记"),
-        AdminPage::Profile => (
-            vec![Crumb::text("账户"), Crumb::current("个人资料")],
-            "个人资料",
-        ),
         other => match AdminSection::of(other) {
             Some(section) => {
                 let (label, _, _) = section.nav_item();
@@ -245,7 +202,10 @@ pub(crate) fn admin_crumbs(page: AdminPage) -> (Vec<Crumb>, &'static str) {
                     label,
                 )
             }
-            None => (vec![Crumb::current("后台")], "后台"),
+            None => (
+                vec![Crumb::text("账户"), Crumb::current("个人资料")],
+                "个人资料",
+            ),
         },
     }
 }
@@ -270,54 +230,6 @@ pub(crate) fn nav_count(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn page_from_path_matches_every_admin_route() {
-        let cases = [
-            (Route::Admin, AdminPage::Dashboard),
-            (Route::Write, AdminPage::Write),
-            (Route::WriteEdit { id: 7 }, AdminPage::WriteEdit),
-            (
-                Route::PostPreview {
-                    slug: "a b".to_string(),
-                },
-                AdminPage::PostPreview,
-            ),
-            (Route::Posts, AdminPage::Posts),
-            (Route::PostsTrash, AdminPage::PostsTrash),
-            (Route::AdminNotes, AdminPage::AdminNotes),
-            (Route::NewNote, AdminPage::NewNote),
-            (Route::EditNote { id: 3 }, AdminPage::EditNote),
-            (Route::AdminNotebooks, AdminPage::AdminNotebooks),
-            (Route::Assets, AdminPage::Assets),
-            (Route::FriendsAdmin, AdminPage::FriendsAdmin),
-            (Route::AdminComments, AdminPage::AdminComments),
-            (
-                Route::AdminCommentsPage { page: 2 },
-                AdminPage::AdminComments,
-            ),
-            (Route::System, AdminPage::System),
-            (Route::Runner, AdminPage::Runner),
-            (Route::Mcp, AdminPage::Mcp),
-            (Route::Logs, AdminPage::Logs),
-            (Route::SiteSettingsPage, AdminPage::Settings),
-            (Route::Profile, AdminPage::Profile),
-        ];
-        for (route, expected) in cases {
-            assert_eq!(
-                AdminPage::from_path(&route.to_string()),
-                expected,
-                "{route}"
-            );
-        }
-        // 末尾斜杠与未知路径。
-        assert_eq!(AdminPage::from_path("/admin/"), AdminPage::Dashboard);
-        assert_eq!(AdminPage::from_path("/admin/posts/"), AdminPage::Posts);
-        assert_eq!(AdminPage::from_path("/admin/nope"), AdminPage::Other);
-        assert_eq!(AdminPage::from_path("/admin/posts/1/2"), AdminPage::Other);
-        assert_eq!(AdminPage::from_path("/administrator"), AdminPage::Other);
-        assert_eq!(AdminPage::from_path("/login"), AdminPage::Other);
-    }
 
     #[test]
     fn scroll_and_write_flags_follow_page() {
@@ -348,9 +260,9 @@ mod tests {
         assert_eq!(title, "日志");
         assert_eq!(crumbs[0].label, "系统");
         assert_eq!(crumbs[0].to, None);
-        let (crumbs, title) = admin_crumbs(AdminPage::Other);
-        assert_eq!(title, "后台");
-        assert_eq!(crumbs.len(), 1);
+        let (crumbs, title) = admin_crumbs(AdminPage::Profile);
+        assert_eq!(title, "个人资料");
+        assert_eq!(crumbs[0].label, "账户");
     }
 
     #[test]
