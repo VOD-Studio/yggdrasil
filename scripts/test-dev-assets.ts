@@ -19,9 +19,14 @@ const packages = [
 const outputs: Record<string, string[]> = {};
 const assetsMakefile = fs.readFileSync(path.join(__dirname, '../mk/assets.mk'), 'utf8');
 for (const [, name, files] of assetsMakefile.matchAll(/^DEV_OUTPUTS_(\S+) (?::|\+)= (.+)$/gm)) {
+  if (name === 'yggdrasil-core') continue;
   outputs[name] ??= [];
   outputs[name].push(...files.trim().split(/\s+/));
 }
+outputs['yggdrasil-core'] = [
+  'public/yggdrasil-core/yggdrasil-public.js',
+  'public/yggdrasil-core/yggdrasil-public.js.map',
+];
 for (const name of packages.filter((name) => name !== 'shared')) {
   assert.ok(outputs[name]?.length, `mk/assets.mk has no DEV_OUTPUTS_${name}`);
 }
@@ -87,10 +92,10 @@ const root = ${JSON.stringify(root)};
 const outputs = ${JSON.stringify(outputs)};
 const command = path.basename(process.argv[1]);
 const args = process.argv.slice(2);
-function write(file) {
+function write(file, content = 'built') {
   const target = path.join(root, file);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, 'built');
+  fs.writeFileSync(target, content);
 }
 function record(line) { fs.appendFileSync(path.join(root, 'commands.log'), line + '\\n'); }
 if (command === 'bun' && args[0] === 'install') {
@@ -110,6 +115,9 @@ if (command === 'bun' && args[0] === 'install') {
   record('build ' + name);
   if (fs.existsSync(path.join(root, 'fail-' + name))) process.exit(1);
   for (const file of outputs[name] || []) write(file);
+  if (name === 'yggdrasil-core') {
+    write('target/dev-assets/yggdrasil-core.outputs', outputs[name].join('\\n'));
+  }
   if (name === 'codemirror-editor') {
     const chunk = 'chunks/python.Bchx529C_GzG.js';
     write('public/codemirror/' + chunk);
@@ -135,6 +143,10 @@ if (command === 'bun' && args[0] === 'install') {
   step(['codemirror-editor']);
   fs.unlinkSync(path.join(root, 'public/codemirror/chunks/python.Bchx529C_GzG.js.map'));
   step(['codemirror-editor']);
+  fs.unlinkSync(path.join(root, 'public/yggdrasil-core/yggdrasil-public.js.map'));
+  step(['yggdrasil-core']);
+  fs.unlinkSync(path.join(root, 'target/dev-assets/yggdrasil-core.outputs'));
+  step(['yggdrasil-core']);
   fs.unlinkSync(path.join(root, 'public/tiptap/math-renderer.js.map'));
   step(['tiptap-editor']);
   await edit('libs/lightbox/src/removed.ts');
