@@ -11,8 +11,8 @@
 ## 特性
 
 - **写作**：Tiptap 富文本编辑器，支持脚注、任务列表、数学公式与 Mermaid；服务端以 pulldown-cmark、syntect、KaTeX 渲染。
-- **笔记与知识库**：随记、主题笔记与公开版 / 知识库版本，详见 [笔记文档](docs/notes.md)。
-- **MCP**：内置 MCP 服务器（`POST /mcp`），AI 客户端可检索文章并按作用域管理内容，详见 [MCP 文档](docs/mcp.md)。
+- **笔记与知识库**：随记、主题笔记与公开版 / 知识库版本，详见 [MCP 笔记管理](#mcp-笔记管理)。
+- **MCP**：内置 MCP 服务器（`POST /mcp`），AI 客户端可检索文章并按作用域管理内容，详见 [写作与 MCP 使用指南](public/skills/yggdrasil-writing/SKILL.md)。
 - **代码沙箱**：文章内 `runnable` 代码块与 `/admin/runner` 在隔离 Docker 容器中运行 Python / Node / Go / Rust / Bun，SSE 实时回显。
 - **运维**：数据库状态、服务器监控、SQL 控制台、数据导出与 `pg_dump` 备份恢复。
 - **性能与安全**：服务端 HTML 与 moka 多级缓存；Argon2、CSRF 防护、按 IP 限流。
@@ -111,13 +111,30 @@ BENCH_ROUNDS=1 BENCH_ONLY='^(notes|search|write|cold) ' make bench-http
 
 ## 目录
 
+```text
+src/
+  web/                     Axum 页面处理函数与模板数据
+  api/                     HTTP 接口、协议适配与现有服务
+  notes/                   公开页、后台与 MCP 共用的笔记和笔记本规则
+  mcp/                     MCP 工具与授权
+  db/                      PostgreSQL 连接与迁移执行
+templates/
+  layouts/                 文档与页面外壳
+  pages/                   公开页面及局部模板，按功能归组
+  admin/                   后台页面及局部模板，按功能归组
+  components/              跨页面复用的模板宏和片段
+styles/                    样式源文件，由根目录的两个 CSS 入口导入
+libs/                      Bun 工作区，包含站点脚本及按需加载的浏览器库
+  yggdrasil-core/src/      pages/、admin/、shell/ 与 shared/ 的交互源码
+migrations/                SQL 迁移，服务启动时执行
+scripts/                   构建、回归、基准和运维入口
+docker/                    代码运行器镜像
+docs/                      设计、开发与部署文档
 ```
-src/         Rust 源码（api / mcp / db / pages / components）
-libs/        前端 JS 库（Bun workspace）
-migrations/  SQL 迁移，启动时自动运行
-docker/      Dockerfile 与沙箱镜像
-docs/        专题文档
-```
+
+`public/` 是 `make dev` 使用的资源根。仓库跟踪其中的图标、图片和公开技能文档，构建生成的 JS、CSS、字体副本和 rustdoc 由 Git 忽略。站点脚本的源码路径与发布文件名在 [Vite 入口清单](libs/yggdrasil-core/vite.config.ts) 中对应。
+
+`make build` 将配套的 `server`、`public/`、资源清单和 Brotli 旁车装配到 `target/release-dist/`。运行时上传原文件存放在独立的 `uploads/`，由部署配置单独持久化。
 
 ## 文档
 
