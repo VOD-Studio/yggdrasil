@@ -521,6 +521,24 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
           !/(?:\/pkg\/|application\/wasm)/.test(markup),
       );
     }
+    const showcaseData = await fetch(`${base}/api/get_showcase_data`, {
+      method: 'POST',
+      headers: { Origin: base, 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+    const { components } = (await showcaseData.json()) as {
+      components: { slug: string; usage_kind: string }[];
+    };
+    const searchPalette = await (await fetch(`${base}/about/components/search-palette`)).text();
+    check(
+      '3 旧标签页可解码图鉴类型，原生搜索面板示例显示 HTML',
+      showcaseData.ok &&
+        components?.find(({ slug }) => slug === 'search-palette')?.usage_kind === 'browser' &&
+        components.every(({ usage_kind }) =>
+          ['rust', 'api', 'router', 'browser'].includes(usage_kind),
+        ) &&
+        searchPalette.includes('>HTML</'),
+    );
     const style = homeBody.match(
       /<link rel="stylesheet" href="(\/style\.css\?v=[0-9a-f]{16})"/,
     )?.[1];

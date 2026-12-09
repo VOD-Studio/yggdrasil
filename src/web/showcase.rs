@@ -9,7 +9,7 @@ use axum::extract::{OriginalUri, Path};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 
 use crate::api::error::ApiError;
 use crate::api::settings;
@@ -51,7 +51,16 @@ struct Component {
     source: String,
     code: String,
     preview_mode: String,
+    #[serde(serialize_with = "serialize_legacy_usage_kind")]
     usage_kind: String,
+}
+
+// 图鉴清单的序列化只用于旧 RPC，v1.5.2 将用法类型解码成固定枚举。
+fn serialize_legacy_usage_kind<S: Serializer>(
+    kind: &str,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(if kind == "html" { "browser" } else { kind })
 }
 
 #[derive(Deserialize)]
