@@ -12,7 +12,6 @@
     "bundle": "bun bundle.ts"
   },
   "dependencies": {
-    "@yggdrasil/shared": "workspace:*",
-    "lucide-static": "1.86.0"
+    "@yggdrasil/shared": "workspace:*"
   }
 }

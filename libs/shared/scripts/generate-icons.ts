@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { iconsRust } from '../src/icons';
 
-const require = createRequire(import.meta.url);
+const require = createRequire(new URL('../../package.json', import.meta.url));
 const nodes = require('lucide-static/icon-nodes.json');
 const { version } = require('lucide-static/package.json');
 const target = fileURLToPath(new URL('../../../src/components/ui/icons_data.rs', import.meta.url));
