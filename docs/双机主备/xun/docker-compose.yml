@@ -8,7 +8,7 @@
 
 services:
   postgres:
-    image: docker.io/library/postgres:16-alpine
+    image: docker.io/library/postgres:18.7-alpine
     container_name: yggdrasil-postgres
     restart: ${YGG_HA_RESTART_POLICY:-always}
     # 端口不对外暴露,仅内部网络访问
@@ -21,7 +21,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 10s
@@ -86,7 +86,7 @@ services:
 
 volumes:
   postgres_data:
-    name: yggdrasil_postgres_data
+    name: yggdrasil_postgres18_data
   uploads_data:
     name: yggdrasil_uploads_data
   backups_data:

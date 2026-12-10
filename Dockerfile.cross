@@ -264,14 +264,14 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
 # Stage C: runtime — alpine + PostgreSQL client tools (linux/amd64)
 #
 # pg_dump/psql 是应用内备份/恢复功能的运行时依赖（scratch 没有它们，备份曾
-# 回退到不可恢复的纯 SQL 导出）。服务器 PG 为 16，客户端包与其对齐。
+# 回退到不可恢复的纯 SQL 导出）。服务器 PG 为 18，客户端包与其对齐。
 # 该 stage 是 $TARGETPLATFORM(amd64)，apk add 在 Rosetta 下执行，仅解包无编译。
 # reqwest 的 Rustls/AWS-LC 使用 rustls-platform-verifier 读取系统 CA，
 # 因此运行时显式安装 ca-certificates（不再使用内嵌 webpki-roots）。
 # -----------------------------------------------------------------------------
 FROM alpine:3.24 AS app
 
-RUN apk add --no-cache ca-certificates postgresql16-client
+RUN apk add --no-cache ca-certificates postgresql18-client
 
 WORKDIR /app
 

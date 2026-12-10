@@ -32,7 +32,7 @@ import {
   startPostgres,
 } from './lib/test-env.ts';
 
-const PG_IMAGE = 'postgres:16-alpine';
+const PG_IMAGE = 'postgres:18.7-alpine';
 const FIXTURES = ['plain-prose', 'tables-prose', 'math-heavy', 'all-features'];
 const FILLER_COUNT = 56;
 const ADMIN_TOKEN = 'bench-http-admin';

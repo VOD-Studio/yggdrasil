@@ -260,14 +260,14 @@ COPY --from=doc-builder /build/dist-doc/doc /doc
 # Runtime stage: alpine + PostgreSQL client tools
 #
 # pg_dump/psql 是应用内备份/恢复功能的运行时依赖：scratch 镜像里没有它们，
-# 生产曾因此回退到「仅数据、不可恢复」的纯 SQL 导出。服务器 PG 为 16，
-# 客户端包与其对齐（pg_dump 官方保证向下 dump 旧版 server）。
+# 生产曾因此回退到「仅数据、不可恢复」的纯 SQL 导出。服务器 PG 为 18，
+# 备份与恢复使用同主版本的客户端，确保导出的 SQL 可以还原到当前服务端。
 # 静态 musl server 二进制在 alpine 上原生运行；reqwest 的 Rustls/AWS-LC
 # 使用 rustls-platform-verifier 读取系统 CA，运行时须安装 ca-certificates。
 # -----------------------------------------------------------------------------
 FROM alpine:3.24 AS app
 
-RUN apk add --no-cache ca-certificates postgresql16-client
+RUN apk add --no-cache ca-certificates postgresql18-client
 
 WORKDIR /app
 

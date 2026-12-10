@@ -51,15 +51,22 @@ services:
       - proxy
 
   pg-standby:
-    image: docker.io/library/postgres:16-alpine
+    image: docker.io/library/postgres:18.7-alpine
     container_name: yggdrasil-pgstandby
     restart: ${YGG_HA_RESTART_POLICY:-always}
+    # 必须先用基础备份填充数据卷，空卷启动会初始化一个可写的空库。
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test -s "$$PGDATA/PG_VERSION" || { echo '热备数据卷未填充，请先执行 ygg-rebuild-standby' >&2; exit 1; }
+        exec docker-entrypoint.sh postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB: ${POSTGRES_DB}
     volumes:
-      - pgstandby_data:/var/lib/postgresql/data
+      - pgstandby_data:/var/lib/postgresql
     expose:
       - "5432"
     healthcheck:
@@ -76,7 +83,7 @@ volumes:
   backups_data:
     name: yggdrasil_backups_data
   pgstandby_data:
-    name: yggdrasil_pgstandby_data
+    name: yggdrasil_pgstandby18_data
 
 networks:
   backend:

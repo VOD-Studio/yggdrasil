@@ -57,8 +57,8 @@ case "$action" in
   start)
     if [[ "$role" == standby ]]; then
       if [[ "$node" == lxq ]]; then
-        data=$(podman volume inspect --format '{{.Mountpoint}}' yggdrasil_pgstandby_data)
-        [[ -f "$data/standby.signal" ]] || { echo '缺少 standby.signal，拒绝按只读备库启动' >&2; exit 2; }
+        mountpoint=$(podman volume inspect --format '{{.Mountpoint}}' yggdrasil_pgstandby18_data)
+        [[ -f "$mountpoint/18/docker/standby.signal" ]] || { echo '缺少 standby.signal，拒绝按只读备库启动' >&2; exit 2; }
         guard_installed || exit 2
         podman start "$pg"
       fi

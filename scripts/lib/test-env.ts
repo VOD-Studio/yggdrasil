@@ -144,7 +144,7 @@ export class EnvGuard {
     }
     this.servers.clear();
     for (const name of this.containers) {
-      await capture(['docker', 'rm', '-f', name]).catch(() => {});
+      await capture(['docker', 'rm', '-fv', name]).catch(() => {});
     }
     fs.rmSync(this.runtime, { recursive: true, force: true });
   }
@@ -170,7 +170,7 @@ export async function startPostgres(
   },
 ): Promise<PostgresHandle> {
   const password = opts.password ?? 'regression';
-  const image = opts.image ?? 'postgres:16-alpine';
+  const image = opts.image ?? 'postgres:18.7-alpine';
   const container = `${opts.prefix}-${process.pid}-${Date.now()}`;
   const args = [
     'docker',

@@ -20,7 +20,7 @@ cleanup() {
             "$server" 2>/dev/null || true
         docker logs "$server" 2>/dev/null || true
     fi
-    docker rm -f "$server" "$database" >/dev/null 2>&1 || true
+    docker rm -fv "$server" "$database" >/dev/null 2>&1 || true
     docker network rm "$network" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
@@ -28,7 +28,7 @@ trap cleanup EXIT
 docker network create "$network" >/dev/null
 docker run -d --name "$database" --network "$network" \
     -e "POSTGRES_PASSWORD=$password" -e POSTGRES_DB=ygg_image_test \
-    postgres:16-alpine >/dev/null
+    postgres:18.7-alpine >/dev/null
 for attempt in {1..30}; do
     if docker exec "$database" pg_isready -h 127.0.0.1 -U postgres -d ygg_image_test >/dev/null; then
         break

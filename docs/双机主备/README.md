@@ -2,6 +2,8 @@
 
 生产环境的部署与运维手册。上海二区的 xun 对外服务，上海五区的 lxq 做热备，两台都是 EdgeOne 源站。南京三区的 rua 运行监控和加密备份容器。本目录保留线上部署文件，服务器上的同名文件从这里复制，改动先改这里再同步。源站上的 `/root/docker/yggdrasil/RUNBOOK.md` 是本文的副本。
 
+现有 PostgreSQL 16 部署按 [PostgreSQL 18 升级手册](PostgreSQL%2018%20升级.md) 切换主备。新部署使用 PostgreSQL 18。
+
 ## 为什么是主备而不是双活
 
 应用按单写库设计，同时跑两份 app 会出问题：
@@ -107,7 +109,7 @@ podman save --format docker-archive localhost/ygg-observer:latest | gzip -1 | ss
 
 监控每分钟核对公网 `/readyz`、两端数据库角色、WAL 差距、文件同步和归档新鲜度。检查失败记录到容器日志，并反映在健康状态里。备份在 `/var/lib/ygg-observer/backups/`，容器保存加密归档与 SHA-256 校验文件。
 
-恢复演练时，把选中的 `.cms` 与 `.sha256` 取到持有恢复私钥的机器，先校验再解密到受保护的目录。把归档里的 SQL 和上传文件恢复到独立 PostgreSQL 16 和临时上传目录，核对表记录数和素材文件。演练结果记录在运维日志里。
+恢复演练时，把选中的 `.cms` 与 `.sha256` 取到持有恢复私钥的机器，先校验再解密到受保护的目录。把归档里的 SQL 和上传文件恢复到与备份使用的客户端主版本一致的独立 PostgreSQL 和临时上传目录，核对表记录数和素材文件。演练结果记录在运维日志里。
 
 ```sh
 sha256sum -c "$backup.cms.sha256"
@@ -155,7 +157,7 @@ xun 的旧库已与 lxq 分叉，不能直接启动。数据只有几十 MB，�
    ```
 4. **xun 重建主库**：
    ```sh
-   V=/var/lib/containers/storage/volumes/yggdrasil_postgres_data/_data
+   V=$(podman volume inspect --format '{{.Mountpoint}}' yggdrasil_postgres18_data)/18/docker
    mv $V $V.split-$(date +%Y%m%d) && install -d -m 700 -o 70 -g 70 $V
    cd /root/docker/yggdrasil && docker compose --env-file .env up -d postgres   # 重新 initdb
    ```
