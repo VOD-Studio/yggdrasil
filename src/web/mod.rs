@@ -19,7 +19,7 @@ pub(crate) mod showcase;
 mod writing_guide;
 
 use askama::Template;
-use axum::http::StatusCode;
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
 use axum::Router;
 
@@ -74,10 +74,91 @@ impl<'a> Document<'a> {
 
 fn render(template: &impl Template) -> Response {
     match template.render() {
-        Ok(html) => Html(html).into_response(),
+        Ok(html) => {
+            let link = stylesheet_preload_header(&html);
+            let mut response = Html(html).into_response();
+            if let Some(link) = link {
+                response.headers_mut().insert(header::LINK, link);
+            }
+            response
+        }
         Err(error) => {
             tracing::error!("页面模板渲染失败：{error}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
+    }
+}
+
+/// 从完整 HTML 文档的 `<head>` 提取阻塞渲染的同源样式表，拼出 `Link` 预加载响应头。
+///
+/// 局部 HTML 片段不以 `<!doctype html>` 开头，直接跳过；带 `media="print"` 的非阻塞样式不预加载。
+fn stylesheet_preload_header(html: &str) -> Option<HeaderValue> {
+    let trimmed = html.trim_start();
+    if trimmed.len() < 15 || !trimmed[..15].eq_ignore_ascii_case("<!doctype html>") {
+        return None;
+    }
+    let head_end = trimmed.find("</head>")?;
+    let head = &trimmed[..head_end];
+    let mut links = Vec::new();
+    let mut rest = head;
+    while let Some(pos) = rest.find("<link") {
+        rest = &rest[pos + 5..];
+        let Some(end) = rest.find('>') else {
+            break;
+        };
+        let attrs = &rest[..end];
+        rest = &rest[end + 1..];
+        if !attrs.contains(r#"rel="stylesheet""#) || attrs.contains(r#"media="print""#) {
+            continue;
+        }
+        let Some(href_start) = attrs.find(r#"href=""#) else {
+            continue;
+        };
+        let after = &attrs[href_start + 6..];
+        let Some(href_end) = after.find('"') else {
+            continue;
+        };
+        let href = &after[..href_end];
+        if href.starts_with('/') && !href.starts_with("//") && !links.contains(&href) {
+            links.push(href);
+        }
+    }
+    if links.is_empty() {
+        return None;
+    }
+    let header_value = links
+        .into_iter()
+        .map(|href| format!("<{href}>; rel=preload; as=style"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    HeaderValue::from_str(&header_value).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stylesheet_preload_extracts_blocking_styles_from_full_documents_only() {
+        assert_eq!(
+            stylesheet_preload_header(r#"<div><link rel="stylesheet" href="/a.css"></div>"#),
+            None
+        );
+        let doc = concat!(
+            "<!doctype html><html><head>",
+            r#"<link rel="icon" href="/favicon.svg">"#,
+            r#"<link rel="stylesheet" href="/style.css?v=1234">"#,
+            r#"<link id="ygg-admin-css" rel="stylesheet" href="/admin.css?v=5678">"#,
+            r#"<link rel="stylesheet" href="/style.css?v=1234">"#,
+            r#"<link rel="stylesheet" href="/lightbox/lightbox.css?v=9" media="print">"#,
+            r#"<link rel="stylesheet" href="https://example.invalid/x.css">"#,
+            "</head><body>",
+            r#"<link rel="stylesheet" href="/ignored-body.css">"#,
+            "</body></html>"
+        );
+        assert_eq!(
+            stylesheet_preload_header(doc).unwrap(),
+            "</style.css?v=1234>; rel=preload; as=style, </admin.css?v=5678>; rel=preload; as=style"
+        );
     }
 }

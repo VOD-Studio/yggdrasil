@@ -44,6 +44,10 @@ fn is_hashed_doc_file(path: &str) -> bool {
 }
 
 const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+/// 静态站点图片（吉祥物、示例图）：7 天新鲜期，过期后 1 天内先返回旧图并后台更新。
+const STATIC_IMAGE_CACHE: &str = "public, max-age=604800, stale-while-revalidate=86400";
+/// KaTeX woff2 字体：30 天新鲜期，过期后 1 天内后台更新。
+const KATEX_FONT_CACHE: &str = "public, max-age=2592000, stale-while-revalidate=86400";
 /// 其余公开 GET 的默认值：5 分钟新鲜期，过期后 1 小时内可先给旧内容再后台校验。
 const PUBLIC_DEFAULT: &str = "public, max-age=300, stale-while-revalidate=3600";
 
@@ -135,6 +139,14 @@ pub(crate) fn cache_control_for_path(
         ));
     }
 
+    // KaTeX 字体与随仓库跟踪的站点静态图片极少变动，给予较长缓存期减少边缘与浏览器回源。
+    if path.starts_with("/katex/fonts/") && path.ends_with(".woff2") {
+        return Some(HeaderValue::from_static(KATEX_FONT_CACHE));
+    }
+    if path.starts_with("/images/") {
+        return Some(HeaderValue::from_static(STATIC_IMAGE_CACHE));
+    }
+
     // 其余公开资源：5 分钟新鲜期，过期后 1 小时内可提供过期内容并后台重新验证。
     // 服务端渲染的 HTML 在 `add_cache_control` 里按响应类型另行改成 `no-cache`。
     Some(HeaderValue::from_static(PUBLIC_DEFAULT))
@@ -165,12 +177,14 @@ pub(crate) async fn add_cache_control(
 
     let mut response = next.run(req).await;
 
-    // 长期缓存只给成功响应：哈希文件名的 404（旧页面请求已下线的分包、新页面先于文件到达）
-    // 若带 immutable，浏览器与 CDN 会把「不存在」记一年。
+    // 长期缓存只给成功响应：缺失文件或旧分包若带长缓存，浏览器与 CDN 会长期记住 404。
     let cacheable_status =
         response.status().is_success() || response.status() == axum::http::StatusCode::NOT_MODIFIED;
+    let is_long_lived = |value: &axum::http::HeaderValue| {
+        value == IMMUTABLE || value == STATIC_IMAGE_CACHE || value == KATEX_FONT_CACHE
+    };
     let cache_value = cache_value.map(|value| {
-        if (!cacheable_status && value == IMMUTABLE)
+        if (!cacheable_status && is_long_lived(&value))
             || (value == PUBLIC_DEFAULT && is_dynamic_html(&path, &response))
         {
             axum::http::HeaderValue::from_static("public, no-cache")
@@ -459,6 +473,8 @@ mod tests {
     const NO_STORE: &str = "no-store";
     const PRIVATE_NO_STORE: &str = "private, no-store";
     const IMMUTABLE: &str = "public, max-age=31536000, immutable";
+    const STATIC_IMAGE_CACHE: &str = "public, max-age=604800, stale-while-revalidate=86400";
+    const KATEX_FONT_CACHE: &str = "public, max-age=2592000, stale-while-revalidate=86400";
     const PUBLIC_DEFAULT: &str = "public, max-age=300, stale-while-revalidate=3600";
 
     fn req_get(uri: &str) -> Request<axum::body::Body> {
@@ -574,6 +590,16 @@ mod tests {
                 get_only,
                 Some(NO_CACHE),
             ),
+            (
+                &["/images/mascot/wave.webp", "/images/samples/clay-circle.webp"],
+                get_head,
+                Some(STATIC_IMAGE_CACHE),
+            ),
+            (
+                &["/katex/fonts/KaTeX_Main-Regular.woff2"],
+                get_head,
+                Some(KATEX_FONT_CACHE),
+            ),
             // API / 后台 / 认证页与非 GET/HEAD 不附加缓存头。
             (
                 &[
@@ -659,6 +685,10 @@ mod tests {
                 axum::routing::get(|| async { html() }),
             )
             .route("/favicon.svg", axum::routing::get(|| async { "<svg/>" }))
+            .route(
+                "/images/mascot/wave.webp",
+                axum::routing::get(|| async { "webp" }),
+            )
             .layer(axum::middleware::from_fn(|req, next| {
                 super::add_cache_control(req, next)
             }));
@@ -679,6 +709,8 @@ mod tests {
                 StatusCode::NOT_FOUND,
                 NO_CACHE,
             ),
+            ("/images/mascot/wave.webp", StatusCode::OK, STATIC_IMAGE_CACHE),
+            ("/images/mascot/missing.webp", StatusCode::NOT_FOUND, NO_CACHE),
             ("/?utm_source=x", StatusCode::OK, NO_CACHE),
             ("/search?q=rust", StatusCode::OK, NO_CACHE),
             ("/preset", StatusCode::OK, "public, max-age=0, s-maxage=60"),

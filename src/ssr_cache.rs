@@ -322,8 +322,14 @@ fn cacheable_request(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
 
 /// 白名单内的固定页面。源站缓存与边缘缓存共用这份名单：`tasks::edge_purge` 按它清 EdgeOne，
 /// 新增公开路由要同时出现在两处，否则边缘缓存清不掉。
-pub(crate) const CACHEABLE_PAGES: [&str; 5] =
-    [HOME_PATH, "/archives", "/friends", "/about", "/changelog"];
+pub(crate) const CACHEABLE_PAGES: [&str; 6] = [
+    HOME_PATH,
+    "/archives",
+    "/friends",
+    "/about",
+    "/changelog",
+    "/about/writing",
+];
 /// 白名单内的前缀：只匹配其下一级路径（`/post/<slug>`）。
 ///
 /// `/notes*` 按会话渲染站长入口，且可撤回的笔记一律 `no-store`。
@@ -529,11 +535,12 @@ mod tests {
                 "{path}"
             );
         }
-        assert!(cacheable_request(
-            &Method::GET,
-            &"/post/a".parse().unwrap(),
-            &headers
-        ));
+        for path in ["/post/a", "/about/writing"] {
+            assert!(
+                cacheable_request(&Method::GET, &path.parse().unwrap(), &headers),
+                "{path}"
+            );
+        }
         headers.insert(header::COOKIE, HeaderValue::from_static("session=private"));
         assert!(!cacheable_request(
             &Method::GET,

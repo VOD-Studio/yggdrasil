@@ -396,7 +396,8 @@ mod tests {
                 "https://rua.plus/archives",
                 "https://rua.plus/friends",
                 "https://rua.plus/about",
-                "https://rua.plus/changelog"
+                "https://rua.plus/changelog",
+                "https://rua.plus/about/writing"
             ]
         );
         for base in [
