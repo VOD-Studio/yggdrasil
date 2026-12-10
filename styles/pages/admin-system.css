@@ -52,6 +52,10 @@
   gap: 0.5rem;
 }
 
+.sys-refresh > .form-select {
+  flex: none;
+}
+
 .sys-live {
   width: 6px;
   height: 6px;

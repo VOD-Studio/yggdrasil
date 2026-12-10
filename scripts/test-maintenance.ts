@@ -119,6 +119,27 @@ async function main() {
             });
             report.pages.push({ name, route });
             if (route === '/admin/system') {
+              const refresh = page.getByRole('button', { name: '自动刷新', exact: true });
+              await refresh.click();
+              const menu = page.getByRole('listbox', { name: '自动刷新', exact: true });
+              await menu.waitFor();
+              await menu.evaluate(async (list) => {
+                await Promise.all(list.parentElement!.getAnimations().map((a) => a.finished));
+              });
+              const triggerBox = (await refresh.boundingBox())!;
+              const menuBox = (await menu.boundingBox())!;
+              assert(
+                Math.abs(menuBox.y - triggerBox.y - triggerBox.height - 6) < 1,
+                '刷新选项应出现在按钮下方',
+              );
+              assert(
+                Math.abs(menuBox.x + menuBox.width / 2 - triggerBox.x - triggerBox.width / 2) < 1,
+                '刷新选项应与按钮水平居中',
+              );
+              await menu.getByRole('option', { name: '手动刷新', exact: true }).click();
+              assert.equal((await refresh.textContent())?.trim(), '手动刷新');
+              await menu.waitFor({ state: 'hidden' });
+
               await page.getByRole('tab', { name: '数据库', exact: true }).click();
               const metric = page.locator('.sys-metric').filter({
                 has: page.getByText('连接', { exact: true }),

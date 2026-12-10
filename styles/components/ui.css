@@ -1034,12 +1034,10 @@
   }
 
   .field-block { width: 100%; }
-  .field-inline { width: auto; }
   .field-mono { font-family: var(--font-mono); }
   .field-input:disabled { opacity: 0.6; cursor: not-allowed; }
   .form-alert { margin-bottom: 1rem; }
 
-  .form-select,
   .toast-message { flex: 1; min-width: 0; }
 
   .floating-scrim {

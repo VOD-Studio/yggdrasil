@@ -1,6 +1,12 @@
 /* 仅后台与组件图鉴使用的表单/浮层控件样式，从 ui.css 拆出以缩小公开页首屏样式体积。 */
 @layer components {
   /* ---- 下拉与时间选择的触发器 ---- */
+  .form-select {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+  }
+
   .select-trigger {
     position: relative;
     display: flex;
@@ -13,6 +19,8 @@
     cursor: pointer;
     user-select: none;
   }
+
+  .field-inline { width: auto; }
 
   .select-trigger > .select-value {
     overflow: hidden;
