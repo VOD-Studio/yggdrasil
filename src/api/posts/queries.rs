@@ -4,7 +4,7 @@
 //! 查询函数，消除多处复制的 15 列 `SELECT` 与 `array_agg(t.name)`。
 
 use chrono::{DateTime, Utc};
-use tokio_postgres::Client;
+use tokio_postgres::{Client, Row};
 
 use super::helpers::{row_to_post_full, row_to_post_list_item};
 use crate::api::error::AppError;
@@ -257,33 +257,59 @@ pub(crate) async fn search_published_posts(
     q: &str,
     limit: i64,
 ) -> Result<Vec<PostListItem>, AppError> {
-    // 转义 SQL LIKE 通配符，避免用户输入 % / _ / \ 扩大匹配或触发全表扫。
-    let escaped = crate::utils::server::escape_like_pattern(q);
+    Ok(search_published_rows(client, q, limit, None)
+        .await?
+        .iter()
+        .map(row_to_post_list_item)
+        .collect())
+}
 
-    let rows = client
+/// 先选出当前页，再为仅命中正文的结果截取有限的 Markdown 上下文。
+pub(super) async fn search_published_rows(
+    client: &Client,
+    q: &str,
+    limit: i64,
+    body_context: Option<i32>,
+) -> Result<Vec<Row>, AppError> {
+    // 转义 SQL LIKE 通配符，避免用户输入 % / _ / \ 扩大匹配或触发全表扫。
+    let pattern = format!("%{}%", crate::utils::server::escape_like_pattern(q));
+
+    // q 标志按字面定位，i 标志忽略大小写。OFFSET 0 让截取起点和长度共用一次定位。
+    client
         .query(
             &format!(
-                "SELECT {POST_LIST_COLS},
+                r"SELECT {POST_LIST_COLS},
                         ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON pt.tag_id = t.id
-                              WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags
+                              WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags,
+                        CASE WHEN hit.pos > 0 THEN
+                            substr(p.content_md, greatest(1, hit.pos - $4),
+                                   char_length($2) + least(hit.pos - 1, $4) + $4)
+                        END AS body_excerpt
                  FROM (
                      SELECT id, author_id, title, slug, summary, status, published_at, created_at,
                             updated_at, deleted_at, cover_image, word_count, reading_time,
+                            CASE WHEN $4::int IS NOT NULL THEN content_md END AS content_md,
                             word_similarity(search_text, $2) AS sml
                      FROM posts
                      WHERE status = 'published' AND deleted_at IS NULL
-                       AND search_text ILIKE '%' || $1 || '%' ESCAPE '\\'
+                       AND search_text ILIKE $1 ESCAPE '\'
                      ORDER BY sml DESC, published_at DESC
                      LIMIT $3
                  ) p
+                 LEFT JOIN LATERAL (
+                     SELECT CASE WHEN $4 IS NOT NULL
+                                    AND p.title NOT ILIKE $1 ESCAPE '\'
+                                    AND coalesce(p.summary, '') NOT ILIKE $1 ESCAPE '\'
+                                 THEN regexp_instr(p.content_md, $2, 1, 1, 0, 'iq')
+                            END AS pos
+                     OFFSET 0
+                 ) hit ON true
                  ORDER BY p.sml DESC, p.published_at DESC"
             ),
-            &[&escaped, &q, &limit],
+            &[&pattern, &q, &limit, &body_context],
         )
         .await
-        .map_err(AppError::query)?;
-
-    Ok(rows.iter().map(row_to_post_list_item).collect())
+        .map_err(AppError::query)
 }
 
 /// 查询全部标签及其关联的已发布未删除文章数量（Web 与 MCP 共用）。

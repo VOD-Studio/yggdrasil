@@ -13,9 +13,7 @@ use moka::future::Cache;
 
 use crate::api::error::{ApiError, AppError};
 use crate::api::feed::{FeedCache, RenderedFeed};
-use crate::api::posts::{
-    ArchiveResponse, PostListResponse, PostOutline, PostSuggestion, YearCount,
-};
+use crate::api::posts::{ArchiveResponse, PostOutline, PostSearchHit, PostSuggestion, YearCount};
 use crate::models::comment::PublicComment;
 use crate::models::friend_link::FriendLink;
 use crate::models::note::{NoteStats, Notebook};
@@ -325,7 +323,7 @@ define_caches! {
     // 按键缓存（多参数值读写）
     keyed POST_LIST_CACHE: CacheKey => (Vec<PostListItem>, i64), cap = 100, ttl = 60, stats = Some("文章列表");
     keyed TAG_POSTS_CACHE: String => (Vec<PostListItem>, i64), cap = 100, ttl = 120, stats = Some("标签文章");
-    keyed SEARCH_CACHE: String => PostListResponse, cap = 200, ttl = 10, stats = Some("搜索");
+    keyed SEARCH_CACHE: String => Vec<PostSearchHit>, cap = 200, ttl = 10, stats = Some("搜索");
 }
 
 /// 全局 Feed 成品单槽，按内容世代失效，不设置周期 TTL。
@@ -401,8 +399,8 @@ pub fn normalize_search_key(query: &str) -> String {
 /// 同一世代内的并发未命中共用一次查询。旧世代的在途查询完成后只写入原有键。
 pub(crate) async fn load_search_results(
     query: &str,
-    load: impl std::future::Future<Output = Result<PostListResponse, ApiError>>,
-) -> Result<PostListResponse, ApiError> {
+    load: impl std::future::Future<Output = Result<Vec<PostSearchHit>, ApiError>>,
+) -> Result<Vec<PostSearchHit>, ApiError> {
     let normalized = normalize_search_key(query);
     let (generation, cached) = SEARCH_CACHE.get(normalized.clone()).await;
     if let Some(result) = cached {
@@ -518,6 +516,13 @@ mod tests {
             cover_image: None,
             reading_time: 1,
             word_count: 10,
+        }
+    }
+
+    fn sample_search_hit(title: &str, slug: &str) -> PostSearchHit {
+        PostSearchHit {
+            post: sample_post_item(title, slug),
+            body_excerpt: Some("正文命中".into()),
         }
     }
 
@@ -649,10 +654,10 @@ mod tests {
         let (gen, _) = get_posts_by_tag("renamed-tag").await;
         set_posts_by_tag(gen, "renamed-tag", vec![], 0).await;
         load_search_results("removed article", async {
-            Ok(PostListResponse {
-                posts: vec![sample_post_item("Removed Article", "removed-article")],
-                total: 1,
-            })
+            Ok(vec![sample_search_hit(
+                "Removed Article",
+                "removed-article",
+            )])
         })
         .await
         .unwrap();
@@ -660,18 +665,10 @@ mod tests {
         assert!(get_post_list(&key).await.1.is_none());
         assert!(get_posts_by_tag("renamed-tag").await.1.is_none());
         assert!(get_tag_list().await.1.is_none());
-        assert_eq!(
-            load_search_results("removed article", async {
-                Ok(PostListResponse {
-                    posts: vec![],
-                    total: 0,
-                })
-            })
+        assert!(load_search_results("removed article", async { Ok(vec![]) })
             .await
             .unwrap()
-            .total,
-            0
-        );
+            .is_empty());
     }
 
     #[tokio::test]
@@ -733,21 +730,16 @@ mod tests {
         assert!(get_session_user("sha256_token_hash").await.1.is_none());
 
         load_search_results("Rust", async {
-            Ok(PostListResponse {
-                posts: vec![sample_post_item("Search Result", "search-result")],
-                total: 1,
-            })
+            Ok(vec![sample_search_hit("Search Result", "search-result")])
         })
         .await
         .unwrap();
-        let PostListResponse { posts, total } =
-            load_search_results(" rust ", async { panic!("同一搜索词应该命中") })
-                .await
-                .unwrap();
-        assert_eq!(
-            (posts.len(), posts[0].title.as_str(), total),
-            (1, "Search Result", 1)
-        );
+        let hits = load_search_results(" rust ", async { panic!("同一搜索词应该命中") })
+            .await
+            .unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].post.title, "Search Result");
+        assert_eq!(hits[0].body_excerpt.as_deref(), Some("正文命中"));
     }
 
     #[tokio::test]
@@ -761,10 +753,7 @@ mod tests {
         let first = tokio::spawn(load_search_results(query, async {
             started_tx.send(()).unwrap();
             release_rx.await.unwrap();
-            Ok(PostListResponse {
-                posts: vec![sample_post_item("Old", "old")],
-                total: 1,
-            })
+            Ok(vec![sample_search_hit("Old", "old")])
         }));
         started_rx.await.unwrap();
         let mut joined = std::pin::pin!(load_search_results(" SEARCH FILL RACE ", async {
@@ -773,22 +762,18 @@ mod tests {
         assert!(futures::poll!(joined.as_mut()).is_pending());
 
         invalidate_search_results();
-        let current = load_search_results(query, async {
-            Ok(PostListResponse {
-                posts: vec![sample_post_item("New", "new")],
-                total: 1,
-            })
-        })
-        .await
-        .unwrap();
-        assert_eq!(current.posts[0].slug, "new");
+        let current =
+            load_search_results(query, async { Ok(vec![sample_search_hit("New", "new")]) })
+                .await
+                .unwrap();
+        assert_eq!(current[0].post.slug, "new");
         release_tx.send(()).unwrap();
-        assert_eq!(first.await.unwrap().unwrap().posts[0].slug, "old");
-        assert_eq!(joined.await.unwrap().posts[0].slug, "old");
+        assert_eq!(first.await.unwrap().unwrap()[0].post.slug, "old");
+        assert_eq!(joined.await.unwrap()[0].post.slug, "old");
         let after = load_search_results(query, async { panic!("旧世代不能覆盖新结果") })
             .await
             .unwrap();
-        assert_eq!(after.posts[0].slug, "new");
+        assert_eq!(after[0].post.slug, "new");
     }
 
     #[tokio::test]

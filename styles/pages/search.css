@@ -68,6 +68,7 @@ a.search-result:hover { background-color: var(--color-ink-1); }.search-result-ti
   color: var(--color-fg-2);
   font-size: 0.90625rem;
   line-height: 1.75;
+  overflow-wrap: anywhere;
 }
 .search-result-meta {
   display: flex;

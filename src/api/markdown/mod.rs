@@ -54,9 +54,11 @@ pub(super) fn renders_identically(original: &str, roundtrip: &str) -> bool {
 }
 
 fn parse_events(md: &str) -> Vec<Event<'_>> {
-    // 两遍遍历使用相同的 Options 与同一份解析结果，避免 TOC 收集与正文渲染对
-    // Markdown 扩展语法（表格、删除线、脚注等）的处理不一致。
-    //
+    // 只解析一次，供目录和正文渲染两遍遍历复用。
+    parser(md).collect()
+}
+
+fn parser(md: &str) -> Parser<'_> {
     // 脚注模式：pulldown-cmark 的 ENABLE_OLD_FOOTNOTES = (1<<9)|(1<<2)，它把
     // ENABLE_FOOTNOTES 的 bit 也打进了 OLD 的位掩码里。Options::all() 同时置两者，
     // 使 has_gfm_footnotes()（=ENABLE_FOOTNOTES && !ENABLE_OLD_FOOTNOTES）返回 false，
@@ -68,10 +70,32 @@ fn parse_events(md: &str) -> Vec<Event<'_>> {
     opts.remove(Options::ENABLE_OLD_FOOTNOTES);
     opts.insert(Options::ENABLE_FOOTNOTES);
 
-    // pulldown-cmark 只解析一次，collect 成 Vec<Event> 后两遍遍历复用。
-    // 旧实现对同一份 md 调用两次 Parser::new_ext，等于两倍的 tokenize + 解析 CPU。
-    // Event 内含 CowStr（借用 md 切片），collect 后仍可重复借用。
-    Parser::new_ext(md, opts).collect()
+    Parser::new_ext(md, opts)
+}
+
+/// 将用于搜索结果的短片段转为纯文本，保留行内代码和代码块内容。
+pub(crate) fn excerpt_text(md: &str) -> String {
+    let mut text = String::with_capacity(md.len());
+    for event in parser(md) {
+        match event {
+            Event::Text(value)
+            | Event::Code(value)
+            | Event::InlineMath(value)
+            | Event::DisplayMath(value) => text.push_str(&value),
+            Event::SoftBreak
+            | Event::HardBreak
+            | Event::Rule
+            | Event::End(
+                TagEnd::Paragraph
+                | TagEnd::Heading(_)
+                | TagEnd::CodeBlock
+                | TagEnd::Item
+                | TagEnd::TableCell,
+            ) => text.push(' '),
+            _ => {}
+        }
+    }
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {

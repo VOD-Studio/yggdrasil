@@ -14,8 +14,10 @@ runPsqlSync(
   'ygg_browser_test',
   `
   INSERT INTO posts(author_id,title,slug,summary,content_md,content_html,status,published_at)
-  VALUES (1,'读懂 Rust Waker','shell-waker','怎么通知 Rust 执行器','正文','<p>正文</p>','published','2026-01-03'),
-         (1,'阅读笔记','shell-older','旧文章','正文','<p>正文</p>','published','2024-01-03');
+  VALUES (1,'读懂 Rust Waker','shell-waker','怎么通知 Rust 执行器','正文中的 Rust 片段','<p>正文</p>','published','2026-01-03'),
+         (1,'阅读笔记','shell-older','旧文章',
+          repeat('这里是文章开头。', 30) || E'\\n\\n    const scene = new THREE.Scene();\\n    const pattern = "%_.*";\\n',
+          '<p>正文</p>','published','2024-01-03');
   INSERT INTO tags(name) VALUES ('Rust'),('读书');
   INSERT INTO post_tags(post_id,tag_id)
   SELECT p.id, t.id FROM posts p JOIN tags t ON t.name = 'Rust' WHERE p.slug = 'shell-waker'
@@ -163,6 +165,45 @@ try {
             .waitFor();
           await input.press('Escape');
           await dialog.waitFor({ state: 'hidden' });
+
+          if (native) {
+            const searchUrl = new URL('/search?q=const', base).href;
+            const articleUrl = new URL('/post/shell-older', base).href;
+            const searchResponse = await page.goto(searchUrl);
+            await ready(page);
+            assert.match(await searchResponse!.text(), /<mark>const<\/mark>/);
+            const card = page.locator('.search-result[href="/post/shell-older"]');
+            const excerpt = card.locator('.search-result-summary');
+            assert.match(await excerpt.innerText(), /const scene = new THREE\.Scene\(\);/);
+            const mark = excerpt.locator('mark').first();
+            assert.equal(await mark.textContent(), 'const');
+            assert.equal(
+              await mark.evaluate((node) => getComputedStyle(node).backgroundColor),
+              colorScheme === 'dark' ? 'rgba(217, 119, 87, 0.28)' : 'rgba(217, 119, 87, 0.18)',
+            );
+            await screenshot(page, name + '-search-excerpt');
+
+            const field = page.getByRole('searchbox', { name: '搜索文章' });
+            await field.fill('rust');
+            const summary = page.locator(
+              '.search-result[href="/post/shell-waker"] .search-result-summary',
+            );
+            await summary.locator('mark').waitFor();
+            assert.equal(await summary.innerText(), '怎么通知 Rust 执行器');
+            await field.fill('%_.*');
+            await excerpt.locator('mark').filter({ hasText: '%_.*' }).waitFor();
+            assert.equal(await page.locator('.search-result').count(), 1);
+
+            await card.click();
+            await page.waitForURL(articleUrl);
+            await page.goBack();
+            await page.waitForURL(searchUrl);
+            await excerpt.locator('mark').first().waitFor();
+            await page.goForward();
+            await page.waitForURL(articleUrl);
+            await page.goto(new URL('/about', base).href);
+            await ready(page);
+          }
 
           if (mobile) await page.getByRole('button', { name: '打开导航' }).click();
           const opposite = colorScheme === 'light' ? 'dark' : 'light';

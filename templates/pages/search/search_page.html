@@ -14,7 +14,7 @@
         <div class="composer">
             {{ icons::icon(crate::components::ui::IconName::Search, 18) }}
             <label class="sr-only" for="article-search">搜索文章</label>
-            <input id="article-search" class="composer-input" type="search" name="q" enterkeyhint="search" autocomplete="off" maxlength="200" placeholder="标题、摘要或标签…" value="{{ body.query }}">
+            <input id="article-search" class="composer-input" type="search" name="q" enterkeyhint="search" autocomplete="off" maxlength="200" placeholder="标题、摘要或正文…" value="{{ body.query }}">
             <button class="btn btn-xs btn-icon btn-ghost search-clear" type="button" aria-label="清空搜索"{% if body.query.is_empty() %} hidden{% endif %}>{{ icons::icon(crate::components::ui::IconName::X, 14) }}</button>
             <button class="composer-send" type="submit" aria-label="搜索"{% if body.query.is_empty() %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::ArrowRight, 16) }}</button>
         </div>

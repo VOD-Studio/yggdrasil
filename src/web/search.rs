@@ -8,9 +8,9 @@ use axum::http::{header, HeaderMap};
 use axum::response::{IntoResponse, Response};
 use axum::{routing::get, Extension, Router};
 
-use crate::api::{posts, settings};
+use crate::api::{markdown, posts, settings};
 use crate::components::palette::{contains_ci, highlight, snippet};
-use crate::models::post::{PostListItem, Tag};
+use crate::models::post::Tag;
 use crate::models::share::ShareContext;
 use crate::routes::Route;
 use crate::{static_assets, utils::time};
@@ -114,8 +114,8 @@ impl SearchBody {
             (String::new(), Content::Suggestions(tags))
         } else {
             match posts::search_posts_request(Some(headers), query.clone()).await {
-                Ok(response) => {
-                    let count = response.posts.len();
+                Ok(hits) => {
+                    let count = hits.len();
                     let status = if count >= RESULT_LIMIT {
                         format!(
                             "「{query}」找到 {RESULT_LIMIT} 篇以上，列出最相关的 {RESULT_LIMIT} 篇"
@@ -126,7 +126,7 @@ impl SearchBody {
                     let content = if count == 0 {
                         Content::Empty
                     } else {
-                        Content::Results(result_rows(response.posts, &query))
+                        Content::Results(result_rows(hits, &query))
                     };
                     (status, content)
                 }
@@ -145,17 +145,17 @@ struct ResultRow {
     id: i32,
     href: String,
     title: Vec<(String, bool)>,
-    summary: Option<Vec<(String, bool)>>,
+    excerpt: Option<Vec<(String, bool)>>,
     date: String,
     reading_time: u32,
     tags: Vec<(String, bool)>,
     latest_rank: usize,
 }
 
-fn result_rows(posts: Vec<PostListItem>, query: &str) -> Vec<ResultRow> {
-    let mut latest: Vec<_> = (0..posts.len()).collect();
+fn result_rows(hits: Vec<posts::PostSearchHit>, query: &str) -> Vec<ResultRow> {
+    let mut latest: Vec<_> = (0..hits.len()).collect();
     latest.sort_unstable_by_key(|&index| {
-        let post = &posts[index];
+        let post = &hits[index].post;
         Reverse((post.published_at.unwrap_or(post.created_at), post.id))
     });
     let mut ranks = vec![0; latest.len()];
@@ -163,32 +163,48 @@ fn result_rows(posts: Vec<PostListItem>, query: &str) -> Vec<ResultRow> {
         ranks[index] = rank;
     }
 
-    posts
-        .into_iter()
+    hits.into_iter()
         .zip(ranks)
-        .map(|(post, latest_rank)| ResultRow {
-            id: post.id,
-            href: Route::PostDetail { slug: post.slug }.to_string(),
-            title: highlight(&post.title, query),
-            summary: post
-                .summary
-                .as_deref()
-                .filter(|text| !text.trim().is_empty())
-                .map(|text| highlight(&snippet(text, query, SNIPPET_RADIUS), query)),
-            date: time::ymd(&post.published_at.unwrap_or(post.created_at), '.'),
-            reading_time: post.reading_time.max(1),
-            tags: post
-                .tags
-                .into_iter()
-                .take(RESULT_TAGS)
-                .map(|tag| {
-                    let matched = contains_ci(&tag, query);
-                    (tag, matched)
-                })
-                .collect(),
-            latest_rank,
-        })
+        .map(
+            |(posts::PostSearchHit { post, body_excerpt }, latest_rank)| ResultRow {
+                id: post.id,
+                href: Route::PostDetail { slug: post.slug }.to_string(),
+                title: highlight(&post.title, query),
+                excerpt: result_excerpt(post.summary.as_deref(), body_excerpt.as_deref(), query),
+                date: time::ymd(&post.published_at.unwrap_or(post.created_at), '.'),
+                reading_time: post.reading_time.max(1),
+                tags: post
+                    .tags
+                    .into_iter()
+                    .take(RESULT_TAGS)
+                    .map(|tag| {
+                        let matched = contains_ci(&tag, query);
+                        (tag, matched)
+                    })
+                    .collect(),
+                latest_rank,
+            },
+        )
         .collect()
+}
+
+fn result_excerpt(
+    summary: Option<&str>,
+    body: Option<&str>,
+    query: &str,
+) -> Option<Vec<(String, bool)>> {
+    let marked = |text: &str| highlight(&snippet(text, query, SNIPPET_RADIUS), query);
+    if let Some(body) = body {
+        let plain = marked(&markdown::excerpt_text(body));
+        // 若命中在链接地址等 Markdown 源码里，仍用转义后的原片段解释命中。
+        return Some(if plain.iter().any(|(_, matched)| *matched) {
+            plain
+        } else {
+            marked(body)
+        });
+    }
+
+    summary.filter(|text| !text.trim().is_empty()).map(marked)
 }
 
 #[cfg(test)]
@@ -196,33 +212,36 @@ mod tests {
     use super::*;
     use chrono::{TimeZone, Utc};
 
-    fn post(id: i32, day: Option<u32>, created_day: u32) -> PostListItem {
+    fn hit(id: i32, day: Option<u32>, created_day: u32) -> posts::PostSearchHit {
         let at = |d| Utc.with_ymd_and_hms(2026, 7, d, 0, 0, 0).unwrap();
-        PostListItem {
-            id,
-            author_id: 1,
-            title: format!("文章 {id}"),
-            slug: format!("post-{id}"),
-            summary: None,
-            status: crate::models::post::PostStatus::Published,
-            published_at: day.map(at),
-            created_at: at(created_day),
-            updated_at: at(created_day),
-            deleted_at: None,
-            tags: Vec::new(),
-            cover_image: None,
-            reading_time: 1,
-            word_count: 0,
+        posts::PostSearchHit {
+            post: crate::models::post::PostListItem {
+                id,
+                author_id: 1,
+                title: format!("文章 {id}"),
+                slug: format!("post-{id}"),
+                summary: None,
+                status: crate::models::post::PostStatus::Published,
+                published_at: day.map(at),
+                created_at: at(created_day),
+                updated_at: at(created_day),
+                deleted_at: None,
+                tags: Vec::new(),
+                cover_image: None,
+                reading_time: 1,
+                word_count: 0,
+            },
+            body_excerpt: None,
         }
     }
 
     #[test]
     fn result_rows_keep_relevance_and_rank_by_publication() {
         let posts = vec![
-            post(1, Some(2), 1),
-            post(2, None, 9),
-            post(3, Some(5), 1),
-            post(4, Some(5), 1),
+            hit(1, Some(2), 1),
+            hit(2, None, 9),
+            hit(3, Some(5), 1),
+            hit(4, Some(5), 1),
         ];
         let rows = result_rows(posts, "文章");
         assert_eq!(
@@ -237,9 +256,9 @@ mod tests {
 
     #[test]
     fn result_item_keeps_view_transition_markers_and_highlights_hits() {
-        let mut item = post(7, Some(3), 1);
-        item.tags = vec!["Rust".to_string(), "其他".to_string()];
-        item.summary = Some("提到 rust 语言与 <img>".to_string());
+        let mut item = hit(7, Some(3), 1);
+        item.post.tags = vec!["Rust".to_string(), "其他".to_string()];
+        item.post.summary = Some("提到 rust 语言与 <img>".to_string());
         let html = SearchFragment {
             body: SearchBody {
                 query: "rust".into(),
@@ -257,5 +276,30 @@ mod tests {
         assert!(html.contains("search-result-tag is-hit"));
         assert!(html.contains("<mark>rust</mark>"));
         assert!(!html.contains("<img>"));
+    }
+
+    #[test]
+    fn body_excerpt_preserves_code_and_falls_back_to_markdown_source() {
+        let mut item = hit(7, None, 1);
+        item.post.summary = Some("原有摘要".into());
+        item.body_excerpt =
+            Some("一行 **说明**\n\n```ts\nconst scene = new THREE.Scene();\n```".into());
+        let html = SearchFragment {
+            body: SearchBody {
+                query: "CONST".into(),
+                status: String::new(),
+                content: Content::Results(result_rows(vec![item], "CONST")),
+            },
+        }
+        .render()
+        .unwrap();
+        assert!(html.contains("<mark>const</mark><span> scene = new THREE.Scene();</span>"));
+        assert!(
+            !html.contains("```ts") && !html.contains("**说明**") && !html.contains("原有摘要")
+        );
+
+        let excerpt =
+            result_excerpt(None, Some("[文档](https://example.org/路径)"), "路径").unwrap();
+        assert!(excerpt.contains(&("路径".into(), true)));
     }
 }

@@ -42,7 +42,7 @@
             <li data-relevance-rank="{{ loop.index0 }}" data-latest-rank="{{ row.latest_rank }}">
                 <a id="search-result-{{ loop.index0 }}" class="search-result" data-vt-post-link="{{ row.id }}" href="{{ row.href }}">
                     <span class="search-result-title" data-vt-post-id="{{ row.id }}" data-vt-role="title">{{ marked(row.title) }}</span>
-                    {% if let Some(summary) = row.summary.as_ref() %}<span class="search-result-summary">{{ marked(summary) }}</span>{% endif %}
+                    {% if let Some(excerpt) = row.excerpt.as_ref() %}<span class="search-result-summary">{{ marked(excerpt) }}</span>{% endif %}
                     <span class="search-result-meta">
                         <time class="tabular-nums">{{ row.date }}</time>
                         <span class="tabular-nums">{{ row.reading_time }} 分钟</span>
