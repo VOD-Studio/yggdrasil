@@ -11,6 +11,11 @@
 others/
 public/style.css
 public/admin.css
+public/notes.css
+public/runner.css
+public/palette.css
+public/changelog.css
+public/writing-guide.css
 public/highlight.css
 public/katex
 public/tiptap

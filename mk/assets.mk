@@ -8,11 +8,18 @@
 .PHONY: build-assets build-libs install-release-libs highlight-css katex-css css css-watch
 .PHONY: dev-assets dev-libs dev-highlight-css dev-katex-css dev-assets-force
 
-# 两个 CSS 入口：input.css → public/style.css（全站），input-admin.css → public/admin.css
-# （后台与组件图鉴，按路由加载）。各自只编译显式导入的 styles/ 文件。
+# 样式入口：
+#   - input.css → public/style.css（全站核心公开样式）
+#   - input-admin.css → public/admin.css（后台、图鉴与站长就地编辑）
+#   - 其余按路由/按需独立构建（notes/runner/palette/changelog/writing-guide），缩小首屏阻塞体积。
 CSS_BUILD := bun build --target=browser
 CSS_SITE := $(CSS_BUILD) input.css --outfile=public/style.css
 CSS_ADMIN := $(CSS_BUILD) input-admin.css --outfile=public/admin.css
+CSS_NOTES := $(CSS_BUILD) styles/pages/notes-public.css --outfile=public/notes.css
+CSS_RUNNER := $(CSS_BUILD) styles/components/runner.css --outfile=public/runner.css
+CSS_PALETTE := $(CSS_BUILD) styles/components/palette.css --outfile=public/palette.css
+CSS_CHANGELOG := $(CSS_BUILD) styles/components/changelog.css --outfile=public/changelog.css
+CSS_WRITING_GUIDE := $(CSS_BUILD) styles/pages/writing-guide.css --outfile=public/writing-guide.css
 
 # release 构建共用的资源流水线：libs 前端库、语法高亮 CSS、KaTeX CSS + 字体、
 # CSS 打包（压缩）。build / build-linux / 两个 Dockerfile 都调用它，不要在别处
@@ -26,6 +33,11 @@ build-assets: ## 构建 public/ 下的全部生成资源（libs、高亮/KaTeX C
 	@$(MAKE) katex-css
 	@$(CSS_SITE) --minify
 	@$(CSS_ADMIN) --minify
+	@$(CSS_NOTES) --minify
+	@$(CSS_RUNNER) --minify
+	@$(CSS_PALETTE) --minify
+	@$(CSS_CHANGELOG) --minify
+	@$(CSS_WRITING_GUIDE) --minify
 
 highlight-css: ## 生成语法高亮 CSS
 	@bun libs/shared/scripts/generate-code-themes.ts --site-only
@@ -52,13 +64,23 @@ build-libs: ## 全量构建 libs/ 前端库
 css: ## 生成站点 CSS（未压缩）
 	@$(CSS_SITE)
 	@$(CSS_ADMIN)
+	@$(CSS_NOTES)
+	@$(CSS_RUNNER)
+	@$(CSS_PALETTE)
+	@$(CSS_CHANGELOG)
+	@$(CSS_WRITING_GUIDE)
 
 css-watch: ## 监听并持续生成站点 CSS
-	@$(CSS_SITE) --watch --no-clear-screen & site_pid=$$!; \
-	$(CSS_ADMIN) --watch --no-clear-screen & admin_pid=$$!; \
-	trap 'kill $$site_pid $$admin_pid 2>/dev/null || true' EXIT; \
+	@$(CSS_SITE) --watch --no-clear-screen & p1=$$!; \
+	$(CSS_ADMIN) --watch --no-clear-screen & p2=$$!; \
+	$(CSS_NOTES) --watch --no-clear-screen & p3=$$!; \
+	$(CSS_RUNNER) --watch --no-clear-screen & p4=$$!; \
+	$(CSS_PALETTE) --watch --no-clear-screen & p5=$$!; \
+	$(CSS_CHANGELOG) --watch --no-clear-screen & p6=$$!; \
+	$(CSS_WRITING_GUIDE) --watch --no-clear-screen & p7=$$!; \
+	trap 'kill $$p1 $$p2 $$p3 $$p4 $$p5 $$p6 $$p7 2>/dev/null || true' EXIT; \
 	trap 'exit 130' INT; trap 'exit 143' TERM; \
-	wait $$site_pid $$admin_pid
+	wait $$p1 $$p2 $$p3 $$p4 $$p5 $$p6 $$p7
 
 # ── dev 增量构建 ───────────────────────────────────────────────
 # 开发启动只重建变化的资源；发布和显式 build-libs 仍执行完整构建。

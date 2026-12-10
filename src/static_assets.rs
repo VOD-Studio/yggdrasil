@@ -16,6 +16,16 @@
 pub const STYLE_CSS: &str = "/style.css";
 /// 后台与组件图鉴样式（Bun 构建产物，入口 input-admin.css）。
 pub const ADMIN_CSS: &str = "/admin.css";
+/// 公开笔记流、笔记本目录与阅读页样式。
+pub const NOTES_CSS: &str = "/notes.css";
+/// 可运行代码块样式（仅含可运行代码的公开页按需加载）。
+pub const RUNNER_CSS: &str = "/runner.css";
+/// 全站搜索面板样式（首次打开搜索面板时加载）。
+pub const PALETTE_CSS: &str = "/palette.css";
+/// 更新日志页样式。
+pub const CHANGELOG_CSS: &str = "/changelog.css";
+/// 写作指南页样式。
+pub const WRITING_GUIDE_CSS: &str = "/writing-guide.css";
 /// 代码高亮样式。
 pub const HIGHLIGHT_CSS: &str = "/highlight.css";
 /// KaTeX 样式。
@@ -37,6 +47,11 @@ macro_rules! page_scripts {
         pub const ALL: &[&str] = &[
             STYLE_CSS,
             ADMIN_CSS,
+            NOTES_CSS,
+            RUNNER_CSS,
+            PALETTE_CSS,
+            CHANGELOG_CSS,
+            WRITING_GUIDE_CSS,
             HIGHLIGHT_CSS,
             KATEX_CSS,
             $($name,)*

@@ -52,6 +52,7 @@ function addStyle(path: string) {
 
 async function mountRunners(view: HTMLElement) {
   if (!view.querySelector('[data-runner-language]')) return;
+  addStyle('/runner.css');
   if (!window.__mountNativeRunners) {
     runnerScript ??= new Promise<void>((resolve, reject) => {
       const script = document.createElement('script');

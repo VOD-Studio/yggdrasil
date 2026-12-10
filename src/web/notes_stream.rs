@@ -178,6 +178,7 @@ impl StreamPage<'_> {
 }
 
 struct StreamAssets {
+    notes_css: String,
     script: String,
     enhance: Option<String>,
     lightbox_js: Option<String>,
@@ -185,6 +186,7 @@ struct StreamAssets {
     highlight: Option<String>,
     katex: Option<String>,
     runner: Option<String>,
+    runner_css: Option<String>,
     owner: Option<String>,
     admin_css: Option<String>,
     versions: String,
@@ -193,6 +195,7 @@ struct StreamAssets {
 impl StreamAssets {
     fn new(rows: &StreamRows<'_>, owner: bool) -> Self {
         Self {
+            notes_css: static_assets::url(static_assets::NOTES_CSS),
             script: static_assets::url(static_assets::NOTES_STREAM_JS),
             enhance: rows
                 .enhanced
@@ -212,6 +215,9 @@ impl StreamAssets {
             runner: rows
                 .runnable
                 .then(|| static_assets::url(static_assets::ARTICLE_RUNNER_JS)),
+            runner_css: rows
+                .runnable
+                .then(|| static_assets::url(static_assets::RUNNER_CSS)),
             owner: owner.then(|| static_assets::url(static_assets::NOTES_STREAM_OWNER_JS)),
             admin_css: owner.then(|| static_assets::url(static_assets::ADMIN_CSS)),
             versions: static_assets::versions_json(),

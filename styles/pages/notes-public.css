@@ -697,3 +697,8 @@ a.notebook-entry:hover .notebook-entry-arrow {
   .notebook-entry { grid-template-columns: 2.25rem minmax(0, 1fr); }
   .notebook-entry-arrow { display: none; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .note-topic-arrow,
+  .notebook-entry-arrow { transition: opacity 150ms linear; }
+}

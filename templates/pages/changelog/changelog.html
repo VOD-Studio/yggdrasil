@@ -1,5 +1,6 @@
 {% extends "layouts/public.html" %}
 {% block public_head %}
+<link rel="stylesheet" href="{{ changelog_css }}">
 {% if let Some(css) = highlight %}<link rel="stylesheet" href="{{ css }}">{% endif %}
 {% if let Some(css) = katex %}<link rel="stylesheet" href="{{ css }}">{% endif %}
 {% if let Some(script) = script %}<script defer src="{{ script }}"></script>{% endif %}

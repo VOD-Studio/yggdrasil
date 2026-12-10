@@ -24,7 +24,9 @@
 {% block public_head %}
 {% if let Some(highlight) = assets.highlight %}<link rel="stylesheet" href="{{ highlight }}">{% endif %}
 {% if let Some(katex) = assets.katex %}<link rel="stylesheet" href="{{ katex }}">{% endif %}
-<link rel="stylesheet" href="{{ assets.lightbox_css }}">
+{% if let Some(runner_css) = assets.runner_css %}<link rel="stylesheet" href="{{ runner_css }}">{% endif %}
+<link rel="stylesheet" href="{{ assets.lightbox_css }}" media="print" onload="this.media='all'">
+<noscript><link rel="stylesheet" href="{{ assets.lightbox_css }}"></noscript>
 <script defer src="{{ assets.enhance }}"></script>
 {% if assets.has_media %}<script defer src="{{ assets.lightbox_js }}"></script>{% endif %}
 <script id="ygg-asset-versions" type="application/json">{{ assets.versions|safe }}</script>

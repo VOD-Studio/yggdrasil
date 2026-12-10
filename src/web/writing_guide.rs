@@ -85,6 +85,7 @@ pub(super) async fn page(
     render(&WritingPage {
         doc,
         shell,
+        writing_css: static_assets::url(static_assets::WRITING_GUIDE_CSS),
         script: static_assets::url(static_assets::WRITING_JS),
         highlight: styles
             .highlight
@@ -119,6 +120,7 @@ struct Client {
 struct WritingPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
+    writing_css: String,
     script: String,
     highlight: Option<String>,
     katex: Option<String>,

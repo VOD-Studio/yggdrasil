@@ -1,4 +1,5 @@
-/* 导入顺序即层叠顺序。 */
+/* 导入顺序即层叠顺序。低频单页与按需交互样式（notes/runner/palette/changelog/writing-guide）
+   拆出为独立产物按路由或交互加载，以减小首屏阻塞样式体积。 */
 @layer theme, base, components, utilities;
 @import "./styles/theme.css";
 @import "./styles/motion.css";
@@ -14,21 +15,16 @@
 @import "./styles/components/post-footer.css";
 @import "./styles/components/post.css";
 @import "./styles/components/comments.css";
-@import "./styles/components/runner.css";
 @import "./styles/components/images.css";
-@import "./styles/components/changelog.css";
 @import "./styles/components/controls.css";
 @import "./styles/components/segmented.css" layer(components);
 @import "./styles/components/ui.css";
 @import "./styles/components/shell.css";
-@import "./styles/components/palette.css";
 @import "./styles/pages/reading-responsive.css";
 @import "./styles/pages/friends.css";
 @import "./styles/pages/archives.css";
 @import "./styles/pages/about.css";
 @import "./styles/pages/search.css";
 @import "./styles/pages/home.css";
-@import "./styles/pages/writing-guide.css";
-@import "./styles/pages/notes-public.css";
 @import "./libs/yggdrasil-core/src/shared/navigation/view-transitions.css";
 @import "./styles/pages/page-entry.css";

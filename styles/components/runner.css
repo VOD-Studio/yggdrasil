@@ -405,3 +405,9 @@
 .runner .runner-editor .cm-content {
   padding-block: 0.75rem;
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .runner-status.is-live::before,
+  .runner-dirty,
+  .runner-output { animation: none; }
+}

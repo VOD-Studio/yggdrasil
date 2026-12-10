@@ -11,15 +11,42 @@ const setTheme = bindThemeChoices();
 let palette: Promise<SearchPalette> | undefined;
 let isSearchOpen = false;
 
+let paletteStyle: Promise<void> | undefined;
+
+function loadPaletteStyle(): Promise<void> {
+  const href = template.dataset.style;
+  if (!href) return Promise.resolve();
+  const resolved = new URL(href, location.href).href;
+  const existing = [
+    ...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+  ].find((link) => link.href === resolved);
+  if (existing?.sheet) return Promise.resolve();
+  paletteStyle ??= new Promise<void>((resolve) => {
+    const link = existing ?? document.createElement('link');
+    const done = () => resolve();
+    link.addEventListener('load', done, { once: true });
+    link.addEventListener('error', done, { once: true });
+    if (!existing) {
+      link.rel = 'stylesheet';
+      link.href = href;
+      document.head.append(link);
+    }
+  });
+  return paletteStyle;
+}
+
 async function openSearch() {
   skipActiveAnimation();
   const url = template.dataset.module!;
-  palette ??= import(/* @vite-ignore */ url).then(
-    ({ createPalette }: typeof import('./search-palette')) =>
-      createPalette(template, setTheme, (open) => {
-        isSearchOpen = open;
-      }),
-  );
+  palette ??= (async () => {
+    const [, { createPalette }] = (await Promise.all([
+      loadPaletteStyle(),
+      import(/* @vite-ignore */ url),
+    ])) as [unknown, typeof import('./search-palette')];
+    return createPalette(template, setTheme, (open) => {
+      isSearchOpen = open;
+    });
+  })();
   try {
     (await palette).open();
   } catch {

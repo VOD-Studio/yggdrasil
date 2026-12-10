@@ -7,10 +7,12 @@
 {% import "components/feedback/load_error.html" as error %}
 
 {% block public_head %}
+<link rel="stylesheet" href="{{ assets.notes_css }}">
 {% if let Some(admin) = assets.admin_css %}<link id="ygg-admin-css" rel="stylesheet" href="{{ admin }}">{% endif %}
 {% if let Some(highlight) = assets.highlight %}<link rel="stylesheet" href="{{ highlight }}">{% endif %}
 {% if let Some(katex) = assets.katex %}<link rel="stylesheet" href="{{ katex }}">{% endif %}
-{% if let Some(lightbox) = assets.lightbox_css %}<link rel="stylesheet" href="{{ lightbox }}">{% endif %}
+{% if let Some(runner_css) = assets.runner_css %}<link rel="stylesheet" href="{{ runner_css }}">{% endif %}
+{% if let Some(lightbox) = assets.lightbox_css %}<link rel="stylesheet" href="{{ lightbox }}" media="print" onload="this.media='all'"><noscript><link rel="stylesheet" href="{{ lightbox }}"></noscript>{% endif %}
 <script id="ygg-asset-versions" type="application/json">{{ assets.versions|safe }}</script>
 <script defer src="{{ assets.script }}"></script>
 {% if let Some(enhance) = assets.enhance %}<script defer src="{{ enhance }}"></script>{% endif %}

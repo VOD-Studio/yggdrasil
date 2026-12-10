@@ -1,6 +1,7 @@
 {% extends "layouts/public.html" %}
 
 {% block public_head %}
+<link rel="stylesheet" href="{{ notes_css }}">
 {% if let Some(url) = script %}<script defer src="{{ url }}"></script>{% endif %}
 {% endblock %}
 

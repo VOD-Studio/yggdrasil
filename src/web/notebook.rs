@@ -48,6 +48,7 @@ async fn page(
     render(&NotebookPage {
         doc,
         shell,
+        notes_css: static_assets::url(static_assets::NOTES_CSS),
         script: catalog
             .catalog
             .interactive()
@@ -115,6 +116,7 @@ async fn entries(Path(id): Path<i32>, Query(query): Query<EntriesQuery>) -> Resp
 struct NotebookPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
+    notes_css: String,
     catalog: Catalog,
     script: Option<String>,
 }

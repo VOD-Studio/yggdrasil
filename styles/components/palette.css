@@ -385,3 +385,10 @@
   .palette-option-key { font-family: var(--font-mono); }
   .palette-search-retry { margin-top: 1rem; }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-option,
+  .palette-option-tile { transition: none; }
+  .palette { animation: fade-in 120ms linear both; }
+  .palette-progress > span { animation: none; opacity: 0.6; }
+}

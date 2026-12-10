@@ -95,6 +95,7 @@ pub(super) async fn page(
         doc,
         shell,
         data,
+        changelog_css: static_assets::url(static_assets::CHANGELOG_CSS),
         highlight: styles
             .highlight
             .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
@@ -119,6 +120,7 @@ struct ChangelogPage<'a> {
     doc: Document<'a>,
     shell: PublicShell,
     data: Option<&'static ChangelogHtml>,
+    changelog_css: String,
     highlight: Option<String>,
     katex: Option<String>,
     script: Option<String>,

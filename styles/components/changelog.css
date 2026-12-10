@@ -328,3 +328,8 @@
 
 
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .changelog-nav *,
+  .changelog-nav[data-ready] .changelog-nav-indicator { transition: none; }
+}

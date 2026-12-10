@@ -202,6 +202,7 @@ struct ReadingAssets {
     katex: Option<String>,
     article: String,
     runner: Option<String>,
+    runner_css: Option<String>,
     versions: String,
 }
 
@@ -215,6 +216,7 @@ impl ReadingAssets {
             has_media: has_cover || body.contains("<img") || body.contains("mermaid-diagram"),
             article: static_assets::url(static_assets::ARTICLE_JS),
             runner: runner.then(|| static_assets::url(static_assets::ARTICLE_RUNNER_JS)),
+            runner_css: runner.then(|| static_assets::url(static_assets::RUNNER_CSS)),
             versions: static_assets::versions_json(),
             highlight: styles
                 .highlight

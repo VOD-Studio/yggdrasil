@@ -132,12 +132,14 @@ struct ReaderPage<'a> {
 }
 
 struct ReaderAssets {
+    notes_css: String,
     enhance: String,
     lightbox_js: String,
     lightbox_css: String,
     highlight: Option<String>,
     katex: Option<String>,
     runner: Option<String>,
+    runner_css: Option<String>,
     versions: Option<String>,
     editor: Option<String>,
     editor_css: Option<String>,
@@ -147,6 +149,7 @@ impl ReaderAssets {
     fn new(note: &PublicNote, owner: bool, runner: bool) -> Self {
         let styles = MarkdownStyles::for_html(&note.content_html);
         Self {
+            notes_css: static_assets::url(static_assets::NOTES_CSS),
             enhance: static_assets::url(static_assets::ENHANCE_JS),
             lightbox_js: static_assets::url(static_assets::LIGHTBOX_JS),
             lightbox_css: static_assets::url(static_assets::LIGHTBOX_CSS),
@@ -157,6 +160,7 @@ impl ReaderAssets {
                 .katex
                 .then(|| static_assets::url(static_assets::KATEX_CSS)),
             runner: runner.then(|| static_assets::url(static_assets::ARTICLE_RUNNER_JS)),
+            runner_css: runner.then(|| static_assets::url(static_assets::RUNNER_CSS)),
             versions: (owner || runner).then(static_assets::versions_json),
             editor: owner.then(|| static_assets::url(static_assets::NOTE_READER_JS)),
             editor_css: owner.then(|| static_assets::url(static_assets::ADMIN_CSS)),

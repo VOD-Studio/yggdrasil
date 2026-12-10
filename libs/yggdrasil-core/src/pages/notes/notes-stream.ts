@@ -121,6 +121,7 @@ function enhance(root: HTMLElement) {
       .catch(() => {});
   }
   if (root.querySelector('[data-runner-language]')) {
+    style('/runner.css');
     void script('/yggdrasil-core/yggdrasil-article-runner.js', () =>
       Boolean(window.__mountNativeRunners),
     )
