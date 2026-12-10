@@ -390,10 +390,10 @@
   }
 
   .md-content .footnote-definition {
-    display: flex;
-    align-items: baseline;
-    gap: 0.6em;
+    --footnote-indent: 2em;
+    display: flow-root;
     margin: 0.4em 0 0;
+    padding-inline-start: var(--footnote-indent);
     color: var(--color-fg-2);
     font-size: 0.82em;
     line-height: 1.75;
@@ -409,10 +409,15 @@
     margin: 0;
   }
 
+  /* 回链跟随末段换行。此前的段落与列表仍按块排列。 */
+  .md-content .footnote-definition > p:has(+ .fn-backref) {
+    display: inline;
+  }
+
   .md-content .footnote-definition-label {
     position: static;
-    flex-shrink: 0;
-    min-width: 1.4em;
+    float: inline-start;
+    margin-inline-start: calc(-1 * var(--footnote-indent));
     font-size: inherit;
     line-height: inherit;
     color: var(--color-fg-3);
@@ -421,9 +426,11 @@
   }
 
   .md-content .fn-backref {
+    display: inline-block;
     margin-inline-start: 0.3em;
     color: var(--color-fg-3);
     text-decoration: none;
+    white-space: nowrap;
   }
 
   .md-content .fn-backref:hover {

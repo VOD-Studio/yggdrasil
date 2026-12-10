@@ -179,6 +179,11 @@ async function main() {
   const highlighted = '<pre><code class="language-python">print(1)\n</code></pre>';
   const image = '<img src="/images/samples/clay-circle.webp" alt="正文插图">';
   const math = '<p><span class="katex"><span class="katex-html">x²</span></span></p>';
+  const footnote =
+    '<aside class="footnote-definition" id="fn:layout"><sup class="footnote-definition-label">1</sup> ' +
+    `<p>${'多段脚注的第一段需要在窄屏上自然换行。'.repeat(5)}</p><p>脚注末段。</p>\n` +
+    '<a class="fn-backref" href="#fnref:layout-1">↩</a> ' +
+    '<a class="fn-backref" href="#fnref:layout-2">↩<sup class="fn-backref-num">2</sup></a></aside>';
   const postsSql = (
     [
       ['split-a', '拆分验收 A', 3],
@@ -192,7 +197,7 @@ async function main() {
         title,
         id,
       ]) => `INSERT INTO posts(id,author_id,title,slug,summary,content_md,content_html,status,published_at)
-VALUES(${id},1,'${title}','${slug}','拆分验收摘要','拆分验收正文\n\n${code}','${plain}${id === 2 ? '' : highlighted}${id === 3 ? math : ''}${id === 1 ? image : ''}','published',NOW() - INTERVAL '${id} hour');
+VALUES(${id},1,'${title}','${slug}','拆分验收摘要','拆分验收正文\n\n${code}','${plain}${id === 2 ? '' : highlighted}${id === 3 ? math : ''}${id === 1 ? image + footnote : ''}','published',NOW() - INTERVAL '${id} hour');
 INSERT INTO post_tags(post_id,tag_id) VALUES(${id},1);`,
     )
     .join('\n');
@@ -252,6 +257,24 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
           () => performance.getEntriesByName('first-contentful-paint').length > 0,
         );
         check('导航脚本下载前已绘制正文', true);
+        check(
+          '手机脚注段落纵向排列，带编号回链和末段同行',
+          await page.locator('.post-content .footnote-definition').evaluate((note) => {
+            const [first, last] = note.querySelectorAll('p');
+            const link = note.querySelector('.fn-backref:has(.fn-backref-num)');
+            if (!first || !last || !link) return false;
+            const firstRect = first.getBoundingClientRect();
+            const lastRect = last.getBoundingClientRect();
+            const linkRect = link.getBoundingClientRect();
+            return (
+              lastRect.top >= firstRect.bottom &&
+              Math.abs(firstRect.left - lastRect.left) < 1 &&
+              linkRect.left >= lastRect.right &&
+              linkRect.top < lastRect.bottom &&
+              linkRect.height <= Number.parseFloat(getComputedStyle(link).lineHeight) + 1
+            );
+          }),
+        );
         const cover = page.locator('.entry-cover .blur-img-full');
         await cover.evaluate((n) => (n as HTMLImageElement).decode());
         const selected = new URL(await cover.evaluate((n) => (n as HTMLImageElement).currentSrc));
