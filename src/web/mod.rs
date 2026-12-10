@@ -89,7 +89,8 @@ fn render(template: &impl Template) -> Response {
 
 /// 从完整 HTML 文档的 `<head>` 提取阻塞渲染的同源样式表，拼出 `Link` 预加载响应头。
 ///
-/// 局部 HTML 片段不以 `<!doctype html>` 开头，直接跳过；带 `media="print"` 的非阻塞样式不预加载。
+/// 局部 HTML 片段不以 `<!doctype html>` 开头，直接跳过；带 `media="print"` 的非阻塞样式
+/// 与 `<noscript>` 中的兜底样式不预加载。
 fn stylesheet_preload_header(html: &str) -> Option<HeaderValue> {
     let trimmed = html.trim_start();
     if trimmed.len() < 15 || !trimmed[..15].eq_ignore_ascii_case("<!doctype html>") {
@@ -100,6 +101,14 @@ fn stylesheet_preload_header(html: &str) -> Option<HeaderValue> {
     let mut links = Vec::new();
     let mut rest = head;
     while let Some(pos) = rest.find("<link") {
+        if let Some(ns_pos) = rest[..pos].find("<noscript") {
+            let after_ns = &rest[ns_pos + 9..];
+            let Some(ns_end) = after_ns.find("</noscript>") else {
+                break;
+            };
+            rest = &after_ns[ns_end + 11..];
+            continue;
+        }
         rest = &rest[pos + 5..];
         let Some(end) = rest.find('>') else {
             break;
@@ -148,7 +157,9 @@ mod tests {
             r#"<link rel="stylesheet" href="/style.css?v=1234">"#,
             r#"<link id="ygg-admin-css" rel="stylesheet" href="/admin.css?v=5678">"#,
             r#"<link rel="stylesheet" href="/style.css?v=1234">"#,
-            r#"<link rel="stylesheet" href="/lightbox/lightbox.css?v=9" media="print">"#,
+            r#"<link rel="stylesheet" href="/lightbox/lightbox.css?v=9" media="print" onload="this.media='all'">"#,
+            r#"<noscript><link rel="stylesheet" href="/lightbox/lightbox.css?v=9"></noscript>"#,
+            r#"<link rel="stylesheet" href="/highlight.css?v=abcd">"#,
             r#"<link rel="stylesheet" href="https://example.invalid/x.css">"#,
             "</head><body>",
             r#"<link rel="stylesheet" href="/ignored-body.css">"#,
@@ -156,7 +167,7 @@ mod tests {
         );
         assert_eq!(
             stylesheet_preload_header(doc).unwrap(),
-            "</style.css?v=1234>; rel=preload; as=style, </admin.css?v=5678>; rel=preload; as=style"
+            "</style.css?v=1234>; rel=preload; as=style, </admin.css?v=5678>; rel=preload; as=style, </highlight.css?v=abcd>; rel=preload; as=style"
         );
     }
 }
