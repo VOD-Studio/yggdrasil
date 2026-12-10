@@ -52,7 +52,12 @@ function step(expected: string[]) {
   assert.equal(commands.filter((line) => line === 'install').length, 1);
   assert.deepEqual(commands.filter((line) => line.startsWith('css ')).sort(), [
     'css public/admin.css',
+    'css public/changelog.css',
+    'css public/notes.css',
+    'css public/palette.css',
+    'css public/runner.css',
     'css public/style.css',
+    'css public/writing-guide.css',
   ]);
   return commands;
 }
@@ -134,8 +139,8 @@ if (command === 'bun' && args[0] === 'install') {
   }
   assert.ok(step(packages).includes('highlight'));
   assert.ok(!step([]).includes('highlight'));
-  await edit('styles/pages/notes.css');
-  step([]); // Imported CSS refreshes without rebuilding JavaScript packages.
+  await edit('styles/pages/notes-public.css');
+  step([]); // 独立页面样式更新时，无需重建 JavaScript 库。
   await edit('libs/tiptap-editor/src/index.ts');
   step(['tiptap-editor']);
   await edit('libs/yggdrasil-core/entries.json');

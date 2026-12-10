@@ -424,10 +424,15 @@ async function verifyNoteStream(page: Page, base: string) {
   for (const pat of [
     /<script[^>]+src="[^"]*yggdrasil-enhance\.js/g,
     /<script[^>]+src="[^"]*\/lightbox\/lightbox\.js/g,
-    /<link[^>]+href="[^"]*\/lightbox\/lightbox\.css/g,
   ]) {
     assert.equal(source.match(pat)?.length, 1);
   }
+  const lightbox = page.locator('link[rel="stylesheet"][href*="/lightbox/lightbox.css"]');
+  assert.equal(await lightbox.count(), 1);
+  const lightboxHref = await lightbox.getAttribute('href');
+  assert(lightboxHref);
+  assert(source.includes(`<noscript><link rel="stylesheet" href="${lightboxHref}"></noscript>`));
+  await lightbox.and(page.locator('[media="all"]')).waitFor({ state: 'attached' });
   await waitPageReady(page);
   assert(!source.includes('__RESOLVED_RESOURCES'));
   assert(!source.includes('application/wasm'));

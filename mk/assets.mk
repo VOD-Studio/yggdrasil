@@ -137,7 +137,7 @@ $(DEV_ASSET_DIR)/katex.stamp: dev-assets-force
 endif
 dev-katex-css: $(DEV_ASSET_DIR)/katex.stamp
 
-# 先安装依赖，再由子 make 读取新依赖和输出清单。两份站点 CSS 直接由入口生成。
+# 先安装依赖，再由子 make 读取新依赖和输出清单。站点 CSS 直接由各入口生成。
 dev-assets: check-dev-tools ## 只刷新变化的前端/CSS 资源，不启动服务
 	@cd libs && bun install
 	@$(MAKE) --no-print-directory -j$(DEV_ASSET_JOBS) dev-libs dev-highlight-css dev-katex-css css
