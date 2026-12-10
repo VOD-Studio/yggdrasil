@@ -36,6 +36,14 @@ async function ready(page: Page) {
   }
 }
 
+async function waitForDocumentNavigation(page: Page, url: string) {
+  await page.waitForURL(url);
+  await waitPageReady(page);
+  // 先让新文档触发 pagereveal，再等待转场完成，避免连续前进或后退打断它。
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await waitSettled(page);
+}
+
 async function screenshot(page: Page, name: string) {
   await page.mouse.move(0, 0);
   return page.screenshot({
@@ -61,7 +69,7 @@ try {
           const requests: string[] = [];
           const errors: string[] = [];
           page.on('request', (request) => requests.push(new URL(request.url()).pathname));
-          page.on('pageerror', (error) => errors.push(error.message));
+          page.on('pageerror', (error) => errors.push(`${page.url()}: ${error.message}`));
           const response = await page.goto(`${base}/about`);
           assert.equal(response?.status(), 200);
           await ready(page);
@@ -195,12 +203,12 @@ try {
             assert.equal(await page.locator('.search-result').count(), 1);
 
             await card.click();
-            await page.waitForURL(articleUrl);
+            await waitForDocumentNavigation(page, articleUrl);
             await page.goBack();
-            await page.waitForURL(searchUrl);
+            await waitForDocumentNavigation(page, searchUrl);
             await excerpt.locator('mark').first().waitFor();
             await page.goForward();
-            await page.waitForURL(articleUrl);
+            await waitForDocumentNavigation(page, articleUrl);
             await page.goto(new URL('/about', base).href);
             await ready(page);
           }
