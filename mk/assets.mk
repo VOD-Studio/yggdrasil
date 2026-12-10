@@ -87,6 +87,8 @@ css-watch: ## 监听并持续生成站点 CSS
 # stamp 写在成功构建之后。src 目录也参与依赖，文件新增/删除同样会使缓存失效。
 DEV_ASSET_DIR := target/dev-assets
 DEV_ASSET_JOBS ?= 4
+# 顶层指定并行度时沿用其 jobserver，否则使用开发默认值。
+DEV_ASSET_PARALLEL = $(if $(filter -j%,$(MAKEFLAGS)),,-j$(DEV_ASSET_JOBS))
 DEV_LIBS := $(patsubst libs/%/package.json,%,$(wildcard libs/*/package.json))
 DEV_COMMON_INPUTS := mk/assets.mk libs/package.json libs/bun.lock libs/bunfig.toml libs/tsconfig.base.json $(wildcard libs/patches/*) libs/patches $(wildcard libs/*.ts) $(wildcard libs/node_modules/.bun)
 dev_lib_inputs = libs/$(1) $(shell find libs/$(1)/src -type f -o -type d) $(wildcard libs/$(1)/*.ts) libs/$(1)/tsconfig.json libs/$(1)/package.json
@@ -139,5 +141,5 @@ dev-katex-css: $(DEV_ASSET_DIR)/katex.stamp
 
 # 先安装依赖，再由子 make 读取新依赖和输出清单。站点 CSS 直接由各入口生成。
 dev-assets: check-dev-tools ## 只刷新变化的前端/CSS 资源，不启动服务
-	@cd libs && bun install
-	@$(MAKE) --no-print-directory -j$(DEV_ASSET_JOBS) dev-libs dev-highlight-css dev-katex-css css
+	@cd libs && bun install --frozen-lockfile
+	@$(MAKE) --no-print-directory $(DEV_ASSET_PARALLEL) dev-libs dev-highlight-css dev-katex-css css

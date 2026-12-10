@@ -35,14 +35,15 @@ function write(file: string, content = '') {
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.writeFileSync(target, content);
 }
-function step(expected: string[]) {
+function step(expected: string[], makeArgs: string[] = []) {
   write('commands.log');
-  const result = spawnSync('make', ['dev-assets'], {
+  const result = spawnSync('make', [...makeArgs, 'dev-assets'], {
     cwd: root,
     encoding: 'utf8',
     env: { ...process.env, PATH: `${path.join(root, 'bin')}:${process.env.PATH}` },
   });
   assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.doesNotMatch(result.stderr, /jobserver|forced in submake/);
   const commands = fs.readFileSync(path.join(root, 'commands.log'), 'utf8').trim().split('\n');
   assert.deepEqual(
     commands.filter((line) => line.startsWith('build ')).sort(),
@@ -105,6 +106,7 @@ function write(file, content = 'built') {
 }
 function record(line) { fs.appendFileSync(path.join(root, 'commands.log'), line + '\\n'); }
 if (command === 'bun' && args[0] === 'install') {
+  if (!args.includes('--frozen-lockfile')) process.exit(1);
   record('install');
   for (const file of ['libs/node_modules/.bun/marker', 'libs/node_modules/katex/dist/katex.min.css',
     'libs/node_modules/katex/dist/fonts/example.woff2']) {
@@ -138,7 +140,7 @@ if (command === 'bun' && args[0] === 'install') {
     fs.chmodSync(path.join(root, `bin/${tool}`), 0o755);
   }
   assert.ok(step(packages).includes('highlight'));
-  assert.ok(!step([]).includes('highlight'));
+  assert.ok(!step([], ['-j2']).includes('highlight'));
   await edit('styles/pages/notes-public.css');
   step([]); // 独立页面样式更新时，无需重建 JavaScript 库。
   await edit('libs/tiptap-editor/src/index.ts');
