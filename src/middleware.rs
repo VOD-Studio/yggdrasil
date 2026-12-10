@@ -591,7 +591,10 @@ mod tests {
                 Some(NO_CACHE),
             ),
             (
-                &["/images/mascot/wave.webp", "/images/samples/clay-circle.webp"],
+                &[
+                    "/images/mascot/wave.webp",
+                    "/images/samples/clay-circle.webp",
+                ],
                 get_head,
                 Some(STATIC_IMAGE_CACHE),
             ),
@@ -709,8 +712,16 @@ mod tests {
                 StatusCode::NOT_FOUND,
                 NO_CACHE,
             ),
-            ("/images/mascot/wave.webp", StatusCode::OK, STATIC_IMAGE_CACHE),
-            ("/images/mascot/missing.webp", StatusCode::NOT_FOUND, NO_CACHE),
+            (
+                "/images/mascot/wave.webp",
+                StatusCode::OK,
+                STATIC_IMAGE_CACHE,
+            ),
+            (
+                "/images/mascot/missing.webp",
+                StatusCode::NOT_FOUND,
+                NO_CACHE,
+            ),
             ("/?utm_source=x", StatusCode::OK, NO_CACHE),
             ("/search?q=rust", StatusCode::OK, NO_CACHE),
             ("/preset", StatusCode::OK, "public, max-age=0, s-maxage=60"),
