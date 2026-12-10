@@ -18,6 +18,7 @@ fn main() {
     println!("cargo:rerun-if-changed=.git/index");
 
     generate_page_scripts();
+    generate_early_navigation();
 
     set_env(
         "YGG_BUILD_GIT_DESCRIBE",
@@ -76,6 +77,25 @@ fn generate_page_scripts() {
     result.push_str("}\n");
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo 输出目录"));
     fs::write(out.join("page_scripts.rs"), result).expect("写入页面脚本登记");
+}
+
+/// 编译期压缩内联在每页 `<head>` 中的跨文档过渡脚本；无 Bun 环境时回退原文件。
+fn generate_early_navigation() {
+    const SOURCE: &str = "libs/yggdrasil-core/src/shared/navigation/early-navigation.js";
+    println!("cargo:rerun-if-changed={SOURCE}");
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo 输出目录"));
+    let target = out.join("early-navigation.min.js");
+    let minified = Command::new("bun")
+        .args(["build", SOURCE, "--target=browser", "--minify"])
+        .output()
+        .ok()
+        .filter(|output| output.status.success() && !output.stdout.is_empty())
+        .and_then(|output| String::from_utf8(output.stdout).ok());
+    let contents = match minified {
+        Some(text) => text,
+        None => fs::read_to_string(SOURCE).expect("读取 early-navigation.js"),
+    };
+    fs::write(target, contents.trim()).expect("写入 early-navigation.min.js");
 }
 
 /// 注入一个编译期环境变量。
