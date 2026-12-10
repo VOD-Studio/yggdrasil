@@ -219,7 +219,7 @@ jobs:
 
       - name: Release tooling regressions
         run: |
-          bun test scripts/check-build.test.ts scripts/precompress.test.ts scripts/bench-statistics.test.ts
+          bun test scripts/check-build.test.ts scripts/build-release.test.ts scripts/precompress.test.ts scripts/bench-statistics.test.ts
           bun scripts/test-dev-assets.ts
 
   audit:

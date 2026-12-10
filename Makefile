@@ -7,12 +7,19 @@ include mk/assets.mk mk/docker.mk
 
 .PHONY: help build build-linux precompress
 .PHONY: check-dev-tools
-.PHONY: dev test lint fmt fix doc doc-open doc-release clean
+.PHONY: dev test lint fmt fix doc doc-files doc-open doc-release clean
 
 ifeq ($(CI),)
 -include Makefile.local
 endif
+# 单独构建 musl 时兼容原有的 RELEASE_OUT 覆盖。
+ifneq ($(origin RELEASE_OUT),undefined)
+ifeq ($(filter build test-release,$(MAKECMDGOALS)),)
+RELEASE_LINUX_OUT ?= $(RELEASE_OUT)
+endif
+endif
 RELEASE_OUT ?= target/release-dist
+RELEASE_LINUX_OUT ?= target/release-dist-linux
 RELEASE_DOCS ?= 1
 
 # 裸 `make` 只列出 target，不触发任何构建。
@@ -43,23 +50,23 @@ check-dev-tools: ## 检查开发所需的宿主工具
 	fi
 
 # ── release 构建 ───────────────────────────────────────────────
-# 静态资源 → 原生服务端 → 装配 → 文档 → 预压缩和校验。
-
-build: RELEASE_SERVER := target/release/yggdrasil
-build-linux: RELEASE_SERVER := target/x86_64-unknown-linux-musl/release/yggdrasil
-build-linux: RELEASE_SERVER_ARGS := --target x86_64-unknown-linux-musl
+# 主机构建和 musl 构建共用一次资源与文档准备，各自装配并校验发布包。
+build: RELEASE_DEST = $(RELEASE_OUT)
+build-linux: RELEASE_DEST = $(RELEASE_LINUX_OUT)
+build-linux: RELEASE_TARGET := --target x86_64-unknown-linux-musl
+ifneq ($(and $(filter build test-release,$(MAKECMDGOALS)),$(filter build-linux,$(MAKECMDGOALS))),)
+build: RELEASE_OTHER_DEST = --other-out "$(RELEASE_LINUX_OUT)"
+build-linux: RELEASE_OTHER_DEST = --other-out "$(RELEASE_OUT)"
+endif
 build: ## 完整 release 构建（资源、文档、服务端、装配与压缩）
 build-linux: ## 构建 Linux x86_64 musl 发布包
-build build-linux: check-dev-tools
-	@$(MAKE) build-assets
-	@cargo build --release --locked --bin yggdrasil $(RELEASE_SERVER_ARGS)
-	@bun scripts/build-release.ts --out "$(RELEASE_OUT)" --server "$(RELEASE_SERVER)"
+build build-linux: check-dev-tools build-assets
 ifeq ($(RELEASE_DOCS),1)
-	@$(MAKE) doc DOC_OUT="$(RELEASE_OUT)/public/doc"
+build build-linux: doc-files
+build build-linux: RELEASE_DOCS_ARGS = --docs "$(DOC_TARGET_DIR)/doc"
 endif
-	@$(MAKE) precompress
-	@bun scripts/build-release.ts --verify --out "$(RELEASE_OUT)"
-	@echo "发布目录：$(RELEASE_OUT)；部署时请保留 server 与 public/ 的配套关系。"
+build build-linux:
+	@bun scripts/build-release.ts --package --out "$(RELEASE_DEST)" $(RELEASE_TARGET) $(RELEASE_DOCS_ARGS) $(RELEASE_OTHER_DEST)
 
 # 生成 site_fallback 按 Accept-Encoding 协商的 .br 旁车。
 precompress:
@@ -128,10 +135,8 @@ fix: ## cargo fix + Biome format + cargo fmt（写入文件）
 # cargo 会重新生成 HTML。而 cargo 不跟踪 -e 指向文件的内容，所以生成后再把
 # theme.css 和两个 JS 复制一次到 target/doc。不设默认主题：主题只由站点顶栏
 # 三档（浅色/深色/跟随系统）切换，由 doc-boot.js 写入 rustdoc 的存储键，不再提供 ayu。
-# DOC_OUT 让本地及容器发布直接写入装配后的站点目录。
-#
-# 独立执行 make doc 时写入 public/doc，供开发站点使用。发布前端跳过开发文档，
-# 装配后再生成 /doc，先清空旧输出以免残留已删除的模块。
+# 发布装配直接使用 Cargo 的文档产物。独立执行 make doc 时复制到 DOC_OUT，
+# 默认写入 public/doc 供开发站点使用，复制前清空旧输出以免残留已删除的模块。
 #
 # 额外生成 public/doc/index.html 重定向页：ServeDir 访问目录根时默认返回
 # index.html。用 meta refresh + JS 跳转到真正的文档入口 yggdrasil/index.html，
@@ -151,7 +156,7 @@ DOC_RUSTDOCFLAGS = -e $(CURDIR)/$(DOC_THEME_CSS) \
 	--html-after-content $(CURDIR)/$(DOC_FRAGMENT_DIR)/after-content.html \
 	-A rustdoc::private_intra_doc_links
 
-doc: ## 生成 rustdoc（站点同款主题）到 public/doc/
+doc-files:
 	@mkdir -p target $(DOC_FRAGMENT_DIR)
 	@cp $(DOC_FRAGMENTS) $(DOC_FRAGMENT_DIR)/
 	@$(CSS_BUILD) rustdoc-theme/theme.css --outfile="$(DOC_THEME_CSS)" --minify
@@ -160,10 +165,12 @@ doc: ## 生成 rustdoc（站点同款主题）到 public/doc/
 	@cp $(DOC_THEME_CSS) "$(DOC_TARGET_DIR)/doc/theme.css"
 	@cp rustdoc-theme/doc-boot.js "$(DOC_TARGET_DIR)/doc/doc-boot.js"
 	@cp $(DOC_SHELL_JS) "$(DOC_TARGET_DIR)/doc/doc-shell.js"
+	@printf '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=yggdrasil/index.html"><title>Redirecting…</title></head><body><script>location.replace("yggdrasil/index.html")</script></body></html>' > "$(DOC_TARGET_DIR)/doc/index.html"
+
+doc: doc-files ## 生成 rustdoc（站点同款主题）到 public/doc/
 	@mkdir -p "$$(dirname "$(DOC_OUT)")"
 	@rm -rf "$(DOC_OUT)"
 	@cp -r "$(DOC_TARGET_DIR)/doc" "$(DOC_OUT)"
-	@printf '<!DOCTYPE html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=yggdrasil/index.html"><title>Redirecting…</title></head><body><script>location.replace("yggdrasil/index.html")</script></body></html>' > "$(DOC_OUT)/index.html"
 
 doc-release: DOC_OUT = target/doc-dist/doc
 doc-release: doc ## 单独装配 /doc 文档与 Brotli 旁车

@@ -5,8 +5,9 @@ import {
   chmodSync,
   copyFileSync,
   cpSync,
-  existsSync,
+  lstatSync,
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -29,21 +30,24 @@ const args = process.argv.slice(2);
 
 if (args.includes('--help') || args.includes('-h')) {
   console.log(
-    '用法：bun scripts/build-release.ts [--out DIR] [--site DIR] [--server FILE] [--verify]',
+    '用法：bun scripts/build-release.ts [--out DIR] [--site DIR] [--server FILE | --verify | --package [--target TRIPLE] [--docs DIR]]',
   );
   process.exit(0);
 }
 
-function flag(name: string, fallback: string) {
+function option(name: string) {
   const index = args.indexOf(name);
-  return index >= 0 && args[index + 1] && !args[index + 1].startsWith('--')
-    ? resolve(ROOT, args[index + 1])
-    : fallback;
+  const value = args[index + 1];
+  return index >= 0 && value && !value.startsWith('--') ? value : undefined;
 }
 
-const out = flag('--out', join(ROOT, 'target/release-dist'));
-const site = flag('--site', join(ROOT, 'public'));
-const server = flag('--server', '');
+function pathOption(name: string) {
+  const value = option(name);
+  return value === undefined ? undefined : resolve(ROOT, value);
+}
+
+const out = pathOption('--out') ?? join(ROOT, 'target/release-dist');
+const site = pathOption('--site') ?? join(ROOT, 'public');
 const manifestName = 'release-manifest.json';
 const sha256 = (buf: Buffer) => createHash('sha256').update(buf).digest('hex');
 const legacyFiles = new Set([
@@ -116,81 +120,145 @@ function verify(directory: string) {
     expected.delete(entry.path);
   }
   if (expected.size) throw new Error(`发布缺少 ${[...expected.keys()].join('、')}`);
-  console.log(`发布校验通过（${out}）`);
 }
 
-if (args.includes('--verify')) {
-  verify(join(out, 'public'));
-} else {
+function assemble(staging: string, server: string | undefined) {
   checkRuntimeAssets(site);
   if (server && !statSync(server, { throwIfNoEntry: false })?.isFile()) {
     throw new Error(`缺少服务端程序 ${server}`);
   }
+  const destination = join(staging, 'public');
+  cpSync(site, destination, {
+    recursive: true,
+    filter(path) {
+      const name = relative(site, path).split(sep).join('/');
+      return (
+        name !== 'pkg' &&
+        name !== 'doc' &&
+        name !== manifestName &&
+        !legacyFiles.has(name) &&
+        !/\.(?:br|wasm|map)$/.test(name)
+      );
+    },
+  });
+  if (server) {
+    copyFileSync(server, join(staging, 'server'));
+    chmodSync(join(staging, 'server'), 0o755);
+  }
+  const assets = files(destination)
+    .sort()
+    .map((path) => digest(destination, path));
+  const lock = readFileSync(join(ROOT, 'Cargo.lock'));
+  const manifest = {
+    format_version: 2,
+    release_id:
+      process.env.YGG_BUILD_GIT_DESCRIBE ||
+      revision('describe', '--tags', '--always', '--dirty') ||
+      'unknown',
+    generated_at: new Date().toISOString(),
+    source: {
+      git_hash: process.env.YGG_BUILD_GIT_HASH || revision('rev-parse', 'HEAD') || 'unknown',
+      dirty: revision('status', '--porcelain').length > 0,
+      cargo_lock_sha256: sha256(lock),
+      cargo_lock_bytes: lock.length,
+    },
+    assets,
+  };
+  writeFileSync(join(destination, manifestName), JSON.stringify(manifest, null, 2) + '\n');
+  console.log(`发布装配完成：${assets.length} 个资产（${manifest.release_id}）`);
+}
 
-  mkdirSync(out, { recursive: true });
-  const staging = join(out, `.staging-${process.pid}`);
-  const trash = join(out, `.trash-${process.pid}`);
-  mkdirSync(staging);
+function publish(staging: string, includeServer: boolean) {
+  // 同一输出目录只允许一个进程切换产物，切换失败时从这里恢复旧版。
+  const trash = join(out, '.release-publish');
   mkdirSync(trash);
   const done: string[] = [];
+  let keepBackup = false;
   try {
-    const destination = join(staging, 'public');
-    cpSync(site, destination, {
-      recursive: true,
-      filter(path) {
-        const name = relative(site, path).split(sep).join('/');
-        return (
-          name !== 'pkg' &&
-          name !== 'doc' &&
-          name !== manifestName &&
-          !legacyFiles.has(name) &&
-          !/\.(?:br|wasm|map)$/.test(name)
-        );
-      },
-    });
-    if (server) {
-      copyFileSync(server, join(staging, 'server'));
-      chmodSync(join(staging, 'server'), 0o755);
-    }
-    const assets = files(destination)
-      .sort()
-      .map((path) => digest(destination, path));
-    const lock = readFileSync(join(ROOT, 'Cargo.lock'));
-    const manifest = {
-      format_version: 2,
-      release_id:
-        process.env.YGG_BUILD_GIT_DESCRIBE ||
-        revision('describe', '--tags', '--always', '--dirty') ||
-        'unknown',
-      generated_at: new Date().toISOString(),
-      source: {
-        git_hash: process.env.YGG_BUILD_GIT_HASH || revision('rev-parse', 'HEAD') || 'unknown',
-        dirty: revision('status', '--porcelain').length > 0,
-        cargo_lock_sha256: sha256(lock),
-        cargo_lock_bytes: lock.length,
-      },
-      assets,
-    };
-    writeFileSync(join(destination, manifestName), JSON.stringify(manifest, null, 2) + '\n');
-
-    // 逐项切换已完整装配的产物。失败时先恢复配对的上一版。
-    for (const name of server ? ['public', 'server', 'hash.txt'] : ['public', 'hash.txt']) {
+    for (const name of includeServer ? ['public', 'server', 'hash.txt'] : ['public', 'hash.txt']) {
       const current = join(out, name);
-      if (existsSync(current)) renameSync(current, join(trash, name));
+      if (lstatSync(current, { throwIfNoEntry: false })) renameSync(current, join(trash, name));
       done.push(name);
       if (name !== 'hash.txt') renameSync(join(staging, name), current);
     }
-    console.log(`发布装配完成：${assets.length} 个资产（${manifest.release_id}）`);
   } catch (error) {
+    keepBackup = true;
     for (const name of done.reverse()) {
       const current = join(out, name);
-      if (existsSync(current)) rmSync(current, { recursive: true, force: true });
+      rmSync(current, { recursive: true, force: true });
       const prior = join(trash, name);
-      if (existsSync(prior)) renameSync(prior, current);
+      if (lstatSync(prior, { throwIfNoEntry: false })) renameSync(prior, current);
     }
+    keepBackup = false;
     throw error;
   } finally {
+    if (!keepBackup) rmSync(trash, { recursive: true, force: true });
+  }
+}
+
+function buildServer(target: string | undefined) {
+  const command = ['cargo', 'build', '--release', '--locked', '--bin', 'yggdrasil'];
+  if (target) command.push('--target', target);
+  const cargo = Bun.spawnSync([...command, '--message-format=json-render-diagnostics'], {
+    cwd: ROOT,
+    stderr: 'inherit',
+  });
+  if (!cargo.success) throw new Error(`Cargo 构建失败（${cargo.signalCode ?? cargo.exitCode}）`);
+
+  // 由 Cargo 报告最终程序路径，兼容自定义 target-dir 和目标平台。
+  let server: string | undefined;
+  for (const line of cargo.stdout.toString().split('\n')) {
+    if (!line.startsWith('{')) {
+      if (line) console.log(line);
+      continue;
+    }
+    const message = JSON.parse(line) as {
+      reason: string;
+      target?: { name: string; kind: string[] };
+      executable?: string;
+    };
+    if (
+      message.reason === 'compiler-artifact' &&
+      message.target?.name === 'yggdrasil' &&
+      message.target.kind.includes('bin') &&
+      message.executable
+    ) {
+      server = message.executable;
+    }
+  }
+  if (!server) throw new Error('Cargo 未报告 yggdrasil 程序的路径');
+  return server;
+}
+
+if (args.includes('--verify')) {
+  verify(join(out, 'public'));
+  console.log(`发布校验通过（${out}）`);
+} else {
+  if (out === pathOption('--other-out')) throw new Error('主机和 musl 构建需要使用不同的发布目录');
+  const fullPackage = args.includes('--package');
+  const server = fullPackage ? buildServer(option('--target')) : pathOption('--server');
+  mkdirSync(out, { recursive: true });
+  const staging = mkdtempSync(join(out, '.staging-'));
+  try {
+    assemble(staging, server);
+    if (fullPackage) {
+      const destination = join(staging, 'public');
+      const docs = pathOption('--docs');
+      if (docs) cpSync(docs, join(destination, 'doc'), { recursive: true });
+      const compression = Bun.spawnSync(
+        [process.execPath, join(ROOT, 'scripts/precompress.ts'), destination],
+        {
+          cwd: ROOT,
+          stdout: 'inherit',
+          stderr: 'inherit',
+        },
+      );
+      if (!compression.success) throw new Error('发布预压缩失败');
+      verify(destination);
+    }
+    publish(staging, server !== undefined);
+    if (fullPackage) console.log(`发布校验通过（${out}）`);
+  } finally {
     rmSync(staging, { recursive: true, force: true });
-    rmSync(trash, { recursive: true, force: true });
   }
 }

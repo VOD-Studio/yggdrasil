@@ -39,6 +39,8 @@ make build   # 发布构建
 
 发布目录包含 `server` 和 `public/`，静态文件由内容清单定版。默认发布包含 `/doc/`。如果要把文档和应用分开发布，本地用 `make build RELEASE_DOCS=0` 构建应用，用 `make doc-release` 把文档和 Brotli 旁车装配到 `target/doc-dist/doc/`。使用 Docker 时，`app` 目标构建应用镜像，`rustdoc` 目标导出文档。
 
+`make build` 默认输出到 `target/release-dist`，`make build-linux` 默认输出到 `target/release-dist-linux`。可分别用 `RELEASE_OUT` 和 `RELEASE_LINUX_OUT` 指定目录，单独执行 `make build-linux` 时也支持 `RELEASE_OUT`。同一次 `make -j2 build build-linux` 共享资源和文档构建，各发布目录在对应产物完成校验后更新。
+
 ```sh
 docker buildx build --target app --load -t yggdrasil .
 docker buildx build --target rustdoc --output type=local,dest=target/doc-dist .
