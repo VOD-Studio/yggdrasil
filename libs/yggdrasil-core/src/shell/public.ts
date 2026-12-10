@@ -1,5 +1,6 @@
 import { resumeFriendWrite } from '../shared/friends/friend-write-recovery';
 import { initAnchorClick } from '../shared/navigation/anchor-click';
+import { onPageActivate } from '../shared/navigation/prerender';
 import { skipActiveAnimation } from '../shared/navigation/view-transition-lifecycle';
 import { bindThemeChoices } from '../shared/theme/theme-choices';
 import { initSheets } from '../shared/ui/sheet';
@@ -53,6 +54,6 @@ window.addEventListener('keydown', (event) => {
 
 window.__skipViewTransition = skipActiveAnimation;
 initAnchorClick();
-resumeFriendWrite();
+onPageActivate(resumeFriendWrite);
 initSheets();
 document.documentElement.dataset.pageReady = 'true';

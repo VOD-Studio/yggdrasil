@@ -1,11 +1,12 @@
 import { loadBrowserLibrary } from '../../shared/browser-library';
+import { onPageActivate } from '../../shared/navigation/prerender';
 import { queueHomeReturn } from '../home/home-history';
 import { initArticleComments } from './article-comments';
 
 window.__loadBrowserLibrary = loadBrowserLibrary;
 
 const comments = document.querySelector<HTMLElement>('[data-post-comments]');
-if (comments) initArticleComments(comments);
+if (comments) onPageActivate(() => initArticleComments(comments));
 
 document.querySelector('[data-vt-return]')?.addEventListener('click', (event) => {
   if (

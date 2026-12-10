@@ -1,3 +1,4 @@
+import { onPageActivate } from '../../shared/navigation/prerender';
 import { rememberHomeOrigin, takeHomeReturn } from './home-history';
 
 const home = document.querySelector<HTMLElement>('.home[data-home-page]')!;
@@ -43,12 +44,14 @@ function restoreScroll() {
 const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
 if (navigation?.type === 'back_forward' || navigation?.type === 'reload') restoreScroll();
 else {
-  try {
-    const scroll = takeHomeReturn();
-    if (scroll !== undefined) scrollTo({ top: scroll, behavior: 'instant' });
-  } catch {
-    // 私密浏览环境可能禁用会话存储。
-  }
+  onPageActivate(() => {
+    try {
+      const scroll = takeHomeReturn();
+      if (scroll !== undefined) scrollTo({ top: scroll, behavior: 'instant' });
+    } catch {
+      // 私密浏览环境可能禁用会话存储。
+    }
+  });
 }
 
 let request: AbortController | undefined;
