@@ -55,6 +55,23 @@
     margin-top: 0.5rem;
   }
 
+  .comment-composer {
+    --comment-focus-ring: 0 0 0 1.5px var(--color-clay);
+  }
+
+  .composer.comment-composer:focus-within {
+    box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-composer);
+
+    &:has(.comment-editor-mount .ProseMirror:focus) {
+      box-shadow: var(--comment-focus-ring), var(--shadow-composer);
+    }
+  }
+
+  /* 正文的焦点环由评论框外缘统一显示。 */
+  .comment-editor-mount .ProseMirror:focus-visible {
+    box-shadow: none;
+  }
+
   .comment-identity {
     display: flex;
     align-items: center;
@@ -118,7 +135,7 @@
   }
 
   .comment-field:focus-visible {
-    box-shadow: 0 0 0 1px var(--color-ink-4);
+    box-shadow: var(--comment-focus-ring);
   }
 
   .comment-bar {
