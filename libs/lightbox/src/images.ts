@@ -183,7 +183,9 @@ export function collectMedia(roots: Element[]): {
   const singles: HTMLElement[] = [];
   const seen = new Set<HTMLElement>();
   for (const root of roots) {
-    const nodes = root.querySelectorAll('.blur-img, img, figure.mermaid-diagram');
+    const nodes = root.querySelectorAll(
+      '.blur-img, img:not([data-comment-sticker]), figure.mermaid-diagram',
+    );
     for (const n of nodes) {
       if (!(n instanceof HTMLElement)) continue;
       const isDiagram = n.matches('figure.mermaid-diagram');

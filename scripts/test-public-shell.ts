@@ -53,8 +53,176 @@ async function screenshot(page: Page, name: string) {
   });
 }
 
+async function checkStickerPicker(browser: Awaited<ReturnType<typeof launchBrowser>>) {
+  const url = `${base}/post/shell-older`;
+  const prefix = '/images/stickers/';
+  for (const mobile of [true, false]) {
+    await withPage(
+      browser,
+      {
+        viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 1000 },
+        colorScheme: mobile ? 'dark' : 'light',
+        reducedMotion: mobile ? 'reduce' : 'no-preference',
+        hasTouch: mobile,
+        isMobile: mobile,
+      },
+      async ({ page }) => {
+        const requests: string[] = [];
+        const errors: Error[] = [];
+        page.on('pageerror', (error) => errors.push(error));
+        page.on('request', (request) => {
+          const path = new URL(request.url()).pathname;
+          if (path.startsWith(prefix)) requests.push(path);
+        });
+        if (mobile) {
+          await page.route(
+            '**/images/stickers/manifest.json*',
+            (route) => route.fulfill({ status: 503 }),
+            {
+              times: 1,
+            },
+          );
+        }
+        await page.goto(url);
+        await ready(page);
+        const form = page.getByRole('form', { name: '发表评论' });
+        const trigger = form.getByRole('button', { name: '插入表情' });
+        const editor = form.getByRole('textbox', { name: '评论内容' });
+        await editor.fill('前后');
+        await editor.press('Home');
+        await editor.press('ArrowRight');
+        assert.equal(
+          await editor.evaluate(() => getSelection()?.anchorOffset),
+          1,
+          '光标在前后之间',
+        );
+        assert.equal(requests.length, 0, '打开前不请求表情清单或素材');
+        await trigger.click();
+        const panel = form.locator('[data-comment-sticker-picker]:popover-open');
+        if (mobile) await panel.getByRole('button', { name: '重新加载' }).click();
+        const neko = panel.getByRole('tab', { name: 'Neko' });
+        const moon = panel.getByRole('tab', { name: '月薪喵一' });
+        await neko.waitFor();
+        await panel.locator('.comment-sticker-cell[data-ready]').first().waitFor();
+        assert.equal(await panel.evaluate((node) => node.classList.contains('sheet')), mobile);
+        assert(requests.includes(`${prefix}manifest.json`));
+        assert(requests.some((path) => path.startsWith(`${prefix}neko-emotes-hd/`)));
+        assert(
+          !requests.some((path) => path.includes('yuexinmiao-1/') || path.endsWith('/090.webp')),
+        );
+        assert(requests.filter((path) => path.includes('neko-emotes-hd/')).length <= 36);
+        await panel.screenshot({
+          path: join(artifacts!, `stickers-${mobile ? 'mobile' : 'desktop'}.png`),
+          animations: 'disabled',
+        });
+        if (mobile) {
+          assert((await trigger.boundingBox())!.height >= 44);
+          await panel.getByRole('button', { name: '向下拖动或点按关闭' }).click();
+          await panel.waitFor({ state: 'hidden' });
+          await trigger.click();
+        } else {
+          await neko.press('Tab');
+          await panel.getByRole('button', { name: 'Neko 001' }).press('End');
+          await page.waitForFunction(
+            () => !!document.querySelector('button[aria-label="Neko 090"][data-ready]'),
+          );
+          await page.keyboard.press('Escape');
+          await panel.waitFor({ state: 'hidden' });
+          assert.equal(await trigger.evaluate((node) => document.activeElement === node), true);
+          await trigger.click();
+        }
+        await neko.press('ArrowRight');
+        assert.equal(await moon.getAttribute('aria-selected'), 'true');
+        await panel.getByRole('button', { name: '月薪喵一 001' }).click();
+        const sticker = editor.locator('img[data-comment-sticker]');
+        await sticker.waitFor();
+        assert.equal(await editor.textContent(), '前后');
+        assert.equal(
+          await sticker.evaluate((img) => img.previousSibling?.textContent),
+          '前',
+          await editor.innerHTML(),
+        );
+        assert(!requests.some((path) => path.endsWith('.motion.webp')));
+        assert.equal(
+          requests.filter((path) => path.endsWith('manifest.json')).length,
+          mobile ? 2 : 1,
+        );
+        if (mobile) {
+          await editor.press('Control+z');
+          await sticker.waitFor({ state: 'detached' });
+          return;
+        }
+
+        await form.getByRole('textbox', { name: '昵称（必填）' }).fill('表情回归读者');
+        await form
+          .getByRole('textbox', { name: '邮箱（必填，不公开）' })
+          .fill('stickers@example.invalid');
+        const creating = page.waitForResponse((response) =>
+          response.url().endsWith('/api/create_comment'),
+        );
+        await form.getByRole('button', { name: '发表', exact: true }).click();
+        const created = await (await creating).json();
+        assert.equal(created.success, true);
+        const pending = page.locator('.comment.is-pending');
+        await pending.locator('img[data-comment-sticker]').waitFor();
+        const approval = await fetch(`${base}/api/batch_update_comment_status`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Origin: base!,
+            Cookie: 'session=regression-admin',
+          },
+          body: JSON.stringify({ ids: [created.comment_id], status: 'approved' }),
+        });
+        assert.equal((await approval.json()).success, true);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.reload();
+        await ready(page);
+        await page.addStyleTag({ content: '[data-comment-list] { padding-top: 1600px; }' });
+        await trigger.scrollIntoViewIfNeeded();
+        const approved = page.locator('.comment:not(.is-pending) img[data-sticker-motion]');
+        await approved.waitFor({ state: 'attached' });
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        assert.equal(
+          await approved.evaluate((image) => image.getBoundingClientRect().top > innerHeight),
+          true,
+        );
+        assert.equal(await approved.getAttribute('src'), `${prefix}yuexinmiao-1/001.webp`);
+        assert(!requests.some((path) => path.endsWith('.motion.webp')));
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await approved.scrollIntoViewIfNeeded();
+        assert.equal(await approved.getAttribute('src'), `${prefix}yuexinmiao-1/001.webp`);
+        assert(!requests.some((path) => path.endsWith('.motion.webp')));
+        const motion = page.waitForResponse((response) =>
+          response.url().endsWith('/001.motion.webp'),
+        );
+        await page.emulateMedia({ reducedMotion: 'no-preference' });
+        assert.equal((await motion).status(), 200);
+        await approved.click();
+        assert.equal(await page.locator('.lightbox-overlay:visible').count(), 0);
+        const replyButton = page.getByRole('button', { name: '回复 表情回归读者 的评论' });
+        await replyButton.click();
+        const reply = page.getByRole('form', { name: '回复评论' });
+        const replyEditor = reply.getByRole('textbox', { name: '评论内容' });
+        const replySticker = replyEditor.locator('img[data-comment-sticker]');
+        await reply.getByRole('button', { name: '插入表情' }).click();
+        await reply.getByRole('button', { name: 'Neko 001' }).click();
+        await replySticker.waitFor();
+        await reply.getByRole('button', { name: '取消' }).click();
+        await replyButton.click();
+        await replySticker.waitFor();
+        await reply.getByRole('button', { name: '回复', exact: true }).click();
+        await page.locator('.comment.is-child.is-pending img[data-comment-sticker]').waitFor();
+        assert.deepEqual(errors, []);
+      },
+    );
+  }
+  console.log('PASS 评论表情桌面与手机布局、光标、懒加载、待审和公开动图');
+}
+
 const browser = await launchBrowser();
 try {
+  if (native) await checkStickerPicker(browser);
   for (const mobile of [false, true]) {
     for (const colorScheme of ['light', 'dark'] as const) {
       const name = `${mobile ? 'mobile' : 'desktop'}-${colorScheme}`;

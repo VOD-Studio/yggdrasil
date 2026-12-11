@@ -37,6 +37,9 @@ export function assetUrl(path: string): string {
   return typeof version === 'string' ? `${path}?v=${version}` : path;
 }
 
+/** 评论表情的固定 Markdown 地址格式。表情包与编号以发布清单为准。 */
+export const COMMENT_STICKER_PATH = /^\/images\/stickers\/[a-z0-9-]+\/\d{3}\.webp$/;
+
 export * from './code-palette';
 
 export { createInstanceRegistry, syncInstanceTheme, THEME_CHANGE_EVENT } from './instances';

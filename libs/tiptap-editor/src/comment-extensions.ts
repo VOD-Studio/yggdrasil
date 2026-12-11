@@ -5,11 +5,11 @@ import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { CodeBlockBackspaceFix } from './code-block-backspace-fix';
 import { CommentBubbleMenu } from './comment-bubble-menu';
+import { CommentSticker, CommentUploadImage } from './comment-sticker';
 import { imageFileHandler, LINK_OPTIONS } from './editor-shared-extensions';
 import { CodeBlockHighlight } from './highlighted-code-block';
 import { DisplayMath, InlineMath } from './math';
 import type { UploadCoordinator } from './upload-coordinator';
-import { UploadImage } from './upload-image';
 
 export function buildCommentExtensions(
   getCoordinator: () => UploadCoordinator | null,
@@ -28,7 +28,8 @@ export function buildCommentExtensions(
     CodeBlock,
     CodeBlockHighlight,
     CodeBlockBackspaceFix,
-    UploadImage,
+    CommentUploadImage,
+    CommentSticker,
     imageFileHandler(getCoordinator),
     Placeholder.configure({ placeholder }),
     CommentBubbleMenu,

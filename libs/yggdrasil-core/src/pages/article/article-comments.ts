@@ -9,6 +9,7 @@ import {
   savePending,
 } from '../../shared/comments/comment-storage';
 import { avatar, type CommentDraft, mountCommentForm, type Viewer } from './article-comment-form';
+import { appendPendingComment, mountCommentStickerMotion } from './article-sticker-media';
 
 interface CommentRow {
   id: string;
@@ -76,6 +77,7 @@ export function initArticleComments(section: HTMLElement) {
   const avatarError = templates('avatar-error');
   const lifetime = new AbortController();
   const { signal } = lifetime;
+  const syncStickerMotion = mountCommentStickerMotion(list, signal);
 
   let viewer: Viewer | null = null;
   let approved = new Map<string, CommentRow>();
@@ -144,10 +146,7 @@ export function initArticleComments(section: HTMLElement) {
     head.append(author, time, badge);
     const content = document.createElement('div');
     content.className = 'comment-body';
-    for (const [index, line] of comment.content_md.split('\n').entries()) {
-      if (index > 0) content.append(document.createElement('br'));
-      content.append(line);
-    }
+    appendPendingComment(content, comment.content_md);
     main.append(head, content);
     element.append(face.firstElementChild!, main);
     const row = { id: comment.id, parent: comment.parent_id, created: comment.created_at, element };
@@ -161,7 +160,9 @@ export function initArticleComments(section: HTMLElement) {
     count.textContent = String(total + pending.length);
     count.hidden = false;
     if (!rows.length) {
+      list.replaceChildren();
       slot.replaceChildren(templates('empty').content.cloneNode(true));
+      syncStickerMotion();
       return;
     }
     for (const [index, { element }] of rows.entries()) {
@@ -170,6 +171,7 @@ export function initArticleComments(section: HTMLElement) {
     }
     while (list.children.length > rows.length) list.lastElementChild!.remove();
     if (slot.firstElementChild !== list) slot.replaceChildren(list);
+    syncStickerMotion();
     window.__initLightbox?.('.comment-list .comment-body');
   }
 

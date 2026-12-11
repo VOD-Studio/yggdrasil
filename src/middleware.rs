@@ -129,7 +129,11 @@ pub(crate) fn cache_control_for_path(
 
     // 固定路径的脚本和样式 会随部署变化。`?v=` 等于当前内容版本号的地址
     // （`static_assets::url` 生成）内容不会再变，可长期缓存；其余每次使用前须校验。
-    if path.ends_with(".wasm") || path.ends_with(".js") || path.ends_with(".css") {
+    if path.ends_with(".wasm")
+        || path.ends_with(".js")
+        || path.ends_with(".css")
+        || path == crate::static_assets::COMMENT_STICKERS
+    {
         return Some(HeaderValue::from_static(
             if crate::static_assets::is_current(path, query) {
                 IMMUTABLE

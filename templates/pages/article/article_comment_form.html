@@ -25,6 +25,10 @@
             <div class="comment-bar-start">
                 <label for="comment-image-post-{{ suffix }}" class="btn btn-sm btn-icon btn-ghost" title="上传图片（也可直接粘贴到输入框）" aria-label="上传图片">{{ icons::icon(crate::components::ui::IconName::Image, 16) }}</label>
                 <input id="comment-image-post-{{ suffix }}" type="file" hidden accept="image/jpeg,image/png,image/gif,image/webp" multiple data-comment-images>
+                <span class="tooltip-wrap comment-sticker-trigger-wrap">
+                    <button type="button" class="btn btn-sm btn-icon btn-ghost comment-sticker-trigger" popovertarget="comment-stickers-{{ suffix }}" aria-label="插入表情" aria-haspopup="dialog" aria-expanded="false" data-comment-sticker-trigger>{{ icons::icon(crate::components::ui::IconName::Smile, 16) }}</button>
+                    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">插入表情</span>
+                </span>
                 <span class="comment-hint comment-hint-wide" data-comment-hint>支持 Markdown 与图片，审核后显示</span>
                 <span class="comment-hint" data-comment-uploading hidden>
                     <span class="comment-upload-spinner">{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 14) }}</span>图片上传中…
@@ -36,6 +40,23 @@
                     <span class="btn-label">{% if reply %}回复{% else %}发表{% endif %}</span>
                     <span class="btn-spinner" hidden>{{ icons::icon(crate::components::ui::IconName::LoaderCircle, 14) }}</span>
                 </button>
+            </div>
+        </div>
+    </div>
+    <div id="comment-stickers-{{ suffix }}" class="comment-sticker-picker" popover="auto" role="dialog" aria-label="选择表情" tabindex="-1" data-comment-sticker-picker>
+        <button type="button" class="sheet-handle comment-sticker-handle" aria-label="向下拖动或点按关闭"></button>
+        <div class="sheet-body comment-sticker-body">
+            <div class="comment-sticker-tabs segmented-wrap">
+                <div class="segmented" role="tablist" aria-label="表情包" data-comment-sticker-packs hidden>
+                    <span class="segmented-thumb" aria-hidden="true" style="opacity: 0;"></span>
+                </div>
+            </div>
+            <div class="comment-sticker-scroll" role="tabpanel" data-comment-sticker-scroll>
+                <div class="comment-sticker-grid" data-comment-sticker-grid></div>
+                <div class="comment-sticker-error" hidden data-comment-sticker-error>
+                    <span role="status">表情加载失败</span>
+                    <button type="button" class="btn btn-sm btn-secondary">重新加载</button>
+                </div>
             </div>
         </div>
     </div>

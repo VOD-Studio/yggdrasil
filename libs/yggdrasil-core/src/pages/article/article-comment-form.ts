@@ -4,6 +4,7 @@ import {
   commentJson,
   parseCommentJson,
 } from '../../shared/comments/comment-storage';
+import { mountStickerPicker } from './article-sticker-picker';
 
 export interface Viewer {
   username: string;
@@ -39,6 +40,8 @@ interface UploadEvent {
 interface Editor {
   setMarkdown(source: string): Promise<void>;
   insertUploading(file: File): void;
+  rememberStickerSelection(): void;
+  insertSticker(src: string, alt: string): boolean;
   destroy(): void;
 }
 
@@ -140,7 +143,24 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
     const label = root.querySelector<HTMLLabelElement>('label[for]')!;
     picker.id = picker.id.replace(/-reply$/, `-${parent}`);
     label.htmlFor = picker.id;
+    const stickerPanel = root.querySelector<HTMLElement>('[data-comment-sticker-picker]')!;
+    stickerPanel.id = stickerPanel.id.replace(/-reply$/, `-${parent}`);
+    root
+      .querySelector('[data-comment-sticker-trigger]')!
+      .setAttribute('popovertarget', stickerPanel.id);
   }
+  const stickerTrigger = mountStickerPicker(
+    root,
+    signal,
+    () => editor?.rememberStickerSelection(),
+    async (src, alt) => {
+      await load();
+      if (signal.aborted || submitting) return false;
+      if (editor?.insertSticker(src, alt)) return true;
+      showNotice({ kind: 'error', message: '无法在当前位置插入表情，请重试' });
+      return false;
+    },
+  );
 
   function setViewer(next: Viewer | null) {
     viewer = next;
@@ -177,6 +197,7 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
     submitButton.disabled = !editor || submitting || uploads.uploading > 0 || uploads.error > 0;
     if (submitting) submitButton.setAttribute('aria-busy', 'true');
     else submitButton.removeAttribute('aria-busy');
+    stickerTrigger.disabled = submitting;
     for (const field of [name, email, url]) field.disabled = submitting;
     spinner.hidden = !submitting;
     uploading.hidden = !uploads.uploading;
@@ -303,6 +324,9 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
       if (
         !event.isComposing &&
         event.keyCode !== 229 &&
+        !(
+          event.target instanceof Element && event.target.closest('[data-comment-sticker-picker]')
+        ) &&
         (event.ctrlKey || event.metaKey) &&
         event.key === 'Enter'
       ) {

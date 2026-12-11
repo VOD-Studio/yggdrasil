@@ -347,6 +347,15 @@
   padding: 0.75em 0.9em;
 }
 
+.tiptap-editor--comment .ProseMirror img[data-comment-sticker] {
+  display: inline-block;
+  width: 3rem;
+  height: 3rem;
+  margin: 0 0.15em;
+  vertical-align: middle;
+  object-fit: contain;
+}
+
 /* ---- 选中浮出的格式条：与悬浮提示同色的反色小条 ---- */
 .comment-bubble-menu {
   z-index: 60;

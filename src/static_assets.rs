@@ -34,6 +34,8 @@ pub const KATEX_CSS: &str = "/katex/katex.min.css";
 pub const LIGHTBOX_JS: &str = "/lightbox/lightbox.js";
 /// 灯箱样式。
 pub const LIGHTBOX_CSS: &str = "/lightbox/lightbox.css";
+/// 文章评论选择器首次打开时加载的表情包清单。
+pub const COMMENT_STICKERS: &str = "/images/stickers/manifest.json";
 
 /// 下发版本表的 `<script type="application/json">` 元素 id，libs 里同名常量须保持一致。
 pub const VERSIONS_ELEMENT_ID: &str = "ygg-asset-versions";
@@ -57,6 +59,7 @@ macro_rules! page_scripts {
             $($name,)*
             LIGHTBOX_JS,
             LIGHTBOX_CSS,
+            COMMENT_STICKERS,
             "/tiptap/editor.js",
             "/tiptap/editor.css",
             "/tiptap/comment.js",

@@ -2,6 +2,59 @@
 //!
 //! 对评论内容做轻量 Markdown 解析，限制标签白名单并转义危险字符。
 
+#[derive(serde::Deserialize)]
+struct StickerPack {
+    id: String,
+    count: u16,
+    animated: bool,
+}
+
+static STICKER_PACKS: std::sync::LazyLock<Vec<StickerPack>> = std::sync::LazyLock::new(|| {
+    serde_json::from_str(include_str!(
+        "../../../public/images/stickers/manifest.json"
+    ))
+    .expect("评论表情清单格式错误")
+});
+
+fn sticker_pack(src: &str) -> Option<&'static StickerPack> {
+    let (id, file) = src.strip_prefix("/images/stickers/")?.split_once('/')?;
+    let number = file.strip_suffix(".webp")?;
+    if number.len() != 3 || !number.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let index: u16 = number.parse().ok()?;
+    STICKER_PACKS
+        .iter()
+        .find(|pack| pack.id == id && (1..=pack.count).contains(&index))
+}
+
+fn mark_comment_stickers(html: String) -> String {
+    if !html.contains("/images/stickers/") {
+        return html;
+    }
+    let settings = lol_html::RewriteStrSettings::new().append_element_content_handler(
+        lol_html::element!("img[src]", |image| {
+            let Some(src) = image.get_attribute("src") else {
+                return Ok(());
+            };
+            let Some(pack) = sticker_pack(&src) else {
+                return Ok(());
+            };
+            image.set_attribute("data-comment-sticker", "")?;
+            image.set_attribute("width", "48")?;
+            image.set_attribute("height", "48")?;
+            image.set_attribute("loading", "lazy")?;
+            image.set_attribute("decoding", "async")?;
+            if pack.animated {
+                let base = src.strip_suffix(".webp").expect("已校验表情地址");
+                image.set_attribute("data-sticker-motion", &format!("{base}.motion.webp"))?;
+            }
+            Ok(())
+        }),
+    );
+    lol_html::rewrite_str(&html, settings).unwrap_or(html)
+}
+
 /// 清洗评论 HTML，移除危险标签与属性。
 ///
 /// 实际委托给 `crate::api::sanitizer::clean_comment_html` 实现。
@@ -81,12 +134,28 @@ pub fn render_comment_markdown(md: &str) -> String {
 
     let mut html = String::new();
     pulldown_cmark::html::push_html(&mut html, events.into_iter());
-    clean_comment_html(&html)
+    mark_comment_stickers(clean_comment_html(&html))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_registered_stickers_get_display_attributes() {
+        let html = render_comment_markdown(concat!(
+            "前![Neko 090](/images/stickers/neko-emotes-hd/090.webp)后\n\n",
+            "![月薪喵一 064](/images/stickers/yuexinmiao-1/064.webp)\n\n",
+            "![缺失](/images/stickers/yuexinmiao-1/065.webp)\n\n",
+            "![外站](https://example.org/images/stickers/yuexinmiao-1/064.webp)\n\n",
+            "<img src=\"/images/photo.webp\" data-comment-sticker data-sticker-motion=\"/wrong.webp\">",
+        ));
+        assert_eq!(html.matches("data-comment-sticker").count(), 2);
+        assert_eq!(html.matches("data-sticker-motion").count(), 1);
+        assert!(html.contains("/images/stickers/yuexinmiao-1/064.motion.webp"));
+        assert!(html.contains("loading=\"lazy\""));
+        assert!(!html.contains("/wrong.webp"));
+    }
 
     #[test]
     fn render_comment_markdown_features_and_sanitization() {

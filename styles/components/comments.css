@@ -164,6 +164,163 @@
     font-size: 0.75rem;
   }
 
+  .comment-sticker-trigger[aria-expanded="true"] {
+    background: var(--color-ink-2);
+    color: var(--color-fg);
+  }
+
+  .comment-sticker-trigger-wrap:has([aria-expanded="true"]) > .tooltip {
+    visibility: hidden;
+  }
+
+  .comment-sticker-picker {
+    color: var(--color-fg);
+    outline: none;
+  }
+
+  .comment-sticker-picker:not(.sheet) {
+    position: fixed;
+    inset: var(--sticker-top, 0px) auto auto var(--sticker-left, 0px);
+    width: min(22rem, calc(100vw - 2rem));
+    padding: 0.75rem;
+    margin: 0;
+    border: 0;
+    border-radius: var(--radius-panel);
+    background: var(--color-popover);
+    box-shadow: var(--shadow-popover);
+    opacity: 0;
+    transform: scale(.98);
+    transform-origin: left top;
+    transition:
+      opacity 150ms var(--ease-out-expo),
+      transform 150ms var(--ease-out-expo),
+      display 150ms allow-discrete,
+      overlay 150ms allow-discrete;
+  }
+
+  .comment-sticker-picker[data-side="above"]:not(.sheet) { transform-origin: left bottom; }
+
+  .comment-sticker-picker[data-positioned]:popover-open:not(.sheet) {
+    opacity: 1;
+    transform: none;
+    transition:
+      opacity 150ms var(--ease-out-expo),
+      transform var(--spring-snappy-duration) var(--ease-spring-snappy);
+  }
+
+  @starting-style {
+    .comment-sticker-picker[data-positioned]:popover-open:not(.sheet) {
+      opacity: 0;
+      transform: scale(.98);
+    }
+  }
+
+  .comment-sticker-picker:not(.sheet) .comment-sticker-handle { display: none; }
+
+  .comment-sticker-picker.sheet .comment-sticker-handle { height: 2.75rem; }
+
+  .comment-sticker-tabs {
+    display: flex;
+    align-items: flex-start;
+    min-height: 2.625rem;
+  }
+
+  .comment-sticker-scroll {
+    height: min(14rem, var(--sticker-grid-limit, 14rem));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
+
+  .comment-sticker-grid {
+    --sticker-columns: 6;
+    display: grid;
+    grid-template-columns: repeat(var(--sticker-columns), minmax(0, 1fr));
+    gap: 0.5rem;
+    padding: 0.25rem;
+  }
+
+  .comment-sticker-cell {
+    display: grid;
+    place-items: center;
+    height: 3rem;
+    padding: 0;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    cursor: pointer;
+    transition: background-color 150ms var(--ease-out-expo),
+      transform var(--spring-bouncy-duration) var(--ease-spring-bouncy);
+  }
+
+  .comment-sticker-cell:hover { background: var(--color-ink-1); }
+
+  .comment-sticker-cell:active {
+    transform: scale(.98);
+    transition: transform 80ms var(--ease-press);
+  }
+
+  .comment-sticker-picker :is(.comment-sticker-cell, .segmented-item, .comment-sticker-handle):focus-visible {
+    outline: none;
+    box-shadow: var(--shadow-focus);
+  }
+
+  .comment-sticker-cell img {
+    width: 2.5rem;
+    height: 2.5rem;
+    object-fit: contain;
+    pointer-events: none;
+  }
+
+  .comment-sticker-cell:not([data-ready]) img { visibility: hidden; }
+
+  .comment-sticker-cell[data-failed]::after {
+    content: attr(data-failed);
+    grid-area: 1 / 1;
+    font-size: 0.75rem;
+    color: var(--color-fg-3);
+  }
+
+  .comment-sticker-cell[data-failed] img { grid-area: 1 / 1; }
+
+  .comment-sticker-grid > .skeleton { height: 3rem; }
+
+  .comment-sticker-error:not([hidden]) {
+    display: grid;
+    justify-items: center;
+    gap: 0.75rem;
+    padding: 2.5rem 0.75rem;
+    color: var(--color-fg-3);
+    font-size: 0.8125rem;
+  }
+
+  @media (max-width: 767px) {
+    .comment-bar-start > label[for],
+    .comment-sticker-trigger { min-width: 44px; min-height: 44px; }
+
+    .comment-sticker-tabs { min-height: 3.375rem; }
+    .comment-sticker-tabs .segmented-item { height: 44px; }
+    .comment-sticker-picker.sheet .comment-sticker-scroll { height: min(14rem, 40dvh); }
+  }
+
+  @media (max-width: 355px) {
+    .comment-sticker-grid { --sticker-columns: 5; }
+  }
+
+  @supports not selector(:popover-open) {
+    .comment-sticker-picker, .comment-sticker-trigger-wrap { display: none; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .comment-sticker-picker:not(.sheet),
+    .comment-sticker-picker[data-positioned]:popover-open:not(.sheet) {
+      transform: none;
+      transition: opacity 120ms linear, display 120ms allow-discrete, overlay 120ms allow-discrete;
+    }
+
+    .comment-sticker-cell, .comment-sticker-cell:active { transform: none; transition: none; }
+  }
+
   /* ---- 列表：顶层评论之间以发丝线分隔，回复左侧一条细线 ---- */
   .comment-list {
     margin-top: 1.25rem;
@@ -280,6 +437,19 @@
     max-width: min(100%, 20rem);
     margin: 0.5em 0;
   }
+
+  .comment-body img[data-comment-sticker] {
+    display: inline-block;
+    width: 3rem;
+    height: 3rem;
+    margin: 0 0.15em;
+    vertical-align: middle;
+    object-fit: contain;
+    border-radius: 0;
+    cursor: inherit;
+  }
+
+  .dark .comment-body img[data-comment-sticker] { filter: none; }
 
   .comment-actions {
     margin-top: 0.25rem;

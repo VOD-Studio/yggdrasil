@@ -53,6 +53,7 @@ export const ICONS: readonly string[] = [
   'eye-off',
   'image',
   'image-off',
+  'smile',
   // 运行与状态
   'play',
   'loader-circle',
@@ -104,6 +105,7 @@ const CUSTOM_ICONS: Record<string, IconNode> = {
 const LUCIDE_NAMES: Record<string, string> = {
   'circle-alert': 'circle-exclamation-point',
   'triangle-alert': 'triangle-exclamation-point',
+  smile: 'face-slightly-smiling',
 };
 
 export function iconNode(lucide: Record<string, IconNode>, slug: string): IconNode {
