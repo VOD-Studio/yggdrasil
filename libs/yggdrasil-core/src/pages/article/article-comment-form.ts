@@ -157,7 +157,7 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
         section.querySelector<HTMLTemplateElement>('[data-comment-avatar-error]')!,
       );
     }
-    hint.textContent = next ? '支持 Markdown 与图片 · ⌘↵ 发表' : '支持 Markdown 与图片，审核后显示';
+    renderBusy();
   }
 
   function showNotice(next?: Notice) {
@@ -180,7 +180,7 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
     for (const field of [name, email, url]) field.disabled = submitting;
     spinner.hidden = !submitting;
     uploading.hidden = !uploads.uploading;
-    hint.hidden = !!uploads.uploading;
+    hint.hidden = !!viewer || !!uploads.uploading;
   }
 
   async function upload(file: File): Promise<string> {
