@@ -158,6 +158,34 @@ mod tests {
     }
 
     #[test]
+    fn animated_stickers_loop_forever() {
+        // ffmpeg 的 WebP 封装默认只播放一次，动图表情需在 ANIM 块写入 0（无限循环）。
+        let root = concat!(env!("CARGO_MANIFEST_DIR"), "/public/images/stickers");
+        for pack in STICKER_PACKS.iter().filter(|pack| pack.animated) {
+            for index in 1..=pack.count {
+                let path = format!("{root}/{}/{index:03}.motion.webp", pack.id);
+                let bytes = std::fs::read(&path).unwrap_or_else(|err| panic!("{path}: {err}"));
+                assert!(
+                    bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WEBP"),
+                    "{path}"
+                );
+                let mut pos = 12;
+                let loop_count = loop {
+                    let header = bytes
+                        .get(pos..pos + 8)
+                        .unwrap_or_else(|| panic!("{path} 缺少 ANIM 块"));
+                    let size = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
+                    if &header[..4] == b"ANIM" {
+                        break u16::from_le_bytes([bytes[pos + 12], bytes[pos + 13]]);
+                    }
+                    pos += 8 + size + (size & 1);
+                };
+                assert_eq!(loop_count, 0, "{path} 的循环次数应为 0");
+            }
+        }
+    }
+
+    #[test]
     fn render_comment_markdown_features_and_sanitization() {
         assert!(render_comment_markdown("").is_empty());
 
