@@ -17,6 +17,7 @@ const choices = Array.from(tabs.querySelectorAll<HTMLButtonElement>('[data-statu
 const selectAll = root.querySelector<HTMLInputElement>('[data-comment-select-all]')!;
 const bar = root.querySelector<HTMLElement>('[data-comment-batch]')!;
 const summary = root.querySelector<HTMLElement>('[data-comment-summary]')!;
+const navCounts = document.querySelectorAll('.admin-nav-item[aria-current="page"] .admin-nav-count');
 const selected = new Set<string>();
 const life = new AbortController();
 const { signal } = life;
@@ -136,6 +137,13 @@ async function load() {
         const count = choice.querySelector<HTMLElement>('.segmented-count')!;
         count.textContent = list.dataset[choice.dataset.status!]!;
         count.hidden = false;
+      }
+      // 侧栏和移动端抽屉优先显示待审数，清零后只计已通过的评论。
+      const { pending, approved } = list.dataset;
+      const hasPending = Number(pending) > 0;
+      for (const badge of navCounts) {
+        badge.textContent = hasPending ? `${pending} 待审` : approved!;
+        badge.classList.toggle('admin-nav-count-alert', hasPending);
       }
     }
     drawTabs();
