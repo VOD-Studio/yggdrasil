@@ -1,10 +1,10 @@
 //! 后台文章与回收站共用分页模板，保留独立同源接口处理写入。
 
 use askama::Template;
-use axum::Extension;
 use axum::extract::{OriginalUri, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
+use axum::Extension;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
@@ -19,9 +19,9 @@ use crate::models::user::SessionUser;
 use crate::routes::Route;
 use crate::static_assets;
 use crate::utils::time::{hm, to_local, ymd};
-use crate::web::{Document, render};
+use crate::web::{render, Document};
 
-use super::{AdminShell, auth_error};
+use super::{auth_error, AdminShell};
 
 const PAGE_SIZE: i32 = 20;
 const DAY_MS: i64 = 86_400_000;
