@@ -96,11 +96,6 @@
   margin-top: 1.75rem;
 }
 
-.note-edit .write-editor :is(.ProseMirror, .tiptap-source-textarea):focus-visible {
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-focus);
-}
-
 .note-edit
   .write-editor
   .tiptap-editor
