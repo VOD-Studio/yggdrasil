@@ -250,6 +250,10 @@ button.write-status:hover {
   overflow: visible;
 }
 
+.write-editor .ProseMirror:focus-visible {
+  box-shadow: none;
+}
+
 .write-editor-wrap[data-empty] .tiptap-editor .ProseMirror {
   min-height: 3rem;
 }
