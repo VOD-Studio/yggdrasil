@@ -2,7 +2,7 @@
 {% import "components/icons.html" as icons %}
 {% import "components/feedback/load_error.html" as error %}
 
-<div data-post-table data-page="{{ page }}" data-total="{{ total }}" style="display:contents">
+<div data-post-table data-page="{{ page }}" data-total="{{ total }}" {% if let Some(count) = post_total %}data-post-total="{{ count }}" {% endif %}style="display:contents">
     <template data-post-summary-value>{{ ui::summary(self) }}</template>
     {% if failed %}
         {% if trash %}{{ error::load_error("回收站加载失败", "") }}{% else %}{{ error::load_error("文章列表加载失败", "") }}{% endif %}

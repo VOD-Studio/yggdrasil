@@ -5,6 +5,7 @@ import { loadLightbox } from '../../shared/reading/lightbox-loader';
 import { mountModal } from '../../shared/ui/modal';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
+import { updateNavCount } from '../shared/admin-nav-count';
 import { assetUploader, formatAssetBytes } from './admin-asset-upload';
 
 interface Outcome {
@@ -118,6 +119,7 @@ function listStats(next: HTMLElement) {
       `[data-count-${tab.dataset.assetFilter}]`,
     )!.textContent;
     count.hidden = false;
+    if (tab.dataset.assetFilter === 'all') updateNavCount(count.textContent!);
   }
   measureThumb();
 }

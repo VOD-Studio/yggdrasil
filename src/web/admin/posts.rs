@@ -1,10 +1,10 @@
 //! 后台文章与回收站共用分页模板，保留独立同源接口处理写入。
 
 use askama::Template;
+use axum::Extension;
 use axum::extract::{OriginalUri, Query};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use axum::Extension;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 
@@ -19,9 +19,9 @@ use crate::models::user::SessionUser;
 use crate::routes::Route;
 use crate::static_assets;
 use crate::utils::time::{hm, to_local, ymd};
-use crate::web::{render, Document};
+use crate::web::{Document, render};
 
-use super::{auth_error, AdminShell};
+use super::{AdminShell, auth_error};
 
 const PAGE_SIZE: i32 = 20;
 const DAY_MS: i64 = 86_400_000;
@@ -42,13 +42,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         .map_or(uri.0.path(), |route| route.as_str());
     let (content, counts, tags) = tokio::join!(
         PostTable::load(QueryList::default(), trash),
-        async {
-            if trash {
-                admin_stats::load_admin_nav_counts().await
-            } else {
-                admin_stats::load_admin_nav_counts_for(0).await
-            }
-        },
+        admin_stats::load_admin_nav_counts_for(0),
         async {
             if trash {
                 Vec::new()
@@ -64,9 +58,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         .chain(tags.iter().map(|tag| (tag.as_str(), tag.as_str())))
         .collect();
     let counts = counts.ok().and_then(|mut counts| {
-        if !trash {
-            counts.posts = content.post_total?;
-        }
+        counts.posts = content.post_total?;
         Some(counts)
     });
     render(&PostsPage {
@@ -152,19 +144,17 @@ impl PostTable {
                 }
             }
         };
-        let context = async {
-            if trash {
-                let s = if let Ok(client) = get_conn().await {
-                    settings::load_trash_settings(&client).await.ok()
-                } else {
-                    None
-                };
-                (s, None)
-            } else {
-                (None, posts::load_post_stats().await.ok())
-            }
-        };
-        let (mut result, (settings, stats)) = tokio::join!(list(page), context);
+        let (mut result, settings, stats) = tokio::join!(
+            list(page),
+            async {
+                if !trash {
+                    return None;
+                }
+                let client = get_conn().await.ok()?;
+                settings::load_trash_settings(&client).await.ok()
+            },
+            posts::load_post_stats()
+        );
         if let Ok(ref items) = result {
             let max = page_count(items.total);
             if page > max {
@@ -172,7 +162,7 @@ impl PostTable {
                 result = list(page).await;
             }
         }
-        Self::from_result(result, page, trash, filtered, drafts, settings, stats)
+        Self::from_result(result, page, trash, filtered, drafts, settings, stats.ok())
     }
 
     fn from_result(

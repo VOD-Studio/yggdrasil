@@ -4,6 +4,7 @@ import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { mountModal } from '../../shared/ui/modal';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
+import { updateNavCount } from '../shared/admin-nav-count';
 
 interface Filters {
   page: number;
@@ -19,7 +20,7 @@ interface Outcome {
 }
 
 interface PostStats {
-  stats: { published: number; drafts: number; trash: number };
+  stats: { total: number; published: number; drafts: number; trash: number };
 }
 
 const PAGE_SIZE = 20;
@@ -141,6 +142,7 @@ async function load(restoreScroll?: number) {
     table.replaceWith(content);
     table = content;
     filters.page = Number(content.dataset.page);
+    if (content.dataset.postTotal !== undefined) updateNavCount(content.dataset.postTotal);
     description.replaceChildren(
       table
         .querySelector<HTMLTemplateElement>('[data-post-summary-value]')!
@@ -473,6 +475,7 @@ async function removePostRow(id: number) {
   renderSelection();
   try {
     const { stats } = await notesRpc<PostStats>('get_post_stats', {}, signal);
+    updateNavCount(String(stats.total));
     const text = [`${stats.published} 篇已发布`];
     if (stats.drafts) text.push(`草稿 ${stats.drafts}`);
     if (stats.trash) text.push(`回收站 ${stats.trash}`);
