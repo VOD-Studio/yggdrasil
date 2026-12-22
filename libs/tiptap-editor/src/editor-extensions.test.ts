@@ -26,6 +26,7 @@ describe('buildExtensions 装配', () => {
     expect(ns).toContain('image');
     expect(ns).toContain('codeBlock');
     expect(ns).toContain('codeBlockSelectAll');
+    expect(ns).toContain('codeBlockIndent');
     expect(ns).toContain('placeholder');
     expect(ns).toContain('commentBubbleMenu');
     expect(ns).not.toContain('tableKit');
@@ -41,6 +42,7 @@ describe('buildExtensions 装配', () => {
     expect(ns).toContain('slashCommand');
     expect(ns).toContain('footnoteRef');
     expect(ns).toContain('codeBlockSelectAll');
+    expect(ns).toContain('codeBlockIndent');
     expect(ns).toContain('image');
     expect(ns).not.toContain('commentBubbleMenu');
     expect(ns).not.toContain('placeholder');

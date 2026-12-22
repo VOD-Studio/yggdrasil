@@ -226,6 +226,79 @@ async function verifyCodeBlockSelectAll(page: Playwright.Page) {
   assert(!md.includes('const alpha'), '清空代码块后不再残留原代码');
 }
 
+async function verifyCodeBlockIndent(page: Playwright.Page) {
+  const rich = page.locator('#tiptap-editor .ProseMirror');
+  const source = page.locator('#tiptap-editor .tiptap-source-textarea');
+  const toSource = page.getByTitle('切换 Markdown 源码');
+  const toRich = page.getByTitle('切换富文本');
+  const selectAllKey = process.platform === 'darwin' ? 'Meta+a' : 'Control+a';
+
+  // 1. 可运行 Rust 代码块：回车自动缩进 + 输入闭合花括号自动回退对齐
+  await toSource.click();
+  await source.fill('```rust runnable\nfn main() {\n```');
+  await toRich.click();
+  await rich.waitFor();
+
+  const code = rich.locator('.tiptap-codeblock pre code');
+  await code.waitFor();
+  await code.locator('.hljs-keyword').first().waitFor();
+
+  await code.click();
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('if true {');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('println!("ok");');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('}');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('}');
+
+  const rustExpected = [
+    'fn main() {',
+    '    if true {',
+    '        println!("ok");',
+    '    }',
+    '}',
+  ].join('\n');
+  assert.equal(
+    await code.textContent(),
+    rustExpected,
+    '可运行代码块应支持回车自动缩进与闭合括号自动对齐',
+  );
+
+  // 2. 普通代码块：成对括号回车展开 + Tab / Shift+Tab 多行缩进（不切走焦点）
+  await toSource.click();
+  await source.fill('```ts\nconst a = 1;\nconst b = 2;\n```');
+  await toRich.click();
+  await rich.waitFor();
+  await code.waitFor();
+  await code.locator('.hljs-keyword').first().waitFor();
+
+  await code.click();
+  await page.keyboard.press(selectAllKey);
+  await page.keyboard.press('Tab');
+  assert.equal(await code.textContent(), '  const a = 1;\n  const b = 2;', 'Tab 应缩进选中多行');
+  assert(
+    await rich.evaluate((el) => el.contains(document.activeElement)),
+    'Tab 后焦点应保持在编辑器内',
+  );
+
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await code.textContent(), 'const a = 1;\nconst b = 2;', 'Shift+Tab 应反缩进多行');
+
+  // Tab/Shift+Tab 保留了整个代码块选区，直接输入覆盖块内文本并验证成对括号间回车展开
+  await page.keyboard.type('function f() {}');
+  await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('return 1;');
+  assert.equal(
+    await code.textContent(),
+    'function f() {\n  return 1;\n}',
+    '成对花括号中间回车应展开并缩进中间行',
+  );
+}
+
 async function spa(page: Playwright.Page, route: string) {
   const native = await page.locator('html[data-page-ready="true"]').count();
   if (native) {
@@ -542,6 +615,10 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   stage = 'editor-codeblock-select-all';
   await verifyCodeBlockSelectAll(page);
   pass('代码块内首次 Mod+A 全选代码块，第二次扩展为全选文档');
+
+  stage = 'editor-codeblock-indent';
+  await verifyCodeBlockIndent(page);
+  pass('代码块与可运行代码块支持回车自动缩进、闭合括号对齐及 Tab/Shift+Tab 缩进');
 
   stage = 'editor-input';
   const actions = page.locator('.write-cover-actions');

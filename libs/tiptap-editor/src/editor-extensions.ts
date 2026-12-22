@@ -5,6 +5,7 @@ import { TableKit } from '@tiptap/extension-table';
 import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { CodeBlockBackspaceFix } from './code-block-backspace-fix';
+import { CodeBlockIndent } from './code-block-indent';
 import { CodeBlockSelectAll } from './code-block-select-all';
 import { CodeBlockNodeView } from './code-block-view';
 import { DefinitionDescription, DefinitionList, DefinitionTerm } from './definition-list';
@@ -74,6 +75,7 @@ export function buildExtensions(params: BuildExtensionsParams): AnyExtension[] {
     CodeBlockHighlight,
     CodeBlockBackspaceFix,
     CodeBlockSelectAll,
+    CodeBlockIndent,
     TableKit,
     UploadImage,
     TaskList,
