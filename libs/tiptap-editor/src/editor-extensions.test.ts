@@ -25,6 +25,7 @@ describe('buildExtensions 装配', () => {
     const ns = names(buildCommentExtensions(base.getCoordinator));
     expect(ns).toContain('image');
     expect(ns).toContain('codeBlock');
+    expect(ns).toContain('codeBlockSelectAll');
     expect(ns).toContain('placeholder');
     expect(ns).toContain('commentBubbleMenu');
     expect(ns).not.toContain('tableKit');
@@ -39,6 +40,7 @@ describe('buildExtensions 装配', () => {
     expect(ns).toContain('taskList');
     expect(ns).toContain('slashCommand');
     expect(ns).toContain('footnoteRef');
+    expect(ns).toContain('codeBlockSelectAll');
     expect(ns).toContain('image');
     expect(ns).not.toContain('commentBubbleMenu');
     expect(ns).not.toContain('placeholder');

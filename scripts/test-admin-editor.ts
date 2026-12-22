@@ -187,6 +187,45 @@ async function verifyEditorScrollAcrossModes(page: Playwright.Page) {
   await fixedHeight.evaluate((style) => style.parentNode?.removeChild(style));
 }
 
+async function verifyCodeBlockSelectAll(page: Playwright.Page) {
+  const rich = page.locator('#tiptap-editor .ProseMirror');
+  const source = page.locator('#tiptap-editor .tiptap-source-textarea');
+  const toSource = page.getByTitle('切换 Markdown 源码');
+  const toRich = page.getByTitle('切换富文本');
+  const selectAllKey = process.platform === 'darwin' ? 'Meta+a' : 'Control+a';
+  const codeText = 'const alpha = 1;\nconst beta = 2;';
+
+  await toSource.click();
+  await source.fill(`代码前段落\n\n\`\`\`ts\n${codeText}\n\`\`\`\n\n代码后段落`);
+  await toRich.click();
+  await rich.waitFor();
+
+  const code = rich.locator('.tiptap-codeblock pre code');
+  await code.waitFor();
+  // 等待按需语法高亮装饰生效，覆盖高亮 span 存在时的选区行为。
+  await code.locator('.hljs-keyword').first().waitFor();
+
+  const selectedText = () => page.evaluate(() => window.getSelection()?.toString() ?? '');
+
+  await code.click();
+  await page.keyboard.press(selectAllKey);
+  assert.equal(await selectedText(), codeText, '首次全选只选中当前代码块文本');
+
+  await page.keyboard.press(selectAllKey);
+  const fullSelection = await selectedText();
+  assert(fullSelection.includes('代码前段落'), '第二次全选应扩展到代码前段落');
+  assert(fullSelection.includes(codeText), '第二次全选应保留代码块内容');
+  assert(fullSelection.includes('代码后段落'), '第二次全选应扩展到代码后段落');
+
+  // 回到代码块内首次全选后删除，只清空代码块内容，不误删外部段落。
+  await code.click();
+  await page.keyboard.press(selectAllKey);
+  await page.keyboard.press('Backspace');
+  const md = await editorMarkdown(page);
+  assert(md.includes('代码前段落') && md.includes('代码后段落'), '清空代码块后保留外部段落');
+  assert(!md.includes('const alpha'), '清空代码块后不再残留原代码');
+}
+
 async function spa(page: Playwright.Page, route: string) {
   const native = await page.locator('html[data-page-ready="true"]').count();
   if (native) {
@@ -499,6 +538,10 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   stage = 'editor-source-scroll';
   await verifyEditorScrollAcrossModes(page);
   pass('源码与富文本切换时双向保留滚动位置');
+
+  stage = 'editor-codeblock-select-all';
+  await verifyCodeBlockSelectAll(page);
+  pass('代码块内首次 Mod+A 全选代码块，第二次扩展为全选文档');
 
   stage = 'editor-input';
   const actions = page.locator('.write-cover-actions');

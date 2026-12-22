@@ -4,6 +4,7 @@ import { Placeholder } from '@tiptap/extension-placeholder';
 import { Markdown } from '@tiptap/markdown';
 import StarterKit from '@tiptap/starter-kit';
 import { CodeBlockBackspaceFix } from './code-block-backspace-fix';
+import { CodeBlockSelectAll } from './code-block-select-all';
 import { CommentBubbleMenu } from './comment-bubble-menu';
 import { CommentSticker, CommentUploadImage } from './comment-sticker';
 import { imageFileHandler, LINK_OPTIONS } from './editor-shared-extensions';
@@ -28,6 +29,7 @@ export function buildCommentExtensions(
     CodeBlock,
     CodeBlockHighlight,
     CodeBlockBackspaceFix,
+    CodeBlockSelectAll,
     CommentUploadImage,
     CommentSticker,
     imageFileHandler(getCoordinator),
