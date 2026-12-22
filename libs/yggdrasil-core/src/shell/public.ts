@@ -80,7 +80,8 @@ window.addEventListener('keydown', (event) => {
 });
 
 window.__skipViewTransition = skipActiveAnimation;
+// 先收起抽屉再处理同页锚点：解除 html 的滚动锁并完成焦点归还，再滚向目标标题。
+initSheets();
 initAnchorClick();
 onPageActivate(resumeFriendWrite);
-initSheets();
 document.documentElement.dataset.pageReady = 'true';

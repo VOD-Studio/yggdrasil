@@ -289,9 +289,9 @@ function bindToggle(root: HTMLElement, nav: HTMLElement): () => void {
       focus.focus({ preventScroll: true });
     });
   };
-  // 锚点点击在捕获阶段被全局处理（anchor-click）拦下并停止传播，这里收不到链接的 click，
-  // 所以选中小节改听 pointerup 与 Enter；浮层的 visibility 延迟 150ms 才隐藏，随后的
-  // click 仍落在链接上。
+  // 锚点点击在 window 捕获阶段被 anchor-click 拦截并 stopPropagation（不阻止同一目标的
+  // 其他监听），所以在 window 捕获阶段监听 click 来收起目录；避免在 pointerup 提前收起，
+  // 否则触摸屏合成 click 时浮层可能已经滑走导致点击偏移或穿透。
   const isTocLink = (target: EventTarget | null): boolean =>
     target instanceof Element && target.closest('.toc-sidebar-body a[href]') !== null;
   const onClick = (event: MouseEvent): void => {
@@ -300,25 +300,29 @@ function bindToggle(root: HTMLElement, nav: HTMLElement): () => void {
     if (pill.contains(target)) setOpen(true, nav);
     else if (target.closest('.toc-scrim, .toc-sidebar-close')) setOpen(false, pill);
   };
-  const onPointerUp = (event: PointerEvent): void => {
-    if (isTocLink(event.target)) setOpen(false, null);
+  const onLinkClick = (event: MouseEvent): void => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+      return;
+    }
+    const target = event.target;
+    if (target instanceof Node && root.contains(target) && isTocLink(target)) {
+      setOpen(false, null);
+    }
   };
   const onKeyDown = (event: KeyboardEvent): void => {
     if (!root.classList.contains('is-open')) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       setOpen(false, pill);
-    } else if (event.key === 'Enter' && isTocLink(event.target)) {
-      setOpen(false, null);
     }
   };
   root.addEventListener('click', onClick);
-  root.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('click', onLinkClick, true);
   root.addEventListener('keydown', onKeyDown);
   return () => {
     cancelAnimationFrame(frame);
     root.removeEventListener('click', onClick);
-    root.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('click', onLinkClick, true);
     root.removeEventListener('keydown', onKeyDown);
     setOpen(false, null);
   };

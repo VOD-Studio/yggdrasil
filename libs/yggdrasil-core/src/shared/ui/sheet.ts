@@ -12,9 +12,10 @@ declare global {
  * shell.css，脚本加载前就能开合。下面通过 document 上的委托补充焦点和手势行为。
  * - 打开时把焦点移进抽屉：当前项（`aria-current="page"`）优先，没有时第一个链接或按钮；
  * - 点按把手关闭；下拖跟手（4px 死区），拖过 80px 松手关闭，不到则弹回；
- * - 选中抽屉里的链接后收起。锚点点击在捕获阶段被 anchor-click 拦下并停止传播，
- *   这里收不到链接的 click，改听 pointerup 与 Enter；收起有 200ms 滑出，随后的 click
- *   仍落在链接上。
+ * - 选中抽屉里的链接后收起：在 `window` 捕获阶段监听 `click`（`anchor-click` 只调用
+ *   `stopPropagation`，同一目标上的监听仍会执行）。不能提前在 `pointerup` 收起——触摸屏在
+ *   `touchend` 后才重新命中测试并合成 `click`，提前 `hidePopover()` 会让抽屉立即退出命中
+ *   测试，导致点击穿透到页面下层元素。
  */
 
 const SHEET = '.sheet[popover]';
@@ -115,19 +116,26 @@ export function initSheets(): void {
     }
   });
   document.addEventListener('pointerup', (event) => {
-    if (drag?.pointerId === event.pointerId) {
-      const moved = drag.offset;
-      // 没拖动是点按，交给随后的 click 关闭。
-      if (moved > 0) swallowClick = true;
-      endDrag(moved > DRAG_CLOSE_DISTANCE);
-      return;
-    }
-    const sheet = sheetOfLink(event.target);
-    if (sheet) hide(sheet);
+    if (drag?.pointerId !== event.pointerId) return;
+    const moved = drag.offset;
+    // 没拖动是点按，交给随后的 click 关闭。
+    if (moved > 0) swallowClick = true;
+    endDrag(moved > DRAG_CLOSE_DISTANCE);
   });
   document.addEventListener('pointercancel', (event) => {
     if (drag?.pointerId === event.pointerId) endDrag(false);
   });
+  window.addEventListener(
+    'click',
+    (event) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+        return;
+      }
+      const sheet = sheetOfLink(event.target);
+      if (sheet) hide(sheet);
+    },
+    true,
+  );
   document.addEventListener('click', (event) => {
     const handle = closest<HTMLElement>(event.target, '.sheet-handle');
     const sheet = handle?.closest<HTMLElement>(SHEET);
@@ -137,10 +145,5 @@ export function initSheets(): void {
       return;
     }
     hide(sheet);
-  });
-  document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter') return;
-    const sheet = sheetOfLink(event.target);
-    if (sheet) hide(sheet);
   });
 }

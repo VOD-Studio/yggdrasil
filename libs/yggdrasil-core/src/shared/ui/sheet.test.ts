@@ -123,27 +123,44 @@ describe('把手', () => {
 });
 
 describe('选中链接后收起', () => {
-  it('抽屉内容里的链接 pointerup 或 Enter 收起，其他位置不收', () => {
+  it('抽屉内容里的链接 click 收起，pointerup 不提前收起，其他位置与修饰键点击不收', () => {
     setup('<p id="note">说明</p><a id="inside" href="#s1"><span>第一节</span></a>');
-    pointer(document.getElementById('note')!, 'pointerup');
-    pointer(document.getElementById('outside')!, 'pointerup');
+    const span = sheet.querySelector<HTMLElement>('#inside span')!;
+    const link = document.getElementById('inside')!;
+
+    pointer(span, 'pointerup');
+    expect(hidePopover, '触摸屏在 pointerup 后才合成 click，不能提前关抽屉').not.toHaveBeenCalled();
+
+    document.getElementById('note')!.click();
+    document.getElementById('outside')!.click();
     expect(hidePopover).not.toHaveBeenCalled();
 
-    pointer(sheet.querySelector('#inside span')!, 'pointerup');
-    expect(hidePopover).toHaveBeenCalledTimes(1);
+    span.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, ctrlKey: true }));
+    expect(hidePopover).not.toHaveBeenCalled();
 
-    open = true;
-    document
-      .getElementById('inside')!
-      .dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    expect(hidePopover).toHaveBeenCalledTimes(2);
+    // 即使同在 window 捕获阶段的 anchor-click 调用 stopPropagation，抽屉仍应收到 click 并收起。
+    const stopAnchor = (event: MouseEvent) => {
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    window.addEventListener('click', stopAnchor, true);
+    try {
+      span.click();
+      expect(hidePopover).toHaveBeenCalledTimes(1);
+
+      open = true;
+      link.click();
+      expect(hidePopover).toHaveBeenCalledTimes(2);
+    } finally {
+      window.removeEventListener('click', stopAnchor, true);
+    }
   });
 
-  it('点击或键盘激活叠在抽屉上的预览链接时保留抽屉', () => {
+  it('点击叠在抽屉上的预览链接时保留抽屉', () => {
     setup('<dialog open><a href="#s1">第一节</a></dialog>');
-    const link = sheet.querySelector('a')!;
-    pointer(link, 'pointerup');
-    link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    const link = sheet.querySelector<HTMLAnchorElement>('a')!;
+    link.addEventListener('click', (event) => event.preventDefault());
+    link.click();
     expect(hidePopover).not.toHaveBeenCalled();
   });
 });

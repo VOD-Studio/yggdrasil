@@ -220,9 +220,71 @@ async function checkStickerPicker(browser: Awaited<ReturnType<typeof launchBrows
   console.log('PASS 评论表情桌面与手机布局、光标、懒加载、待审和公开动图');
 }
 
+async function checkMobileNavTap(browser: Awaited<ReturnType<typeof launchBrowser>>) {
+  for (const [colorScheme, reducedMotion] of [
+    ['light', 'no-preference'],
+    ['dark', 'reduce'],
+  ] as const) {
+    await withPage(
+      browser,
+      {
+        viewport: { width: 390, height: 844 },
+        colorScheme,
+        hasTouch: true,
+        isMobile: true,
+        reducedMotion,
+      },
+      async ({ page }) => {
+        const errors: string[] = [];
+        page.on('pageerror', (error) => errors.push(`${page.url()}: ${error.message}`));
+
+        // 首页「最新一篇」整卡链接位于导航抽屉下方：触摸点按抽屉内链接必须正常跳转，不能点穿进文章。
+        await page.goto(`${base}/`);
+        await ready(page);
+        await page.getByRole('button', { name: '打开导航' }).tap();
+        const drawer = page.getByRole('dialog', { name: '导航' });
+        await drawer.waitFor();
+        await drawer.getByRole('link', { name: '归档' }).tap();
+        await waitForDocumentNavigation(page, `${base}/archives`);
+
+        // 前进后退后抽屉仍可继续触摸导航。
+        await page.goBack();
+        await waitForDocumentNavigation(page, `${base}/`);
+        await page.goForward();
+        await waitForDocumentNavigation(page, `${base}/archives`);
+
+        await page.getByRole('button', { name: '打开导航' }).tap();
+        await drawer.waitFor();
+        await drawer.getByRole('link', { name: '关于' }).tap();
+        await waitForDocumentNavigation(page, `${base}/about`);
+
+        // 底部链接下方通常不是链接：同样不能在触摸合成 click 前退出命中测试。
+        await page.getByRole('button', { name: '打开导航' }).tap();
+        await drawer.waitFor();
+        await drawer.getByRole('link', { name: '更新日志' }).tap();
+        await waitForDocumentNavigation(page, `${base}/changelog`);
+
+        // 键盘 Enter 激活抽屉链接同样收起抽屉并跳转。
+        await page.getByRole('button', { name: '打开导航' }).tap();
+        await drawer.waitFor();
+        const homeLink = drawer.getByRole('link', { name: '首页' });
+        await homeLink.focus();
+        await homeLink.press('Enter');
+        await waitForDocumentNavigation(page, `${base}/`);
+
+        assert.deepEqual(errors, []);
+      },
+    );
+  }
+  console.log('PASS 移动端触摸点按与键盘导航抽屉链接跳转');
+}
+
 const browser = await launchBrowser();
 try {
-  if (native) await checkStickerPicker(browser);
+  if (native) {
+    await checkStickerPicker(browser);
+    await checkMobileNavTap(browser);
+  }
   for (const mobile of [false, true]) {
     for (const colorScheme of ['light', 'dark'] as const) {
       const name = `${mobile ? 'mobile' : 'desktop'}-${colorScheme}`;

@@ -381,19 +381,32 @@ describe('悬浮条开合', () => {
     initTocSidebar();
 
     pill.click();
-    nav
-      .querySelector('.toc-sidebar-head')!
-      .dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+    nav.querySelector<HTMLElement>('.toc-sidebar-head')!.click();
     expect(isOpen(root, pill), '点在小节之外不收起').toBe(true);
     link.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
-    expect(isOpen(root, pill)).toBe(false);
-    expect(document.activeElement).toBe(nav);
+    expect(isOpen(root, pill), 'pointerup 不提前收起，避免触摸合成 click 落空').toBe(true);
+    link.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, ctrlKey: true }));
+    expect(isOpen(root, pill), '带修饰键点击不收起').toBe(true);
 
-    pill.click();
-    link.focus();
-    key(link, 'Enter');
-    expect(isOpen(root, pill)).toBe(false);
-    expect(document.activeElement).toBe(link);
+    // 模拟 anchor-click 在 window 捕获阶段拦下同页锚点并 stopPropagation。
+    const stopAnchor = (event: MouseEvent) => {
+      event.stopPropagation();
+      event.preventDefault();
+    };
+    window.addEventListener('click', stopAnchor, true);
+    try {
+      link.click();
+      expect(isOpen(root, pill)).toBe(false);
+      expect(document.activeElement).toBe(nav);
+
+      pill.click();
+      link.focus();
+      link.click();
+      expect(isOpen(root, pill)).toBe(false);
+      expect(document.activeElement).toBe(link);
+    } finally {
+      window.removeEventListener('click', stopAnchor, true);
+    }
   });
 
   it('同一个 nav 重复 init 不打断已打开的浮层', () => {
