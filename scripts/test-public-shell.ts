@@ -38,9 +38,7 @@ async function ready(page: Page) {
 
 async function waitForDocumentNavigation(page: Page, url: string) {
   await page.waitForURL(url);
-  await waitPageReady(page);
-  // 先让新文档触发 pagereveal，再等待转场完成，避免连续前进或后退打断它。
-  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  await ready(page);
   await waitSettled(page);
 }
 
@@ -392,16 +390,14 @@ try {
           await input.press('ArrowDown');
           assert.equal(await input.getAttribute('aria-activedescendant'), 'palette-opt-1');
           await input.press('Enter');
-          await page.waitForURL(`${base}/tags/Rust`);
+          await waitForDocumentNavigation(page, `${base}/tags/Rust`);
           await dialog.waitFor({ state: 'detached' });
-          await waitSettled(page);
           assert.equal(
             await page.evaluate(() => localStorage.getItem('yggdrasil-search-recent')),
             '["Rust"]',
           );
           await page.goBack();
-          await page.waitForURL(`${base}/about`);
-          await ready(page);
+          await waitForDocumentNavigation(page, `${base}/about`);
           await page.keyboard.press('Control+k');
           await input.waitFor();
           assert.equal(await input.inputValue(), '');
@@ -449,6 +445,7 @@ try {
             await waitForDocumentNavigation(page, articleUrl);
             await page.goto(new URL('/about', base).href);
             await ready(page);
+            await waitSettled(page);
           }
 
           if (mobile) await page.getByRole('button', { name: '打开导航' }).click();

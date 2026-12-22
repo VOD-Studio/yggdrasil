@@ -26,10 +26,11 @@ import type {
 import {
   apiName as apiNameFromUrl,
   launchBrowser,
+  navigateTo,
   type OpenPageOptions,
   runCli,
-  navigateTo,
   waitPageReady,
+  waitSettled,
   withPage,
 } from './lib/pw.ts';
 
@@ -199,6 +200,8 @@ async function navigateBy(page: Page, route: string, action: () => Promise<unkno
   visitId++;
   await action();
   await page.waitForURL(`${BASE}${route}`);
+  await waitPageReady(page);
+  await waitSettled(page);
 }
 
 async function push(page: Page, route: string) {
@@ -209,7 +212,6 @@ async function push(page: Page, route: string) {
   await navigateBy(page, route, () =>
     hasClientRouter ? navigateTo(page, route) : page.evaluate((path) => location.assign(path), route),
   );
-  await waitPageReady(page);
 }
 
 async function capture(target: Page | Locator, name: string) {

@@ -136,6 +136,8 @@ export async function waitPageReady(page: Playwright.Page, timeout = 30_000): Pr
 }
 
 export async function waitSettled(page: Playwright.Page): Promise<void> {
+  // 先等一帧让新文档完成 pagereveal 并挂上转场属性，避免 CDP 合成输入或连续导航在首帧前打断入站转场。
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
   await page.waitForFunction(() => {
     const html = document.documentElement;
     return (

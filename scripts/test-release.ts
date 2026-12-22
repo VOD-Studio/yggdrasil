@@ -4,7 +4,14 @@ import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import type * as Playwright from 'playwright';
-import { launchBrowser, type PageWatch, waitPageReady, watchPage, withPage } from './lib/pw.ts';
+import {
+  launchBrowser,
+  type PageWatch,
+  waitPageReady,
+  waitSettled,
+  watchPage,
+  withPage,
+} from './lib/pw.ts';
 import { EnvGuard, freePort, ROOT, startAppServer, startPostgres } from './lib/test-env.ts';
 
 const RELEASE_OUT = path.resolve(ROOT, process.env.RELEASE_OUT || 'target/release-dist');
@@ -467,6 +474,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await page.locator('a[href="/post/split-a"]').first().click();
     await page.waitForURL(`${base}/post/split-a`);
     await waitPageReady(page);
+    await waitSettled(page);
     check('2 首页进入文章也无需 WASM', log.wasm.length === 0, names(log.wasm));
     check(
       '2 导航到带代码和公式的文章加载两份样式',
@@ -478,6 +486,7 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await page.locator('.site-nav a[href="/notes"]').click();
     await page.waitForURL(`${base}/notes`);
     await waitPageReady(page);
+    await waitSettled(page);
     check('2 从文章进入笔记流也无需 WASM', log.wasm.length === 0, names(log.wasm));
     await page.goto(`${base}/about/components`);
     await waitPageReady(page);
@@ -486,11 +495,13 @@ SELECT setval('users_id_seq',1); SELECT setval('posts_id_seq',5); SELECT setval(
     await page.locator('a[href="/about/components/button"]').first().click();
     await page.waitForURL(`${base}/about/components/button`);
     await waitPageReady(page);
+    await waitSettled(page);
     check('2 图鉴清单及详情均为原生页面', log.wasm.length === 0, names(log.wasm));
     check('2 图鉴详情预览已渲染', (await page.locator('#preview button').count()) > 0);
     await page.goBack();
     await page.waitForURL(`${base}/about/components`);
     await waitPageReady(page);
+    await waitSettled(page);
     await page.waitForFunction(
       () => document.querySelector<HTMLInputElement>('.showcase-search input')?.value === 'Button',
     );
