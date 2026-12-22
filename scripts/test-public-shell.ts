@@ -88,11 +88,19 @@ async function checkStickerPicker(browser: Awaited<ReturnType<typeof launchBrows
         const form = page.getByRole('form', { name: '发表评论' });
         const trigger = form.getByRole('button', { name: '插入表情' });
         const editor = form.getByRole('textbox', { name: '评论内容' });
+        // 先点击聚焦并等 ProseMirror 同步 fill，再左移一格；直接程控聚焦后 200ms 内按 Home
+        // 落到文档起点会命中 ProseMirror 的焦点选区保护，把光标重置回末尾。
+        await editor.click();
         await editor.fill('前后');
-        await editor.press('Home');
-        await editor.press('ArrowRight');
+        await editor.locator('.is-editor-empty').waitFor({ state: 'detached' });
+        await editor.press('ArrowLeft');
         assert.equal(
-          await editor.evaluate(() => getSelection()?.anchorOffset),
+          await editor.evaluate(
+            () =>
+              new Promise<number | undefined>((resolve) =>
+                requestAnimationFrame(() => resolve(getSelection()?.anchorOffset)),
+              ),
+          ),
           1,
           '光标在前后之间',
         );
