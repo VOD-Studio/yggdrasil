@@ -1018,12 +1018,43 @@ async function interactions(page: Page, onlyModalResets = false) {
 
   await goto(page, '/about/components/code-mirror-editor');
   await page.locator('.showcase-browser-host--code .cm-editor').waitFor();
-  await page.locator('.showcase-browser-toolbar select').selectOption('rust');
-  await page.locator('.showcase-browser-host--code .cm-content').click();
-  await page.keyboard.type('// local edit');
+  await Promise.all([
+    page.waitForResponse((r) => /\/codemirror\/chunks\/rust\./.test(r.url()) && r.ok()),
+    page.locator('.showcase-browser-toolbar select').selectOption('rust'),
+  ]);
+  const cmContent = page.locator('.showcase-browser-host--code .cm-content');
+  await cmContent.locator('.cm-line span').first().waitFor();
+  await cmContent.click();
+  const selectAllKey = process.platform === 'darwin' ? 'Meta+a' : 'Control+a';
+  await page.keyboard.press(selectAllKey);
+  await page.keyboard.type('fn demo() {');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('let x = 1;');
+  await page.keyboard.press('Tab');
+  assert(
+    await cmContent.evaluate((el) => el === document.activeElement || el.contains(document.activeElement)),
+    'CodeMirror 按 Tab 后焦点应留在编辑器内',
+  );
+  const readCode = () =>
+    page.evaluate(() => {
+      const host = document.querySelector<HTMLElement>('.showcase-browser-host--code')!;
+      const reg = (
+        window as Window & {
+          CodeMirrorEditor?: { _instances: Map<HTMLElement, { getValue(): string }> };
+        }
+      ).CodeMirrorEditor;
+      return reg?._instances.get(host)?.getValue() ?? '';
+    });
+  assert.equal(
+    await readCode(),
+    'fn demo() {\n        let x = 1;\n}',
+    'CodeMirror Rust 回车自动 4 空格缩进且 Tab 加一级缩进',
+  );
+  await page.keyboard.press('Shift+Tab');
+  assert.equal(await readCode(), 'fn demo() {\n    let x = 1;\n}', 'CodeMirror Shift+Tab 应反缩进一级');
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
   await page.getByText('不会执行代码').waitFor();
-  pass('CodeMirror language, edit and local shortcut');
+  pass('CodeMirror language, edit, auto-indent, Tab/Shift+Tab and local shortcut');
 
   await goto(page, '/about/components/xterm-terminal');
   await btn(page, '播放 / 重放').click();

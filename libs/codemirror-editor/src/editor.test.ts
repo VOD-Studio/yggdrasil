@@ -1,12 +1,18 @@
-import { ensureSyntaxTree } from '@codemirror/language';
-import type { EditorState } from '@codemirror/state';
+import { ensureSyntaxTree, indentUnit } from '@codemirror/language';
+import { EditorSelection, type EditorState } from '@codemirror/state';
+import { type EditorView, runScopeHandlers } from '@codemirror/view';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { CodeMirrorInstance, type EditorOptions } from './editor';
+import { CodeMirrorInstance, detectIndentUnit, type EditorOptions } from './editor';
 import CodeMirrorEditor from './index';
 
 type CodeMirrorInternals = {
-  view: { state: EditorState };
+  view: EditorView & { state: EditorState };
 };
+
+function pressKey(inst: CodeMirrorInstance, init: KeyboardEventInit): boolean {
+  const { view } = inst as unknown as CodeMirrorInternals;
+  return runScopeHandlers(view, new KeyboardEvent('keydown', init), 'editor');
+}
 
 describe('CodeMirrorInstance', () => {
   let container: HTMLElement;
@@ -216,5 +222,87 @@ describe('CodeMirrorInstance', () => {
     const inst = new CodeMirrorInstance(container, opts);
     inst.destroy();
     // happy-dom 无法触发真实按键，仅验证 keymap 扩展加载不抛错
+  });
+
+  it('detectIndentUnit 按已有代码优先检测，空白块按语言回退', () => {
+    expect(detectIndentUnit('', 'rust')).toBe('    ');
+    expect(detectIndentUnit('', 'python')).toBe('    ');
+    expect(detectIndentUnit('', 'go')).toBe('    ');
+    expect(detectIndentUnit('', 'sql')).toBe('    ');
+    expect(detectIndentUnit('', 'node')).toBe('  ');
+    expect(detectIndentUnit('', 'bun')).toBe('  ');
+    expect(detectIndentUnit('function f() {\n    return 1;\n}', 'node')).toBe('    ');
+    expect(detectIndentUnit('fn main() {\n  println!("hi");\n}', 'rust')).toBe('  ');
+    expect(detectIndentUnit('func main() {\n\tfmt.Println(1)\n}', 'go')).toBe('\t');
+  });
+
+  it('Rust / Python / JS 回车自动按语言缩进并支持括号展开', async () => {
+    // Rust：4 空格 + 成对花括号回车展开
+    const rust = new CodeMirrorInstance(container, { language: 'rust', value: 'fn main() {}' });
+    await rust.ready;
+    const rustView = (rust as unknown as CodeMirrorInternals).view;
+    ensureSyntaxTree(rustView.state, rustView.state.doc.length, 5000);
+    rustView.dispatch({ selection: EditorSelection.cursor('fn main() {'.length) });
+    expect(pressKey(rust, { key: 'Enter', code: 'Enter', keyCode: 13 })).toBe(true);
+    expect(rust.getValue()).toBe('fn main() {\n    \n}');
+    expect(rustView.state.selection.main.head).toBe('fn main() {\n    '.length);
+    rust.destroy();
+
+    // Python：4 空格自动缩进
+    const py = new CodeMirrorInstance(container, { language: 'python', value: 'def main():' });
+    await py.ready;
+    const pyView = (py as unknown as CodeMirrorInternals).view;
+    ensureSyntaxTree(pyView.state, pyView.state.doc.length, 5000);
+    pyView.dispatch({ selection: EditorSelection.cursor('def main():'.length) });
+    expect(pressKey(py, { key: 'Enter', code: 'Enter', keyCode: 13 })).toBe(true);
+    expect(py.getValue()).toBe('def main():\n    ');
+    py.destroy();
+
+    // Node/JS：2 空格 + 成对花括号回车展开
+    const js = new CodeMirrorInstance(container, { language: 'node', value: 'function f() {}' });
+    await js.ready;
+    const jsView = (js as unknown as CodeMirrorInternals).view;
+    ensureSyntaxTree(jsView.state, jsView.state.doc.length, 5000);
+    jsView.dispatch({ selection: EditorSelection.cursor('function f() {'.length) });
+    expect(pressKey(js, { key: 'Enter', code: 'Enter', keyCode: 13 })).toBe(true);
+    expect(js.getValue()).toBe('function f() {\n  \n}');
+    js.destroy();
+  });
+
+  it('支持 Tab / Shift-Tab 单行与多行缩进，并随语言和内容更新缩进单元', async () => {
+    const inst = new CodeMirrorInstance(container, {
+      language: 'rust',
+      value: 'let a = 1;\nlet b = 2;',
+    });
+    await inst.ready;
+    const { view } = inst as unknown as CodeMirrorInternals;
+    expect(view.state.facet(indentUnit)).toBe('    ');
+
+    // 全选多行 Tab / Shift-Tab
+    view.dispatch({ selection: EditorSelection.range(0, view.state.doc.length) });
+    expect(pressKey(inst, { key: 'Tab', code: 'Tab', keyCode: 9 })).toBe(true);
+    expect(inst.getValue()).toBe('    let a = 1;\n    let b = 2;');
+
+    expect(pressKey(inst, { key: 'Tab', code: 'Tab', keyCode: 9, shiftKey: true })).toBe(true);
+    expect(inst.getValue()).toBe('let a = 1;\nlet b = 2;');
+
+    // 切换语言到 node（2 空格）
+    await inst.setLanguage('node');
+    expect(view.state.facet(indentUnit)).toBe('  ');
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    expect(pressKey(inst, { key: 'Tab', code: 'Tab', keyCode: 9 })).toBe(true);
+    expect(inst.getValue()).toBe('  let a = 1;\nlet b = 2;');
+
+    // setValue 载入 Tab 缩进代码后，自动切换为 Tab 单元
+    inst.setValue('func main() {\n\tfmt.Println(1)\n}');
+    await inst.setLanguage('go');
+    expect(view.state.facet(indentUnit)).toBe('\t');
+    view.dispatch({ selection: EditorSelection.cursor('func main() {\n\t'.length) });
+    expect(pressKey(inst, { key: 'Tab', code: 'Tab', keyCode: 9 })).toBe(true);
+    expect(inst.getValue()).toBe('func main() {\n\t\tfmt.Println(1)\n}');
+    expect(pressKey(inst, { key: 'Tab', code: 'Tab', keyCode: 9, shiftKey: true })).toBe(true);
+    expect(inst.getValue()).toBe('func main() {\n\tfmt.Println(1)\n}');
+
+    inst.destroy();
   });
 });

@@ -4,7 +4,7 @@ import {
   closeBracketsKeymap,
   completionKeymap,
 } from '@codemirror/autocomplete';
-import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
+import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
 import {
   bracketMatching,
   codeFolding,
@@ -12,6 +12,7 @@ import {
   foldGutter,
   foldKeymap,
   indentOnInput,
+  indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
 import { lintKeymap } from '@codemirror/lint';
@@ -74,6 +75,7 @@ const basicSetup: Extension[] = [
     ...foldKeymap,
     ...completionKeymap,
     ...lintKeymap,
+    indentWithTab,
   ]),
   codeFolding(),
 ];
@@ -100,6 +102,51 @@ export interface EditorOptions {
 
 type Language = 'go' | 'python' | 'rust' | 'javascript' | 'typescript' | 'sql';
 type LanguageExtension = (schema: SqlSchema) => Extension;
+
+const TWO_SPACE_LANGS = new Set<Language>(['javascript', 'typescript']);
+
+/**
+ * 推断当前代码块的缩进单元（`'\t'`、`'  '` 或 `'    '`）：
+ * 优先尊重已有代码风格，空白或无层级增量时按语言惯例回退（JS/TS 为 2 空格，其余为 4 空格）。
+ */
+export function detectIndentUnit(text: string, language: string): string {
+  const normalized = normalizeLanguage(language);
+  const lines = text.split('\n');
+  let tabLines = 0;
+  let spaceLines = 0;
+  let twoSteps = 0;
+  let fourSteps = 0;
+  let minEvenIndent = Number.POSITIVE_INFINITY;
+  let prevIndent: number | null = null;
+
+  for (const line of lines) {
+    if (!/\S/.test(line)) continue;
+    if (line.startsWith('\t')) {
+      tabLines++;
+      prevIndent = null;
+      continue;
+    }
+    const leadingSpaces = /^ +/.exec(line)?.[0].length ?? 0;
+    if (leadingSpaces > 0 && line[leadingSpaces] === '*') continue;
+    if (leadingSpaces >= 2) {
+      spaceLines++;
+      if (leadingSpaces % 2 === 0 && leadingSpaces < minEvenIndent) {
+        minEvenIndent = leadingSpaces;
+      }
+    }
+    if (prevIndent !== null && leadingSpaces > prevIndent) {
+      const diff = leadingSpaces - prevIndent;
+      if (diff === 2) twoSteps++;
+      else if (diff === 4) fourSteps++;
+    }
+    prevIndent = leadingSpaces;
+  }
+
+  if (tabLines > 0 && tabLines >= spaceLines) return '\t';
+  if (twoSteps > 0 || fourSteps > 0) return twoSteps >= fourSteps ? '  ' : '    ';
+  if (minEvenIndent < Number.POSITIVE_INFINITY && minEvenIndent % 4 === 2) return '  ';
+  return TWO_SPACE_LANGS.has(normalized) ? '  ' : '    ';
+}
 
 function normalizeLanguage(lang: string): Language {
   switch (lang.toLowerCase()) {
@@ -147,6 +194,7 @@ export class CodeMirrorInstance {
   private view: EditorView;
   private themeCompartment = new Compartment();
   private languageCompartment = new Compartment();
+  private indentCompartment = new Compartment();
   private vimCompartment = new Compartment();
   private vimEnabled = false;
   private vimRequest = 0;
@@ -162,6 +210,8 @@ export class CodeMirrorInstance {
     private readonly onDestroy?: () => void,
   ) {
     const theme: ThemeName = options.theme ?? 'light';
+    const initialLanguage = options.language ?? 'sql';
+    this.language = normalizeLanguage(initialLanguage);
     this.schema = options.schema ?? { tables: [] };
 
     this.view = new EditorView({
@@ -190,6 +240,9 @@ export class CodeMirrorInstance {
           // vim 必须在 keymap 最前（@replit/codemirror-vim 仓库要求）
           this.vimCompartment.of([]),
           this.themeCompartment.of(themeExtension(theme)),
+          this.indentCompartment.of(
+            indentUnit.of(detectIndentUnit(options.value ?? '', this.language)),
+          ),
           this.languageCompartment.of([]),
           EditorView.updateListener.of((v) => {
             if (v.docChanged) {
@@ -203,7 +256,7 @@ export class CodeMirrorInstance {
 
     this.onVimModeChange = options.onVimModeChange;
     this.ready = Promise.all([
-      this.setLanguage(options.language ?? 'sql'),
+      this.setLanguage(initialLanguage),
       this.setVim(options.vim ?? false),
     ]).then(() => {
       if (!this.destroyed) options.onReady?.();
@@ -219,6 +272,9 @@ export class CodeMirrorInstance {
   setValue(s: string): void {
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: s },
+      effects: this.indentCompartment.reconfigure(
+        indentUnit.of(detectIndentUnit(s, this.language)),
+      ),
     });
   }
 
@@ -260,6 +316,11 @@ export class CodeMirrorInstance {
     this.language = normalizeLanguage(lang);
     const language = this.language;
     const request = ++this.languageRequest;
+    this.view.dispatch({
+      effects: this.indentCompartment.reconfigure(
+        indentUnit.of(detectIndentUnit(this.getValue(), language)),
+      ),
+    });
     try {
       const extension = await loadLanguage(language);
       if (this.destroyed || request !== this.languageRequest) return;
