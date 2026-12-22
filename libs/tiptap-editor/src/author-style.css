@@ -432,14 +432,6 @@
   box-shadow: none;
 }
 
-/* 可运行代码块：左侧陶土细线标示（与引用同一语言），叠在外框之内。
-   code 的 class 只带语言名，按运行按钮是否存在来识别。 */
-.tiptap-codeblock:has(> .tiptap-codeblock-toolbar .tiptap-codeblock-run) {
-  box-shadow:
-    inset 2px 0 0 var(--color-clay),
-    inset 0 0 0 var(--hairline) var(--color-hairline);
-}
-
 .tiptap-codeblock-toolbar {
   display: flex;
   align-items: center;
