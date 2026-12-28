@@ -3,7 +3,7 @@
 //! 使用 pulldown-cmark 解析 Markdown，两遍遍历事件：
 //! - 第一遍收集标题与脚注引用顺序，生成目录 HTML 与脚注编号表；
 //! - 第二遍产出正文 HTML：可信的高亮代码块、KaTeX 公式与 Mermaid SVG 先存入带随机 nonce
-//!   的占位表（[`OpaqueBlocks`]），正文经 `/uploads/` blur-up 与表格容器后处理后统一走
+//!   的占位表（`OpaqueBlocks`），正文经 `/uploads/` blur-up 与表格容器后处理后统一走
 //!   `clean_html` 消毒，最后单遍上下文安全替换回正文。
 
 mod code_block;
