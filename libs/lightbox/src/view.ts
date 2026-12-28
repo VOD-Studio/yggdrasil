@@ -151,7 +151,8 @@ export function applyView(s: LightboxState, animate: boolean): void {
     window.innerHeight,
   );
   s.view.user = user;
-  s.media.style.transition = animate && !s.reduced ? 'transform 180ms ease-out' : 'none';
+  const nextTransition = animate && !s.reduced ? 'transform 180ms ease-out' : 'none';
+  if (s.media.style.transition !== nextTransition) s.media.style.transition = nextTransition;
   s.media.style.transform = viewTransformCss(
     user,
     s.view.deg,
@@ -165,7 +166,10 @@ export function applyView(s: LightboxState, animate: boolean): void {
   s.target = fit;
   s.baseW = layoutW;
   s.baseH = layoutH;
-  s.media.classList.toggle('is-zoomed', s.view.scale > 1);
+  const zoomed = s.view.scale > 1;
+  if (s.media.classList.contains('is-zoomed') !== zoomed) {
+    s.media.classList.toggle('is-zoomed', zoomed);
+  }
   syncZoomControls(s);
 }
 
@@ -198,9 +202,22 @@ export function ensureNormalized(s: LightboxState): void {
 // 任何指针/键盘活动唤醒。
 export function pokeToolbar(s: LightboxState): void {
   if (s.closing) return;
-  s.overlay.classList.remove('is-idle');
+  const isIdle = s.overlay.classList.contains('is-idle');
+  const now = performance.now();
+  // 工具栏已显示且距上次重置不足 250ms 时跳过重复定时器重建，避免高频 pointermove 抖动。
+  if (
+    !isIdle &&
+    s.idleTimer !== undefined &&
+    s.lastPokeAt !== undefined &&
+    now - s.lastPokeAt < 250
+  ) {
+    return;
+  }
+  s.lastPokeAt = now;
+  if (isIdle) s.overlay.classList.remove('is-idle');
   s.scope.clearTimeout(s.idleTimer);
   s.idleTimer = s.scope.timeout((): void => {
+    s.idleTimer = undefined;
     if (s.scope.disposed || s.chromeHover || s.gesture || s.view.scale <= 1) return;
     // Tab 停在栏内按钮上时不能淡出，否则焦点落在看不见的控件上。
     if (s.overlay.querySelector(':focus-visible')) return;

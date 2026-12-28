@@ -26,6 +26,56 @@ export function errorTextOf(node: HTMLElement): string {
 // Only unfinished requests need removal tracking. One observer serves all thumbnails.
 const pendingLoads = new Map<Element, () => void>();
 let removalObserver: MutationObserver | null = null;
+const lazyCallbacks = new Map<Element, () => void>();
+let sharedLazyObserver: IntersectionObserver | null = null;
+let sharedLazyCtor: typeof IntersectionObserver | null = null;
+
+function observeLazy(container: Element, onEnter: () => void): void {
+  if (typeof window.IntersectionObserver !== 'function') {
+    onEnter();
+    return;
+  }
+  if (sharedLazyObserver && sharedLazyCtor !== window.IntersectionObserver) {
+    sharedLazyObserver.disconnect();
+    sharedLazyObserver = null;
+    lazyCallbacks.clear();
+  }
+  lazyCallbacks.set(container, onEnter);
+  if (!sharedLazyObserver) {
+    sharedLazyCtor = window.IntersectionObserver;
+    sharedLazyObserver = new window.IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          if (entry.target) {
+            const cb = lazyCallbacks.get(entry.target);
+            if (cb) {
+              unobserveLazy(entry.target);
+              cb();
+            }
+          } else {
+            for (const [node, cb] of [...lazyCallbacks]) {
+              unobserveLazy(node);
+              cb();
+            }
+          }
+        }
+      },
+      { rootMargin: '200px' },
+    );
+  }
+  sharedLazyObserver.observe(container);
+}
+
+function unobserveLazy(container: Element): void {
+  if (!lazyCallbacks.delete(container)) return;
+  sharedLazyObserver?.unobserve(container);
+  if (lazyCallbacks.size === 0) {
+    sharedLazyObserver?.disconnect();
+    sharedLazyObserver = null;
+    sharedLazyCtor = null;
+  }
+}
 
 function trackRemoval(container: Element, cleanup: () => void): void {
   pendingLoads.set(container, cleanup);
@@ -56,12 +106,11 @@ export function initLazyLoad(container: Element): void {
   container.setAttribute('data-blur-init', 'true');
 
   const scope = new ResourceScope();
-  let io: IntersectionObserver | null = null;
   let retryCount = 0;
   let retryTimer: number | undefined;
   const cleanup = (): void => {
     scope.dispose();
-    io?.disconnect();
+    unobserveLazy(container);
     stopTracking(container);
     // A keyed SPA node may be detached and mounted again. It must be able to resume.
     if (!container.isConnected) container.removeAttribute('data-blur-init');
@@ -129,22 +178,9 @@ export function initLazyLoad(container: Element): void {
       return;
     }
     if (!fullImg.getAttribute('src')) fullImg.src = fullSrc;
-    io?.unobserve(container);
+    unobserveLazy(container);
   };
-  if ('IntersectionObserver' in window) {
-    io = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          adoptOrStart();
-        }
-      },
-      { rootMargin: '200px' },
-    );
-    io.observe(container);
-  } else {
-    adoptOrStart();
-  }
+  observeLazy(container, adoptOrStart);
 }
 
 // ============ 图像收集 ============

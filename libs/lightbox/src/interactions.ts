@@ -229,14 +229,42 @@ export function bindInteractions(s: LightboxState, actions: LightboxActions): ()
   };
   scope.listen(window, 'resize', resizeHandler);
 
+  let moveFrame = 0;
+  const flushMove = (): void => {
+    moveFrame = 0;
+    flushPointerGesture(s);
+  };
+  const scheduleMove = (): void => {
+    if (!moveFrame) moveFrame = requestAnimationFrame(flushMove);
+  };
+  const cancelMove = (): void => {
+    if (moveFrame) {
+      cancelAnimationFrame(moveFrame);
+      moveFrame = 0;
+    }
+  };
+
   // ---- 指针手势（鼠标/触控统一 Pointer Events；img CSS 为 touch-action:none）----
   scope.listen(s.media, 'dragstart', (ev: Event): void => {
     ev.preventDefault();
   });
   scope.listen(s.media, 'pointerdown', (ev: PointerEvent) => onPointerDown(s, ev));
-  scope.listen(s.media, 'pointermove', (ev: PointerEvent) => onPointerMove(s, ev));
-  scope.listen(s.media, 'pointerup', (ev: PointerEvent) => onPointerUp(s, actions, ev));
-  scope.listen(s.media, 'pointercancel', (ev: PointerEvent) => onPointerUp(s, actions, ev));
+  scope.listen(s.media, 'pointermove', (ev: PointerEvent) => {
+    if (!s?.gesture || !s.pointers.has(ev.pointerId)) return;
+    s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    scheduleMove();
+  });
+  scope.listen(s.media, 'pointerup', (ev: PointerEvent) => {
+    if (moveFrame) {
+      cancelMove();
+      flushPointerGesture(s);
+    }
+    onPointerUp(s, actions, ev);
+  });
+  scope.listen(s.media, 'pointercancel', (ev: PointerEvent) => {
+    cancelMove();
+    onPointerUp(s, actions, ev);
+  });
 
   // 工具栏空闲自动隐藏：overlay 上任何指针活动唤醒
   scope.listen(s.overlay, 'pointermove', (): void => {
@@ -265,6 +293,7 @@ export function bindInteractions(s: LightboxState, actions: LightboxActions): ()
     });
   }
   return () => {
+    cancelMove();
     scope.dispose();
     s.scope.clearTimeout(s.idleTimer);
     s.pointers.clear();
@@ -324,9 +353,8 @@ function onPointerDown(s: LightboxState, ev: PointerEvent): void {
   }
 }
 
-function onPointerMove(s: LightboxState, ev: PointerEvent): void {
-  if (!s?.gesture || !s.pointers.has(ev.pointerId)) return;
-  s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+function flushPointerGesture(s: LightboxState): void {
+  if (!s?.gesture || s.closing) return;
   const g = s.gesture;
 
   if (g.mode === 'pinch') {
@@ -348,19 +376,21 @@ function onPointerMove(s: LightboxState, ev: PointerEvent): void {
     applyView(s, false);
     return;
   }
-  if (g.pointerId !== ev.pointerId) return;
+
+  const pt = s.pointers.get(g.pointerId);
+  if (!pt) return;
 
   if (g.mode === 'pan') {
-    s.view.user = panBy(g.startUser, ev.clientX - g.startX, ev.clientY - g.startY);
+    s.view.user = panBy(g.startUser, pt.x - g.startX, pt.y - g.startY);
     applyView(s, false);
     return;
   }
 
   // dragclose：图跟手指竖直移动，遮罩按行程淡出（120px 到位）
-  const dy = ev.clientY - g.startY;
+  const dy = pt.y - g.startY;
   g.dy = dy;
   const { m0 } = baseGeometry(s);
-  s.media.style.transition = 'none';
+  if (s.media.style.transition !== 'none') s.media.style.transition = 'none';
   s.media.style.transform = matToCss(matMultiply(matTranslate(0, dy), m0));
   const progress = Math.min(Math.abs(dy) / DRAG_CLOSE_PX, 1);
   setFade(s, 1 - progress, 'none');

@@ -97,7 +97,7 @@ export function openLightbox(
   let galleryTimer: number | undefined;
   // 换图淡出期间（150ms）已接受、尚未落地的目标；连按方向键以它为基准，不会丢步。
   let pendingIndex: number | null = null;
-  function loadImage(src: string, onReady: () => void): void {
+  function loadImage(src: string, onReady: (sync: boolean) => void): void {
     if (!(s.media instanceof HTMLImageElement)) return;
     const img = s.media;
     imageScope.dispose();
@@ -107,7 +107,7 @@ export function openLightbox(
       if (request.disposed || s.closing || s.scope.disposed) return;
       s.naturalWidth = img.naturalWidth || img.clientWidth || 1;
       s.naturalHeight = img.naturalHeight || img.clientHeight || 1;
-      onReady();
+      onReady(false);
     };
     // error 监听绑定在单图 imageScope 上，切图时自动失效，防止旧图迟到的 error 覆盖新图。
     request.listen(
@@ -126,12 +126,11 @@ export function openLightbox(
       imageScope = new ResourceScope();
       s.naturalWidth = img.naturalWidth;
       s.naturalHeight = img.naturalHeight || img.clientHeight || 1;
-      onReady();
+      onReady(true);
     }
   }
-  // 背景与界面层淡入（一次，单调 0→1）：reflow 提交首帧 opacity:0，rAF 起过渡。
+  // 背景与界面层淡入（一次，单调 0→1）：前面 measureInset 已完成首帧布局提交，直接 rAF 起过渡。
   // 之后 start()/加载流程不再触碰这两层的 opacity，避免任何可见回退。
-  void overlay.offsetHeight;
   s.scope.frame((): void => {
     if (s.closing || s.scrollClose) return;
     setFade(s, 1, FADE_TRANSITION);
@@ -148,12 +147,12 @@ export function openLightbox(
   const unbindInteractions = bindInteractions(s, actions);
 
   // 图片加载后再做动画（naturalW/H 要等加载）
-  const start = (): void => {
+  const start = (sync = false): void => {
     if (s.closing || s.scope.disposed || s.scrollClose) return;
     const naturalW = s.naturalWidth;
     const naturalH = s.naturalHeight;
     const originRect = originRectOf(originNode);
-    s.inset = measureInset(s);
+    if (!sync) s.inset = measureInset(s);
 
     // 基准 = originRect（文章里图片的实际尺寸）。
     // img 的布局尺寸固定为 originRect，transform 的 scale 相对它缩放：
@@ -213,7 +212,7 @@ export function openLightbox(
   };
 
   if (diagram) {
-    start();
+    start(true);
   } else if (originNode.classList.contains('is-error')) {
     // 缩略图阶段已确认损坏（重试耗尽）：不再请求原图，直接错误态。
     // overlay 可 Esc/点击背景关闭，图集模式仍可左右切换离开。

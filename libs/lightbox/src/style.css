@@ -18,6 +18,7 @@
   /* overflow:hidden 裁剪超大的 absolute img，防止原图（可能数千 px）
      撑大文档可滚动区，否则会触发非预期的 scroll 事件。 */
   overflow: hidden;
+  contain: layout style size;
   color: var(--lb-fg);
   font-family: var(
     --font-sans,
@@ -60,6 +61,8 @@
   background: var(--lb-bg);
   -webkit-backdrop-filter: var(--lb-backdrop);
   backdrop-filter: var(--lb-backdrop);
+  contain: strict;
+  will-change: opacity;
   pointer-events: none;
 }
 /* 界面层：叠在图片之上，与背景同步淡入淡出。自身不接收指针，按钮各自开启。 */
@@ -67,6 +70,7 @@
   position: absolute;
   inset: 0;
   z-index: 1;
+  will-change: opacity;
   pointer-events: none;
 }
 

@@ -81,6 +81,7 @@ export interface LightboxState extends LightboxElements {
   pointers: Map<number, { x: number; y: number }>;
   gesture: GestureState | null;
   idleTimer: number | undefined;
+  lastPokeAt?: number;
   chromeHover: boolean;
   // 适配区域边距：打开、换图与视口变化时按顶栏 / 底栏实测重算，其余路径只读缓存。
   inset: Inset;
