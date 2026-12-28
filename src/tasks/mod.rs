@@ -52,25 +52,9 @@ pub mod db_cleanup;
 pub mod edge_purge;
 /// 定时清理图片磁盘缓存，避免缓存目录无限增长。
 pub mod image_cache_cleanup;
-/// 定时清理评论过期的 IP 与用户代理信息，满足隐私保护要求。
-pub mod ip_purge {
-    pub use super::db_cleanup::run_ip_purge as run_purge;
-}
 /// 运行日志保留策略裁剪（龄期 + 行数上限），每小时执行。
 pub mod log_purge;
 /// tracing 捕获日志的攒批落库 writer（capture mpsc → logs 表）。
 pub mod log_writer;
-/// 定时物理删除无引用的孤儿素材（评论区匿名传图的主要回收手段）。
-pub mod orphan_asset_purge {
-    pub use super::db_cleanup::run_orphan_asset_purge as run_purge;
-}
-/// 定时清理回收站中超过保留期的已删除文章。
-pub mod post_purge {
-    pub use super::db_cleanup::run_post_purge as run_purge;
-}
-/// 定时删除已过期会话，避免 `sessions` 表无限增长。
-pub mod session_cleanup {
-    pub use super::db_cleanup::run_session_cleanup as run_cleanup;
-}
 /// sysinfo 主机指标（CPU/内存/磁盘）后台采样，server function 只读快照。
 pub mod sysinfo_sampler;

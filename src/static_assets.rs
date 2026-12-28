@@ -87,187 +87,177 @@ pub fn url(path: &'static str) -> String {
     }
 }
 
-pub use server::{is_current, versions_json};
-pub(crate) use server::{load_release, read_previous_versions};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
+use std::time::SystemTime;
 
-use server::version;
+use serde::Deserialize;
+use sha2::Digest;
 
-mod server {
-    use std::collections::HashMap;
-    use std::path::Path;
-    use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
-    use std::time::SystemTime;
+#[derive(Deserialize)]
+struct Manifest {
+    format_version: Option<u32>,
+    #[serde(default)]
+    assets: Vec<ManifestAsset>,
+}
 
-    use sha2::Digest;
-
-    use super::ALL;
-
-    use serde::Deserialize;
-
-    #[derive(Deserialize)]
-    struct Manifest {
-        format_version: Option<u32>,
-        #[serde(default)]
-        assets: Vec<ManifestAsset>,
-    }
-
-    impl Manifest {
-        fn read(root: &Path) -> Result<Option<Self>, String> {
-            match std::fs::read(root.join("release-manifest.json")) {
-                Ok(bytes) => serde_json::from_slice(&bytes)
-                    .map(Some)
-                    .map_err(|error| error.to_string()),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-                Err(error) => Err(error.to_string()),
-            }
-        }
-
-        fn assets_by_path(&self) -> HashMap<&str, &ManifestAsset> {
-            self.assets
-                .iter()
-                .map(|entry| (entry.path.as_str(), entry))
-                .collect()
+impl Manifest {
+    fn read(root: &Path) -> Result<Option<Self>, String> {
+        match std::fs::read(root.join("release-manifest.json")) {
+            Ok(bytes) => serde_json::from_slice(&bytes)
+                .map(Some)
+                .map_err(|error| error.to_string()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.to_string()),
         }
     }
 
-    #[derive(Deserialize)]
-    struct ManifestAsset {
-        path: String,
-        sha256: String,
-        bytes: u64,
-    }
-
-    struct ReleaseAssets {
-        versions: HashMap<&'static str, String>,
-        json: String,
-    }
-
-    static RELEASE: OnceLock<ReleaseAssets> = OnceLock::new();
-
-    /// 从上一发布清单读取允许回退的固定路径及其内容版本。
-    pub(crate) fn read_previous_versions(
-        root: &Path,
-    ) -> Result<Option<HashMap<&'static str, String>>, String> {
-        let Some(manifest) = Manifest::read(root)? else {
-            return Ok(None);
-        };
-        if manifest.format_version != Some(2) {
-            return Ok(None);
-        }
-        let entries = manifest.assets_by_path();
-        Ok(Some(
-            ALL.iter()
-                .copied()
-                .filter_map(|path| {
-                    let hash = entries.get(path)?.sha256.get(..16)?;
-                    hash.bytes()
-                        .all(|byte| byte.is_ascii_hexdigit())
-                        .then(|| (path, hash.to_owned()))
-                })
-                .collect(),
-        ))
-    }
-
-    pub(crate) fn load_release(root: &Path) -> Result<(), String> {
-        for path in [super::STYLE_CSS, super::ADMIN_CSS, super::PUBLIC_JS] {
-            if !root.join(path.trim_start_matches('/')).is_file() {
-                return Err(format!("缺少 {path}，开发环境请先运行 make build-assets"));
-            }
-        }
-        let Some(manifest) = Manifest::read(root)? else {
-            return Ok(());
-        };
-        if manifest.format_version != Some(2) {
-            return Err("无法识别发布清单版本".into());
-        }
-        let entries = manifest.assets_by_path();
-        let mut versions = HashMap::with_capacity(ALL.len());
-        for &path in ALL {
-            let entry = entries
-                .get(path)
-                .ok_or_else(|| format!("发布清单缺少 {path}"))?;
-            let metadata = root
-                .join(path.trim_start_matches('/'))
-                .metadata()
-                .map_err(|error| format!("{path}：{error}"))?;
-            if !metadata.is_file()
-                || metadata.len() != entry.bytes
-                || entry.sha256.len() != 64
-                || !entry
-                    .sha256
-                    .bytes()
-                    .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-            {
-                return Err(format!("资源与发布清单不匹配：{path}"));
-            }
-            versions.insert(path, entry.sha256[..16].to_owned());
-        }
-        let json = versions_table(|path| versions.get(path).cloned());
-        let _ = RELEASE.set(ReleaseAssets { versions, json });
-        Ok(())
-    }
-
-    struct Hashed {
-        modified: SystemTime,
-        len: u64,
-        version: String,
-    }
-
-    static CACHE: LazyLock<Mutex<HashMap<&'static str, Hashed>>> =
-        LazyLock::new(|| Mutex::new(HashMap::new()));
-
-    /// 当前文件内容的版本号：SHA-256 前 8 字节的十六进制。不在 [`ALL`] 里或文件不存在时为 None。
-    pub(super) fn version(path: &str) -> Option<String> {
-        if let Some(release) = RELEASE.get() {
-            return release.versions.get(path).cloned();
-        }
-        let path = *ALL.iter().find(|known| **known == path)?;
-        let file = crate::startup::site_root().join(path.trim_start_matches('/'));
-        let meta = std::fs::metadata(&file).ok()?;
-        let (modified, len) = (meta.modified().ok()?, meta.len());
-        {
-            let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(hashed) = cache.get(path) {
-                if hashed.modified == modified && hashed.len == len {
-                    return Some(hashed.version.clone());
-                }
-            }
-        }
-        let bytes = std::fs::read(&file).ok()?;
-        let version = hex::encode(&sha2::Sha256::digest(&bytes)[..8]);
-        CACHE.lock().unwrap_or_else(PoisonError::into_inner).insert(
-            path,
-            Hashed {
-                modified,
-                len,
-                version: version.clone(),
-            },
-        );
-        Some(version)
-    }
-
-    /// 请求的 `v` 参数是否等于该资源当前的版本号。
-    pub fn is_current(path: &str, query: Option<&str>) -> bool {
-        let Some(requested) = super::requested_version(query) else {
-            return false;
-        };
-        version(path).is_some_and(|current| current == requested)
-    }
-
-    /// 版本表 JSON（`{"/style.css":"…",…}`），只含存在的文件。路径与摘要都不含需转义的字符。
-    pub fn versions_json() -> String {
-        RELEASE
-            .get()
-            .map_or_else(|| versions_table(version), |release| release.json.clone())
-    }
-
-    fn versions_table(get_version: impl Fn(&str) -> Option<String>) -> String {
-        let entries: Vec<String> = ALL
+    fn assets_by_path(&self) -> HashMap<&str, &ManifestAsset> {
+        self.assets
             .iter()
-            .filter_map(|path| get_version(path).map(|version| format!("\"{path}\":\"{version}\"")))
-            .collect();
-        format!("{{{}}}", entries.join(","))
+            .map(|entry| (entry.path.as_str(), entry))
+            .collect()
     }
+}
+
+#[derive(Deserialize)]
+struct ManifestAsset {
+    path: String,
+    sha256: String,
+    bytes: u64,
+}
+
+struct ReleaseAssets {
+    versions: HashMap<&'static str, String>,
+    json: String,
+}
+
+static RELEASE: OnceLock<ReleaseAssets> = OnceLock::new();
+
+/// 从上一发布清单读取允许回退的固定路径及其内容版本。
+pub(crate) fn read_previous_versions(
+    root: &Path,
+) -> Result<Option<HashMap<&'static str, String>>, String> {
+    let Some(manifest) = Manifest::read(root)? else {
+        return Ok(None);
+    };
+    if manifest.format_version != Some(2) {
+        return Ok(None);
+    }
+    let entries = manifest.assets_by_path();
+    Ok(Some(
+        ALL.iter()
+            .copied()
+            .filter_map(|path| {
+                let hash = entries.get(path)?.sha256.get(..16)?;
+                hash.bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+                    .then(|| (path, hash.to_owned()))
+            })
+            .collect(),
+    ))
+}
+
+pub(crate) fn load_release(root: &Path) -> Result<(), String> {
+    for path in [STYLE_CSS, ADMIN_CSS, PUBLIC_JS] {
+        if !root.join(path.trim_start_matches('/')).is_file() {
+            return Err(format!("缺少 {path}，开发环境请先运行 make build-assets"));
+        }
+    }
+    let Some(manifest) = Manifest::read(root)? else {
+        return Ok(());
+    };
+    if manifest.format_version != Some(2) {
+        return Err("无法识别发布清单版本".into());
+    }
+    let entries = manifest.assets_by_path();
+    let mut versions = HashMap::with_capacity(ALL.len());
+    for &path in ALL {
+        let entry = entries
+            .get(path)
+            .ok_or_else(|| format!("发布清单缺少 {path}"))?;
+        let metadata = root
+            .join(path.trim_start_matches('/'))
+            .metadata()
+            .map_err(|error| format!("{path}：{error}"))?;
+        if !metadata.is_file()
+            || metadata.len() != entry.bytes
+            || entry.sha256.len() != 64
+            || !entry
+                .sha256
+                .bytes()
+                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+        {
+            return Err(format!("资源与发布清单不匹配：{path}"));
+        }
+        versions.insert(path, entry.sha256[..16].to_owned());
+    }
+    let json = versions_table(|path| versions.get(path).cloned());
+    let _ = RELEASE.set(ReleaseAssets { versions, json });
+    Ok(())
+}
+
+struct Hashed {
+    modified: SystemTime,
+    len: u64,
+    version: String,
+}
+
+static CACHE: LazyLock<Mutex<HashMap<&'static str, Hashed>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// 当前文件内容的版本号：SHA-256 前 8 字节的十六进制。不在 [`ALL`] 里或文件不存在时为 None。
+fn version(path: &str) -> Option<String> {
+    if let Some(release) = RELEASE.get() {
+        return release.versions.get(path).cloned();
+    }
+    let path = *ALL.iter().find(|known| **known == path)?;
+    let file = crate::startup::site_root().join(path.trim_start_matches('/'));
+    let meta = std::fs::metadata(&file).ok()?;
+    let (modified, len) = (meta.modified().ok()?, meta.len());
+    {
+        let cache = CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(hashed) = cache.get(path) {
+            if hashed.modified == modified && hashed.len == len {
+                return Some(hashed.version.clone());
+            }
+        }
+    }
+    let bytes = std::fs::read(&file).ok()?;
+    let version = hex::encode(&sha2::Sha256::digest(&bytes)[..8]);
+    CACHE.lock().unwrap_or_else(PoisonError::into_inner).insert(
+        path,
+        Hashed {
+            modified,
+            len,
+            version: version.clone(),
+        },
+    );
+    Some(version)
+}
+
+/// 请求的 `v` 参数是否等于该资源当前的版本号。
+pub fn is_current(path: &str, query: Option<&str>) -> bool {
+    let Some(requested) = requested_version(query) else {
+        return false;
+    };
+    version(path).is_some_and(|current| current == requested)
+}
+
+/// 版本表 JSON（`{"/style.css":"…",…}`），只含存在的文件。路径与摘要都不含需转义的字符。
+pub fn versions_json() -> String {
+    RELEASE
+        .get()
+        .map_or_else(|| versions_table(version), |release| release.json.clone())
+}
+
+fn versions_table(get_version: impl Fn(&str) -> Option<String>) -> String {
+    let entries: Vec<String> = ALL
+        .iter()
+        .filter_map(|path| get_version(path).map(|version| format!("\"{path}\":\"{version}\"")))
+        .collect();
+    format!("{{{}}}", entries.join(","))
 }
 
 #[cfg(test)]

@@ -62,45 +62,30 @@ fn relative_label_inner(
     (label, absolute)
 }
 
-/// `2026.10.30` / `2026-10-30`：代替 `format("%Y{sep}%m{sep}%d")`（客户端不带 strftime 解析器）。
+/// `2026.10.30` / `2026-10-30`：代替 `format("%Y{sep}%m{sep}%d")`（避免 strftime 解析开销）。
 pub fn ymd(d: &impl Datelike, sep: char) -> String {
-    ymd_parts(d.year(), d.month(), d.day(), sep)
-}
-
-fn ymd_parts(y: i32, m: u32, d: u32, sep: char) -> String {
-    format!("{y:04}{sep}{m:02}{sep}{d:02}")
+    format!("{:04}{sep}{:02}{sep}{:02}", d.year(), d.month(), d.day())
 }
 
 /// `10.30` / `10-30`：代替 `format("%m{sep}%d")`。
 pub fn md(d: &impl Datelike, sep: char) -> String {
-    md_parts(d.month(), d.day(), sep)
-}
-
-fn md_parts(m: u32, d: u32, sep: char) -> String {
-    format!("{m:02}{sep}{d:02}")
+    format!("{:02}{sep}{:02}", d.month(), d.day())
 }
 
 /// `08:05`：代替 `format("%H:%M")`。
 pub fn hm(t: &impl Timelike) -> String {
-    hm_parts(t.hour(), t.minute())
-}
-
-fn hm_parts(h: u32, m: u32) -> String {
-    format!("{h:02}:{m:02}")
+    format!("{:02}:{:02}", t.hour(), t.minute())
 }
 
 /// `08:05:09.123`：代替 `format("%H:%M:%S%.3f")`（闰秒的纳秒值按 chrono 取模）。
 pub fn hms_millis(t: &impl Timelike) -> String {
-    hms_millis_parts(
+    let ms = t.nanosecond() % 1_000_000_000 / 1_000_000;
+    format!(
+        "{:02}:{:02}:{:02}.{ms:03}",
         t.hour(),
         t.minute(),
-        t.second(),
-        t.nanosecond() % 1_000_000_000 / 1_000_000,
+        t.second()
     )
-}
-
-fn hms_millis_parts(h: u32, m: u32, s: u32, ms: u32) -> String {
-    format!("{h:02}:{m:02}:{s:02}.{ms:03}")
 }
 
 /// 前端友好的相对时间格式化：返回相对文本，用于展示待审核评论的创建时间。

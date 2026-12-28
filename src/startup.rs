@@ -281,10 +281,10 @@ fn spawn_background_tasks_once() {
         return;
     }
 
-    use crate::tasks::{self, spawn_supervised};
-    spawn_supervised("ip_purge", tasks::ip_purge::run_purge());
-    spawn_supervised("session_cleanup", tasks::session_cleanup::run_cleanup());
-    spawn_supervised("post_purge", tasks::post_purge::run_purge());
+    use crate::tasks::{self, db_cleanup, spawn_supervised};
+    spawn_supervised("ip_purge", db_cleanup::run_ip_purge());
+    spawn_supervised("session_cleanup", db_cleanup::run_session_cleanup());
+    spawn_supervised("post_purge", db_cleanup::run_post_purge());
     spawn_supervised("backup", tasks::backup::run_scheduler());
     spawn_supervised("cache_sync", tasks::cache_sync::run());
     spawn_supervised("edge_purge", tasks::edge_purge::run());
@@ -292,7 +292,7 @@ fn spawn_background_tasks_once() {
         "image_cache_cleanup",
         tasks::image_cache_cleanup::run_cleanup(),
     );
-    spawn_supervised("orphan_asset_purge", tasks::orphan_asset_purge::run_purge());
+    spawn_supervised("orphan_asset_purge", db_cleanup::run_orphan_asset_purge());
     spawn_supervised("log_writer", tasks::log_writer::run_writer());
     spawn_supervised("log_purge", tasks::log_purge::run_purge());
     tasks::sysinfo_sampler::spawn_sampler();

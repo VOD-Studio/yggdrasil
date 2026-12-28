@@ -21,8 +21,6 @@ pub fn format_with_sources(e: &dyn std::error::Error) -> String {
 
 pub mod pool;
 
-pub mod retry;
-
 pub mod migrate;
 
 /// 串行使用共享的一次性测试数据库，避免文章夹具清理与上传测试互相干扰。

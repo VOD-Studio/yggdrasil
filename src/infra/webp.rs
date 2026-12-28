@@ -10,8 +10,6 @@
 //!
 //! 简言之：`image` 处理“除 WebP 外的图像操作”，`zenwebp` 处理“WebP 专有编解码”。
 
-use std::sync::LazyLock;
-
 /// WebP 编解码过程中可能产生的错误。
 #[derive(Debug)]
 pub enum WebpError {
@@ -31,33 +29,6 @@ impl std::fmt::Display for WebpError {
 }
 
 impl std::error::Error for WebpError {}
-
-/// WebP 有损编码配置。
-#[derive(Debug, Clone)]
-pub struct WebpConfig {
-    /// 质量系数，范围 0.0–100.0。
-    pub quality: f32,
-    /// 编码方法，范围 0–6，数值越大压缩率越高但越慢。
-    pub method: u8,
-}
-
-/// 从启动期加载的配置（[`crate::config::webp`]）读取的 WebP 全局配置。
-///
-/// 值由 main.rs 在启动时从 settings 表加载并写入 `config::WEBP_CFG`；
-/// 未设置时（如单元测试）回退默认值 quality=85.0、method=2。
-/// 修改面板值后需重启进程生效。
-pub static WEBP_CONFIG: LazyLock<WebpConfig> = LazyLock::new(|| {
-    let cfg = crate::config::webp();
-    tracing::info!(
-        "WebP config loaded from DB: quality={}, method={}",
-        cfg.quality,
-        cfg.method
-    );
-    WebpConfig {
-        quality: cfg.quality,
-        method: cfg.method as u8,
-    }
-});
 
 /// 将 `image::DynamicImage` 编码为 WebP 字节流。
 ///
@@ -172,12 +143,9 @@ mod tests {
 
     #[test]
     fn config_default_values_are_reasonable() {
-        let config = WebpConfig {
-            quality: 85.0,
-            method: 2,
-        };
+        let config = crate::models::settings::WebpSettings::default();
         assert!(config.quality >= 0.0 && config.quality <= 100.0);
-        assert!(config.method <= 6);
+        assert!((0..=6).contains(&config.method));
     }
 
     #[test]

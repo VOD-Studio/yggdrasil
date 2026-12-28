@@ -8,17 +8,11 @@ use std::collections::{HashMap, HashSet};
 
 use std::sync::LazyLock;
 
-/// 将 ASCII 短字符串原地小写化到栈缓冲区，避免每次元素/属性校验产生堆分配。
+/// 仅在存在大写字符时分配小写副本，全小写输入零分配。
 #[inline]
-fn ascii_lower_stack<'a>(s: &str, buf: &'a mut [u8; 64]) -> Cow<'a, str> {
-    let bytes = s.as_bytes();
-    if bytes.len() <= buf.len() && bytes.is_ascii() {
-        for (dst, &src) in buf[..bytes.len()].iter_mut().zip(bytes) {
-            *dst = src.to_ascii_lowercase();
-        }
-        // SAFETY: 所有字节均为 ASCII，必然是合法 UTF-8。
-        let lowered = std::str::from_utf8(&buf[..bytes.len()]).expect("ASCII 字节必为合法 UTF-8");
-        Cow::Borrowed(lowered)
+fn to_lower_cow(s: &str) -> Cow<'_, str> {
+    if s.bytes().all(|b| b.is_ascii() && !b.is_ascii_uppercase()) {
+        Cow::Borrowed(s)
     } else {
         Cow::Owned(s.to_lowercase())
     }
@@ -197,8 +191,7 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
         if scheme.bytes().any(|b| b.is_ascii_whitespace()) {
             return false;
         }
-        let mut buf = [0u8; 64];
-        let scheme_lower = ascii_lower_stack(scheme, &mut buf);
+        let scheme_lower = to_lower_cow(scheme);
         let scheme_str: &str = &scheme_lower;
         if scheme_str == "javascript" || scheme_str == "vbscript" {
             return false;
@@ -310,8 +303,7 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
 
     let element_handler = move |el: &mut lol_html::html_content::Element| {
         let raw_tag = el.tag_name();
-        let mut tag_buf = [0u8; 64];
-        let tag_lower = ascii_lower_stack(&raw_tag, &mut tag_buf);
+        let tag_lower = to_lower_cow(&raw_tag);
         let tag: &str = &tag_lower;
 
         if remove_tags.contains(tag) {
@@ -327,11 +319,10 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
         let tag_allowed = tag_attrs_map.get(tag);
         let is_input = tag == "input";
         let mut attrs_to_remove: Vec<String> = Vec::new();
-        let mut attr_buf = [0u8; 64];
 
         for attr in el.attributes() {
             let name = attr.name();
-            let name_lower = ascii_lower_stack(&name, &mut attr_buf);
+            let name_lower = to_lower_cow(&name);
             let name_str: &str = &name_lower;
             // 仅保留白名单属性；对 href/src/cite 额外校验 URL 安全性。
             let is_allowed = generic_attrs.contains(name_str)
@@ -398,8 +389,43 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
     })
 }
 
+/// KaTeX 数学公式服务端渲染产出的共享白名单属性（正文与评论共用）。
+const KATEX_TAG_ATTRS: &[(&str, &[&str])] = &[
+    // span 的 style 用于公式元素垂直对齐与定位。
+    ("span", &["style"]),
+    // KaTeX SVG 矢量图（根号 / 矩阵竖线 / 括号 / 箭头等）必备属性。
+    (
+        "svg",
+        &[
+            "xmlns",
+            "width",
+            "height",
+            "viewbox",
+            "preserveaspectratio",
+            "style",
+        ],
+    ),
+    ("path", &["d"]),
+];
+
 /// 文章正文策略：允许较完整的标签，外链添加 `noopener noreferrer`。
 static ARTICLE_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
+    let mut extra: Vec<(&'static str, &'static [&'static str])> = vec![
+        ("img", &["data-src", "style"]),
+        // input 仅放行 checkbox 必备属性；type 的具体取值由 element_handler 强校验为 checkbox。
+        ("input", &["type", "checked", "disabled"]),
+        // pre 上的可运行代码块标记：data-runnable / data-lang / data-overrides / data-source。
+        (
+            "pre",
+            &[
+                "data-runnable",
+                "data-lang",
+                "data-overrides",
+                "data-source",
+            ],
+        ),
+    ];
+    extra.extend_from_slice(KATEX_TAG_ATTRS);
     SanitizerConfig::with_attrs(
         &DEFAULT_ALLOWED_TAGS,
         &[
@@ -410,45 +436,8 @@ static ARTICLE_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
             "id",
             "role",
             "accesskey",
-            "title",
         ],
-        &[
-            ("a", &["class", "aria-hidden", "aria-label"]),
-            ("img", &["data-src", "class", "style"]),
-            // input 仅放行 checkbox 必备属性;type 的具体取值由 element_handler 强校验为 checkbox。
-            ("input", &["type", "checked", "disabled"]),
-            // pre 上的可运行代码块标记：data-runnable / data-lang / data-overrides / data-source。
-            // data-overrides / data-source 是 markdown 渲染时 HTML 转义后的内容（见 markdown.rs），不含未转义引号。
-            (
-                "pre",
-                &[
-                    "data-runnable",
-                    "data-lang",
-                    "data-overrides",
-                    "data-source",
-                ],
-            ),
-            ("span", &["class", "style"]),
-            // KaTeX 数学公式 SSR 渲染生成的 SVG 矢量图 (根号 / 矩阵竖线 / 括号 / 箭头等) 必备属性
-            (
-                "svg",
-                &[
-                    "xmlns",
-                    "width",
-                    "height",
-                    "viewbox",
-                    "preserveaspectratio",
-                    "style",
-                ],
-            ),
-            ("path", &["d"]),
-            ("h1", &["id", "class"]),
-            ("h2", &["id", "class"]),
-            ("h3", &["id", "class"]),
-            ("h4", &["id", "class"]),
-            ("h5", &["id", "class"]),
-            ("h6", &["id", "class"]),
-        ],
+        &extra,
         "noopener noreferrer",
     )
 });
@@ -457,33 +446,8 @@ static ARTICLE_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
 static COMMENT_CONFIG: LazyLock<SanitizerConfig> = LazyLock::new(|| {
     SanitizerConfig::with_attrs(
         &COMMENT_ALLOWED_TAGS,
-        &[
-            "class",
-            "title",
-            "aria-hidden",
-            "aria-label",
-            "role",
-            "accesskey",
-        ],
-        &[
-            ("a", &["class", "aria-hidden", "aria-label"]),
-            // span 的 style：KaTeX 服务端渲染产出的内联 style（元素垂直对齐/定位）
-            // 需保留，否则公式排版错位。与文章正文策略对齐。
-            ("span", &["class", "style"]),
-            // KaTeX 数学公式 SSR 渲染生成的 SVG 矢量图 (根号 / 矩阵竖线 / 括号 / 箭头等) 必备属性
-            (
-                "svg",
-                &[
-                    "xmlns",
-                    "width",
-                    "height",
-                    "viewbox",
-                    "preserveaspectratio",
-                    "style",
-                ],
-            ),
-            ("path", &["d"]),
-        ],
+        &["class", "aria-hidden", "aria-label", "role", "accesskey"],
+        KATEX_TAG_ATTRS,
         "nofollow noopener",
     )
 });

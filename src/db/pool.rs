@@ -12,8 +12,22 @@ use std::time::Duration;
 
 use crate::utils::server::parse_migrate_startup_timeout;
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
-use tokio_postgres::config::Host;
-use tokio_postgres::{Config, NoTls};
+use tokio_postgres::NoTls;
+
+/// 退避基准间隔（首次重试前的等待约为 base，随后翻倍）。
+const BASE_BACKOFF: Duration = Duration::from_millis(200);
+/// 最大重试次数（不含首次尝试）。
+const MAX_RETRIES: u32 = 3;
+
+/// 计算第 `attempt` 次重试（attempt 从 0 开始）前的等待时长：base * 2^attempt + [0, base) jitter。
+fn backoff_for(attempt: u32, jitter_ratio: f64) -> Duration {
+    debug_assert!((0.0..=1.0).contains(&jitter_ratio));
+    let exp = u32::checked_shl(1, attempt).unwrap_or(1 << 30);
+    let base_ms = BASE_BACKOFF.as_millis() as u64;
+    let core = base_ms.saturating_mul(exp as u64);
+    let jitter = (base_ms as f64 * jitter_ratio) as u64;
+    Duration::from_millis(core.saturating_add(jitter))
+}
 
 /// 解析 `DATABASE_URL` 并注入 `statement_timeout`，返回配置好的 `tokio_postgres::Config`。
 ///
@@ -113,7 +127,7 @@ pub async fn get_conn() -> Result<deadpool_postgres::Object, deadpool_postgres::
     use rand::TryRng;
 
     let mut last_err = None;
-    for attempt in 0..=crate::db::retry::MAX_RETRIES {
+    for attempt in 0..=MAX_RETRIES {
         match DB_POOL.get().await {
             Ok(conn) => return Ok(conn),
             Err(e) => {
@@ -121,14 +135,14 @@ pub async fn get_conn() -> Result<deadpool_postgres::Object, deadpool_postgres::
                 // Backend/Postgres（DB 不可达）才退避重试。
                 let is_timeout = matches!(e, deadpool_postgres::PoolError::Timeout(_));
                 last_err = Some(e);
-                if !is_timeout && attempt < crate::db::retry::MAX_RETRIES {
+                if !is_timeout && attempt < MAX_RETRIES {
                     let Ok(random_bits) = rand::rngs::SysRng.try_next_u64() else {
                         // 随机源不可用时返回原连接错误，不 panic 或使用固定 jitter。
                         break;
                     };
                     // 与 rand 的 StandardUniform<f64> 一致：53 个随机位映射到 [0, 1)。
                     let jitter = (random_bits >> 11) as f64 * (1.0 / (1u64 << 53) as f64);
-                    let delay = crate::db::retry::backoff_for(attempt, jitter);
+                    let delay = backoff_for(attempt, jitter);
                     tracing::warn!(
                         "DB connection attempt {} failed (backend error), retrying in {:?}: {:?}",
                         attempt + 1,
@@ -158,40 +172,54 @@ pub async fn get_conn() -> Result<deadpool_postgres::Object, deadpool_postgres::
 /// 最后一次错误，由调用方（`main.rs`）决定如何向用户报告。
 ///
 /// 适用 docker-compose（无 healthcheck）、本机忘启 Postgres 等“DB 起得比 app 慢”的场景。
-pub async fn get_conn_for_startup(
-) -> Result<deadpool_postgres::Object, deadpool_postgres::PoolError> {
+/// 在启动超时窗口内以 500ms 固定间隔轮询重试异步操作。
+async fn retry_until_startup_deadline<T, E, F, Fut>(
+    mut op: F,
+    mut on_retry: impl FnMut(u32, Duration, &E),
+) -> Result<(T, u32), (E, u64)>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<T, E>>,
+{
     let timeout_secs = parse_migrate_startup_timeout();
-
     let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
     let retry_interval = Duration::from_millis(500);
-
     let mut attempt = 0u32;
     loop {
         attempt += 1;
-        match DB_POOL.get().await {
-            Ok(conn) => {
-                if attempt > 1 {
-                    tracing::info!("connected to database after {} attempt(s)", attempt);
-                }
-                return Ok(conn);
-            }
+        match op().await {
+            Ok(val) => return Ok((val, attempt)),
             Err(e) => {
                 let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
                 if remaining.is_zero() {
-                    return Err(e);
+                    return Err((e, timeout_secs));
                 }
-                tracing::warn!(
-                    "startup DB connection attempt {} failed, ~{}s remaining until giving up: {:?}",
-                    attempt,
-                    remaining.as_secs(),
-                    e,
-                );
-                // 不要睡过 deadline，避免超出用户配置的窗口。
-                let sleep = std::cmp::min(retry_interval, remaining);
-                tokio::time::sleep(sleep).await;
+                on_retry(attempt, remaining, &e);
+                tokio::time::sleep(std::cmp::min(retry_interval, remaining)).await;
             }
         }
     }
+}
+
+pub async fn get_conn_for_startup(
+) -> Result<deadpool_postgres::Object, deadpool_postgres::PoolError> {
+    let (conn, attempt) = retry_until_startup_deadline(
+        || DB_POOL.get(),
+        |attempt, remaining, e| {
+            tracing::warn!(
+                "startup DB connection attempt {} failed, ~{}s remaining until giving up: {:?}",
+                attempt,
+                remaining.as_secs(),
+                e,
+            );
+        },
+    )
+    .await
+    .map_err(|(e, _)| e)?;
+    if attempt > 1 {
+        tracing::info!("connected to database after {} attempt(s)", attempt);
+    }
+    Ok(conn)
 }
 
 /// 启动期自举：连接 `postgres` 维护库，确保目标数据库存在（不存在则创建）。
@@ -243,32 +271,26 @@ pub async fn ensure_database() -> Result<(), String> {
         return Ok(());
     }
 
-    // 3. 在启动超时窗口内反复尝试连接 `postgres` 维护库。
-    let timeout_secs = parse_migrate_startup_timeout();
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-    let retry_interval = Duration::from_millis(500);
-
-    let (client, connection) = loop {
-        let admin_cfg = build_admin_config()?;
-        match admin_cfg.connect(NoTls).await {
-            Ok(joined) => break joined,
-            Err(e) => {
-                let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                if remaining.is_zero() {
-                    return Err(format!(
-                        "could not connect to 'postgres' maintenance database within {timeout_secs}s: {}",
-                        crate::db::format_with_sources(&e)
-                    ));
-                }
-                tracing::warn!(
-                    "ensure_database: connect to 'postgres' failed, ~{}s remaining: {}",
-                    remaining.as_secs(),
-                    crate::db::format_with_sources(&e)
-                );
-                tokio::time::sleep(std::cmp::min(retry_interval, remaining)).await;
-            }
-        }
-    };
+    // 3. 在启动超时窗口内反复尝试连接 `postgres` 维护库（直接复写独立 Config 的 dbname）。
+    let mut admin_cfg = build_pg_config()?;
+    admin_cfg.dbname("postgres");
+    let ((client, connection), _) = retry_until_startup_deadline(
+        || admin_cfg.connect(NoTls),
+        |_, remaining, e| {
+            tracing::warn!(
+                "ensure_database: connect to 'postgres' failed, ~{}s remaining: {}",
+                remaining.as_secs(),
+                crate::db::format_with_sources(e)
+            );
+        },
+    )
+    .await
+    .map_err(|(e, timeout_secs)| {
+        format!(
+            "could not connect to 'postgres' maintenance database within {timeout_secs}s: {}",
+            crate::db::format_with_sources(&e)
+        )
+    })?;
     // 连接的后台驱动任务：出错时仅记录，连接随即作废。
     tokio::spawn(async move {
         if let Err(e) = connection.await {
@@ -312,41 +334,6 @@ pub async fn ensure_database() -> Result<(), String> {
     Ok(())
 }
 
-/// 构建 `postgres` 维护库的连接配置：复用目标 URL 的 host/port/user/password，
-/// 仅把 dbname 换成 `postgres`。
-///
-/// `tokio_postgres::Config` 未实现 `Clone`，故逐字段拷贝到新的 `Config::new()`。
-/// `host()`/`port()` 是 `&mut self` 的借用式 builder，故按 host 逐个追加并配对端口。
-fn build_admin_config() -> Result<Config, String> {
-    let src = build_pg_config()?;
-    let mut dst = Config::new();
-
-    if let Some(user) = src.get_user() {
-        dst.user(user);
-    }
-    if let Some(password) = src.get_password() {
-        dst.password(password);
-    }
-    let hosts = src.get_hosts();
-    let ports = src.get_ports();
-    for (i, host) in hosts.iter().enumerate() {
-        // 端口与 host 按 tokio-postgres 内部配对规则取第 i 个端口，缺省回退 5432。
-        let port = ports.get(i).copied().unwrap_or(5432);
-        match host {
-            Host::Tcp(h) => {
-                dst.host(h);
-                dst.port(port);
-            }
-            Host::Unix(p) => {
-                dst.host_path(p);
-            }
-        };
-    }
-    // get_hosts()/get_ports() 为空时退回 libpq 默认（localhost:5432），与原 URL 解析一致。
-    dst.dbname("postgres");
-    Ok(dst)
-}
-
 /// 判断字符串是否为 PostgreSQL 简单标识符：`^[A-Za-z_][A-Za-z0-9_]*$`。
 ///
 /// 用于在把目标库名拼进 `CREATE DATABASE <name>` 前做安全校验——SQL 里库名无法参数化，
@@ -362,7 +349,29 @@ fn is_simple_ident(s: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::is_simple_ident;
+    use super::*;
+
+    #[test]
+    fn backoff_grows_exponentially_without_jitter() {
+        // jitter=0 时序列应严格翻倍：200, 400, 800 ms。
+        assert_eq!(backoff_for(0, 0.0), Duration::from_millis(200));
+        assert_eq!(backoff_for(1, 0.0), Duration::from_millis(400));
+        assert_eq!(backoff_for(2, 0.0), Duration::from_millis(800));
+    }
+
+    #[test]
+    fn backoff_includes_jitter_within_base_range() {
+        // jitter_ratio=0.5 时在 core 上叠加 base*0.5 = 100ms。
+        assert_eq!(backoff_for(0, 0.5), Duration::from_millis(300));
+        assert_eq!(backoff_for(1, 0.5), Duration::from_millis(500));
+    }
+
+    #[test]
+    fn backoff_clamps_large_attempt() {
+        // 超大 attempt 不应 panic，应靠 saturating 保护返回一个大但有界的值。
+        let d = backoff_for(40, 0.0);
+        assert!(d.as_millis() > 0);
+    }
 
     #[test]
     fn simple_ident_accepts_valid_names() {

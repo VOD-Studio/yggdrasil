@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use moka::future::Cache;
 
-use crate::api::error::{ApiError, AppError};
+use crate::api::error::ApiError;
 use crate::api::feed::{FeedCache, RenderedFeed};
 use crate::api::posts::{ArchiveResponse, PostOutline, PostSearchHit, PostSuggestion, YearCount};
 use crate::models::comment::PublicComment;
@@ -27,67 +27,47 @@ use crate::models::user::SessionUser;
 // 笔记世代缓存（避免跨实例失效时在途旧查询回填新世代）
 // ============================================================================
 
-struct PublicNoteCache<T> {
-    generation: AtomicU64,
-    entries: Cache<u64, T>,
-}
-
-impl<T: Clone + Send + Sync + 'static> PublicNoteCache<T> {
-    fn new() -> Self {
-        Self {
-            generation: AtomicU64::new(0),
-            entries: Cache::builder()
-                .max_capacity(2)
-                .time_to_live(Duration::from_secs(60))
-                .build(),
-        }
-    }
-
-    async fn get(
-        &self,
-        load: impl std::future::Future<Output = Result<T, AppError>>,
-    ) -> Result<T, ApiError> {
-        self.entries
-            .try_get_with(self.generation.load(Ordering::Acquire), async {
-                load.await.map_err(ApiError::from)
-            })
-            .await
-            .map_err(|error| (*error).clone())
-    }
-
-    fn invalidate(&self) {
-        self.generation.fetch_add(1, Ordering::AcqRel);
-    }
-}
-
-static NOTE_STATS_CACHE: LazyLock<PublicNoteCache<NoteStats>> = LazyLock::new(PublicNoteCache::new);
-static PUBLIC_NOTEBOOKS_CACHE: LazyLock<PublicNoteCache<Vec<Notebook>>> =
-    LazyLock::new(PublicNoteCache::new);
-static RECENT_PUBLIC_NOTES_CACHE: LazyLock<PublicNoteCache<Vec<RecentNote>>> =
-    LazyLock::new(PublicNoteCache::new);
+static NOTE_STATS_CACHE: LazyLock<SlotCache<NoteStats>> =
+    LazyLock::new(|| TrackedCache::new(2, 60, None));
+static PUBLIC_NOTEBOOKS_CACHE: LazyLock<SlotCache<Vec<Notebook>>> =
+    LazyLock::new(|| TrackedCache::new(2, 60, None));
+static RECENT_PUBLIC_NOTES_CACHE: LazyLock<SlotCache<Vec<RecentNote>>> =
+    LazyLock::new(|| TrackedCache::new(2, 60, None));
 
 pub(crate) async fn note_stats() -> Result<NoteStats, ApiError> {
-    NOTE_STATS_CACHE.get(crate::notes::store::stats(8)).await
+    NOTE_STATS_CACHE
+        .try_get_with((), async {
+            crate::notes::store::stats(8).await.map_err(ApiError::from)
+        })
+        .await
 }
 
 pub(crate) async fn public_notebooks() -> Result<Vec<Notebook>, ApiError> {
     use crate::notes::store::{notebooks, Access};
-    PUBLIC_NOTEBOOKS_CACHE.get(notebooks(Access::Public)).await
+    PUBLIC_NOTEBOOKS_CACHE
+        .try_get_with((), async {
+            notebooks(Access::Public).await.map_err(ApiError::from)
+        })
+        .await
 }
 
 pub(crate) async fn recent_public_notes() -> Result<Vec<RecentNote>, ApiError> {
     RECENT_PUBLIC_NOTES_CACHE
-        .get(crate::notes::store::recent_public())
+        .try_get_with((), async {
+            crate::notes::store::recent_public()
+                .await
+                .map_err(ApiError::from)
+        })
         .await
 }
 
 pub(crate) fn invalidate_note_stats() {
-    NOTE_STATS_CACHE.invalidate();
-    RECENT_PUBLIC_NOTES_CACHE.invalidate();
+    NOTE_STATS_CACHE.invalidate_all();
+    RECENT_PUBLIC_NOTES_CACHE.invalidate_all();
 }
 
 pub(crate) fn invalidate_public_notebooks() {
-    PUBLIC_NOTEBOOKS_CACHE.invalidate();
+    PUBLIC_NOTEBOOKS_CACHE.invalidate_all();
 }
 
 // ============================================================================
@@ -197,6 +177,21 @@ where
             None => value,
         };
         (generation, value)
+    }
+
+    async fn try_get_with<E>(
+        &self,
+        key: K,
+        load: impl std::future::Future<Output = Result<V, E>>,
+    ) -> Result<V, E>
+    where
+        E: Clone + Send + Sync + 'static,
+    {
+        let generation = self.generation();
+        self.inner
+            .try_get_with((generation.0, key), load)
+            .await
+            .map_err(|error| (*error).clone())
     }
 
     async fn insert(&self, generation: CacheGen, key: K, value: V) -> bool {
@@ -411,15 +406,11 @@ pub(crate) async fn load_search_results(
     load: impl std::future::Future<Output = Result<Vec<PostSearchHit>, ApiError>>,
 ) -> Result<Vec<PostSearchHit>, ApiError> {
     let normalized = normalize_search_key(query);
-    let (generation, cached) = SEARCH_CACHE.get(normalized.clone()).await;
+    let (_, cached) = SEARCH_CACHE.get(normalized.clone()).await;
     if let Some(result) = cached {
         return Ok(result);
     }
-    SEARCH_CACHE
-        .inner
-        .try_get_with((generation.0, normalized), load)
-        .await
-        .map_err(|error| (*error).clone())
+    SEARCH_CACHE.try_get_with(normalized, load).await
 }
 
 pub fn invalidate_search_results() {

@@ -435,9 +435,9 @@ fn process_image(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
         }
         image::ImageFormat::WebP => {
-            let config = crate::infra::webp::WEBP_CONFIG.clone();
+            let config = crate::config::webp();
             let webp_quality = params.quality.map(|q| q as f32).unwrap_or(config.quality);
-            let webp_data = crate::infra::webp::encode(&img, webp_quality, config.method)
+            let webp_data = crate::infra::webp::encode(&img, webp_quality, config.method as u8)
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             buf = std::io::Cursor::new(webp_data);
         }

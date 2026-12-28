@@ -503,8 +503,8 @@ fn transcode_image_blocking(
 
     match reader.decode() {
         Ok(img) => {
-            let config = crate::infra::webp::WEBP_CONFIG.clone();
-            match crate::infra::webp::encode(&img, config.quality, config.method) {
+            let config = crate::config::webp();
+            match crate::infra::webp::encode(&img, config.quality, config.method as u8) {
                 Ok(webp_data) if webp_data.len() < data.len() => {
                     tracing::info!(
                         "WebP conversion: {}x{} {} -> {} bytes",
