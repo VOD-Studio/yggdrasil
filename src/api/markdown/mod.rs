@@ -1,25 +1,24 @@
 //! Markdown 渲染与目录生成。
 //!
 //! 使用 pulldown-cmark 解析 Markdown，两遍遍历事件：
-//! - 第一遍收集标题、脚注引用、检测原始 HTML，并批量并行预渲染未缓存的 KaTeX 公式与 Mermaid 图表；
-//! - 第二遍按两条安全等价路径输出：
-//!   - **无原始 HTML 路径**：所有链接/图片/代码块/公式/表格均在渲染时执行与 `sanitizer` 等价的白名单校验与转义，免除全量 `lol_html` 重解析及后处理正则回扫；
-//!   - **含原始 HTML 路径**：可信的代码高亮、KaTeX 公式与 Mermaid SVG 先存入随机 nonce 占位表（`OpaqueBlocks`），仅对轻量的文本与原始 HTML 外壳运行 `clean_html`，再单遍上下文安全替换回正文。
+//! - 第一遍收集标题与脚注引用顺序，生成目录 HTML 与脚注编号表；
+//! - 第二遍产出正文 HTML：可信的高亮代码块、KaTeX 公式与 Mermaid SVG 先存入带随机 nonce
+//!   的占位表（[`OpaqueBlocks`]），正文经 `/uploads/` blur-up 与表格容器后处理后统一走
+//!   `clean_html` 消毒，最后单遍上下文安全替换回正文。
 
 mod code_block;
 mod footnote;
 mod heading;
 pub(crate) mod mermaid;
-pub(crate) mod pool;
 mod post_process;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
+use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 /// 对外暴露的 HTML 清理函数，委托给 sanitizer 模块。
 pub(crate) fn clean_html(input: &str) -> String {
@@ -35,11 +34,11 @@ pub struct RenderedContent {
     pub toc_html: String,
 }
 
-/// 含原始 HTML 文档的可信片段占位表（高亮代码块、KaTeX 公式、Mermaid SVG）。
+/// 可信片段占位表（高亮代码块、KaTeX 公式、Mermaid SVG）。
 ///
 /// 占位符含单次渲染随机 UUID nonce；回填时跟踪 HTML 标签状态，
 /// 拒绝替换落入 `<...>` 属性上下文内的占位符，杜绝未闭合原始标签引发的属性逃逸。
-struct OpaqueBlocks {
+pub(super) struct OpaqueBlocks {
     nonce: String,
     blocks: Vec<OpaqueItem>,
 }
@@ -59,11 +58,16 @@ impl OpaqueItem {
 }
 
 impl OpaqueBlocks {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             nonce: uuid::Uuid::new_v4().simple().to_string(),
             blocks: Vec::new(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn nonce(&self) -> &str {
+        &self.nonce
     }
 
     fn push_owned(&mut self, html: String) -> String {
@@ -72,7 +76,7 @@ impl OpaqueBlocks {
         format!("ygg-opaque-{}-{idx}-end", self.nonce)
     }
 
-    fn push_shared(&mut self, html: Arc<str>) -> String {
+    pub(super) fn push_shared(&mut self, html: Arc<str>) -> String {
         let idx = self.blocks.len();
         self.blocks.push(OpaqueItem::Shared(html));
         format!("ygg-opaque-{}-{idx}-end", self.nonce)
@@ -91,7 +95,7 @@ impl OpaqueBlocks {
     }
 
     /// 把已 sanitize 的 HTML 中处于正文上下文的占位符一次性替换为可信片段。
-    fn substitute(self, html: String) -> String {
+    pub(super) fn substitute(self, html: String) -> String {
         if self.blocks.is_empty() {
             return html;
         }
@@ -171,63 +175,6 @@ fn advance_tag_state(
     *pos = limit;
 }
 
-/// 转义 `href` / `src` 属性值（与 `pulldown-cmark` 的 `escape_href` 规则一致）。
-#[inline]
-fn push_escaped_href(out: &mut String, s: &str) {
-    const HEX: &[u8; 16] = b"0123456789ABCDEF";
-    let bytes = s.as_bytes();
-    let mut last = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        let is_safe = matches!(
-            b,
-            b'!' | b'#'
-                | b'$'
-                | b'%'
-                | b'('..=b';'
-                | b'='
-                | b'?'..=b'Z'
-                | b'_'
-                | b'a'..=b'z'
-                | b'~'
-        );
-        if is_safe {
-            continue;
-        }
-        out.push_str(&s[last..i]);
-        match b {
-            b'&' => out.push_str("&amp;"),
-            b'\'' => out.push_str("&#x27;"),
-            _ => {
-                out.push('%');
-                out.push(HEX[(b >> 4) as usize] as char);
-                out.push(HEX[(b & 0x0F) as usize] as char);
-            }
-        }
-        last = i + 1;
-    }
-    out.push_str(&s[last..]);
-}
-
-/// 转义 HTML 文本节点特殊字符（`& < > "`，与 pulldown-cmark 一致）。
-#[inline]
-fn push_escaped_text(out: &mut String, s: &str) {
-    let bytes = s.as_bytes();
-    let mut last = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        let esc = match b {
-            b'&' => "&amp;",
-            b'<' => "&lt;",
-            b'>' => "&gt;",
-            b'"' => "&quot;",
-            _ => continue,
-        };
-        out.push_str(&s[last..i]);
-        out.push_str(esc);
-        last = i + 1;
-    }
-    out.push_str(&s[last..]);
-}
-
 /// 把累积的普通事件交给 pulldown-cmark 默认渲染器输出并清空批次（保留容量）。
 fn flush_events(html: &mut String, events: &mut Vec<Event<'_>>) {
     if !events.is_empty() {
@@ -297,147 +244,28 @@ pub(crate) fn excerpt_text(md: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// 构建带安全 URL 校验与 `rel="noopener noreferrer"` 的 `<a>` 开标签。
-fn format_safe_link_open(link_type: LinkType, dest_url: &str, title: &str) -> String {
-    let mut out = String::with_capacity(dest_url.len() + title.len() + 48);
-    out.push_str("<a");
-    if link_type == LinkType::Email {
-        let mut full = String::with_capacity(7 + dest_url.len());
-        full.push_str("mailto:");
-        full.push_str(dest_url);
-        if crate::api::sanitizer::is_safe_article_url(&full) {
-            out.push_str(" href=\"");
-            push_escaped_href(&mut out, &full);
-            out.push('"');
-        }
-    } else if crate::api::sanitizer::is_safe_article_url(dest_url) {
-        out.push_str(" href=\"");
-        push_escaped_href(&mut out, dest_url);
-        out.push('"');
-    }
-    if !title.is_empty() {
-        out.push_str(" title=\"");
-        push_escaped_text(&mut out, title);
-        out.push('"');
-    }
-    out.push_str(" rel=\"noopener noreferrer\">");
-    out
-}
-
-/// 构建带安全 URL 校验与 `/uploads/` blur-up 包裹的 `<img>` 片段。
-fn format_safe_image(dest_url: &str, title: &str, alt: &str) -> String {
-    let safe_url = crate::api::sanitizer::is_safe_article_url(dest_url);
-    let mut alt_escaped = String::with_capacity(alt.len());
-    push_escaped_text(&mut alt_escaped, alt);
-
-    if safe_url && dest_url.starts_with("/uploads/") && title.is_empty() {
-        let mut src_escaped = String::with_capacity(dest_url.len());
-        push_escaped_href(&mut src_escaped, dest_url);
-        let mut out = String::with_capacity(src_escaped.len() * 2 + alt_escaped.len() * 2 + 128);
-        post_process::push_blur_img(&mut out, dest_url, &src_escaped, &alt_escaped);
-        return out;
-    }
-
-    let mut out = String::with_capacity(dest_url.len() + alt_escaped.len() + title.len() + 32);
-    out.push_str("<img");
-    if safe_url {
-        out.push_str(" src=\"");
-        push_escaped_href(&mut out, dest_url);
-        out.push('"');
-    }
-    out.push_str(" alt=\"");
-    out.push_str(&alt_escaped);
-    out.push('"');
-    if !title.is_empty() {
-        out.push_str(" title=\"");
-        push_escaped_text(&mut out, title);
-        out.push('"');
-    }
-    out.push_str(" />");
-    out
-}
-
 fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
-    // 1. 第一遍：收集标题、脚注引用、检测原始 HTML，并登记待并行渲染的公式与 Mermaid 图表。
+    // 1. 第一遍：收集标题与脚注引用顺序。
     let mut headings: Vec<(u8, String, String)> = Vec::new();
     let mut current_heading: Option<(u8, String)> = None;
     let mut fn_refs: HashMap<String, usize> = HashMap::new();
     let mut fn_order: Vec<String> = Vec::new();
     let mut heading_ids = heading::HeadingIds::default();
 
-    let mut has_raw_html = false;
-    // 按出现顺序记录每处公式的渲染槽位：命中缓存直接持有 Arc<str>，未命中记为 None 待批量回填，
-    // 第二遍 O(1) 顺次消费，避免重复查 moka 缓存。
-    let mut math_slots: Vec<Option<Arc<str>>> = Vec::new();
-    let mut math_miss_indices: Vec<(usize, bool, String)> = Vec::new();
-    let mut uncached_math_seen: HashSet<(bool, String)> = HashSet::new();
-    let mut uncached_math_jobs: Vec<(bool, String)> = Vec::new();
-    let mut mermaid_jobs: Vec<(String, usize)> = Vec::new();
-    let mut in_mermaid_scan = false;
-    let mut mermaid_scan_buf = String::new();
-
     for event in &events {
         match event {
-            Event::Html(_) | Event::InlineHtml(_) | Event::Start(Tag::HtmlBlock) => {
-                has_raw_html = true;
-            }
             Event::Start(Tag::Heading { level, .. }) => {
                 current_heading = Some((heading::heading_level(*level), String::new()));
             }
-            Event::Text(text) => {
+            Event::Text(text) | Event::Code(text) => {
                 if let Some((_, ref mut content)) = current_heading {
                     content.push_str(text);
-                }
-                if in_mermaid_scan {
-                    mermaid_scan_buf.push_str(text);
-                }
-            }
-            Event::Code(code) => {
-                if let Some((_, ref mut content)) = current_heading {
-                    content.push_str(code);
                 }
             }
             Event::End(TagEnd::Heading(_)) => {
                 if let Some((lvl, text)) = current_heading.take() {
                     let id = heading_ids.assign(&text);
                     headings.push((lvl, text, id));
-                }
-            }
-            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(lang)))
-                if code_block::is_mermaid_fence(Some(lang.as_ref())) =>
-            {
-                in_mermaid_scan = true;
-                mermaid_scan_buf.clear();
-            }
-            Event::End(TagEnd::CodeBlock) if in_mermaid_scan => {
-                let ordinal = mermaid_jobs.len();
-                mermaid_jobs.push((std::mem::take(&mut mermaid_scan_buf), ordinal));
-                in_mermaid_scan = false;
-            }
-            Event::InlineMath(tex) => {
-                if let Some(hit) = crate::api::katex::lookup_cached(tex, false) {
-                    math_slots.push(Some(hit));
-                } else {
-                    let slot = math_slots.len();
-                    math_slots.push(None);
-                    let owned = tex.to_string();
-                    if uncached_math_seen.insert((false, owned.clone())) {
-                        uncached_math_jobs.push((false, owned.clone()));
-                    }
-                    math_miss_indices.push((slot, false, owned));
-                }
-            }
-            Event::DisplayMath(tex) => {
-                if let Some(hit) = crate::api::katex::lookup_cached(tex, true) {
-                    math_slots.push(Some(hit));
-                } else {
-                    let slot = math_slots.len();
-                    math_slots.push(None);
-                    let owned = tex.to_string();
-                    if uncached_math_seen.insert((true, owned.clone())) {
-                        uncached_math_jobs.push((true, owned.clone()));
-                    }
-                    math_miss_indices.push((slot, true, owned));
                 }
             }
             Event::FootnoteReference(name) => {
@@ -452,42 +280,6 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
         }
     }
 
-    // 批量并行渲染未命中的 KaTeX 公式，写入公式缓存并回填槽位。
-    if !uncached_math_jobs.is_empty() {
-        let rendered: HashMap<(bool, String), Arc<str>> =
-            pool::par_map(uncached_math_jobs, |(display, tex)| {
-                let html: Arc<str> = Arc::from(crate::api::katex::render_uncached(&tex, display));
-                crate::api::katex::store_cached(&tex, display, Arc::clone(&html));
-                ((display, tex), html)
-            })
-            .into_iter()
-            .collect();
-        for (slot, display, tex) in math_miss_indices {
-            if let Some(html) = rendered.get(&(display, tex)) {
-                math_slots[slot] = Some(Arc::clone(html));
-            }
-        }
-    }
-
-    // 批量并行渲染全部 Mermaid 图表（已缓存项直接命中，未命中项浅/深双主题并行）。
-    let mermaid_rendered = mermaid::render_batch(mermaid_jobs);
-    let math_bytes: usize = math_slots
-        .iter()
-        .filter_map(|s| s.as_deref())
-        .map(str::len)
-        .sum();
-    let mermaid_bytes: usize = if has_raw_html {
-        0
-    } else {
-        mermaid_rendered
-            .iter()
-            .filter_map(|r| r.as_ref().ok())
-            .map(|s| s.len())
-            .sum()
-    };
-    let mut math_iter = math_slots.into_iter();
-    let mut mermaid_results = mermaid_rendered.into_iter();
-
     // 按 label 首次出现顺序分配显示编号（1-based）。脚注定义内查此表取 display_num。
     let fn_num: HashMap<&String, usize> = fn_order
         .iter()
@@ -498,18 +290,12 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
     // 2. 生成目录 HTML
     let toc_html = heading::generate_toc_html(&headings);
 
-    // 3. 第二遍：生成 HTML（按已知公式与图表体积一次预分配，避免大文档多次 realloc）
-    let mut html = String::with_capacity(
-        input_len * 2 + if has_raw_html { 0 } else { math_bytes } + mermaid_bytes + 256,
-    );
-    let mut opaque = if has_raw_html {
-        Some(OpaqueBlocks::new())
-    } else {
-        None
-    };
+    // 3. 第二遍：生成 HTML，所有可信生成块（高亮代码、KaTeX、Mermaid）经占位表绕过二次消毒。
+    let mut html = String::with_capacity(input_len * 2 + 256);
+    let mut opaque = OpaqueBlocks::new();
+    let mut mermaid_ordinal = 0usize;
     let mut heading_idx = 0;
     let mut in_heading = false;
-    let mut in_table = false;
     let mut in_codeblock = false;
     let mut code_lang: Option<String> = None;
     let mut code_runnable: Option<(String, String)> = None;
@@ -518,40 +304,7 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
     let mut fn_ref_seen: HashMap<String, usize> = HashMap::new();
     let mut fn_def_stack: Vec<String> = Vec::new();
 
-    // 无原始 HTML 路径下拦截图片以收集 alt 文本并直出安全/blur-up 标签。
-    let mut image_depth: usize = 0;
-    let mut image_url = String::new();
-    let mut image_title = String::new();
-    let mut image_alt = String::new();
-
     for event in events {
-        // 无原始 HTML 路径下收集图片内联子事件为 alt 纯文本（与 pulldown-cmark 行为一致）。
-        if !has_raw_html && image_depth > 0 {
-            match event {
-                Event::Start(Tag::Image { .. }) => {
-                    image_depth += 1;
-                }
-                Event::End(TagEnd::Image) => {
-                    image_depth -= 1;
-                    if image_depth == 0 {
-                        let rendered = format_safe_image(&image_url, &image_title, &image_alt);
-                        non_heading_events.push(Event::InlineHtml(rendered.into()));
-                        image_url.clear();
-                        image_title.clear();
-                        image_alt.clear();
-                    }
-                }
-                Event::Text(text) | Event::Code(text) => image_alt.push_str(&text),
-                Event::InlineMath(tex) | Event::DisplayMath(tex) => {
-                    let _ = math_iter.next();
-                    image_alt.push_str(&tex);
-                }
-                Event::SoftBreak | Event::HardBreak => image_alt.push(' '),
-                _ => {}
-            }
-            continue;
-        }
-
         match event {
             Event::Start(Tag::Heading { level, .. }) => {
                 flush_events(&mut html, &mut non_heading_events);
@@ -568,7 +321,7 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
                     let tag = heading::heading_tag(level);
                     let _ = write!(
                         html,
-                        "<a class=\"anchor\" aria-hidden=\"true\" href=\"#{id}\" rel=\"noopener noreferrer\">#</a></{tag}>"
+                        "<a class=\"anchor\" aria-hidden=\"true\" href=\"#{id}\">#</a></{tag}>"
                     );
                     heading_idx += 1;
                 }
@@ -590,17 +343,12 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
             Event::End(TagEnd::CodeBlock) => {
                 let info = code_lang.as_deref();
                 if code_block::is_mermaid_fence(info) {
-                    let rendered = mermaid_results
-                        .next()
-                        .unwrap_or_else(|| Err("图表渲染序列不匹配".to_string()));
-                    match rendered {
+                    let ordinal = mermaid_ordinal;
+                    mermaid_ordinal += 1;
+                    match mermaid::render_diagram(&code_buffer, ordinal) {
                         Ok(inner) => {
                             html.push_str(r#"<figure class="mermaid-diagram">"#);
-                            if let Some(op) = opaque.as_mut() {
-                                op.push_shared_into(&mut html, inner);
-                            } else {
-                                html.push_str(&inner);
-                            }
+                            opaque.push_shared_into(&mut html, inner);
                             html.push_str("</figure>");
                         }
                         Err(e) => {
@@ -610,7 +358,7 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
                             html.push_str("</code></pre>");
                         }
                     }
-                } else if let Some(op) = opaque.as_mut() {
+                } else {
                     let mut block = String::with_capacity(code_buffer.len() * 2 + 64);
                     code_block::push_highlighted_code_block(
                         &mut block,
@@ -618,70 +366,30 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
                         code_runnable.take(),
                         &code_buffer,
                     );
-                    op.push_owned_into(&mut html, block);
-                } else {
-                    code_block::push_highlighted_code_block(
-                        &mut html,
-                        info,
-                        code_runnable.take(),
-                        &code_buffer,
-                    );
+                    opaque.push_owned_into(&mut html, block);
                 }
                 in_codeblock = false;
             }
             Event::InlineMath(tex) => {
-                let rendered = math_iter
-                    .next()
-                    .flatten()
-                    .unwrap_or_else(|| crate::api::katex::render_cached(&tex, false));
-                if let Some(op) = opaque.as_mut() {
-                    if in_heading {
-                        op.push_shared_into(&mut html, rendered);
-                    } else {
-                        let marker = op.push_shared(rendered);
-                        non_heading_events.push(Event::InlineHtml(marker.into()));
-                    }
-                } else if in_heading {
-                    html.push_str(&rendered);
-                } else if !in_table {
-                    // 表格外部可安全先刷缓冲再直写，省去二次 String 拷贝。
-                    flush_events(&mut html, &mut non_heading_events);
-                    html.push_str(&rendered);
+                let rendered = crate::api::katex::render_cached(&tex, false);
+                if in_heading {
+                    opaque.push_shared_into(&mut html, rendered);
                 } else {
-                    non_heading_events.push(Event::InlineHtml(rendered.to_string().into()));
+                    let marker = opaque.push_shared(rendered);
+                    non_heading_events.push(Event::InlineHtml(marker.into()));
                 }
             }
             Event::DisplayMath(tex) => {
-                let rendered = math_iter
-                    .next()
-                    .flatten()
-                    .unwrap_or_else(|| crate::api::katex::render_cached(&tex, true));
-                if let Some(op) = opaque.as_mut() {
-                    let mut wrapped = String::with_capacity(rendered.len() + 32);
-                    wrapped.push_str("<p class=\"math-display\">");
-                    wrapped.push_str(&rendered);
-                    wrapped.push_str("</p>");
-                    if in_heading {
-                        op.push_owned_into(&mut html, wrapped);
-                    } else {
-                        let marker = op.push_owned(wrapped);
-                        non_heading_events.push(Event::InlineHtml(marker.into()));
-                    }
-                } else if in_heading {
-                    html.push_str("<p class=\"math-display\">");
-                    html.push_str(&rendered);
-                    html.push_str("</p>");
-                } else if !in_table {
-                    flush_events(&mut html, &mut non_heading_events);
-                    html.push_str("<p class=\"math-display\">");
-                    html.push_str(&rendered);
-                    html.push_str("</p>");
+                let rendered = crate::api::katex::render_cached(&tex, true);
+                let mut wrapped = String::with_capacity(rendered.len() + 32);
+                wrapped.push_str("<p class=\"math-display\">");
+                wrapped.push_str(&rendered);
+                wrapped.push_str("</p>");
+                if in_heading {
+                    opaque.push_owned_into(&mut html, wrapped);
                 } else {
-                    let mut wrapped = String::with_capacity(rendered.len() + 32);
-                    wrapped.push_str("<p class=\"math-display\">");
-                    wrapped.push_str(&rendered);
-                    wrapped.push_str("</p>");
-                    non_heading_events.push(Event::InlineHtml(wrapped.into()));
+                    let marker = opaque.push_owned(wrapped);
+                    non_heading_events.push(Event::InlineHtml(marker.into()));
                 }
             }
             Event::FootnoteReference(name) => {
@@ -717,51 +425,14 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
                 }
                 html.push_str("</aside>");
             }
-            Event::Start(Tag::Table(alignments)) if !has_raw_html && !in_heading => {
-                in_table = true;
-                // pulldown-cmark 的表格对齐会产出 style="text-align:..."，
-                // sanitizer 不放行 td/th 的 style，故置为 Alignment::None 保持输出一致。
-                non_heading_events.push(Event::Html("<div class=\"table-wrap\">".into()));
-                non_heading_events.push(Event::Start(Tag::Table(vec![
-                    Alignment::None;
-                    alignments.len()
-                ])));
-            }
-            Event::End(TagEnd::Table) if !has_raw_html && !in_heading => {
-                in_table = false;
-                non_heading_events.push(Event::End(TagEnd::Table));
-                non_heading_events.push(Event::Html("</div>".into()));
-            }
-            Event::Start(Tag::Link {
-                link_type,
-                dest_url,
-                title,
-                ..
-            }) if !has_raw_html && !in_heading => {
-                let open = format_safe_link_open(link_type, &dest_url, &title);
-                non_heading_events.push(Event::InlineHtml(open.into()));
-            }
-            Event::End(TagEnd::Link) if !has_raw_html && !in_heading => {
-                non_heading_events.push(Event::InlineHtml("</a>".into()));
-            }
-            Event::Start(Tag::Image {
-                dest_url, title, ..
-            }) if !has_raw_html && !in_heading => {
-                image_depth = 1;
-                image_url.clear();
-                image_url.push_str(&dest_url);
-                image_title.clear();
-                image_title.push_str(&title);
-                image_alt.clear();
-            }
             _ => {
                 if in_heading {
                     // 标题内部只保留文本与行内代码，避免嵌套块级元素。
                     match event {
-                        Event::Text(text) => push_escaped_text(&mut html, &text),
+                        Event::Text(text) => html.push_str(&crate::utils::html::escape_html(&text)),
                         Event::Code(code) => {
                             html.push_str("<code>");
-                            push_escaped_text(&mut html, &code);
+                            html.push_str(&crate::utils::html::escape_html(&code));
                             html.push_str("</code>");
                         }
                         _ => {}
@@ -775,14 +446,10 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
 
     flush_events(&mut html, &mut non_heading_events);
 
-    if let Some(op) = opaque {
-        let html = post_process::wrap_images_with_blur(&html);
-        let html = post_process::wrap_tables(&html);
-        RenderedContent {
-            html: op.substitute(clean_html(&html)),
-            toc_html,
-        }
-    } else {
-        RenderedContent { html, toc_html }
+    let html = post_process::wrap_images_with_blur(&html);
+    let html = post_process::wrap_tables(&html);
+    RenderedContent {
+        html: opaque.substitute(clean_html(&html)),
+        toc_html,
     }
 }

@@ -2,19 +2,6 @@
 
 use std::fmt::Write as _;
 
-/// 为 `/uploads/` 图片直接写入 blur-up 双层 HTML 结构（无正则回扫）。
-///
-/// `src_escaped` 与 `alt_escaped` 应已按 HTML 属性规则转义。
-pub(super) fn push_blur_img(out: &mut String, src_raw: &str, src_escaped: &str, alt_escaped: &str) {
-    push_blur_img_with(
-        out,
-        src_raw,
-        src_escaped,
-        alt_escaped,
-        crate::api::image::get_image_dimensions,
-    );
-}
-
 fn push_blur_img_with<F>(
     out: &mut String,
     src_raw: &str,

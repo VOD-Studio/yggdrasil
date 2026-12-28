@@ -216,11 +216,6 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
     trimmed.starts_with('/')
 }
 
-/// 校验文章正文上下文中的 URL 是否符合默认安全白名单（禁用 data URI）。
-pub(crate) fn is_safe_article_url(url: &str) -> bool {
-    is_safe_url(url, &DEFAULT_ALLOWED_SCHEMES, false)
-}
-
 type TagAttrs = HashMap<&'static str, HashSet<&'static str>>;
 
 /// 所有策略共用的 tag→attrs 基表；各策略的 `extra_tag_attrs` 在其上合并。

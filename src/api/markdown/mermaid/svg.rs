@@ -214,42 +214,14 @@ fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 pub(super) fn finish(svg: &str, extra_css: &str) -> String {
     let lifted = lift_cluster_labels(svg.trim_end());
     let shifted = lift_self_message_labels(&lifted);
-    let src: &str = &shifted;
-
-    let style_pos = if extra_css.is_empty() {
-        None
+    let with_css = if extra_css.is_empty() {
+        shifted
     } else {
-        src.find("</style>")
+        Cow::Owned(shifted.replacen("</style>", &format!("{extra_css}</style>"), 1))
     };
-    let has_fo = src.contains("<foreignObject ");
-    if style_pos.is_none() && !has_fo {
-        return src.to_string();
+    if with_css.contains("<foreignObject ") {
+        with_css.replace("<foreignObject ", r#"<foreignObject overflow="visible" "#)
+    } else {
+        with_css.into_owned()
     }
-
-    let mut out = String::with_capacity(src.len() + extra_css.len() + 64);
-    let mut cursor = 0;
-    if let Some(pos) = style_pos {
-        push_with_foreign_object_fix(&mut out, &src[..pos], has_fo);
-        out.push_str(extra_css);
-        out.push_str("</style>");
-        cursor = pos + "</style>".len();
-    }
-    push_with_foreign_object_fix(&mut out, &src[cursor..], has_fo);
-    out
-}
-
-fn push_with_foreign_object_fix(out: &mut String, slice: &str, has_fo: bool) {
-    const NEEDLE: &str = "<foreignObject ";
-    const REPL: &str = r#"<foreignObject overflow="visible" "#;
-    if !has_fo {
-        out.push_str(slice);
-        return;
-    }
-    let mut rest = slice;
-    while let Some(pos) = rest.find(NEEDLE) {
-        out.push_str(&rest[..pos]);
-        out.push_str(REPL);
-        rest = &rest[pos + NEEDLE.len()..];
-    }
-    out.push_str(rest);
 }

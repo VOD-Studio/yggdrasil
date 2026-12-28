@@ -109,44 +109,16 @@ thread_local! {
 
 /// 已渲染公式的有界缓存（按 `(display, tex)` 缓存 HTML）。
 ///
-/// 常见数学符号与重复公式（如 `$x$`、`$T$` 及编辑预览/往返校验）可直接复用；
-/// 键前缀 `'D'`/`'I'` 拼接原文，短公式在栈缓冲区构造查询键，命中时零堆分配。
-static KATEX_CACHE: LazyLock<Cache<String, Arc<str>>> = LazyLock::new(|| {
+/// 常见数学符号与重复公式（如 `$x$`、`$T$` 及编辑预览/往返校验）可直接复用。
+static KATEX_CACHE: LazyLock<Cache<(bool, String), Arc<str>>> = LazyLock::new(|| {
     Cache::builder()
         .max_capacity(4 * 1024 * 1024)
         .time_to_idle(Duration::from_secs(15 * 60))
-        .weigher(|k: &String, v: &Arc<str>| {
-            u32::try_from(k.len().saturating_add(v.len())).unwrap_or(u32::MAX)
+        .weigher(|(_, tex): &(bool, String), v: &Arc<str>| {
+            u32::try_from(tex.len().saturating_add(v.len())).unwrap_or(u32::MAX)
         })
         .build()
 });
-
-fn cache_key_owned(tex: &str, display: bool) -> String {
-    let mut key = String::with_capacity(1 + tex.len());
-    key.push(if display { 'D' } else { 'I' });
-    key.push_str(tex);
-    key
-}
-
-/// 在公式缓存中查找已渲染结果（短公式零堆分配）。
-pub(crate) fn lookup_cached(tex: &str, display: bool) -> Option<Arc<str>> {
-    let prefix = if display { b'D' } else { b'I' };
-    let mut stack = [0u8; 256];
-    if tex.len() < stack.len() {
-        stack[0] = prefix;
-        stack[1..1 + tex.len()].copy_from_slice(tex.as_bytes());
-        let key = std::str::from_utf8(&stack[..1 + tex.len()]).ok()?;
-        KATEX_CACHE.get(key)
-    } else {
-        let key = cache_key_owned(tex, display);
-        KATEX_CACHE.get(&key)
-    }
-}
-
-/// 写入公式缓存。
-pub(crate) fn store_cached(tex: &str, display: bool, rendered: Arc<str>) {
-    KATEX_CACHE.insert(cache_key_owned(tex, display), rendered);
-}
 
 /// 把公式中的 `\ce{...}` / `\pu{...}` 预转译为标准 LaTeX（mhchem）。
 ///
@@ -353,12 +325,9 @@ pub(crate) fn render_uncached(tex: &str, display: bool) -> String {
 
 /// 带缓存渲染公式，返回共享 `Arc<str>`。
 pub(crate) fn render_cached(tex: &str, display: bool) -> Arc<str> {
-    if let Some(hit) = lookup_cached(tex, display) {
-        return hit;
-    }
-    let rendered: Arc<str> = Arc::from(render_uncached(tex, display));
-    store_cached(tex, display, Arc::clone(&rendered));
-    rendered
+    KATEX_CACHE.get_with((display, tex.to_owned()), || {
+        Arc::from(render_uncached(tex, display))
+    })
 }
 
 /// 渲染内联公式 `$...$`（定界符由 pulldown-cmark 剥除）→ HTML 字符串。

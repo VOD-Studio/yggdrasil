@@ -6,7 +6,7 @@
 //! 渲染失败时降级为 `<pre class="mermaid-error">` 显示源码，文章照常保存。
 //!
 //! SVG 含 `<style>`、`foreignObject` 等 sanitizer 不放行的内容，所以 Markdown 管线先输出
-//! 占位符、sanitize 之后再换成 SVG（`Diagrams`）；SVG 由 merman 生成，作者文本已被其转义。
+//! 占位符、sanitize 之后再换成 SVG（`OpaqueBlocks`）；SVG 由 merman 生成，作者文本已被其转义。
 
 mod config;
 mod metrics;
@@ -60,97 +60,24 @@ fn diagram_ids(source: &str, ordinal: usize) -> (String, String) {
     (light_id, dark_id)
 }
 
-fn finalize_pair(
-    source: &str,
-    light_id: &str,
-    dark_id: &str,
-    mut light: String,
-    dark_initial: Result<String, String>,
-) -> Result<String, String> {
+fn render_uncached(source: &str, ordinal: usize) -> Result<String, String> {
+    let (light_id, dark_id) = diagram_ids(source, ordinal);
+    let mut light = render_one(false, None, source, &light_id)?;
     let mut node_spacing = None;
     for step in 1..=MAX_SPACING_STEPS {
         if !svg::has_cluster_overlap(&light) {
             break;
         }
         let spacing = 50 + 10 * step;
-        light = render_one(false, Some(spacing), source, light_id)?;
+        light = render_one(false, Some(spacing), source, &light_id)?;
         node_spacing = Some(spacing);
     }
-    // 无子图重叠时直接复用并行预渲染的深色版本；有重叠时按最终间距重排，保证几何一致。
-    let dark = if let Some(spacing) = node_spacing {
-        render_one(true, Some(spacing), source, dark_id)?
-    } else {
-        dark_initial?
-    };
+    let dark = render_one(true, node_spacing, source, &dark_id)?;
     Ok(format!(
         r#"<div class="mermaid-light">{}</div><div class="mermaid-dark">{}</div>"#,
-        svg::finish(&light, &config::fixup_css(light_id, false)),
-        svg::finish(&dark, &config::fixup_css(dark_id, true))
+        svg::finish(&light, &config::fixup_css(&light_id, false)),
+        svg::finish(&dark, &config::fixup_css(&dark_id, true))
     ))
-}
-
-fn render_uncached(source: &str, ordinal: usize) -> Result<String, String> {
-    let (light_id, dark_id) = diagram_ids(source, ordinal);
-    let tasks = vec![
-        (false, source.to_owned(), light_id.clone()),
-        (true, source.to_owned(), dark_id.clone()),
-    ];
-    let mut pair = crate::api::markdown::pool::par_map(tasks, |(dark, src, id)| {
-        render_one(dark, None, &src, &id)
-    });
-    let dark = pair.pop().expect("深色任务结果");
-    let light = pair.pop().expect("浅色任务结果")?;
-    finalize_pair(source, &light_id, &dark_id, light, dark)
-}
-
-/// 批量渲染一篇文档内的全部 Mermaid 图表：先查缓存，未命中项在线程池内并行渲染浅/深双主题。
-pub(crate) fn render_batch(requests: Vec<(String, usize)>) -> Vec<Result<Arc<str>, String>> {
-    if requests.is_empty() {
-        return Vec::new();
-    }
-    let mut results: Vec<Option<Result<Arc<str>, String>>> = vec![None; requests.len()];
-    let mut misses: Vec<(usize, String, usize, String, String)> = Vec::new();
-
-    for (idx, (source, ordinal)) in requests.into_iter().enumerate() {
-        let key = (source, ordinal);
-        if let Some(hit) = DIAGRAM_CACHE.get(&key) {
-            results[idx] = Some(Ok(hit));
-        } else {
-            let (source, ordinal) = key;
-            let (light_id, dark_id) = diagram_ids(&source, ordinal);
-            misses.push((idx, source, ordinal, light_id, dark_id));
-        }
-    }
-
-    if !misses.is_empty() {
-        let mut tasks: Vec<(bool, String, String)> = Vec::with_capacity(misses.len() * 2);
-        for (_, source, _, light_id, dark_id) in &misses {
-            tasks.push((false, source.clone(), light_id.clone()));
-            tasks.push((true, source.clone(), dark_id.clone()));
-        }
-        let mut rendered = crate::api::markdown::pool::par_map(tasks, |(dark, src, id)| {
-            render_one(dark, None, &src, &id)
-        })
-        .into_iter();
-
-        for (idx, source, ordinal, light_id, dark_id) in misses {
-            let light = rendered.next().expect("浅色渲染结果");
-            let dark = rendered.next().expect("深色渲染结果");
-            let final_res = light
-                .and_then(|l| finalize_pair(&source, &light_id, &dark_id, l, dark))
-                .map(|html| {
-                    let arc: Arc<str> = Arc::from(html);
-                    DIAGRAM_CACHE.insert((source, ordinal), Arc::clone(&arc));
-                    arc
-                });
-            results[idx] = Some(final_res);
-        }
-    }
-
-    results
-        .into_iter()
-        .map(|slot| slot.expect("每张图表应有渲染结果"))
-        .collect()
 }
 
 fn render_one(
@@ -180,70 +107,6 @@ fn render_one(
         Ok(Ok(_)) => Err("未识别的 Mermaid 图表类型".to_string()),
         Ok(Err(e)) => Err(e.to_string()),
         Err(_) => Err("图表渲染器内部错误".to_string()),
-    }
-}
-
-/// 一次 Markdown 渲染中的全部图表：先写占位符，sanitize 之后再换成 SVG。
-///
-/// 占位符含随机 nonce，只在本次渲染内有效，作者在正文里写同样的文字不会被替换。
-#[cfg(test)]
-struct Diagrams {
-    nonce: String,
-    rendered: Vec<Arc<str>>,
-}
-
-#[cfg(test)]
-impl Diagrams {
-    fn new() -> Self {
-        Self {
-            nonce: uuid::Uuid::new_v4().simple().to_string(),
-            rendered: Vec::new(),
-        }
-    }
-
-    fn marker(&self, index: usize) -> String {
-        format!("ygg-mermaid-{}-{index}-end", self.nonce)
-    }
-
-    /// 把已 sanitize 的 HTML 中的占位符换成 SVG。
-    fn substitute(self, html: String) -> String {
-        if self.rendered.is_empty() {
-            return html;
-        }
-
-        let prefix = format!("ygg-mermaid-{}-", self.nonce);
-        let svg_bytes: usize = self.rendered.iter().map(|svg| svg.len()).sum();
-        let mut output = String::with_capacity(html.len() + svg_bytes);
-        let mut pending: Vec<_> = self.rendered.into_iter().map(Some).collect();
-        let mut copied = 0;
-        // 只扫描清理后的 HTML，按索引拼接图表。已输出的 SVG 不再参与查找。
-        for (start, _) in html.match_indices(&prefix) {
-            let after_prefix = start + prefix.len();
-            let suffix = &html[after_prefix..];
-            let (digits, tail) =
-                suffix.split_at(suffix.bytes().take_while(u8::is_ascii_digit).count());
-            if !tail.starts_with("-end") || (digits.len() > 1 && digits.starts_with('0')) {
-                continue;
-            }
-            let Some(svg) = digits
-                .parse::<usize>()
-                .ok()
-                .and_then(|index| pending.get_mut(index))
-                .and_then(Option::take)
-            else {
-                continue;
-            };
-            output.push_str(&html[copied..start]);
-            output.push_str(&svg);
-            copied = after_prefix + digits.len() + "-end".len();
-        }
-        output.push_str(&html[copied..]);
-        for (index, svg) in pending.iter().enumerate() {
-            if svg.is_some() {
-                tracing::error!(index, "Mermaid 占位符在清理后丢失");
-            }
-        }
-        output
     }
 }
 
@@ -330,16 +193,13 @@ mod tests {
 
     #[test]
     fn substitute_follows_marker_indices_and_only_replaces_the_first_match() {
-        let diagrams = Diagrams {
-            rendered: vec!["<svg>甲</svg>".into(), "<svg>乙</svg>".into()],
-            ..Diagrams::new()
-        };
-        let first = diagrams.marker(0);
-        let second = diagrams.marker(1);
-        let malformed = format!("ygg-mermaid-{}-00-end", diagrams.nonce);
+        let mut blocks = crate::api::markdown::OpaqueBlocks::new();
+        let first = blocks.push_shared("<svg>甲</svg>".into());
+        let second = blocks.push_shared("<svg>乙</svg>".into());
+        let malformed = format!("ygg-opaque-{}-00-end", blocks.nonce());
         let html = format!("前{second}中{malformed}{first}后{first}");
         assert_eq!(
-            diagrams.substitute(html),
+            blocks.substitute(html),
             format!("前<svg>乙</svg>中{malformed}<svg>甲</svg>后{first}")
         );
     }
