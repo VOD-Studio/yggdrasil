@@ -257,7 +257,10 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
             Event::Start(Tag::Heading { level, .. }) => {
                 current_heading = Some((heading::heading_level(*level), String::new()));
             }
-            Event::Text(text) | Event::Code(text) => {
+            Event::Text(text)
+            | Event::Code(text)
+            | Event::InlineMath(text)
+            | Event::DisplayMath(text) => {
                 if let Some((_, ref mut content)) = current_heading {
                     content.push_str(text);
                 }
@@ -280,12 +283,38 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
         }
     }
 
-    // 按 label 首次出现顺序分配显示编号（1-based）。脚注定义内查此表取 display_num。
+    // 按 label 首次出现顺序分配显示编号（1-based）及去碰撞的 DOM id，
+    // 防止不同 label（如 `a b` 与 `a-b`）经归一化后产生重复 DOM id。
     let fn_num: HashMap<&String, usize> = fn_order
         .iter()
         .enumerate()
         .map(|(i, label)| (label, i + 1))
         .collect();
+    let mut used_fn_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut fn_id_map: HashMap<String, String> = HashMap::new();
+    let mut assign_fn_id = |label: &str| -> String {
+        if let Some(existing) = fn_id_map.get(label) {
+            return existing.clone();
+        }
+        let base = footnote::footnote_id(label);
+        let assigned = if used_fn_ids.insert(base.clone()) {
+            base
+        } else {
+            let mut suffix = 2usize;
+            loop {
+                let candidate = format!("{base}-{suffix}");
+                if used_fn_ids.insert(candidate.clone()) {
+                    break candidate;
+                }
+                suffix += 1;
+            }
+        };
+        fn_id_map.insert(label.to_owned(), assigned.clone());
+        assigned
+    };
+    for label in &fn_order {
+        assign_fn_id(label);
+    }
 
     // 2. 生成目录 HTML
     let toc_html = heading::generate_toc_html(&headings);
@@ -399,7 +428,7 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
                     *entry += 1;
                     *entry
                 };
-                let id = footnote::footnote_id(&label);
+                let id = assign_fn_id(&label);
                 let num = fn_num.get(&label).copied().unwrap_or(n);
                 let rendered = footnote::reference_html(&id, n, num);
                 if in_heading {
@@ -411,7 +440,7 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
             Event::Start(Tag::FootnoteDefinition(name)) => {
                 flush_events(&mut html, &mut non_heading_events);
                 let label = name.to_string();
-                let id = footnote::footnote_id(&label);
+                let id = assign_fn_id(&label);
                 let num = fn_num.get(&label).copied().unwrap_or(fn_order.len() + 1);
                 footnote::push_definition_open(&mut html, &id, num);
                 fn_def_stack.push(label);
@@ -419,7 +448,7 @@ fn render_events(events: Vec<Event<'_>>, input_len: usize) -> RenderedContent {
             Event::End(TagEnd::FootnoteDefinition) => {
                 flush_events(&mut html, &mut non_heading_events);
                 if let Some(label) = fn_def_stack.pop() {
-                    let id = footnote::footnote_id(&label);
+                    let id = assign_fn_id(&label);
                     let ref_count = fn_refs.get(&label).copied().unwrap_or(0);
                     footnote::push_backlinks(&mut html, &id, ref_count);
                 }

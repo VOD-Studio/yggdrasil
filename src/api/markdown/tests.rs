@@ -299,3 +299,21 @@ fn render_markdown_fast_path_and_opaque_xss_equivalence() {
     assert_lacks(&out, &["onclick", "<script>", "alert(1)", "katex"]);
     assert_has(&out, &["entity name function rust", "safe", "ok"]);
 }
+
+#[test]
+fn markdown_guards_double_query_math_toc_and_footnote_id_collisions() {
+    let img = render_markdown_enhanced("![alt](/uploads/2026/a.webp?v=1)");
+    assert_lacks(&img.html, &["?v=1?w="]);
+    assert_has(
+        &img.html,
+        &["/uploads/2026/a.webp?w=20", "/uploads/2026/a.webp?w=800"],
+    );
+
+    let math_heading = render_markdown_enhanced("## $E=mc^2$");
+    assert_has(&math_heading.toc_html, &["E=mc^2"]);
+
+    let fn_collision =
+        render_markdown_enhanced("ref1[^a b] ref2[^a-b]\n\n[^a b]: first\n\n[^a-b]: second\n");
+    assert_eq!(fn_collision.html.matches(r#"id="fn:a-b""#).count(), 1);
+    assert_eq!(fn_collision.html.matches(r#"id="fn:a-b-2""#).count(), 1);
+}

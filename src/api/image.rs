@@ -713,19 +713,47 @@ pub async fn serve_image(
 static IMAGE_DIMENSIONS_CACHE: LazyLock<SyncCache<String, (u32, u32)>> = LazyLock::new(|| {
     let ttl =
         std::time::Duration::from_secs(crate::config::image_limit().dimensions_cache_ttl_secs);
-    SyncCache::builder().time_to_live(ttl).build()
+    SyncCache::builder()
+        .max_capacity(4096)
+        .time_to_live(ttl)
+        .build()
 });
+
+/// 同步校验 `rel_path` 严格落在 `uploads/` 目录内（防 `..`、绝对路径、NUL 与符号链接逃逸）。
+fn safe_uploads_path_sync(rel_path: &str) -> Option<std::path::PathBuf> {
+    if rel_path.is_empty()
+        || rel_path.contains('\0')
+        || rel_path.contains("..")
+        || rel_path.starts_with('/')
+        || rel_path.starts_with('\\')
+        || rel_path == ".cache"
+        || rel_path.starts_with(".cache/")
+    {
+        return None;
+    }
+    let uploads_root = std::fs::canonicalize("uploads").ok()?;
+    let full = std::fs::canonicalize(uploads_root.join(rel_path)).ok()?;
+    full.starts_with(&uploads_root).then_some(full)
+}
 
 /// 读取图片真实尺寸（只读 header，不解码像素）。
 ///
 /// - `rel_path`：相对路径如 "2026/06/22/x.webp"（不含 /uploads/ 前缀和 query）
-/// - 优先查缓存；miss 时读文件、解析 header、写入缓存
+/// - 优先查缓存；miss 时先校验路径位于 `uploads/` 内，再读文件头解析尺寸并写入缓存
 /// - 失败返回 None（调用方回退到不设 aspect-ratio）
 pub fn get_image_dimensions(rel_path: &str) -> Option<(u32, u32)> {
+    if rel_path.is_empty()
+        || rel_path.contains('\0')
+        || rel_path.contains("..")
+        || rel_path.starts_with('/')
+        || rel_path.starts_with('\\')
+    {
+        return None;
+    }
     if let Some(dims) = IMAGE_DIMENSIONS_CACHE.get(rel_path) {
         return Some(dims);
     }
-    let full_path = std::path::Path::new("uploads").join(rel_path);
+    let full_path = safe_uploads_path_sync(rel_path)?;
     // 只读取文件头部：尺寸信息位于各格式 header（PNG IHDR / GIF / WebP RIFF /
     // JPEG SOF），无需把整张多 MB 图片读进内存。JPEG 的 SOF 可能跟在
     // EXIF/APPn 标记之后，64 KiB 足以覆盖常见情况。
@@ -1404,5 +1432,16 @@ mod tests {
         .unwrap();
         assert_ne!(out, static_webp);
         assert_eq!(ct, "image/webp");
+    }
+
+    #[test]
+    fn get_image_dimensions_rejects_traversal_and_absolute_paths() {
+        let tmp = std::env::temp_dir().join(format!("ygg_dim_guard_{}.png", std::process::id()));
+        image::RgbaImage::new(3, 5).save(&tmp).unwrap();
+        let abs = tmp.to_str().unwrap();
+        assert_eq!(get_image_dimensions(abs), None);
+        assert_eq!(get_image_dimensions("../Cargo.toml"), None);
+        assert_eq!(get_image_dimensions(".cache/x.webp"), None);
+        let _ = std::fs::remove_file(&tmp);
     }
 }

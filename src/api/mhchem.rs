@@ -381,7 +381,7 @@ fn fancy_match(re: &Regex, input: &str) -> Option<MMatch> {
     if !input.starts_with(&whole) {
         return None;
     }
-    let n_groups = re.captures_len();
+    let n_groups = re.captures_len().saturating_sub(1);
     let mval = if n_groups >= 2 {
         let mut v = Vec::with_capacity(n_groups);
         for gi in 1..=n_groups {
@@ -577,20 +577,21 @@ fn pat_enumber(input: &str) -> Option<MMatch> {
 
 /// `state of aggregation $` 模式。
 fn pat_state_of_aggregation(input: &str) -> Option<MMatch> {
-    let a = fg(
+    if let Some(a) = fg(
         input,
         Pat::Lit(""),
         Pat::Re(re!("^\\([a-z]{1,3}(?=[\\),])")),
-        Pat::Lit(""),
         Pat::Lit(")"),
+        Pat::Lit(""),
         None,
         None,
         None,
         None,
         false,
-    )?;
-    if re!("^($|[\\s,;\\)\\]\\}])").is_match(a.remainder.as_str()) {
-        return Some(a);
+    ) {
+        if re!("^($|[\\s,;\\)\\]\\}])").is_match(a.remainder.as_str()) {
+            return Some(a);
+        }
     }
     let re2 = re!("^(?:\\((?:\\\\ca\\s?)?\\$[amothc]\\$\\))");
     let caps = re2.captures_head(input)?;
@@ -677,11 +678,45 @@ fn concat(out: &mut Vec<Parsed>, o: Out) {
     }
 }
 
+/// 递归解析深度上限，防止恶意嵌套（如 `a/a/a/...` 或 `\ce{\ce{...}}`）触发栈溢出 SIGABRT。
+const MAX_GO_DEPTH: usize = 48;
+
+thread_local! {
+    static GO_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static GO_DEPTH_EXCEEDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+struct DepthGuard;
+
+impl DepthGuard {
+    fn enter() -> Option<Self> {
+        GO_DEPTH.with(|depth| {
+            let current = depth.get();
+            if current >= MAX_GO_DEPTH {
+                GO_DEPTH_EXCEEDED.with(|flag| flag.set(true));
+                None
+            } else {
+                depth.set(current + 1);
+                Some(Self)
+            }
+        })
+    }
+}
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        GO_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
 /// 主解析循环。
 fn go(input: &str, machine: &str) -> Vec<Parsed> {
     if input.is_empty() {
         return Vec::new();
     }
+    let Some(_guard) = DepthGuard::enter() else {
+        return Vec::new();
+    };
     // 输入预处理
     let mut input = input.replace('\n', " ");
     input = input.replace(['\u{2212}', '\u{2013}', '\u{2014}', '\u{2010}'], "-");
@@ -1244,10 +1279,14 @@ pub fn pu(input: &str) -> String {
 }
 
 fn to_tex(input: &str, kind: &str) -> String {
+    GO_DEPTH_EXCEEDED.with(|flag| flag.set(false));
     // 最后一道防线：服务端 panic=unwind，残余 panic 在这里截住，
     // 只让这条公式退回原文，不影响整篇文章渲染。
     let result = std::panic::catch_unwind(|| {
         let parsed = go(input, kind);
+        if GO_DEPTH_EXCEEDED.with(|flag| flag.get()) {
+            return input.to_string();
+        }
         // D5：TEX 状态机已删除（to_tex 仅以 ce/pu 调用，kind != "tex" 恒真）。
         texify_go(&parsed, true)
     });
@@ -1499,5 +1538,27 @@ mod tests {
             // 返回值不重要，只要不 panic（regex 编译成功）即可。
             let _ = match_pattern(name, "");
         }
+    }
+
+    #[test]
+    fn deep_recursion_falls_back_without_stack_overflow() {
+        let slashes = format!("{}a", "a/".repeat(2500));
+        assert_eq!(pu(&slashes), slashes);
+        let nested_ce = format!("{}H2O{}", r"\ce{".repeat(200), "}".repeat(200));
+        assert_eq!(ce(&nested_ce), nested_ce);
+    }
+
+    #[test]
+    fn state_of_aggregation_preserves_closing_paren_and_math_form() {
+        let liquid = ce("H2O(l)");
+        assert!(
+            liquid.contains(r"(\mathrm{l})") || (liquid.contains('(') && liquid.contains(')')),
+            "H2O(l) 应保留右括号: {liquid}"
+        );
+        let math_agg = ce("H2O($a$)");
+        assert!(
+            math_agg.contains('(') && math_agg.contains(')'),
+            "got: {math_agg}"
+        );
     }
 }

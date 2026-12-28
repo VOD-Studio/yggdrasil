@@ -101,10 +101,8 @@ fn make_settings(display_mode: bool) -> Settings {
 }
 
 thread_local! {
-    /// 每线程复用 KaTeX 上下文与配置（内含 `RefCell`，非 `Sync`）。
+    /// 每线程复用只读的 KaTeX 上下文（`Settings` 含可变宏表，须按次隔离，防止 `\gdef` 跨请求污染）。
     static KATEX_CTX: KatexContext = KatexContext::default();
-    static INLINE_SETTINGS: Settings = make_settings(false);
-    static DISPLAY_SETTINGS: Settings = make_settings(true);
 }
 
 /// 已渲染公式的有界缓存（按 `(display, tex)` 缓存 HTML）。
@@ -153,10 +151,19 @@ fn expand_chem(tex: &str) -> Cow<'_, str> {
                 // 按 &str 切片拷贝原文，保持多字节 UTF-8 完整。
                 out.push_str(&rest[..pos]);
                 let bytes = rest.as_bytes();
+                // 统计命令前连续反斜杠数量：奇数个说明当前 `\` 本身被转义（如 `\\ce{...}`），原样保留。
+                let preceding_backslashes = bytes[..pos]
+                    .iter()
+                    .rev()
+                    .take_while(|&&b| b == b'\\')
+                    .count();
                 // `\ce` 与 `\pu` 均为 3 字节，后须紧跟 `{`（避免误匹配 \cellbox 等）。
                 let after_cmd = pos + 3;
-                if after_cmd < bytes.len() && bytes[after_cmd] == b'{' {
-                    // read_braced 按字节索引扫描，仅计数 ASCII `{`/`}`；
+                if preceding_backslashes % 2 == 0
+                    && after_cmd < bytes.len()
+                    && bytes[after_cmd] == b'{'
+                {
+                    // read_braced 按字节索引扫描，仅计数非转义 ASCII `{`/`}`；
                     // 花括号配对不会跨多字节字符边界，返回的切片落在字符边界上，UTF-8 安全。
                     if let Some((content, close_end)) = read_braced(rest, after_cmd) {
                         let translated = if is_pu {
@@ -168,11 +175,11 @@ fn expand_chem(tex: &str) -> Cow<'_, str> {
                         rest = &rest[close_end..];
                         continue;
                     }
-                    // 未闭合 `{`：原样输出剩余，交由 katex 报红。
-                    out.push_str(&rest[after_cmd..]);
+                    // 未闭合 `{`：原样输出含命令在内的剩余文本，交由 katex 报红。
+                    out.push_str(&rest[pos..]);
                     return Cow::Owned(out);
                 } else {
-                    // 命令后非 `{`：保留命令字面量，从其后再扫。
+                    // 转义反斜杠或命令后非 `{`：保留命令字面量，从其后再扫。
                     out.push_str(&rest[pos..after_cmd]);
                     rest = &rest[after_cmd..];
                     continue;
@@ -284,7 +291,7 @@ fn find_matching_delimiter(bytes: &[u8], open: usize, open_ch: u8, close_ch: u8)
 }
 
 /// 从 `open`（指向 `{`）读取配对花括号内容，返回 `(内容, 闭括号后位置)`。
-/// 不闭合返回 `None`。嵌套 `{}` 正确计数。
+/// 不闭合返回 `None`。嵌套 `{}` 正确计数，且跳过 `\{` / `\}` 转义。
 fn read_braced(s: &str, open: usize) -> Option<(&str, usize)> {
     let bytes = s.as_bytes();
     debug_assert_eq!(bytes[open], b'{');
@@ -292,6 +299,11 @@ fn read_braced(s: &str, open: usize) -> Option<(&str, usize)> {
     let mut i = open;
     while i < bytes.len() {
         match bytes[i] {
+            b'\\' => {
+                // 跳过 `\\`、`\{`、`\}` 等单字符转义；非 ASCII 续字节 >= 0x80 不可能是 `{`/`}`。
+                i += if i + 1 < bytes.len() { 2 } else { 1 };
+                continue;
+            }
             b'{' => depth += 1,
             b'}' => {
                 depth -= 1;
@@ -311,13 +323,10 @@ pub(crate) fn render_uncached(tex: &str, display: bool) -> String {
     let qty = expand_qty(tex);
     let expanded = expand_chem(&qty);
     let tex_str: &str = &expanded;
+    // 每次渲染使用独立 Settings，杜绝 `\gdef` 跨请求污染线程宏表与无界内存增长。
+    let settings = make_settings(display);
     KATEX_CTX.with(|ctx| {
-        let rendered = if display {
-            DISPLAY_SETTINGS.with(|settings| katex::render_to_string(ctx, tex_str, settings))
-        } else {
-            INLINE_SETTINGS.with(|settings| katex::render_to_string(ctx, tex_str, settings))
-        };
-        rendered
+        katex::render_to_string(ctx, tex_str, &settings)
             .map(sort_svg_attributes)
             .unwrap_or_else(|_| crate::utils::html::escape_html(tex_str))
     })
@@ -571,6 +580,27 @@ mod tests {
         assert_eq!(
             sort_svg_attributes(html.to_string()),
             r#"<span class="a"><svg height="2em" width="1em" xmlns="x"><path d="M0 0 L1 1"/></svg></span>"#
+        );
+    }
+
+    #[test]
+    fn gdef_does_not_poison_subsequent_renders_on_same_thread() {
+        let _ = render_uncached(r"\gdef\RR{\text{PWNED}}", false);
+        let after = render_uncached(r"\RR + 0", false);
+        assert!(
+            !after.contains("PWNED"),
+            "全局宏定义不得污染后续渲染: {after}"
+        );
+    }
+
+    #[test]
+    fn expand_chem_preserves_unclosed_escaped_and_escaped_braces() {
+        assert_eq!(expand_chem(r"\ce{H2O"), r"\ce{H2O");
+        assert_eq!(expand_chem(r"a \\ce{H2O}"), r"a \\ce{H2O}");
+        let escaped_brace = expand_chem(r"\ce{A \} B}");
+        assert!(
+            !escaped_brace.ends_with(" B}"),
+            "转义花括号不应提前截断: {escaped_brace}"
         );
     }
 }

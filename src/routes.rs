@@ -25,8 +25,10 @@ const QUERY_ASCII_SET: &AsciiSet = &CONTROLS
     .add(b'=')
     .add(b'>');
 
-/// 路径段需要编码的字符（在查询集合上追加 `? ^ ` { }`）。
+/// 路径段需要编码的字符（在查询集合上追加 `/ \ ? ^ ` { }`，确保单段内斜杠不拆段）。
 const PATH_ASCII_SET: &AsciiSet = &QUERY_ASCII_SET
+    .add(b'/')
+    .add(b'\\')
     .add(b'?')
     .add(b'^')
     .add(b'`')
@@ -213,6 +215,17 @@ mod tests {
             }
             .to_string(),
             "/post/a%3Fb"
+        );
+        let tag_slash = Route::TagDetail {
+            tag: "CI/CD".to_owned(),
+        }
+        .to_string();
+        assert_eq!(tag_slash, "/tags/CI%2FCD");
+        assert_eq!(
+            match_route(&tag_slash),
+            Some(RouteTarget::Tag {
+                tag: "CI/CD".to_owned()
+            })
         );
     }
 

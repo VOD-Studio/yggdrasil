@@ -18,12 +18,14 @@ fn push_blur_img_with<F>(
         .next()
         .unwrap_or("");
 
+    // 去除可能已存在的查询串，避免拼接出 `/uploads/a.webp?v=1?w=20` 的双问号 URL。
+    let src_base = src_escaped.split('?').next().unwrap_or(src_escaped);
     out.push_str(r#"<span class="blur-img""#);
     if let Some((w, h)) = dims_fn(rel_path) {
         let _ = write!(out, r#" style="--ar:{w} / {h};""#);
     }
     out.push_str(r#"><img class="blur-img-placeholder" src=""#);
-    out.push_str(src_escaped);
+    out.push_str(src_base);
     out.push_str("?w=20\"");
     if !alt_escaped.is_empty() {
         out.push_str(" alt=\"");
@@ -31,7 +33,7 @@ fn push_blur_img_with<F>(
         out.push('"');
     }
     out.push_str(r#"><img class="blur-img-full" data-src=""#);
-    out.push_str(src_escaped);
+    out.push_str(src_base);
     out.push_str("?w=800\"");
     if !alt_escaped.is_empty() {
         out.push_str(" alt=\"");

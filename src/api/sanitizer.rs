@@ -106,8 +106,24 @@ static DEFAULT_ALLOWED_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| 
     ])
 });
 
-static CLEAN_CONTENT_TAGS: LazyLock<HashSet<&'static str>> =
-    LazyLock::new(|| HashSet::from(["script", "style"]));
+/// 必须连同内容整块删除的标签：包含 HTML5 所有 RCDATA/RAWTEXT/PlainText 及 SVG 元数据容器，
+/// 避免 lol_html 切换分词器后 `remove_and_keep_content` 把内部文本还原为活体 HTML/脚本。
+static CLEAN_CONTENT_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
+    HashSet::from([
+        "script",
+        "style",
+        "textarea",
+        "title",
+        "xmp",
+        "iframe",
+        "noembed",
+        "noframes",
+        "noscript",
+        "plaintext",
+        "desc",
+        "foreignobject",
+    ])
+});
 
 static DEFAULT_ALLOWED_SCHEMES: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from([
@@ -185,6 +201,11 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
     if trimmed.starts_with('#') {
         return true;
     }
+    // 站内相对路径优先放行（含路径或查询串里带 `:` 的情况，如 `/notes/2026:intro`），
+    // 同时拒绝 `//evil.com` 协议相对外链。
+    if trimmed.starts_with('/') {
+        return !trimmed.starts_with("//");
+    }
     // 解析 scheme 并与白名单对比；未知 scheme 默认拒绝。
     if let Some(colon_pos) = trimmed.find(':') {
         let scheme = &trimmed[..colon_pos];
@@ -205,8 +226,75 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
         // 任何其它 scheme 均拒绝：file://、blob://、about:blank 等。
         return false;
     }
-    // 无 scheme 时只允许相对路径。
-    trimmed.starts_with('/')
+    false
+}
+
+/// 仅允许 KaTeX 排版与 blur-up 占位（`--ar`）所需的无害内联样式属性，
+/// 阻止 `position:fixed` / `z-index` / `inset` 点击劫持及 `url(...)` 外链请求。
+fn sanitize_inline_style(raw: &str) -> Option<String> {
+    const ALLOWED_PROPS: &[&str] = &[
+        "--ar",
+        "background-color",
+        "border-bottom-width",
+        "border-color",
+        "border-style",
+        "border-top-width",
+        "border-width",
+        "bottom",
+        "color",
+        "font-size",
+        "height",
+        "left",
+        "line-height",
+        "margin",
+        "margin-bottom",
+        "margin-left",
+        "margin-right",
+        "margin-top",
+        "max-width",
+        "min-width",
+        "padding",
+        "padding-bottom",
+        "padding-left",
+        "padding-right",
+        "padding-top",
+        "right",
+        "top",
+        "transform",
+        "vertical-align",
+        "width",
+    ];
+    let mut kept = Vec::new();
+    for decl in raw.split(';') {
+        let decl = decl.trim();
+        if decl.is_empty() {
+            continue;
+        }
+        let Some((prop, val)) = decl.split_once(':') else {
+            continue;
+        };
+        let prop_lower = prop.trim().to_ascii_lowercase();
+        let val_trimmed = val.trim();
+        if val_trimmed.is_empty() || ALLOWED_PROPS.binary_search(&prop_lower.as_str()).is_err() {
+            continue;
+        }
+        let val_lower = val_trimmed.to_ascii_lowercase();
+        if val_lower.contains("url(")
+            || val_lower.contains("expression(")
+            || val_lower.contains("@import")
+            || val_lower.contains("javascript:")
+            || val_lower.contains('\\')
+            || val_lower.contains("/*")
+        {
+            continue;
+        }
+        kept.push(format!("{prop_lower}:{val_trimmed}"));
+    }
+    if kept.is_empty() {
+        None
+    } else {
+        Some(kept.join(";"))
+    }
 }
 
 type TagAttrs = HashMap<&'static str, HashSet<&'static str>>;
@@ -319,12 +407,13 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
         let tag_allowed = tag_attrs_map.get(tag);
         let is_input = tag == "input";
         let mut attrs_to_remove: Vec<String> = Vec::new();
+        let mut style_replacement: Option<String> = None;
 
         for attr in el.attributes() {
             let name = attr.name();
             let name_lower = to_lower_cow(&name);
             let name_str: &str = &name_lower;
-            // 仅保留白名单属性；对 href/src/cite 额外校验 URL 安全性。
+            // 仅保留白名单属性；对 href/src/cite 额外校验 URL 安全性，对 style 过滤危险声明。
             let is_allowed = generic_attrs.contains(name_str)
                 || tag_allowed.is_some_and(|attrs| attrs.contains(name_str));
             if is_allowed {
@@ -333,6 +422,17 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
                     if !is_safe_url(&val, allowed_schemes, allow_data_uri) {
                         attrs_to_remove.push(name);
                         continue;
+                    }
+                }
+                if name_str == "style" {
+                    let val = attr.value();
+                    match sanitize_inline_style(&val) {
+                        Some(cleaned) if cleaned != val => style_replacement = Some(cleaned),
+                        Some(_) => {}
+                        None => {
+                            attrs_to_remove.push(name);
+                            continue;
+                        }
                     }
                 }
                 // input 的 type 必须是 checkbox，其余取值（image/text/...）一概删除；
@@ -350,6 +450,9 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
 
         for attr_name in attrs_to_remove {
             el.remove_attribute(&attr_name);
+        }
+        if let Some(style) = style_replacement {
+            let _ = el.set_attribute("style", &style);
         }
 
         if tag == "a" {
@@ -805,5 +908,48 @@ mod tests {
                 &["javascript:", "vbscript:"],
             );
         }
+
+        // HTML5 RCDATA/RAWTEXT/PlainText 原始文本容器必须连同内容整块删除，禁止解包放出活体 XSS。
+        for payload in [
+            "<xmp><script>alert(1)</script></xmp>",
+            "<textarea><img src=x onerror=alert(1)></textarea>",
+            "<title><script>alert(1)</script></title>",
+            "<iframe><img src=x onerror=alert(1)></iframe>",
+            "<noembed><script>alert(1)</script></noembed>",
+            "<noframes><script>alert(1)</script></noframes>",
+            "<noscript><img src=x onerror=alert(1)></noscript>",
+            "<plaintext><script>alert(1)</script>",
+        ] {
+            assert_sanitized(
+                clean_comment_html,
+                "rcdata_rawtext_xss",
+                payload,
+                &[],
+                &["<script", "onerror", "alert(1)"],
+            );
+            assert_sanitized(
+                clean_html,
+                "rcdata_rawtext_xss_article",
+                payload,
+                &[],
+                &["<script", "onerror", "alert(1)"],
+            );
+        }
+
+        // 内联样式剥离点击劫持与外链追踪，同时保留 KaTeX 排版与 blur-img 比例变量。
+        assert_sanitized(
+            clean_comment_html,
+            "comment_css_overlay",
+            r#"<a href="https://evil.test"><span style="position:fixed;inset:0;z-index:99999;background:url(https://evil.test/p)"></span></a>"#,
+            &["<span", "</span>"],
+            &["position", "inset", "z-index", "background", "url("],
+        );
+        assert_sanitized(
+            clean_html,
+            "relative_url_with_colon",
+            r#"<a href="/notes/2026:intro">ok</a><a href="//evil.test/x">bad</a>"#,
+            &[r#"href="/notes/2026:intro""#],
+            &["//evil.test"],
+        );
     }
 }

@@ -19,7 +19,7 @@ pub fn strip_markdown(md: &str) -> String {
     static LINK: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\[([^\]]*)\]\([^)]*\)").expect("静态正则有效"));
     static HEADING: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^#{1,6}\s*").expect("静态正则有效"));
+        LazyLock::new(|| Regex::new(r"(?m)^#{1,6}\s*").expect("静态正则有效"));
     static EMPHASIS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[*_]").expect("静态正则有效"));
     static WHITESPACE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\s+").expect("静态正则有效"));
@@ -193,5 +193,13 @@ mod tests {
     fn auto_summary_strips_markdown() {
         let summary = auto_summary("**bold** and `code`");
         assert_eq!(summary, "bold and");
+    }
+
+    #[test]
+    fn strip_markdown_removes_multiline_headings() {
+        assert_eq!(
+            strip_markdown("# Heading 1\n## Heading 2\n### Heading 3"),
+            "Heading 1 Heading 2 Heading 3"
+        );
     }
 }

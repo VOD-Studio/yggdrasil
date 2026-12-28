@@ -19,12 +19,12 @@ pub(super) fn footnote_id(label: &str) -> String {
         if c.is_ascii_alphanumeric() || c == '_' {
             out.push(c);
             prev_dash = false;
-        } else if !c.is_ascii() {
-            // 非 ASCII（中文等）直接保留——id 允许任意非空白字符。
+        } else if !c.is_ascii() && !c.is_whitespace() && !c.is_control() {
+            // 非 ASCII 可见字符（中文等）保留——剔除非 ASCII 空白（如全角空格、NBSP）与控制字符。
             out.push(c);
             prev_dash = false;
         } else if !prev_dash {
-            // 其余 ASCII 字符（空格、标点、引号）转 `-`。
+            // 其余空白、控制字符、ASCII 标点转 `-`。
             out.push('-');
             prev_dash = true;
         }
