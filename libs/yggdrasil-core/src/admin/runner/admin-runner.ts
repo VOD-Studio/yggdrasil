@@ -1,13 +1,14 @@
+import { bindSegmented } from '../../shared/ui/segmented';
+
 const root = document.querySelector<HTMLElement>('.admin-runner')!;
 const holder = root.querySelector<HTMLElement>('.runner-admin-runner')!;
 const initial = holder.firstElementChild!.cloneNode(true) as HTMLElement;
 const track = root.querySelector<HTMLElement>('.runner-admin-langs .segmented')!;
-const thumb = track.querySelector<HTMLElement>('.segmented-thumb')!;
 const buttons = Array.from(track.querySelectorAll<HTMLButtonElement>('[data-runner-choice]'));
 const input = root.querySelector<HTMLTextAreaElement>('#runner-overrides')!;
 const hint = root.querySelector<HTMLElement>('[data-runner-overrides-ok]')!;
 const error = root.querySelector<HTMLElement>('[data-runner-overrides-error]')!;
-let current = 0;
+const lifetime = new AbortController();
 
 function overrides(): Record<string, unknown> | null {
   const raw = input.value.trim();
@@ -37,26 +38,7 @@ input.addEventListener('input', () => {
   error.hidden = !invalid;
 });
 
-function measure() {
-  const active = buttons[current];
-  thumb.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
-  thumb.style.width = `${active.offsetWidth}px`;
-  thumb.style.height = `${active.offsetHeight}px`;
-  thumb.style.opacity = '1';
-  track.dataset.ready = 'true';
-}
-
-function select(index: number) {
-  if (current === index) return;
-  current = index;
-  const active = buttons[current];
-  for (const button of buttons) {
-    button.tabIndex = button === active ? 0 : -1;
-    button.setAttribute('aria-selected', String(button === active));
-    if (button === active) button.dataset.active = 'true';
-    else delete button.dataset.active;
-  }
-  measure();
+function mountLanguage(active: HTMLElement) {
   const runner = initial.cloneNode(true) as HTMLElement;
   const language = active.dataset.runnerChoice!;
   const source = active.dataset.example!;
@@ -78,35 +60,25 @@ function select(index: number) {
   window.__mountNativeRunners?.(holder);
 }
 
-for (const [index, button] of buttons.entries())
-  button.addEventListener('click', () => select(index));
-track.addEventListener('keydown', (event) => {
-  const next =
-    event.key === 'ArrowLeft'
-      ? (current + buttons.length - 1) % buttons.length
-      : event.key === 'ArrowRight'
-        ? (current + 1) % buttons.length
-        : event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? buttons.length - 1
-            : -1;
-  if (next < 0) return;
-  event.preventDefault();
-  select(next);
-  buttons[next].focus();
-});
-const observer = new ResizeObserver(measure);
-observer.observe(track);
+const langTabs = bindSegmented(
+  track,
+  lifetime.signal,
+  (_value, active) => mountLanguage(active),
+  undefined,
+  {
+    selector: '[data-runner-choice]',
+    readValue: (el) => el.dataset.runnerChoice!,
+  },
+);
+
 window.addEventListener('pagehide', (event) => {
   window.__disposeNativeRunners?.(holder);
-  if (!event.persisted) observer.disconnect();
+  if (!event.persisted) lifetime.abort();
 });
 window.addEventListener('pageshow', (event) => {
   if (!event.persisted) return;
-  current = -1;
   input.value = '';
   input.dispatchEvent(new Event('input'));
-  select(0);
+  langTabs.setIndex(0);
+  mountLanguage(buttons[0]);
 });
-measure();

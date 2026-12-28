@@ -1,7 +1,6 @@
-export {};
+import { bindSegmented } from '../../shared/ui/segmented';
 
 const track = document.querySelector<HTMLElement>('.writing-config-tabs .segmented')!;
-const thumb = track.querySelector<HTMLElement>('.segmented-thumb')!;
 const tabs = [...track.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
 const code = document.querySelector<HTMLElement>('.writing-config-code > code')!;
 const configPath = document.querySelector<HTMLElement>('.writing-config-meta > code')!;
@@ -13,20 +12,6 @@ const checkIcon = document.querySelector<HTMLTemplateElement>('#writing-copy-che
 let selected = 0;
 let selectionVersion = 0;
 
-function measure() {
-  const active = tabs[selected];
-  if (!active.offsetWidth) {
-    delete track.dataset.ready;
-    thumb.style.opacity = '0';
-    return;
-  }
-  thumb.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
-  thumb.style.width = `${active.offsetWidth}px`;
-  thumb.style.height = `${active.offsetHeight}px`;
-  thumb.style.opacity = '1';
-  track.dataset.ready = 'true';
-}
-
 function copyFeedback(button: HTMLButtonElement, copied?: boolean) {
   button.firstElementChild!.replaceWith(
     copied ? checkIcon.cloneNode(true) : copyIcon.cloneNode(true),
@@ -35,56 +20,27 @@ function copyFeedback(button: HTMLButtonElement, copied?: boolean) {
     copied === undefined ? ' ' : copied ? '已复制' : '复制失败，请下载或手动复制';
 }
 
-function select(next: number) {
-  if (next === selected) return;
-  const previous = tabs[selected];
-  previous.setAttribute('aria-selected', 'false');
-  delete previous.dataset.active;
-  previous.tabIndex = -1;
-  selected = next;
-  const active = tabs[next];
-  active.setAttribute('aria-selected', 'true');
-  active.dataset.active = 'true';
-  active.tabIndex = 0;
-
-  const name = active.textContent;
-  configPath.textContent = active.dataset.path ?? '';
-  code.textContent = configs[next];
-  code.parentElement!.setAttribute('aria-label', `${name} MCP 配置`);
-  docs.href = active.dataset.help ?? '';
-  docs.firstChild!.textContent = `${name} 文档`;
-  selectionVersion++;
-  copyFeedback(configCopy);
-  measure();
-}
-
-for (const [index, tab] of tabs.entries()) {
-  tab.addEventListener('click', () => select(index));
-}
-track.addEventListener('keydown', (event) => {
-  let next: number;
-  switch (event.key) {
-    case 'ArrowLeft':
-      next = (selected + tabs.length - 1) % tabs.length;
-      break;
-    case 'ArrowRight':
-      next = (selected + 1) % tabs.length;
-      break;
-    case 'Home':
-      next = 0;
-      break;
-    case 'End':
-      next = tabs.length - 1;
-      break;
-    default:
-      return;
-  }
-  event.preventDefault();
-  select(next);
-  tabs[next].focus();
-});
-new ResizeObserver(measure).observe(track);
-measure();
+bindSegmented(
+  track,
+  undefined,
+  (_value, active, next) => {
+    selected = next;
+    const name = active.textContent;
+    configPath.textContent = active.dataset.path ?? '';
+    code.textContent = configs[next];
+    code.parentElement!.setAttribute('aria-label', `${name} MCP 配置`);
+    docs.href = active.dataset.help ?? '';
+    docs.firstChild!.textContent = `${name} 文档`;
+    selectionVersion++;
+    copyFeedback(configCopy);
+  },
+  '0',
+  {
+    selector: '[role="tab"]',
+    readValue: (_el, index) => String(index),
+    hideWhenHidden: true,
+  },
+);
 
 const installPrompt = document.querySelector('.writing-install-prompt')!.textContent ?? '';
 const download = document.querySelector<HTMLAnchorElement>('.writing-install a[download]')!;

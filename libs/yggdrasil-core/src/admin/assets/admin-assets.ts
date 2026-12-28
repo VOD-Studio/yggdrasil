@@ -3,6 +3,7 @@ import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { loadLightbox } from '../../shared/reading/lightbox-loader';
 import { mountModal } from '../../shared/ui/modal';
+import { bindSegmented } from '../../shared/ui/segmented';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { updateNavCount } from '../shared/admin-nav-count';
@@ -28,7 +29,6 @@ const action = (name: string) => data<HTMLButtonElement>(`action="${name}"`);
 const alive = new AbortController();
 const { signal } = alive;
 const tabs = data('tabs');
-const thumb = tabs.querySelector<HTMLElement>('.segmented-thumb')!;
 const choices = [...tabs.querySelectorAll<HTMLButtonElement>('[data-asset-filter]')];
 const search = data<HTMLInputElement>('search');
 const slot = data('slot');
@@ -58,36 +58,20 @@ const sort = bindSelect(
   },
 );
 
-function activeChoice() {
-  return Math.max(
-    0,
-    choices.findIndex((choice) => choice.dataset.assetFilter === filter),
-  );
-}
-
-function measureThumb() {
-  const item = choices[activeChoice()];
-  thumb.style.transform = `translate(${item.offsetLeft}px, ${item.offsetTop}px)`;
-  thumb.style.width = `${item.offsetWidth}px`;
-  thumb.style.height = `${item.offsetHeight}px`;
-  thumb.style.opacity = '1';
-  tabs.dataset.ready = 'true';
-}
-
-function markTabs() {
-  const current = choices[activeChoice()];
-  for (const choice of choices) {
-    const selected = choice === current;
-    choice.tabIndex = selected ? 0 : -1;
-    choice.setAttribute('aria-selected', String(selected));
-    if (selected) choice.dataset.active = 'true';
-    else delete choice.dataset.active;
-  }
-  measureThumb();
-}
-
-const resize = new ResizeObserver(measureThumb);
-resize.observe(tabs);
+const tabControl = bindSegmented(
+  tabs,
+  signal,
+  (picked) => {
+    filter = picked;
+    page = 1;
+    void load();
+  },
+  filter,
+  {
+    selector: '[data-asset-filter]',
+    readValue: (el) => el.dataset.assetFilter!,
+  },
+);
 
 function mark() {
   for (const tile of list.querySelectorAll<HTMLElement>('[data-asset-id]')) {
@@ -121,7 +105,7 @@ function listStats(next: HTMLElement) {
     count.hidden = false;
     if (tab.dataset.assetFilter === 'all') updateNavCount(count.textContent!);
   }
-  measureThumb();
+  tabControl.measure();
 }
 
 function bindLightbox() {
@@ -453,28 +437,6 @@ search.addEventListener(
   },
   { signal },
 );
-tabs.addEventListener(
-  'keydown',
-  (event) => {
-    const index = activeChoice();
-    const count = choices.length;
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? count - 1
-          : event.key === 'ArrowLeft'
-            ? (index + count - 1) % count
-            : event.key === 'ArrowRight'
-              ? (index + 1) % count
-              : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    choices[next].focus();
-    choices[next].click();
-  },
-  { signal },
-);
 action('more').addEventListener(
   'keydown',
   (event) => {
@@ -521,14 +483,6 @@ root.addEventListener(
   (event) => {
     const target = (event.target as Element).closest<HTMLButtonElement>('button');
     if (!target || target.disabled) return;
-    const picked = target.dataset.assetFilter;
-    if (picked && picked !== filter) {
-      filter = picked;
-      page = 1;
-      markTabs();
-      void load();
-      return;
-    }
     if (target.hasAttribute('data-retry')) {
       if (slot.contains(target) && active) void openDetail(active);
       else void load();
@@ -583,7 +537,6 @@ root.addEventListener(
 );
 
 sort.set(order);
-markTabs();
 if (docked()) updateDetail(list);
 mark();
 window.addEventListener(
@@ -591,7 +544,6 @@ window.addEventListener(
   (event) => {
     if (event.persisted) return;
     clearTimeout(debounce);
-    resize.disconnect();
     listRequest?.abort();
     detailRequest?.abort();
     alive.abort();

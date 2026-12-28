@@ -1,6 +1,7 @@
 import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { bindSegmented } from '../../shared/ui/segmented';
 import { updateNavCount } from '../shared/admin-nav-count';
 
 interface ReplyResult {
@@ -13,7 +14,6 @@ interface ModerationResult extends ReplyResult {
 
 const root = document.querySelector<HTMLElement>('[data-comment-admin]')!;
 const tabs = root.querySelector<HTMLElement>('[data-comment-tabs]')!;
-const thumb = tabs.querySelector<HTMLElement>('.segmented-thumb')!;
 const choices = Array.from(tabs.querySelectorAll<HTMLButtonElement>('[data-status]'));
 const selectAll = root.querySelector<HTMLInputElement>('[data-comment-select-all]')!;
 const bar = root.querySelector<HTMLElement>('[data-comment-batch]')!;
@@ -66,30 +66,24 @@ function localDates() {
   }
 }
 
-function measureThumb() {
-  const button = choices.find((choice) => choice.dataset.status === status);
-  if (!button?.offsetWidth) {
-    thumb.style.opacity = '0';
-    delete tabs.dataset.ready;
-    return;
-  }
-  thumb.style.transform = `translate(${button.offsetLeft}px, ${button.offsetTop}px)`;
-  thumb.style.width = `${button.offsetWidth}px`;
-  thumb.style.height = `${button.offsetHeight}px`;
-  thumb.style.opacity = '1';
-  tabs.dataset.ready = 'true';
-}
-
-function drawTabs() {
-  for (const [index, choice] of choices.entries()) {
-    const active = choice.dataset.status === status;
-    choice.tabIndex = active || (!status && !index) ? 0 : -1;
-    choice.setAttribute('aria-selected', String(active));
-    if (active) choice.dataset.active = 'true';
-    else delete choice.dataset.active;
-  }
-  measureThumb();
-}
+const tabControl = bindSegmented(
+  tabs,
+  signal,
+  (next) => {
+    status = next;
+    page = 1;
+    closeReply();
+    selected.clear();
+    drawSelection();
+    void load();
+  },
+  status,
+  {
+    selector: '[data-status]',
+    readValue: (el) => el.dataset.status ?? '',
+    hideWhenHidden: true,
+  },
+);
 
 function closeReply() {
   reply?.remove();
@@ -142,7 +136,7 @@ async function load() {
       const hasPending = Number(pending) > 0;
       updateNavCount(hasPending ? `${pending} 待审` : approved!, hasPending);
     }
-    drawTabs();
+    tabControl.set(status);
     localDates();
     drawSelection();
   } catch {
@@ -156,48 +150,6 @@ async function load() {
     if (reading === request) reading = undefined;
   }
 }
-
-function selectTab(next: string) {
-  if (next === status) return;
-  status = next;
-  page = 1;
-  closeReply();
-  selected.clear();
-  drawSelection();
-  drawTabs();
-  void load();
-}
-
-for (const choice of choices)
-  choice.addEventListener('click', () => selectTab(choice.dataset.status!), { signal });
-tabs.addEventListener(
-  'keydown',
-  (event) => {
-    const current = Math.max(
-      0,
-      choices.findIndex((choice) => choice.dataset.status === status),
-    );
-    const last = choices.length - 1;
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? last
-          : event.key === 'ArrowLeft'
-            ? (current + last) % choices.length
-            : event.key === 'ArrowRight'
-              ? (current + 1) % choices.length
-              : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    choices[next].focus();
-    selectTab(choices[next].dataset.status!);
-  },
-  { signal },
-);
-const observer = new ResizeObserver(measureThumb);
-observer.observe(tabs);
-signal.addEventListener('abort', () => observer.disconnect(), { once: true });
 
 function refresh() {
   selected.clear();
@@ -377,5 +329,4 @@ window.addEventListener(
 );
 
 localDates();
-drawTabs();
 drawSelection();

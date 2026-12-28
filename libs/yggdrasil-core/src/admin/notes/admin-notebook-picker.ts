@@ -1,6 +1,7 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { mountModal } from '../../shared/ui/modal';
+import { bindSegmented } from '../../shared/ui/segmented';
 
 interface Candidate {
   id: number;
@@ -48,8 +49,6 @@ export function openNotebookPicker(
   const pager = data('pager');
   const selectPage = pager.querySelector<HTMLInputElement>('input')!;
   const tabs = get<HTMLElement>('.segmented');
-  const thumb = get<HTMLElement>('.segmented-thumb');
-  const choices = [...tabs.querySelectorAll<HTMLButtonElement>('[data-picker-mode]')];
   const selected = new Map<number, Candidate>();
   let mode = 'all';
   let page = 1;
@@ -67,7 +66,6 @@ export function openNotebookPicker(
     life.abort();
     pending?.abort();
     clearTimeout(debounce);
-    resize.disconnect();
     outside.removeEventListener('abort', dispose);
     onClose();
   }
@@ -83,21 +81,26 @@ export function openNotebookPicker(
     editor.querySelector('.admin-notebook-order'),
     () => !applying,
   );
-  const resize = new ResizeObserver(measure);
-  resize.observe(tabs);
 
   const displayed = () => (mode === 'selected' ? [...selected.values()] : notes);
   const loading = () => mode !== 'selected' && (fetching || query.value.trim() !== chosenQuery);
   const busy = () => applying || loading();
 
-  function measure() {
-    const active = choices.find((choice) => choice.dataset.pickerMode === mode)!;
-    thumb.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
-    thumb.style.width = `${active.offsetWidth}px`;
-    thumb.style.height = `${active.offsetHeight}px`;
-    thumb.style.opacity = '1';
-    tabs.dataset.ready = 'true';
-  }
+  const tabControl = bindSegmented(
+    tabs,
+    signal,
+    (value) => {
+      mode = value;
+      page = 1;
+      void load();
+    },
+    mode,
+    {
+      selector: '[data-picker-mode]',
+      readValue: (el) => el.dataset.pickerMode!,
+      canSelect: () => !applying,
+    },
+  );
 
   function displayNotes() {
     const skeleton = get<HTMLTemplateElement>('[data-picker-row]');
@@ -146,14 +149,7 @@ export function openNotebookPicker(
   }
 
   function render() {
-    for (const choice of choices) {
-      const active = choice.dataset.pickerMode === mode;
-      choice.setAttribute('aria-checked', String(active));
-      choice.tabIndex = active ? 0 : -1;
-      if (active) choice.dataset.active = 'true';
-      else delete choice.dataset.active;
-    }
-    measure();
+    tabControl.measure();
     data('search').hidden = mode === 'selected';
     query.disabled = applying;
     data('body').setAttribute('aria-busy', String(loading()));
@@ -237,13 +233,6 @@ export function openNotebookPicker(
     }
   }
 
-  function setMode(value: string) {
-    if (mode === value || applying) return;
-    mode = value;
-    page = 1;
-    void load();
-  }
-
   async function submit() {
     if (applying || !selected.size) return;
     applying = true;
@@ -296,29 +285,6 @@ export function openNotebookPicker(
     },
     { signal },
   );
-  tabs.addEventListener(
-    'keydown',
-    (event) => {
-      if (applying || event.isComposing) return;
-      const index = choices.findIndex((choice) => choice.dataset.pickerMode === mode);
-      const count = choices.length;
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? count - 1
-            : event.key === 'ArrowLeft'
-              ? (index + count - 1) % count
-              : event.key === 'ArrowRight'
-                ? (index + 1) % count
-                : -1;
-      if (next < 0) return;
-      event.preventDefault();
-      choices[next].focus();
-      setMode(choices[next].dataset.pickerMode!);
-    },
-    { signal },
-  );
   overlay.addEventListener(
     'change',
     (event) => {
@@ -348,8 +314,7 @@ export function openNotebookPicker(
     (event) => {
       const pressed = (event.target as Element).closest<HTMLButtonElement>('button');
       if (!pressed || applying) return;
-      if (pressed.dataset.pickerMode) setMode(pressed.dataset.pickerMode);
-      else if (pressed.hasAttribute('data-retry')) void load();
+      if (pressed.hasAttribute('data-retry')) void load();
       else if (pressed.dataset.pickerAction === 'insert') void submit();
       else if (
         pressed.dataset.pickerAction === 'cancel' ||

@@ -8,6 +8,7 @@ import {
   type SavedNote,
 } from '../../shared/editor/notes-editor-state';
 import type { runEditorCode } from '../../shared/editor/notes-editor-transport';
+import { bindSegmented } from '../../shared/ui/segmented';
 
 type Variant = 'document' | 'moment' | 'compose';
 
@@ -74,8 +75,6 @@ export function mountInlineNoteEditor(
   const closeButton = target.querySelector<HTMLButtonElement>('[data-edit-action="close"]')!;
   const editorWrap = target.querySelector<HTMLElement>('.write-editor-wrap')!;
   const track = target.querySelector<HTMLElement>('.note-edit-kind .segmented');
-  const thumb = track?.querySelector<HTMLElement>('.segmented-thumb');
-  const buttons = [...target.querySelectorAll<HTMLButtonElement>('[data-note-kind]')];
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let propertyStatus = '';
@@ -97,21 +96,20 @@ export function mountInlineNoteEditor(
   title.value = state.draft.title;
   tags.value = state.draft.tags.join(', ');
   const field = (name: string) => target.querySelector<HTMLElement>(`[data-${name}]`);
-
-  function measure() {
-    if (!track || !thumb) return;
-    const selected = buttons.find((button) => button.dataset.noteKind === state.draft.kind);
-    if (!selected?.offsetWidth) {
-      thumb.style.opacity = '0';
-      delete track.dataset.ready;
-      return;
-    }
-    thumb.style.transform = `translate(${selected.offsetLeft}px, ${selected.offsetTop}px)`;
-    thumb.style.width = `${selected.offsetWidth}px`;
-    thumb.style.height = `${selected.offsetHeight}px`;
-    thumb.style.opacity = '1';
-    track.dataset.ready = 'true';
-  }
+  const kindTabs = track
+    ? bindSegmented(
+        track,
+        signal,
+        (kind) => state.update({ kind: kind as NoteKind }),
+        state.draft.kind,
+        {
+          selector: '[data-note-kind]',
+          readValue: (el) => el.dataset.noteKind!,
+          canSelect: () => !state.busy && !state.recovery,
+          hideWhenHidden: true,
+        },
+      )
+    : undefined;
 
   function renderStatus() {
     const [key, tone, text] = state.status;
@@ -162,14 +160,7 @@ export function mountInlineNoteEditor(
     publishButton.textContent = published ? '发布更新' : '发布';
     field('note-published')!.hidden = !upToDate;
     closeButton.disabled = state.busy;
-    for (const button of buttons) {
-      const selected = button.dataset.noteKind === state.draft.kind;
-      button.setAttribute('aria-checked', String(selected));
-      if (selected) button.dataset.active = 'true';
-      else delete button.dataset.active;
-      button.tabIndex = selected ? 0 : -1;
-    }
-    measure();
+    kindTabs?.set(state.draft.kind);
     if (variant === 'document') {
       const date = initial?.created_at.slice(0, 10).replace(/-/g, '.') ?? '';
       field('note-created')!.textContent = date ? `记录于 ${date}` : '';
@@ -236,8 +227,6 @@ export function mountInlineNoteEditor(
     if (mobile) sheet.showPopover();
   }
 
-  const resize = new ResizeObserver(measure);
-  if (track) resize.observe(track);
   title.addEventListener(
     'input',
     () => state.update({ title: title.value.replace(/[\r\n]/g, '') }),
@@ -295,22 +284,6 @@ export function mountInlineNoteEditor(
         event.preventDefault();
         void state.persist();
       }
-      if (!track?.contains(event.target as Node) || state.busy || state.recovery) return;
-      const current = buttons.findIndex((button) => button.dataset.noteKind === state.draft.kind);
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? buttons.length - 1
-            : event.key === 'ArrowRight'
-              ? (current + 1) % buttons.length
-              : event.key === 'ArrowLeft'
-                ? (current + buttons.length - 1) % buttons.length
-                : -1;
-      if (next < 0) return;
-      event.preventDefault();
-      state.update({ kind: buttons[next].dataset.noteKind as NoteKind });
-      buttons[next].focus();
     },
     { signal },
   );
@@ -320,9 +293,8 @@ export function mountInlineNoteEditor(
       if (!(event.target instanceof Element)) return;
       const button = event.target.closest<HTMLButtonElement>('button');
       if (!button || button.disabled) return;
-      const { editAction: action, noteKind: kind } = button.dataset;
-      if (kind && !state.busy && !state.recovery) state.update({ kind: kind as NoteKind });
-      else if (action === 'restore-local') state.chooseRecovery(true);
+      const action = button.dataset.editAction;
+      if (action === 'restore-local') state.chooseRecovery(true);
       else if (action === 'ignore-local') state.chooseRecovery(false);
       else if (action === 'retry-library') void composer.mount();
       else if (action === 'save') await state.persist();
@@ -341,7 +313,6 @@ export function mountInlineNoteEditor(
       state.dispose();
       closeSettings(false);
       settings?.dispose();
-      resize.disconnect();
       target.replaceChildren();
     },
   };

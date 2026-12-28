@@ -2,6 +2,7 @@ import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { mountModal } from '../../shared/ui/modal';
+import { bindSegmented } from '../../shared/ui/segmented';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { updateNavCount } from '../shared/admin-nav-count';
@@ -183,73 +184,26 @@ if (chooser) {
 }
 
 if (tabs) {
-  const choices = [...tabs.querySelectorAll<HTMLElement>('.segmented-item')];
-  const thumb = tabs.querySelector<HTMLElement>('.segmented-thumb')!;
-  const option = () =>
-    Math.max(
-      0,
-      choices.findIndex((button) => button.dataset.value === filters.status),
-    );
-  const measure = () => {
-    const button = choices[option()];
-    thumb.style.transform = `translate(${button.offsetLeft}px, ${button.offsetTop}px)`;
-    thumb.style.width = `${button.offsetWidth}px`;
-    thumb.style.height = `${button.offsetHeight}px`;
-    thumb.style.opacity = '1';
-    tabs.dataset.ready = 'true';
-  };
-  function mark() {
-    const active = choices[option()];
-    for (const button of choices) {
-      button.tabIndex = button === active ? 0 : -1;
-      button.setAttribute('aria-selected', String(button === active));
-      if (button === active) button.dataset.active = 'true';
-      else delete button.dataset.active;
-    }
-    measure();
-  }
-  const activate = (button: HTMLElement) => {
-    if (button instanceof HTMLAnchorElement) {
-      location.assign(button.href);
-    } else if (button.dataset.value !== filters.status) {
-      filters.status = button.dataset.value!;
-      mark();
+  bindSegmented(
+    tabs,
+    signal,
+    (value) => {
+      filters.status = value;
       resetFilter();
-    }
-  };
-  for (const button of choices)
-    if (button instanceof HTMLButtonElement)
-      button.addEventListener('click', () => activate(button), { signal });
-  tabs.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key === ' ' && event.target instanceof HTMLAnchorElement) {
-        event.preventDefault();
-        activate(event.target);
-        return;
-      }
-      const index = option();
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? choices.length - 1
-            : event.key === 'ArrowLeft'
-              ? (index + choices.length - 1) % choices.length
-              : event.key === 'ArrowRight'
-                ? (index + 1) % choices.length
-                : -1;
-      if (next < 0) return;
-      event.preventDefault();
-      choices[next].focus();
-      activate(choices[next]);
     },
-    { signal },
+    filters.status,
+    {
+      selector: '.segmented-item',
+      readValue: (el) => el.dataset.value ?? '',
+      onActivate: (el) => {
+        if (el instanceof HTMLAnchorElement) {
+          location.assign(el.href);
+          return true;
+        }
+        return false;
+      },
+    },
   );
-  const observer = new ResizeObserver(measure);
-  observer.observe(tabs);
-  signal.addEventListener('abort', () => observer.disconnect(), { once: true });
-  mark();
 }
 
 function submitSearch() {

@@ -1,4 +1,4 @@
-export {};
+import { bindSegmented } from '../../shared/ui/segmented';
 
 type Order = 'relevance' | 'latest';
 
@@ -41,20 +41,7 @@ function markBusy(busy: boolean) {
   else content.dataset.vtList = 'true';
 }
 
-function measureSelector() {
-  const track = content.querySelector<HTMLElement>('.search-sort .segmented');
-  const active = track?.querySelector<HTMLElement>('[data-active]');
-  const thumb = track?.querySelector<HTMLElement>('.segmented-thumb');
-  if (!track || !active || !thumb || !active.offsetWidth) return;
-  thumb.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
-  thumb.style.width = `${active.offsetWidth}px`;
-  thumb.style.height = `${active.offsetHeight}px`;
-  thumb.style.opacity = '1';
-  track.dataset.ready = 'true';
-}
-
-const resize = new ResizeObserver(measureSelector);
-resize.observe(content);
+let sortLife: AbortController | undefined;
 
 function arrangeResults() {
   const list = content.querySelector<HTMLOListElement>('.search-results');
@@ -69,18 +56,27 @@ function arrangeResults() {
     }
     list.dataset.order = order;
   }
-  for (const button of sortButtons()) {
-    const active = button.dataset.orderChoice === order;
-    button.setAttribute('aria-selected', String(active));
-    button.tabIndex = active ? 0 : -1;
-    if (active) button.dataset.active = 'true';
-    else delete button.dataset.active;
+  const track = content.querySelector<HTMLElement>('.search-sort .segmented');
+  if (!track) return;
+  if (!track.dataset.bound) {
+    sortLife?.abort();
+    sortLife = new AbortController();
+    track.dataset.bound = 'true';
+    bindSegmented(
+      track,
+      sortLife.signal,
+      (value) => {
+        order = value as Order;
+        arrangeResults();
+      },
+      order,
+      {
+        selector: '[data-order-choice]',
+        readValue: (el) => el.dataset.orderChoice!,
+        hideWhenHidden: true,
+      },
+    );
   }
-  measureSelector();
-}
-
-function sortButtons() {
-  return [...content.querySelectorAll<HTMLButtonElement>('[data-order-choice]')];
 }
 
 function cancelPending() {
@@ -193,10 +189,7 @@ content.addEventListener('click', (event) => {
   if (!(event.target instanceof Element)) return;
   const button = event.target.closest<HTMLButtonElement>('button');
   if (!button) return;
-  if (button.dataset.orderChoice) {
-    order = button.dataset.orderChoice as Order;
-    arrangeResults();
-  } else if (button.dataset.searchTag) {
+  if (button.dataset.searchTag) {
     field.value = button.dataset.searchTag;
     refreshInput();
     void load(field.value);
@@ -217,14 +210,6 @@ content.addEventListener('keydown', (event) => {
         document.getElementById(`search-result-${next}`)?.focus();
       }
     }
-  } else if (event.target.matches('[data-order-choice]')) {
-    const buttons = sortButtons();
-    const active = buttons.indexOf(event.target as HTMLButtonElement);
-    const next = { ArrowLeft: 1 - active, ArrowRight: 1 - active, Home: 0, End: 1 }[event.key];
-    if (next === undefined || !buttons[next]) return;
-    event.preventDefault();
-    buttons[next].click();
-    buttons[next].focus();
   }
 });
 

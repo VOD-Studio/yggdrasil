@@ -9,6 +9,7 @@ import {
   type SavedNote,
 } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { bindSegmented } from '../../shared/ui/segmented';
 
 type SettingsSeed = NonNullable<Parameters<typeof mountNoteSettings>[4]>;
 interface Initial extends Omit<SettingsSeed, 'version'> {
@@ -117,8 +118,6 @@ function mountEditor(root: HTMLElement) {
   const editorWrap = field('.write-editor-wrap');
   const drawer = field('#note-drawer');
   const track = data('kind-tabs');
-  const thumb = track.querySelector<HTMLElement>('.segmented-thumb')!;
-  const choices = [...track.querySelectorAll<HTMLButtonElement>('[data-note-kind]')];
   const status = data('save-state');
   const retrySave = button('retry-save');
   const editor = data('editing');
@@ -162,21 +161,18 @@ function mountEditor(root: HTMLElement) {
 
   const frozen = () => Boolean(state.recovery || state.saved?.deleted_at);
   const locked = () => state.busy || frozen();
-  const selected = () =>
-    Math.max(
-      0,
-      choices.findIndex((element) => element.dataset.noteKind === state.draft.kind),
-    );
-
-  function measure() {
-    const item = choices[selected()];
-    if (!item.offsetWidth) return;
-    thumb.style.transform = `translate(${item.offsetLeft}px, ${item.offsetTop}px)`;
-    thumb.style.width = `${item.offsetWidth}px`;
-    thumb.style.height = `${item.offsetHeight}px`;
-    thumb.style.opacity = '1';
-    track.dataset.ready = 'true';
-  }
+  const kindTabs = bindSegmented(
+    track,
+    signal,
+    (kind) => state.update({ kind: kind as NoteKind }),
+    state.draft.kind,
+    {
+      selector: '[data-note-kind]',
+      readValue: (el) => el.dataset.noteKind!,
+      canSelect: () => !locked(),
+      hideWhenHidden: true,
+    },
+  );
 
   function render() {
     const [key, tone, label] = state.status;
@@ -208,13 +204,7 @@ function mountEditor(root: HTMLElement) {
     const placeholder = state.draft.kind === 'topic' ? '给这篇笔记一个标题' : '标题可选，先记下来…';
     if (title.placeholder !== placeholder) title.placeholder = placeholder;
     if (title.value !== state.draft.title) title.value = state.draft.title;
-    for (const [index, choice] of choices.entries()) {
-      const checked = index === selected();
-      choice.tabIndex = checked ? 0 : -1;
-      choice.setAttribute('aria-selected', String(checked));
-      if (checked) choice.dataset.active = 'true';
-      else delete choice.dataset.active;
-    }
+    kindTabs.set(state.draft.kind);
     if (epoch !== state.editorEpoch) {
       epoch = state.editorEpoch;
       rawTags = state.draft.tags.join(', ');
@@ -224,7 +214,6 @@ function mountEditor(root: HTMLElement) {
       tags.disabled = locked();
       if (tags.value !== rawTags) tags.value = rawTags;
     }
-    measure();
     drawerState?.update();
   }
 
@@ -319,29 +308,6 @@ function mountEditor(root: HTMLElement) {
     },
     { signal },
   );
-  track.addEventListener(
-    'keydown',
-    (event) => {
-      if (locked() || event.isComposing) return;
-      const index = selected();
-      const len = choices.length;
-      const next =
-        event.key === 'Home'
-          ? 0
-          : event.key === 'End'
-            ? len - 1
-            : event.key === 'ArrowLeft'
-              ? (index + len - 1) % len
-              : event.key === 'ArrowRight'
-                ? (index + 1) % len
-                : -1;
-      if (next < 0) return;
-      event.preventDefault();
-      choices[next].focus();
-      choices[next].click();
-    },
-    { signal },
-  );
   root.addEventListener(
     'keydown',
     (event) => {
@@ -356,11 +322,6 @@ function mountEditor(root: HTMLElement) {
     (event) => {
       const target = (event.target as Element).closest<HTMLButtonElement>('button');
       if (!target || target.disabled) return;
-      const kind = target.dataset.noteKind;
-      if ((kind === 'moment' || kind === 'topic') && !locked()) {
-        if (state.draft.kind !== kind) state.update({ kind: kind as NoteKind });
-        return;
-      }
       switch (target.dataset.noteAction) {
         case 'settings':
           setDrawer(drawer.hidden === true);
@@ -415,8 +376,6 @@ function mountEditor(root: HTMLElement) {
     { capture: true, signal },
   );
 
-  const resize = new ResizeObserver(measure);
-  resize.observe(track);
   window.addEventListener(
     'pagehide',
     (event) => {
@@ -424,7 +383,6 @@ function mountEditor(root: HTMLElement) {
       state.dispose();
       lifetime.abort();
       drawerState?.dispose();
-      resize.disconnect();
       window.__disposeNativeRunners?.(previewSlot);
     },
     { signal },

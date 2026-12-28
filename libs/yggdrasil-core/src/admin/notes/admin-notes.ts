@@ -2,6 +2,7 @@ import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { mountModal } from '../../shared/ui/modal';
+import { bindSegmented } from '../../shared/ui/segmented';
 import { bindSelect } from '../shared/admin-controls';
 
 type BatchAction = keyof typeof batchLabels;
@@ -55,8 +56,6 @@ const filters: Filters = {
 const controls = new Map<FilterKey, ReturnType<typeof bindSelect>>();
 const tabs = field<HTMLElement>('[data-admin-notes-kind]');
 const track = tabs.querySelector<HTMLElement>('.segmented')!;
-const thumb = track.querySelector<HTMLElement>('.segmented-thumb')!;
-const options = [...track.querySelectorAll<HTMLButtonElement>('[data-kind]')];
 const search = data<HTMLInputElement>('search');
 const batch = data('batch');
 const selected = new Set<number>();
@@ -167,21 +166,19 @@ function resetPage() {
   void load();
 }
 
-function activeIndex() {
-  return Math.max(
-    0,
-    options.findIndex((choice) => choice.dataset.kind === filters.kind),
-  );
-}
-
-function measureThumb() {
-  const choice = options[activeIndex()];
-  thumb.style.transform = `translate(${choice.offsetLeft}px, ${choice.offsetTop}px)`;
-  thumb.style.width = `${choice.offsetWidth}px`;
-  thumb.style.height = `${choice.offsetHeight}px`;
-  thumb.style.opacity = '1';
-  track.dataset.ready = 'true';
-}
+const kindTabs = bindSegmented(
+  track,
+  signal,
+  (kind) => {
+    filters.kind = kind;
+    resetPage();
+  },
+  filters.kind,
+  {
+    selector: '[data-kind]',
+    readValue: (el) => el.dataset.kind!,
+  },
+);
 
 function refreshToolbar() {
   tabs.hidden = filters.trash;
@@ -190,52 +187,9 @@ function refreshToolbar() {
   action('trash').setAttribute('aria-pressed', String(filters.trash));
   data('open-trash').hidden = filters.trash;
   data('close-trash').hidden = !filters.trash;
-  const active = options[activeIndex()];
-  for (const choice of options) {
-    const chosen = choice === active;
-    choice.tabIndex = chosen ? 0 : -1;
-    choice.setAttribute('aria-selected', String(chosen));
-    if (chosen) choice.dataset.active = 'true';
-    else delete choice.dataset.active;
-  }
-  if (!filters.trash) measureThumb();
+  kindTabs.set(filters.kind);
+  if (!filters.trash) kindTabs.measure();
 }
-
-const resize = new ResizeObserver(measureThumb);
-resize.observe(track);
-for (const choice of options) {
-  choice.addEventListener(
-    'click',
-    () => {
-      if (filters.kind === choice.dataset.kind) return;
-      filters.kind = choice.dataset.kind!;
-      resetPage();
-    },
-    { signal },
-  );
-}
-track.addEventListener(
-  'keydown',
-  (event) => {
-    const active = activeIndex();
-    const length = options.length;
-    const next =
-      event.key === 'Home'
-        ? 0
-        : event.key === 'End'
-          ? length - 1
-          : event.key === 'ArrowLeft'
-            ? (active + length - 1) % length
-            : event.key === 'ArrowRight'
-              ? (active + 1) % length
-              : -1;
-    if (next < 0) return;
-    event.preventDefault();
-    options[next].focus();
-    options[next].click();
-  },
-  { signal },
-);
 
 for (const [key, suffix] of [
   ['published', 'published'],
@@ -629,7 +583,6 @@ window.addEventListener(
     saveHistory();
     if (event.persisted) return;
     clearTimeout(delayedSearch);
-    resize.disconnect();
     pending?.abort();
     lifetime.abort();
   },
