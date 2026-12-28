@@ -7,7 +7,6 @@
 //! 素材 ID 在 JSON 中是字符串，数据库字段保持 UUID。
 
 use rmcp::schemars;
-use serde::de::{self, Deserializer};
 use serde::{Deserialize, Serialize};
 
 /// 素材记录（对应 assets 表一行）。
@@ -27,15 +26,13 @@ pub struct Asset {
 
 /// 引用该素材的一处来源（素材详情浮层/删除拦截时列出）。
 ///
-/// 线格式是以 `kind` 为内部标签的扁平对象，WASM 前端按 `kind` 判别分组渲染。
-/// 序列化用派生实现；反序列化手写（见下方 `impl Deserialize`），避免内部标签
-/// 派生在 WASM 里引入 `Content` 缓冲。来源与
+/// 线格式是以 `kind` 为内部标签的扁平对象。来源与
 /// `api::assets::ASSET_REF_CLAUSE` 一一对应：
 /// 文章引用来自 asset_refs 表（正文 HTML + 封面，含草稿与回收站文章）；
 /// 笔记引用来自 note_asset_refs（包含所有历史版本）；
 /// 评论引用来自 comment_asset_refs（含回收站评论），头像引用来自
 /// user_avatar_asset_refs / friend_avatar_asset_refs。
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AssetRef {
     /// 包括工作稿、收录版、公开版和历史版本，始终链接后台。
@@ -60,74 +57,6 @@ pub enum AssetRef {
     UserAvatar { user_id: i32, label: String },
     /// 友链头像引用（friend_links.avatar_url）。
     FriendAvatar { friend_id: i32, name: String },
-}
-
-impl<'de> Deserialize<'de> for AssetRef {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "snake_case")]
-        enum Kind {
-            Note,
-            Post,
-            Comment,
-            UserAvatar,
-            FriendAvatar,
-        }
-
-        /// 各变体字段的并集；按 `kind` 取用，多余字段忽略（与派生行为一致）。
-        #[derive(Deserialize)]
-        struct Wire {
-            kind: Kind,
-            note_id: Option<i32>,
-            title: Option<String>,
-            post_id: Option<i32>,
-            slug: Option<String>,
-            status: Option<AssetRefPostStatus>,
-            comment_id: Option<i64>,
-            author_name: Option<String>,
-            post_title: Option<String>,
-            post_slug: Option<String>,
-            post_status: Option<AssetRefPostStatus>,
-            user_id: Option<i32>,
-            label: Option<String>,
-            friend_id: Option<i32>,
-            name: Option<String>,
-        }
-
-        fn req<T, E: de::Error>(value: Option<T>, field: &'static str) -> Result<T, E> {
-            value.ok_or_else(|| E::missing_field(field))
-        }
-
-        let w = Wire::deserialize(d)?;
-        Ok(match w.kind {
-            Kind::Note => AssetRef::Note {
-                note_id: req(w.note_id, "note_id")?,
-                title: req(w.title, "title")?,
-            },
-            Kind::Post => AssetRef::Post {
-                post_id: req(w.post_id, "post_id")?,
-                title: req(w.title, "title")?,
-                slug: req(w.slug, "slug")?,
-                status: req(w.status, "status")?,
-            },
-            Kind::Comment => AssetRef::Comment {
-                comment_id: req(w.comment_id, "comment_id")?,
-                author_name: req(w.author_name, "author_name")?,
-                post_id: req(w.post_id, "post_id")?,
-                post_title: req(w.post_title, "post_title")?,
-                post_slug: req(w.post_slug, "post_slug")?,
-                post_status: req(w.post_status, "post_status")?,
-            },
-            Kind::UserAvatar => AssetRef::UserAvatar {
-                user_id: req(w.user_id, "user_id")?,
-                label: req(w.label, "label")?,
-            },
-            Kind::FriendAvatar => AssetRef::FriendAvatar {
-                friend_id: req(w.friend_id, "friend_id")?,
-                name: req(w.name, "name")?,
-            },
-        })
-    }
 }
 
 /// 引用来源文章的可见性状态（决定后台链接走向与状态徽标）。
@@ -166,52 +95,13 @@ impl AssetRefPostStatus {
     }
 }
 
-/// 列表页 DTO：素材本体 + 引用计数 + 引用文章列表。
-///
-/// 线格式把素材字段平铺在顶层（序列化用 `flatten`）；反序列化手写，避免
-/// `flatten` 派生在 WASM 里引入 `Content` 缓冲。
-#[derive(Debug, Clone, Serialize, PartialEq)]
+/// 列表页 DTO：素材本体 + 引用计数 + 引用文章列表（线格式将素材字段平铺在顶层）。
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct AssetDto {
     #[serde(flatten)]
     pub asset: Asset,
     pub ref_count: i64,
     pub refs: Vec<AssetRef>,
-}
-
-impl<'de> Deserialize<'de> for AssetDto {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Wire {
-            id: String,
-            path: String,
-            filename: String,
-            mime: String,
-            size_bytes: i64,
-            width: i32,
-            height: i32,
-            alt: Option<String>,
-            created_at: chrono::DateTime<chrono::Utc>,
-            ref_count: i64,
-            refs: Vec<AssetRef>,
-        }
-
-        let w = Wire::deserialize(d)?;
-        Ok(AssetDto {
-            asset: Asset {
-                id: w.id,
-                path: w.path,
-                filename: w.filename,
-                mime: w.mime,
-                size_bytes: w.size_bytes,
-                width: w.width,
-                height: w.height,
-                alt: w.alt,
-                created_at: w.created_at,
-            },
-            ref_count: w.ref_count,
-            refs: w.refs,
-        })
-    }
 }
 
 /// 列表筛选：按引用状态。

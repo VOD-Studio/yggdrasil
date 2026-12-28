@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use super::post::{Post, PostNav, PostStatus};
+use super::post::{Post, PostNav};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PublicPost {
@@ -49,36 +49,10 @@ impl From<Post> for PublicPost {
     }
 }
 
-impl PublicPost {
-    /// 复用文章展示组件；此值只用于展示，不能作为编辑器的数据源。
-    pub fn into_display_post(self) -> Post {
-        Post {
-            id: self.id,
-            author_id: self.author_id,
-            title: self.title,
-            slug: self.slug,
-            summary: self.summary,
-            content_md: String::new(),
-            content_html: self.content_html,
-            status: PostStatus::Published,
-            published_at: self.published_at,
-            created_at: self.created_at,
-            updated_at: self.updated_at,
-            deleted_at: None,
-            tags: self.tags,
-            cover_image: self.cover_image,
-            reading_time: self.reading_time,
-            word_count: self.word_count,
-            toc_html: self.toc_html,
-            prev_post: self.prev_post,
-            next_post: self.next_post,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::post::PostStatus;
 
     #[test]
     fn reading_payload_omits_markdown_and_preserves_rendered_content() {
@@ -114,9 +88,7 @@ mod tests {
             serde_json::to_value(&full).unwrap()["content_md"],
             full.content_md
         );
-        let display = serde_json::from_value::<PublicPost>(payload)
-            .unwrap()
-            .into_display_post();
+        let display = serde_json::from_value::<PublicPost>(payload).unwrap();
         assert_eq!(display.content_html, full.content_html);
         assert_eq!(display.toc_html, full.toc_html);
         assert_eq!(display.prev_post, full.prev_post);

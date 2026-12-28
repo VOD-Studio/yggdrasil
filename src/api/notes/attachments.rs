@@ -7,9 +7,6 @@ use axum::{
     Json,
 };
 
-/// 保留修订附件同步的原有 Rust 导入路径。
-pub use crate::notes::attachments::sync_refs;
-
 /// 管理员会话的用户 id；未登录、会话失效与非 admin 一律视为无所有者。
 async fn owner(headers: &HeaderMap) -> Option<i32> {
     crate::api::auth::require_admin_from_headers(headers)

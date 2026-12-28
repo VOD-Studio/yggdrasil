@@ -36,18 +36,6 @@ impl CommentResponse {
         }
     }
 
-    /// 构造成功响应（无关联数据，用于审核/删除等操作）。
-    pub fn ok(message: impl Into<String>) -> Self {
-        Self {
-            success: true,
-            message: message.into(),
-            error_code: None,
-            comment_id: None,
-            avatar_url: None,
-            depth: None,
-        }
-    }
-
     /// 构造成功响应，携带新评论 id / 头像 / 深度（用于创建评论）。
     pub fn created(
         message: impl Into<String>,

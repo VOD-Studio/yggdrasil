@@ -8,7 +8,6 @@ use tokio_postgres::types::Type;
 
 use super::helpers::{post_reading_stats, row_to_post_full};
 use super::queries::POST_TAGS_FROM;
-use super::types::PublicPostResponse;
 use super::types::{PostOutline, OUTLINE_PREVIEW_LIMIT};
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
@@ -56,13 +55,6 @@ async fn read_post_share_card(slug: &str) -> Result<Option<PostShareCard>, AppEr
             row.get("tag"),
         )
     }))
-}
-
-/// 读取公开文章的投影。
-pub async fn get_public_post_by_slug(slug: String) -> Result<PublicPostResponse, ApiError> {
-    Ok(PublicPostResponse {
-        post: load_public_post(&slug).await?.as_deref().cloned(),
-    })
 }
 
 /// 阅读页直接使用缓存中的正文，不复制整篇文章。

@@ -364,13 +364,10 @@ async fn post_write_service_database_impl() {
         .success
     );
     let before = query_post(&client, "published_at,created_at", web_id).await;
-    assert!(
-        crate::api::posts::get_public_post_by_slug("web-shared".into())
-            .await
-            .unwrap()
-            .post
-            .is_some()
-    );
+    assert!(crate::api::posts::load_public_post("web-shared")
+        .await
+        .unwrap()
+        .is_some());
     assert!(crate::cache::get_post_by_slug("web-shared")
         .await
         .1

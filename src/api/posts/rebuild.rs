@@ -179,7 +179,7 @@ pub(crate) async fn rebuild_post_content_html_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::posts::{get_posts_by_tag, get_public_post_by_slug};
+    use crate::api::posts::{get_posts_by_tag, load_public_post};
 
     #[test]
     #[ignore = "requires disposable DATABASE_URL database ygg_mcp_test"]
@@ -219,10 +219,7 @@ mod tests {
                     .0
             };
             crate::cache::invalidate_all_post_caches();
-            let public_post = || async {
-                get_public_post_by_slug("rebuild-100".into())
-                    .await.unwrap().post.unwrap()
-            };
+            let public_post = || async { load_public_post("rebuild-100").await.unwrap().unwrap() };
             let tagged = || async { get_posts_by_tag("重建回归".into()).await.unwrap() };
             assert_eq!(public_post().await.content_html.as_deref(), Some("<p>过期正文</p>"));
             assert_eq!(tagged().await.posts[0].word_count, 0);

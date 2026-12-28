@@ -160,12 +160,6 @@ pub struct PostStatsResponse {
     pub stats: PostStats,
 }
 
-/// 公开阅读页详情所需的数据。
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct PublicPostResponse {
-    pub post: Option<crate::models::public_post::PublicPost>,
-}
-
 /// Markdown 重建结果响应。
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RebuildResult {

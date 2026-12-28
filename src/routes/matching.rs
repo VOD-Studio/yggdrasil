@@ -1,5 +1,7 @@
 //! 页面地址的匹配与参数解码，供请求规范化与导航使用。
 
+pub use crate::components::admin_layout::AdminPage;
+
 /// 页面路由与已解码的参数。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RouteTarget {
@@ -33,30 +35,6 @@ pub enum RouteTarget {
     Login,
     Register,
     Admin(AdminPage),
-}
-
-/// `/admin/*` 子页面。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AdminPage {
-    Dashboard,
-    Write,
-    WriteEdit,
-    Preview,
-    Posts,
-    PostsTrash,
-    Notes,
-    NewNote,
-    EditNote,
-    Notebooks,
-    Assets,
-    Friends,
-    Comments,
-    System,
-    Runner,
-    Mcp,
-    Logs,
-    Settings,
-    Profile,
 }
 
 /// 以百分号编码解码路径及查询参数。
@@ -124,16 +102,16 @@ pub fn match_route(route: &str) -> Option<RouteTarget> {
             [] => AdminPage::Dashboard,
             ["write"] => AdminPage::Write,
             ["write", _] => AdminPage::WriteEdit,
-            ["preview", _] => AdminPage::Preview,
+            ["preview", _] => AdminPage::PostPreview,
             ["posts"] => AdminPage::Posts,
             ["posts", "trash"] => AdminPage::PostsTrash,
-            ["notes"] => AdminPage::Notes,
+            ["notes"] => AdminPage::AdminNotes,
             ["notes", "new"] => AdminPage::NewNote,
             ["notes", "edit", _] => AdminPage::EditNote,
-            ["notebooks"] => AdminPage::Notebooks,
+            ["notebooks"] => AdminPage::AdminNotebooks,
             ["assets"] => AdminPage::Assets,
-            ["friends"] => AdminPage::Friends,
-            ["comments"] | ["comments", _] => AdminPage::Comments,
+            ["friends"] => AdminPage::FriendsAdmin,
+            ["comments"] | ["comments", _] => AdminPage::AdminComments,
             ["system"] => AdminPage::System,
             ["runner"] => AdminPage::Runner,
             ["mcp"] => AdminPage::Mcp,
@@ -220,18 +198,21 @@ mod tests {
             (Route::WriteEdit { id: 7 }, AdminPage::WriteEdit),
             (
                 Route::PostPreview { slug: "a b".into() },
-                AdminPage::Preview,
+                AdminPage::PostPreview,
             ),
             (Route::Posts, AdminPage::Posts),
             (Route::PostsTrash, AdminPage::PostsTrash),
-            (Route::AdminNotes, AdminPage::Notes),
+            (Route::AdminNotes, AdminPage::AdminNotes),
             (Route::NewNote, AdminPage::NewNote),
             (Route::EditNote { id: 3 }, AdminPage::EditNote),
-            (Route::AdminNotebooks, AdminPage::Notebooks),
+            (Route::AdminNotebooks, AdminPage::AdminNotebooks),
             (Route::Assets, AdminPage::Assets),
-            (Route::FriendsAdmin, AdminPage::Friends),
-            (Route::AdminComments, AdminPage::Comments),
-            (Route::AdminCommentsPage { page: 2 }, AdminPage::Comments),
+            (Route::FriendsAdmin, AdminPage::FriendsAdmin),
+            (Route::AdminComments, AdminPage::AdminComments),
+            (
+                Route::AdminCommentsPage { page: 2 },
+                AdminPage::AdminComments,
+            ),
             (Route::System, AdminPage::System),
             (Route::Runner, AdminPage::Runner),
             (Route::Mcp, AdminPage::Mcp),

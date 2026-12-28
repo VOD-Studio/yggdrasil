@@ -59,13 +59,6 @@ impl SiteCard {
     }
 }
 
-/// 读取友链交换信息：站名、站点地址与简介（公开接口）。
-pub async fn get_site_card() -> Result<SiteCard, ApiError> {
-    let settings = get_site_settings().await?;
-    let security = crate::api::settings::runtime_security_settings().await;
-    Ok(SiteCard::from_settings(&settings, &security.app_base_url))
-}
-
 /// 更新站点公开配置（仅 admin，写入前规范化并原子落库，写后失效站点与 SSR 缓存）。
 pub(crate) async fn update_site_settings_request(
     headers: Option<&http::HeaderMap>,

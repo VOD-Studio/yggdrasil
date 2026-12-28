@@ -109,53 +109,12 @@ pub struct NoteGrant {
 }
 
 /// 签发令牌的响应：摘要 + 一次性明文（明文仅在签发/重查时返回，不持久明文）。
-///
-/// 线格式把摘要字段平铺在顶层（序列化用 `flatten`）；反序列化手写，避免
-/// `flatten` 派生在 WASM 里引入 `Content` 缓冲。
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct CreateTokenResponse {
     #[serde(flatten)]
     pub summary: McpTokenSummary,
     /// 完整 bearer 明文，形如 `ygg_<opaque>`；客户端写入 Authorization 头。
     pub plaintext: String,
-}
-
-impl<'de> Deserialize<'de> for CreateTokenResponse {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        use chrono::{DateTime, Utc};
-
-        #[derive(Deserialize)]
-        struct Wire {
-            id: String,
-            name: String,
-            scope: TokenScope,
-            #[serde(default)]
-            notes: NoteGrant,
-            created_at: DateTime<Utc>,
-            #[serde(default)]
-            expires_at: Option<DateTime<Utc>>,
-            #[serde(default)]
-            last_used_at: Option<DateTime<Utc>>,
-            #[serde(default)]
-            revoked_at: Option<DateTime<Utc>>,
-            plaintext: String,
-        }
-
-        let w = Wire::deserialize(d)?;
-        Ok(CreateTokenResponse {
-            summary: McpTokenSummary {
-                id: w.id,
-                name: w.name,
-                scope: w.scope,
-                notes: w.notes,
-                created_at: w.created_at,
-                expires_at: w.expires_at,
-                last_used_at: w.last_used_at,
-                revoked_at: w.revoked_at,
-            },
-            plaintext: w.plaintext,
-        })
-    }
 }
 
 #[cfg(test)]

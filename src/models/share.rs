@@ -5,7 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::post::Post;
 use super::public_post::PublicPost;
 
 /// 分享元信息的站点数据，由中间件放入请求扩展，供 HTML 模板渲染。
@@ -30,16 +29,6 @@ pub struct PostShareCard {
 }
 
 impl PostShareCard {
-    pub fn from_post(post: &Post) -> Self {
-        Self::from_fields(
-            &post.title,
-            post.summary.as_deref(),
-            post.published_at.unwrap_or(post.created_at),
-            post.reading_time,
-            post.tags.first().map(String::as_str),
-        )
-    }
-
     pub(crate) fn from_public_post(post: &PublicPost) -> Self {
         Self::from_fields(
             &post.title,
@@ -108,24 +97,20 @@ fn collapse_whitespace(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::post::PostStatus;
     use chrono::{TimeZone, Utc};
 
-    fn post() -> Post {
+    fn post() -> PublicPost {
         let at = Utc.with_ymd_and_hms(2026, 9, 16, 8, 0, 0).unwrap();
-        Post {
+        PublicPost {
             id: 1,
             author_id: 1,
             title: "让时间成为\n电路的一部分".into(),
             slug: "hesper".into(),
             summary: Some("  从一个字符\n如何抵达屏幕出发。 ".into()),
-            content_md: String::new(),
             content_html: None,
-            status: PostStatus::Published,
             published_at: Some(at),
             created_at: at,
             updated_at: at,
-            deleted_at: None,
             tags: vec!["源码剖析".into(), "Rust".into()],
             cover_image: None,
             reading_time: 19,
@@ -138,7 +123,7 @@ mod tests {
 
     #[test]
     fn card_uses_date_reading_time_and_first_tag() {
-        let card = PostShareCard::from_post(&post());
+        let card = PostShareCard::from_public_post(&post());
         assert_eq!(card.title, "让时间成为 电路的一部分");
         assert_eq!(card.summary, "从一个字符 如何抵达屏幕出发。");
         assert_eq!(card.meta, "2026.09.16·19 分钟·源码剖析");
@@ -150,7 +135,7 @@ mod tests {
         post.reading_time = 0;
         post.tags.clear();
         post.summary = None;
-        let card = PostShareCard::from_post(&post);
+        let card = PostShareCard::from_public_post(&post);
         assert_eq!(card.meta, "2026.09.16");
         assert!(card.summary.is_empty());
     }
@@ -158,16 +143,22 @@ mod tests {
     #[test]
     fn image_path_changes_with_shown_text_only() {
         let base = post();
-        let path = PostShareCard::from_post(&base).image_path("hesper");
+        let path = PostShareCard::from_public_post(&base).image_path("hesper");
         assert!(path.starts_with("/og/post/hesper.png?v="));
 
         let mut edited = base.clone();
-        edited.content_md = "正文不在图上".into();
+        edited.content_html = Some("<p>正文不在图上</p>".into());
         edited.word_count = 1;
-        assert_eq!(PostShareCard::from_post(&edited).image_path("hesper"), path);
+        assert_eq!(
+            PostShareCard::from_public_post(&edited).image_path("hesper"),
+            path
+        );
 
         edited.title = "新标题".into();
-        assert_ne!(PostShareCard::from_post(&edited).image_path("hesper"), path);
+        assert_ne!(
+            PostShareCard::from_public_post(&edited).image_path("hesper"),
+            path
+        );
     }
 
     #[test]

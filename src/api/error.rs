@@ -4,19 +4,21 @@
 //! [`ApiError`](crate::api::error::ApiError) 可以通过 HTTP 发送给调用方。
 //! 业务类别由枚举标签传输，消息只用于展示，不能参与错误分类。
 
-use std::fmt;
-
-use serde::de::{self, Deserializer, IgnoredAny, MapAccess, Visitor};
 use serde::{Deserialize, Serialize};
 
 /// JSON 接口和模板使用的公开错误。
 ///
 /// `Framework` 保留网络、编解码等基础设施错误；其原始文本不应直接显示给用户。
 ///
-/// 线格式是相邻标签 `{"code": "...", "message": ...}`，序列化用派生实现；
-/// 反序列化接受原有字段顺序与无消息表示，并校验各类消息的形态。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "code", content = "message", rename_all = "snake_case")]
+/// 线格式是相邻标签 `{"code": "...", "message": ...}`；反序列化通过 `RawApiError`
+/// 兼容 `Unavailable` 的无消息或 `null` 表示，并校验各类消息的形态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "code",
+    content = "message",
+    rename_all = "snake_case",
+    try_from = "RawApiError"
+)]
 pub enum ApiError {
     Unauthorized(String),
     Forbidden(String),
@@ -42,18 +44,8 @@ impl std::fmt::Display for ApiError {
 
 impl std::error::Error for ApiError {}
 
-const CODES: &[&str] = &[
-    "unauthorized",
-    "forbidden",
-    "not_found",
-    "bad_request",
-    "unavailable",
-    "internal",
-    "framework",
-];
-
 /// 公开错误中沿用的传输与编解码分类。
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FrameworkError {
     Registration(String),
     Request(String),
@@ -66,145 +58,47 @@ pub enum FrameworkError {
     MissingArg(String),
 }
 
-const FRAMEWORK_VARIANTS: &[&str] = &[
-    "Registration",
-    "Request",
-    "Response",
-    "ServerError",
-    "MiddlewareError",
-    "Deserialization",
-    "Serialization",
-    "Args",
-    "MissingArg",
-];
-
-/// `message` 字段的三种线形态：业务文本、`Framework` 的 `{变体: 文本}`、`Unavailable` 的 null。
-enum Message {
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawMessage {
     Text(String),
-    Tagged(String, String),
-    Null,
+    Framework(FrameworkError),
 }
 
-impl<'de> Deserialize<'de> for Message {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct MessageVisitor;
+#[derive(Deserialize)]
+struct RawApiError {
+    code: String,
+    #[serde(default)]
+    message: Option<RawMessage>,
+}
 
-        impl<'de> Visitor<'de> for MessageVisitor {
-            type Value = Message;
+impl TryFrom<RawApiError> for ApiError {
+    type Error = String;
 
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("错误消息文本或 {变体: 文本}")
-            }
-
-            fn visit_str<E: de::Error>(self, v: &str) -> Result<Message, E> {
-                Ok(Message::Text(v.to_owned()))
-            }
-
-            fn visit_string<E: de::Error>(self, v: String) -> Result<Message, E> {
-                Ok(Message::Text(v))
-            }
-
-            fn visit_unit<E: de::Error>(self) -> Result<Message, E> {
-                Ok(Message::Null)
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Message, A::Error> {
-                let Some((name, text)) = map.next_entry::<String, String>()? else {
-                    return Err(de::Error::invalid_length(0, &self));
-                };
-                if map.next_key::<IgnoredAny>()?.is_some() {
-                    return Err(de::Error::invalid_length(2, &self));
-                }
-                Ok(Message::Tagged(name, text))
-            }
+    fn try_from(raw: RawApiError) -> Result<Self, Self::Error> {
+        let text = |message: Option<RawMessage>| match message {
+            Some(RawMessage::Text(text)) => Ok(text),
+            None => Err("missing field `message`".to_string()),
+            Some(_) => Err("message 应为字符串".to_string()),
+        };
+        match raw.code.as_str() {
+            "unauthorized" => Ok(Self::Unauthorized(text(raw.message)?)),
+            "forbidden" => Ok(Self::Forbidden(text(raw.message)?)),
+            "not_found" => Ok(Self::NotFound(text(raw.message)?)),
+            "bad_request" => Ok(Self::BadRequest(text(raw.message)?)),
+            "internal" => Ok(Self::Internal(text(raw.message)?)),
+            "unavailable" => match raw.message {
+                None => Ok(Self::Unavailable),
+                Some(_) => Err("unavailable 不带 message".to_string()),
+            },
+            "framework" => match raw.message {
+                Some(RawMessage::Framework(err)) => Ok(Self::Framework(err)),
+                None => Err("missing field `message`".to_string()),
+                Some(_) => Err("framework 的 message 应为 {变体: 文本}".to_string()),
+            },
+            other => Err(format!("unknown variant `{other}`")),
         }
-
-        d.deserialize_any(MessageVisitor)
     }
-}
-
-impl<'de> Deserialize<'de> for ApiError {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        struct ApiErrorVisitor;
-
-        impl<'de> Visitor<'de> for ApiErrorVisitor {
-            type Value = ApiError;
-
-            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("带 code 与 message 的错误对象")
-            }
-
-            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<ApiError, A::Error> {
-                let mut code: Option<String> = None;
-                let mut message: Option<Message> = None;
-                while let Some(key) = map.next_key::<String>()? {
-                    match key.as_str() {
-                        "code" => {
-                            if code.is_some() {
-                                return Err(de::Error::duplicate_field("code"));
-                            }
-                            code = Some(map.next_value()?);
-                        }
-                        "message" => {
-                            if message.is_some() {
-                                return Err(de::Error::duplicate_field("message"));
-                            }
-                            message = Some(map.next_value()?);
-                        }
-                        _ => {
-                            map.next_value::<IgnoredAny>()?;
-                        }
-                    }
-                }
-                let code = code.ok_or_else(|| de::Error::missing_field("code"))?;
-                api_error_from_parts(&code, message)
-            }
-        }
-
-        d.deserialize_struct("ApiError", &["code", "message"], ApiErrorVisitor)
-    }
-}
-
-/// 按 `code` 组装 [`ApiError`]；`message` 形态与派生实现的要求一致。
-fn api_error_from_parts<E: de::Error>(code: &str, message: Option<Message>) -> Result<ApiError, E> {
-    let text = |message: Option<Message>| match message {
-        Some(Message::Text(text)) => Ok(text),
-        None => Err(E::missing_field("message")),
-        Some(_) => Err(E::custom("message 应为字符串")),
-    };
-    Ok(match code {
-        "unauthorized" => ApiError::Unauthorized(text(message)?),
-        "forbidden" => ApiError::Forbidden(text(message)?),
-        "not_found" => ApiError::NotFound(text(message)?),
-        "bad_request" => ApiError::BadRequest(text(message)?),
-        "internal" => ApiError::Internal(text(message)?),
-        "unavailable" => match message {
-            None | Some(Message::Null) => ApiError::Unavailable,
-            Some(_) => return Err(E::custom("unavailable 不带 message")),
-        },
-        "framework" => match message {
-            Some(Message::Tagged(name, text)) => ApiError::Framework(framework_error(&name, text)?),
-            None => return Err(E::missing_field("message")),
-            Some(_) => return Err(E::custom("framework 的 message 应为 {变体: 文本}")),
-        },
-        _ => return Err(E::unknown_variant(code, CODES)),
-    })
-}
-
-/// `{变体: 文本}` → 同名 [`FrameworkError`] 变体；已废弃的 `WrappedServerError` 按未知变体处理。
-fn framework_error<E: de::Error>(name: &str, text: String) -> Result<FrameworkError, E> {
-    Ok(match name {
-        "Registration" => FrameworkError::Registration(text),
-        "Request" => FrameworkError::Request(text),
-        "Response" => FrameworkError::Response(text),
-        "ServerError" => FrameworkError::ServerError(text),
-        "MiddlewareError" => FrameworkError::MiddlewareError(text),
-        "Deserialization" => FrameworkError::Deserialization(text),
-        "Serialization" => FrameworkError::Serialization(text),
-        "Args" => FrameworkError::Args(text),
-        "MissingArg" => FrameworkError::MissingArg(text),
-        _ => return Err(E::unknown_variant(name, FRAMEWORK_VARIANTS)),
-    })
 }
 
 /// 应用层内部错误；数据库细节只写日志，不进入公开契约。
