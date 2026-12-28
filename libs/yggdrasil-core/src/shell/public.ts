@@ -3,7 +3,7 @@ import { initAnchorClick } from '../shared/navigation/anchor-click';
 import { onPageActivate } from '../shared/navigation/prerender';
 import { skipActiveAnimation } from '../shared/navigation/view-transition-lifecycle';
 import { bindThemeChoices } from '../shared/theme/theme-choices';
-import { ensureStyle } from '../shared/ui/runtime-assets';
+import { ensureStyle, importModuleWithRetry } from '../shared/ui/runtime-assets';
 import { initSheets } from '../shared/ui/sheet';
 import type { SearchPalette } from './search-palette';
 
@@ -16,10 +16,10 @@ async function openSearch() {
   skipActiveAnimation();
   const url = template.dataset.module!;
   palette ??= (async () => {
-    const [, { createPalette }] = (await Promise.all([
+    const [, { createPalette }] = await Promise.all([
       template.dataset.style ? ensureStyle(template.dataset.style, true) : Promise.resolve(),
-      import(/* @vite-ignore */ url),
-    ])) as [unknown, typeof import('./search-palette')];
+      importModuleWithRetry<typeof import('./search-palette')>(url),
+    ]);
     return createPalette(template, setTheme, (open) => {
       isSearchOpen = open;
     });

@@ -16,6 +16,7 @@ interface Item {
 }
 
 let activePanel: HTMLElement | undefined;
+let closingCleanup: (() => void) | undefined;
 
 export function openAdminPalette(
   chooseTheme: (mode: ThemeMode) => void,
@@ -25,6 +26,8 @@ export function openAdminPalette(
     activePanel.querySelector('input')?.focus();
     return;
   }
+  // 快速关闭并重开时立刻清理尚未退场完毕的旧节点，避免双层遮罩残留。
+  closingCleanup?.();
   const template = document.querySelector<HTMLTemplateElement>('#admin-palette-template')!;
   const content = template.content.cloneNode(true) as DocumentFragment;
   const scrim = content.querySelector<HTMLElement>('.palette-scrim')!;
@@ -71,24 +74,31 @@ export function openAdminPalette(
     (kind === 'jump' ? jumps : actions).push(item);
   }
 
+  let closed = false;
+  let closeTimer = 0;
+
+  function scrub() {
+    clearTimeout(closeTimer);
+    closeTimer = 0;
+    if (closingCleanup === scrub) closingCleanup = undefined;
+    panel.remove();
+    scrim.remove();
+  }
+
   function close() {
+    if (closed) return;
+    closed = true;
     controller.abort();
     searching?.abort();
     clearTimeout(searchTimer);
     clearTimeout(progressTimer);
-    activePanel = undefined;
+    if (activePanel === panel) activePanel = undefined;
     panel.inert = true;
     panel.classList.add('is-closing');
     scrim.classList.add('is-closing');
     if (prior instanceof HTMLElement) prior.focus();
-    window.setTimeout(() => {
-      scrub();
-    }, 120);
-  }
-
-  function scrub() {
-    panel.remove();
-    scrim.remove();
+    closingCleanup = scrub;
+    closeTimer = window.setTimeout(scrub, 120);
   }
 
   function activate(item: Item) {

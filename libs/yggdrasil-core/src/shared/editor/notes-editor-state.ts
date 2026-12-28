@@ -176,6 +176,7 @@ const messages = {
 } satisfies Record<NoteAction, [string, string]>;
 
 const failure = formatActionError;
+const UPLOADING_BLOCK_ERROR = '请先等待图片上传完成，或移除失败的图片';
 
 export class NotesEditorState {
   draft: NoteDraft;
@@ -238,6 +239,7 @@ export class NotesEditorState {
   setUploading(uploading: boolean) {
     if (uploading === this.uploading) return;
     this.uploading = uploading;
+    if (!uploading && this.error === UPLOADING_BLOCK_ERROR) this.error = '';
     this.refresh();
   }
 
@@ -344,7 +346,7 @@ export class NotesEditorState {
   ): Promise<boolean> {
     if (this.busy || this.recovery || this.lifetime.signal.aborted) return Promise.resolve(false);
     if (this.uploading) {
-      this.error = '请先等待图片上传完成，或移除失败的图片';
+      this.error = UPLOADING_BLOCK_ERROR;
       this.refresh();
       return Promise.resolve(false);
     }

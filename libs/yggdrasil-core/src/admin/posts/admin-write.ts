@@ -432,6 +432,9 @@ function mountWriter(root: HTMLElement) {
 
   async function moveToTrash() {
     if (id === null || saving || deleting) return;
+    if (dirty() && !confirm('有未保存修改，移到回收站将放弃这些修改。确定继续？')) {
+      return;
+    }
     deleting = true;
     render();
     try {
@@ -440,11 +443,8 @@ function mountWriter(root: HTMLElement) {
         showNoteToast(result.message, 'danger');
         return;
       }
-      deleting = false;
-      if (!allowLeave()) {
-        showNoteToast('已移到回收站');
-        return;
-      }
+      saved = { ...draft };
+      flush();
       try {
         sessionStorage.setItem('ygg.admin-post-toast', '已移到回收站');
       } catch {
@@ -639,7 +639,7 @@ function mountWriter(root: HTMLElement) {
   root.addEventListener(
     'keydown',
     (event) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key !== 's') return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 's') return;
       event.preventDefault();
       void submit(saved.status);
     },

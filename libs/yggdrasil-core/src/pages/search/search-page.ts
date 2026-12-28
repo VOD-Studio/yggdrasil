@@ -83,8 +83,12 @@ function arrangeResults() {
 function cancelPending() {
   clearTimeout(debounce);
   clearTimeout(loading);
-  request?.abort();
-  request = undefined;
+  if (request) {
+    request.abort();
+    request = undefined;
+    submitted = '';
+    markBusy(false);
+  }
 }
 
 async function load(query: string) {
@@ -145,14 +149,16 @@ function scheduleSearch() {
   const pending = !!request;
   cancelPending();
   refreshInput();
-  if (pending) void load('');
   const query = field.value.trim();
   if (!query) {
     void load('');
-  } else if (!composing) {
-    debounce = window.setTimeout(() => {
-      if (query !== submitted || content.querySelector('.load-error')) void load(query);
-    }, 350);
+  } else {
+    if (pending) status.textContent = '';
+    if (!composing) {
+      debounce = window.setTimeout(() => {
+        if (query !== submitted || content.querySelector('.load-error')) void load(query);
+      }, 350);
+    }
   }
 }
 

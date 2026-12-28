@@ -118,4 +118,21 @@ describe('笔记工作稿保存', () => {
     expect(state.saved?.version).toBe(1);
     expect(sessionStorage.getItem('ygg.note-draft.2.3')).toContain('本地未保存内容');
   });
+
+  it('图片上传阻塞保存后，上传结束会自动清除错误并恢复自动保存', async () => {
+    const fetch = vi.fn(async () => ok({ ...initial, version: 2, content_md: '带图内容' }));
+    vi.stubGlobal('fetch', fetch);
+    const state = editor();
+    state.update({ content_md: '带图内容' });
+    state.setUploading(true);
+    expect(await state.persist()).toBe(false);
+    expect(state.error).toContain('图片上传');
+
+    state.setUploading(false);
+    expect(state.error).toBe('');
+    await vi.advanceTimersByTimeAsync(1300);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(state.status[0]).toBe('saved');
+    state.dispose();
+  });
 });

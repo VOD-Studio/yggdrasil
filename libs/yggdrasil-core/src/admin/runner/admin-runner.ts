@@ -10,20 +10,43 @@ const hint = root.querySelector<HTMLElement>('[data-runner-overrides-ok]')!;
 const error = root.querySelector<HTMLElement>('[data-runner-overrides-error]')!;
 const lifetime = new AbortController();
 
+const ALLOWED_OVERRIDE_KEYS = new Set([
+  'cpu_cores',
+  'memory_mb',
+  'timeout_secs',
+  'output_bytes',
+  'allow_network',
+]);
+
 function overrides(): Record<string, unknown> | null {
   const raw = input.value.trim();
   if (!raw) return null;
   try {
-    const data = JSON.parse(raw);
+    const data: unknown = JSON.parse(raw);
+    if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+    const record = data as Record<string, unknown>;
+    if (!Object.keys(record).every((key) => ALLOWED_OVERRIDE_KEYS.has(key))) return null;
     if (
-      typeof data?.cpu_cores === 'number' &&
-      Number.isFinite(data.cpu_cores) &&
-      ['memory_mb', 'timeout_secs', 'output_bytes'].every(
-        (name) => Number.isInteger(data[name]) && data[name] >= 0 && data[name] < 2 ** 64,
-      ) &&
-      typeof data.allow_network === 'boolean'
-    )
-      return data;
+      'cpu_cores' in record &&
+      !(
+        typeof record.cpu_cores === 'number' &&
+        Number.isFinite(record.cpu_cores) &&
+        record.cpu_cores > 0
+      )
+    ) {
+      return null;
+    }
+    for (const name of ['memory_mb', 'timeout_secs', 'output_bytes'] as const) {
+      if (name in record) {
+        const value = record[name];
+        if (
+          !(typeof value === 'number' && Number.isInteger(value) && value >= 0 && value < 2 ** 64)
+        )
+          return null;
+      }
+    }
+    if ('allow_network' in record && typeof record.allow_network !== 'boolean') return null;
+    return record;
   } catch {
     // 解析失败继续用沙箱默认限制。
   }
@@ -31,11 +54,16 @@ function overrides(): Record<string, unknown> | null {
 }
 
 input.addEventListener('input', () => {
-  const invalid = !!input.value.trim() && !overrides();
+  const parsed = overrides();
+  const invalid = !!input.value.trim() && !parsed;
   if (invalid) input.setAttribute('aria-invalid', 'true');
   else input.removeAttribute('aria-invalid');
   hint.hidden = invalid;
   error.hidden = !invalid;
+  const activeRunner = holder.firstElementChild;
+  if (activeRunner instanceof HTMLElement) {
+    activeRunner.dataset.runnerOverrides = JSON.stringify(parsed);
+  }
 });
 
 function mountLanguage(active: HTMLElement) {

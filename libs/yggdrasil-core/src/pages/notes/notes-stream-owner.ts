@@ -1,8 +1,8 @@
-import { assetUrl } from '@yggdrasil/shared';
 import { type NoteDraft, notesRpc, type SavedNote } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { createQuickNoteDraft } from '../../shared/editor/quick-note-draft';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { importModuleWithRetry } from '../../shared/ui/runtime-assets';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import type { mountInlineNoteEditor } from './notes-inline-editor';
 
@@ -56,8 +56,9 @@ function render() {
 }
 
 function openEditorModule() {
-  const url = assetUrl('/yggdrasil-core/yggdrasil-note-inline-editor.js');
-  editorModule ??= import(/* @vite-ignore */ url);
+  editorModule ??= importModuleWithRetry<{ mountInlineNoteEditor: typeof mountInlineNoteEditor }>(
+    '/yggdrasil-core/yggdrasil-note-inline-editor.js',
+  );
   return editorModule.catch((error) => {
     editorModule = undefined;
     throw error;

@@ -23,7 +23,8 @@ export function bindLeaveGuard(
         event.shiftKey
       )
         return;
-      const target = event.target as Element;
+      const target = event.target;
+      if (!(target instanceof Element)) return;
       const matchedExtra = extraSelector ? Boolean(target.closest(extraSelector)) : false;
       const link = target.closest<HTMLAnchorElement>('a[href]');
       const sameOriginNav =
@@ -31,11 +32,15 @@ export function bindLeaveGuard(
         !link.download &&
         (!link.target || link.target === '_self') &&
         (() => {
-          const url = new URL(link.href);
-          return (
-            url.origin === location.origin &&
-            (url.pathname !== location.pathname || url.search !== location.search)
-          );
+          try {
+            const url = new URL(link.href);
+            return (
+              url.origin === location.origin &&
+              (url.pathname !== location.pathname || url.search !== location.search)
+            );
+          } catch {
+            return false;
+          }
         })();
       if (!matchedExtra && !sameOriginNav) return;
       if (!canLeave()) {

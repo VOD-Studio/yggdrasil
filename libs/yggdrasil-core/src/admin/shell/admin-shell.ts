@@ -1,7 +1,7 @@
 import { resumeFriendWrite } from '../../shared/friends/friend-write-recovery';
 import { skipActiveAnimation } from '../../shared/navigation/view-transition-lifecycle';
 import { bindThemeChoices } from '../../shared/theme/theme-choices';
-import { ensureStyle } from '../../shared/ui/runtime-assets';
+import { ensureStyle, importModuleWithRetry } from '../../shared/ui/runtime-assets';
 import { bindHorizontalSwipeDismiss } from '../../shared/ui/sheet';
 import type { openAdminPalette } from './admin-palette';
 
@@ -177,11 +177,10 @@ async function showPalette() {
   try {
     palette ??= Promise.all([
       ensureStyle('/palette.css', true),
-      import(/* @vite-ignore */ shell.dataset.adminPalette!),
-    ]).then(
-      ([, module]: [unknown, { openAdminPalette: typeof openAdminPalette }]) =>
-        module.openAdminPalette,
-    );
+      importModuleWithRetry<{ openAdminPalette: typeof openAdminPalette }>(
+        shell.dataset.adminPalette!,
+      ),
+    ]).then(([, module]) => module.openAdminPalette);
     (await palette)(theme, logout);
   } catch {
     palette = undefined;

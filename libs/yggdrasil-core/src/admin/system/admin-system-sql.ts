@@ -2,7 +2,12 @@ import type { ThemeName } from '@yggdrasil/shared';
 import { loadBrowserLibrary } from '../../shared/browser-library';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 
-const writeKeywords = ['update ', 'delete ', 'insert ', 'alter ', 'drop ', 'truncate ', 'create '];
+const WRITE_SQL_RE = /\b(?:update|delete|insert|alter|drop|truncate|create)\b/i;
+
+/** 判断 SQL 是否可能包含写操作，使用词边界匹配避免 updated_at / created_at 等列名误报。 */
+export function isWriteSql(sql: string): boolean {
+  return WRITE_SQL_RE.test(sql);
+}
 
 export function bindSystemSql(panel: HTMLElement, signal: AbortSignal) {
   const host = panel.querySelector<HTMLElement>('.sys-sql-editor')!;
@@ -27,10 +32,9 @@ export function bindSystemSql(panel: HTMLElement, signal: AbortSignal) {
       confirm_dangerous: checked('confirm_dangerous'),
     };
     error.hidden = true;
-    const lower = sql.toLowerCase();
     if (
       !opts.confirm_dangerous &&
-      writeKeywords.some((keyword) => lower.includes(keyword)) &&
+      isWriteSql(sql) &&
       !window.confirm(
         '这是写操作（修改数据/结构），确认执行？\n\n高危操作（DROP/TRUNCATE/ALTER）还需勾选「我了解后果」。',
       )

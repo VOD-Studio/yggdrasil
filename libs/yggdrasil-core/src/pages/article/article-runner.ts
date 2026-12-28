@@ -124,7 +124,13 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
   const signal = life.signal;
   const original = JSON.parse(root.dataset.runnerSource!) as string;
   const language = root.dataset.runnerLanguage!;
-  const overrides = JSON.parse(root.dataset.runnerOverrides!) as Record<string, unknown> | null;
+  const readOverrides = (): Record<string, unknown> | null => {
+    try {
+      return JSON.parse(root.dataset.runnerOverrides ?? 'null') as Record<string, unknown> | null;
+    } catch {
+      return null;
+    }
+  };
   const editorHost = root.querySelector<HTMLElement>('.runner-editor')!;
   const placeholder = root.querySelector<HTMLElement>('.runner-placeholder')!;
   const editorError = root.querySelector<HTMLElement>('[data-runner-editor-error]')!;
@@ -304,6 +310,7 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
       } catch {
         showError(terminalError, '加载失败，请检查网络后重试。', '重新加载');
         running = false;
+        busy(false);
         return;
       }
       if (signal.aborted) return;
@@ -318,6 +325,7 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
       } catch {
         showError(terminalError, '终端初始化失败。', '重试');
         running = false;
+        busy(false);
         return;
       }
     }
@@ -337,7 +345,7 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
       return;
     }
     const outcome = await execute(
-      { language, source: requestSource, overrides },
+      { language, source: requestSource, overrides: readOverrides() },
       {
         phase: displayPhase,
         output(channel, text) {

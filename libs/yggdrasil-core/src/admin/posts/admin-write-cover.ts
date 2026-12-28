@@ -84,9 +84,7 @@ export function bindWriteCover(
       image.className = 'lightbox-single';
       image.alt = '封面预览';
       image.dataset.src = value;
-      image.src = value.startsWith('/uploads/')
-        ? `${value.split('?')[0]}${value.includes('?') ? '&' : '?'}w=600`
-        : value;
+      image.src = value.startsWith('/uploads/') ? `${value.split('?')[0]}?w=600` : value;
       region.prepend(image);
       observeImage(image);
     }
@@ -125,8 +123,8 @@ export function bindWriteCover(
   root.addEventListener(
     'click',
     (event) => {
-      const action = (event.target as Element).closest<HTMLElement>('[data-cover-action]')?.dataset
-        .coverAction;
+      if (!(event.target instanceof Element)) return;
+      const action = event.target.closest<HTMLElement>('[data-cover-action]')?.dataset.coverAction;
       switch (action) {
         case 'confirm':
           confirmLink();

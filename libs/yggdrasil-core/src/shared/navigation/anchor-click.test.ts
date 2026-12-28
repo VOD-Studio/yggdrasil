@@ -225,4 +225,18 @@ describe('initAnchorClick', () => {
     // 即使重复调用，scrollTo 仍只触发一次（监听器只注册一份）。
     expect(spy).toHaveBeenCalledOnce();
   });
+
+  it('畸形百分号编码的 hash 不抛 URIError', () => {
+    const heading = document.createElement('h2');
+    heading.id = '%E0%A4%A';
+    document.body.appendChild(heading);
+
+    const anchor = document.createElement('a');
+    anchor.setAttribute('href', '#%E0%A4%A');
+    document.body.appendChild(anchor);
+
+    const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    expect(() => anchor.click()).not.toThrow();
+    expect(spy).toHaveBeenCalled();
+  });
 });

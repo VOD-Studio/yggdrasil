@@ -1,8 +1,7 @@
-import { assetUrl } from '@yggdrasil/shared';
 import { notesRpc, type SavedNote } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
-import { ensureStyle, loadScript } from '../../shared/ui/runtime-assets';
+import { ensureStyle, importModuleWithRetry, loadScript } from '../../shared/ui/runtime-assets';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import type { mountInlineNoteEditor } from './notes-inline-editor';
 
@@ -122,8 +121,9 @@ page.addEventListener(
     button.setAttribute('aria-busy', 'true');
     const spinner = button.querySelector<HTMLTemplateElement>('template')!;
     button.append(spinner.content.cloneNode(true));
-    const url = assetUrl('/yggdrasil-core/yggdrasil-note-inline-editor.js');
-    editorModule ??= import(/* @vite-ignore */ url);
+    editorModule ??= importModuleWithRetry<{ mountInlineNoteEditor: typeof mountInlineNoteEditor }>(
+      '/yggdrasil-core/yggdrasil-note-inline-editor.js',
+    );
     try {
       const [note, module] = await Promise.all([loadOwned(), editorModule]);
       if (signal.aborted) return;

@@ -231,4 +231,15 @@ describe('scrollToHash', () => {
     expect(roDisconnect).toHaveBeenCalled();
     vi.useRealTimers();
   });
+
+  it('畸形百分号编码 hash 退回原始匹配而不抛 URIError', () => {
+    const heading = document.createElement('h2');
+    heading.id = '%E0%A4%A';
+    document.body.appendChild(heading);
+
+    const spy = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    history.replaceState(null, '', '#%E0%A4%A');
+    expect(() => scrollToHash()).not.toThrow();
+    expect(spy).toHaveBeenCalled();
+  });
 });

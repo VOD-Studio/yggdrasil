@@ -143,21 +143,24 @@ export function createPalette(
     opened = false;
     onOpen(false);
     stopSearch();
+    // 立即复位查询状态，避免 120ms 退场动画期间重新打开时保留旧输入或被旧定时器清空。
+    input.value = '';
+    active = 0;
+    scope = 0;
+    composing = false;
+    posts = [];
+    currentPostsQuery = '';
     panel.inert = true;
     panel.dataset.yggModalOpen = 'false';
     panel.classList.add('is-closing');
     scrim.classList.add('is-closing');
     priorFocus?.focus();
     priorFocus = undefined;
+    window.clearTimeout(closeTimer);
     closeTimer = window.setTimeout(() => {
+      if (opened) return;
       panel.remove();
       scrim.remove();
-      input.value = '';
-      active = 0;
-      scope = 0;
-      composing = false;
-      posts = [];
-      currentPostsQuery = '';
     }, EXIT_MS);
   }
 

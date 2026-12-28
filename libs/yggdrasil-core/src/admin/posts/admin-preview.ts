@@ -23,7 +23,10 @@ function enhance(scope: HTMLElement) {
   if (scope.querySelector('.runner[data-runner-source]')) {
     void ensureStyle('/runner.css');
     if (window.__mountNativeRunners) window.__mountNativeRunners(scope);
-    else void loadScript('/yggdrasil-core/yggdrasil-article-runner.js').catch(() => {});
+    else
+      void loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
+        Boolean(window.__mountNativeRunners),
+      ).catch(() => {});
   }
 }
 

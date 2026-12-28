@@ -59,15 +59,17 @@ async function enhancePreview(preview: HTMLElement) {
   if (preview.dataset.runnable === 'true') {
     void ensureStyle('/runner.css');
     window.__loadBrowserLibrary = loadBrowserLibrary;
-    void loadScript('/yggdrasil-core/yggdrasil-article-runner.js')
+    void loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
+      Boolean(window.__mountNativeRunners),
+    )
       .then(() => {
         if (preview.isConnected) window.__mountNativeRunners?.(preview);
       })
       .catch(() => {});
   }
   await Promise.allSettled([
-    loadScript('/yggdrasil-core/yggdrasil-enhance.js'),
-    loadScript('/lightbox/lightbox.js'),
+    loadScript('/yggdrasil-core/yggdrasil-enhance.js', () => Boolean(window.__initPostContent)),
+    loadScript('/lightbox/lightbox.js', () => Boolean(window.__initLightbox)),
   ]);
   if (!preview.isConnected) return;
   const selector = '#note-content .post-content';

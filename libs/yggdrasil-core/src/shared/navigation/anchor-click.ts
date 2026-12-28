@@ -37,7 +37,13 @@ export function initAnchorClick(): void {
       // 外链、路径链接、空 hash 都交给浏览器/路由器原行为。
       if (!href?.startsWith('#') || href === '#') return;
 
-      const id = decodeURIComponent(href.slice(1));
+      const raw = href.slice(1);
+      let id = raw;
+      try {
+        id = decodeURIComponent(raw);
+      } catch {
+        // 非法百分号编码（如 #%E0%A4%A）退回原始 ID，避免阻断点击流程。
+      }
       const localRoot = anchor.closest<HTMLElement>('[data-local-anchor-scroll]');
       if (localRoot) {
         const localTarget = Array.from(localRoot.querySelectorAll<HTMLElement>('[id]')).find(

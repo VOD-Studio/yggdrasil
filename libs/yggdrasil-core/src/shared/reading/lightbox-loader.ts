@@ -10,8 +10,13 @@ export function loadLightbox(): Promise<void> {
     css.rel = 'stylesheet';
     css.href = assetUrl('/lightbox/lightbox.css');
     const script = document.createElement('script');
+    script.dataset.yggLoading = '1';
     script.src = assetUrl('/lightbox/lightbox.js');
-    script.onload = () => resolve();
+    script.onload = () => {
+      delete script.dataset.yggLoading;
+      script.dataset.yggLoaded = '1';
+      resolve();
+    };
     script.onerror = () => {
       css.remove();
       script.remove();

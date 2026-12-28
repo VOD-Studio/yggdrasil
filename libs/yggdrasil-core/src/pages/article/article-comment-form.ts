@@ -236,7 +236,10 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
     try {
       await loadBrowserLibrary('tiptap-comment');
     } catch {
-      if (!signal.aborted) failed.hidden = false;
+      if (!signal.aborted) {
+        loading.hidden = true;
+        failed.hidden = false;
+      }
       return;
     }
     if (signal.aborted) return;
@@ -250,10 +253,13 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
         onUploadEvent: updateUploads,
       });
       if (draft.content) await editor.setMarkdown(draft.content);
-      loading.hidden = true;
       renderBusy();
     } catch {
-      showNotice({ message: '评论编辑器加载失败，请刷新页面重试', kind: 'error' });
+      if (!signal.aborted) {
+        showNotice({ message: '评论编辑器加载失败，请刷新页面重试', kind: 'error' });
+      }
+    } finally {
+      loading.hidden = true;
     }
   }
 

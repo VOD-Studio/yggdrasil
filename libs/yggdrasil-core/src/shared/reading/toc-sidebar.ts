@@ -72,7 +72,12 @@ export function initTocSidebar(
   for (const link of body.querySelectorAll<HTMLAnchorElement>('a[href^="#"]')) {
     const raw = link.getAttribute('href')!.slice(1);
     if (!raw) continue;
-    const id = decodeURIComponent(raw);
+    let id = raw;
+    try {
+      id = decodeURIComponent(raw);
+    } catch {
+      // 畸形百分号编码退回原始 ID，避免打断整张目录初始化。
+    }
     const el = content
       ? headings.get(id)
       : (document.getElementById(id) ?? document.getElementById(raw));

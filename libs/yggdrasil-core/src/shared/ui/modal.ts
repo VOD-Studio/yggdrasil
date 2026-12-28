@@ -1,6 +1,14 @@
 const FOCUSABLE =
   "a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
+/** 当前打开的模态栈：仅栈顶模态消费 Escape / Tab，避免叠层模态互相吞键或误关底层。 */
+const openModalStack: HTMLElement[] = [];
+
+function removeFromStack(overlay: HTMLElement) {
+  const index = openModalStack.lastIndexOf(overlay);
+  if (index !== -1) openModalStack.splice(index, 1);
+}
+
 export function mountModal(
   overlay: HTMLElement,
   parent: HTMLElement,
@@ -13,7 +21,11 @@ export function mountModal(
   const previous = document.activeElement;
   const events = new AbortController();
   let closed = false;
+  let closeTimer = 0;
   const dispose = () => {
+    window.clearTimeout(closeTimer);
+    closeTimer = 0;
+    removeFromStack(overlay);
     lifetime.removeEventListener('abort', dispose);
     events.abort();
     overlay.remove();
@@ -21,12 +33,13 @@ export function mountModal(
   const close = () => {
     if (closed || lifetime.aborted) return;
     closed = true;
+    removeFromStack(overlay);
     events.abort();
     overlay.classList.add('is-closing');
     panel.inert = true;
     if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
     onClose();
-    window.setTimeout(dispose, 200);
+    closeTimer = window.setTimeout(dispose, 200);
   };
 
   lifetime.addEventListener('abort', dispose, { once: true });
@@ -40,6 +53,7 @@ export function mountModal(
   window.addEventListener(
     'keydown',
     (event) => {
+      if (openModalStack[openModalStack.length - 1] !== overlay) return;
       if (event.key === 'Escape' && !event.isComposing && event.keyCode !== 229) {
         event.preventDefault();
         event.stopImmediatePropagation();
@@ -67,6 +81,7 @@ export function mountModal(
     },
     { capture: true, signal: events.signal },
   );
+  openModalStack.push(overlay);
   parent.insertBefore(overlay, before);
   panel.focus({ preventScroll: true });
   return close;

@@ -161,6 +161,7 @@ export function noteComposer(
     picking = undefined;
     uploading = failed = 0;
     pickerUploading = false;
+    setUploading();
     failures.clear();
     errors.replaceChildren();
   }

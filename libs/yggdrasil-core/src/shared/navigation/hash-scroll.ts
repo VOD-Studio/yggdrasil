@@ -105,7 +105,12 @@ export function scrollToHash(): void {
   const hash = window.location.hash.slice(1); // 去掉前导 #
   if (!hash) return;
 
-  const id = decodeURIComponent(hash);
+  let id = hash;
+  try {
+    id = decodeURIComponent(hash);
+  } catch {
+    // 畸形百分号编码退回原始 hash。
+  }
   const el = document.getElementById(id) ?? document.getElementById(hash);
   if (!el) return;
 

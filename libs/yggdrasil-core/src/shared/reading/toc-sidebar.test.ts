@@ -223,6 +223,24 @@ describe('initTocSidebar', () => {
     expect(() => initTocSidebar()).not.toThrow();
     expect(linkA.classList.contains('active')).toBe(true);
   });
+
+  it('目录含畸形百分号编码链接时不中断其它小节的初始化', () => {
+    document.body.innerHTML = `
+      <div data-toc-root>
+      <nav class="toc-sidebar">
+        <div class="toc-sidebar-body">
+          <ul>
+            <li><a href="#%E0%A4%A">坏链接</a></li>
+            <li><a href="#ok">正常章节</a></li>
+          </ul>
+        </div>
+      </nav>
+      </div>
+      <article class="post-content"><h2 id="ok">正常章节</h2></article>`;
+    expect(() => initTocSidebar()).not.toThrow();
+    expect(observe).toHaveBeenCalledTimes(1);
+    expect(observe.mock.calls[0][0].id).toBe('ok');
+  });
 });
 
 describe('当前小节与阅读进度', () => {
