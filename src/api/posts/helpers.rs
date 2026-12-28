@@ -4,7 +4,9 @@
 
 use crate::api::error::AppError;
 use crate::models::post::{Post, PostListItem, PostStatus};
-use crate::utils::text::{auto_summary, count_words, reading_time};
+use crate::utils::text::{
+    count_words, count_words_plain, reading_time, strip_markdown, summary_from_plain,
+};
 
 /// 将数据库行转换为轻量列表项 DTO。
 ///
@@ -298,10 +300,24 @@ pub(crate) async fn render_post_fields(
     status_str: &str,
     cover_image: Option<&str>,
 ) -> Result<RenderedFields, AppError> {
-    let (content_html, toc_html, word_count, reading_time) =
-        render_post_fields_minimal(content_md).await?;
+    let md_for_render = content_md.to_string();
+    let (rendered, word_count, auto_summary) = tokio::task::spawn_blocking(move || {
+        let rendered = crate::api::markdown::render_markdown_enhanced(&md_for_render);
+        // 仅执行一次 strip_markdown，同时派生字数与自动摘要。
+        let plain = strip_markdown(&md_for_render);
+        let word_count = count_words_plain(&plain);
+        let auto_summary = summary_from_plain(&plain);
+        (rendered, word_count, auto_summary)
+    })
+    .await
+    .map_err(|_| AppError::Internal("Markdown 渲染任务失败"))?;
 
-    let auto_summary = auto_summary(content_md);
+    let toc_html = if rendered.toc_html.is_empty() {
+        None
+    } else {
+        Some(rendered.toc_html)
+    };
+    let reading_time = reading_time(word_count);
     let status = PostStatus::from_str(status_str).unwrap_or(PostStatus::Draft);
     let cover_image = cover_image
         .map(str::trim)
@@ -309,13 +325,13 @@ pub(crate) async fn render_post_fields(
         .map(str::to_string);
 
     Ok(RenderedFields {
-        content_html,
+        content_html: rendered.html,
         toc_html,
         auto_summary,
         status,
         cover_image,
-        word_count,
-        reading_time,
+        word_count: word_count as i32,
+        reading_time: reading_time as i32,
     })
 }
 
@@ -327,8 +343,10 @@ pub(crate) async fn render_post_fields_minimal(
     content_md: &str,
 ) -> Result<(String, Option<String>, i32, i32), AppError> {
     let md_for_render = content_md.to_string();
-    let rendered = tokio::task::spawn_blocking(move || {
-        crate::api::markdown::render_markdown_enhanced(&md_for_render)
+    let (rendered, word_count) = tokio::task::spawn_blocking(move || {
+        let rendered = crate::api::markdown::render_markdown_enhanced(&md_for_render);
+        let word_count = count_words(&md_for_render);
+        (rendered, word_count)
     })
     .await
     .map_err(|_| AppError::Internal("Markdown 渲染任务失败"))?;
@@ -338,8 +356,6 @@ pub(crate) async fn render_post_fields_minimal(
     } else {
         Some(rendered.toc_html)
     };
-
-    let word_count = count_words(content_md);
     let reading_time = reading_time(word_count);
 
     Ok((

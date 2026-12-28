@@ -50,7 +50,7 @@ pub(super) fn reference_html(id: &str, n: usize, num: usize) -> String {
     let mut rendered = String::new();
     let _ = write!(
         rendered,
-        r##"<sup class="fn-ref" id="fnref:{id}-{n}"><a href="#fn:{id}" class="fn-ref-link" role="doc-noteref" aria-label="脚注 {num}">{num}</a></sup>"##
+        r##"<sup class="fn-ref" id="fnref:{id}-{n}"><a href="#fn:{id}" class="fn-ref-link" role="doc-noteref" aria-label="脚注 {num}" rel="noopener noreferrer">{num}</a></sup>"##
     );
     rendered
 }
@@ -74,13 +74,13 @@ pub(super) fn push_backlinks(html: &mut String, id: &str, ref_count: usize) {
         // 首个 back-link：裸 ↩。
         let _ = write!(
             html,
-            r##"<a href="#fnref:{id}-1" class="fn-backref" role="doc-backlink" aria-label="返回正文">↩</a>"##
+            r##"<a href="#fnref:{id}-1" class="fn-backref" role="doc-backlink" aria-label="返回正文" rel="noopener noreferrer">↩</a>"##
         );
         // 从第 2 个引用起加数字上标。
         for n in 2..=ref_count {
             let _ = write!(
                 html,
-                r##" <a href="#fnref:{id}-{n}" class="fn-backref" role="doc-backlink" aria-label="返回正文 {n}">↩<sup class="fn-backref-num">{n}</sup></a>"##
+                r##" <a href="#fnref:{id}-{n}" class="fn-backref" role="doc-backlink" aria-label="返回正文 {n}" rel="noopener noreferrer">↩<sup class="fn-backref-num">{n}</sup></a>"##
             );
         }
     }

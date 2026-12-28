@@ -13,9 +13,12 @@
 //! `katex-css`），否则只有裸 span、无数学字体排版。crate 本身不打包 CSS。
 
 use std::borrow::Cow;
+use std::sync::{Arc, LazyLock};
+use std::time::Duration;
 
 use katex::macros::MacroDefinition;
 use katex::{KatexContext, OutputFormat, Settings};
+use moka::sync::Cache;
 
 /// 物理学常用宏表（对齐 LaTeX `physics` 宏包）。
 ///
@@ -104,16 +107,57 @@ thread_local! {
     static DISPLAY_SETTINGS: Settings = make_settings(true);
 }
 
+/// 已渲染公式的有界缓存（按 `(display, tex)` 缓存 HTML）。
+///
+/// 常见数学符号与重复公式（如 `$x$`、`$T$` 及编辑预览/往返校验）可直接复用；
+/// 键前缀 `'D'`/`'I'` 拼接原文，短公式在栈缓冲区构造查询键，命中时零堆分配。
+static KATEX_CACHE: LazyLock<Cache<String, Arc<str>>> = LazyLock::new(|| {
+    Cache::builder()
+        .max_capacity(4 * 1024 * 1024)
+        .time_to_idle(Duration::from_secs(15 * 60))
+        .weigher(|k: &String, v: &Arc<str>| {
+            u32::try_from(k.len().saturating_add(v.len())).unwrap_or(u32::MAX)
+        })
+        .build()
+});
+
+fn cache_key_owned(tex: &str, display: bool) -> String {
+    let mut key = String::with_capacity(1 + tex.len());
+    key.push(if display { 'D' } else { 'I' });
+    key.push_str(tex);
+    key
+}
+
+/// 在公式缓存中查找已渲染结果（短公式零堆分配）。
+pub(crate) fn lookup_cached(tex: &str, display: bool) -> Option<Arc<str>> {
+    let prefix = if display { b'D' } else { b'I' };
+    let mut stack = [0u8; 256];
+    if tex.len() < stack.len() {
+        stack[0] = prefix;
+        stack[1..1 + tex.len()].copy_from_slice(tex.as_bytes());
+        let key = std::str::from_utf8(&stack[..1 + tex.len()]).ok()?;
+        KATEX_CACHE.get(key)
+    } else {
+        let key = cache_key_owned(tex, display);
+        KATEX_CACHE.get(&key)
+    }
+}
+
+/// 写入公式缓存。
+pub(crate) fn store_cached(tex: &str, display: bool, rendered: Arc<str>) {
+    KATEX_CACHE.insert(cache_key_owned(tex, display), rendered);
+}
+
 /// 把公式中的 `\ce{...}` / `\pu{...}` 预转译为标准 LaTeX（mhchem）。
 ///
 /// `katex-rs` 无 mhchem 解析器，化学公式渲染为红字。这里在渲染前扫描 `\ce`/`\pu`
 /// 调用，用嵌套花括号配对读取参数（支持 `\ce{[Cu(NH3)4]^2+}` 这类含 `{}` 的内容），
 /// 转译后替换原 `\ce{...}`，其余文本原样拼接。未闭合 `\ce{` 保留原样（让 katex
 /// 报红，符合容错设计）。无 `\ce`/`\pu` 时零成本原样返回。
-fn expand_chem(tex: &str) -> String {
+fn expand_chem(tex: &str) -> Cow<'_, str> {
     // 快速路径：绝大多数公式不含化学公式，避免分配。
     if !tex.contains(r"\ce") && !tex.contains(r"\pu") {
-        return tex.to_string();
+        return Cow::Borrowed(tex);
     }
     let mut out = String::with_capacity(tex.len());
     let mut rest = tex;
@@ -131,7 +175,7 @@ fn expand_chem(tex: &str) -> String {
             None => {
                 // 命令之后再无 `\ce`/`\pu`：原样拷贝剩余文本。
                 out.push_str(rest);
-                return out;
+                return Cow::Owned(out);
             }
             Some((pos, is_pu)) => {
                 // 按 &str 切片拷贝原文，保持多字节 UTF-8 完整。
@@ -154,7 +198,7 @@ fn expand_chem(tex: &str) -> String {
                     }
                     // 未闭合 `{`：原样输出剩余，交由 katex 报红。
                     out.push_str(&rest[after_cmd..]);
-                    return out;
+                    return Cow::Owned(out);
                 } else {
                     // 命令后非 `{`：保留命令字面量，从其后再扫。
                     out.push_str(&rest[pos..after_cmd]);
@@ -290,18 +334,38 @@ fn read_braced(s: &str, open: usize) -> Option<(&str, usize)> {
     None
 }
 
+/// 直接渲染单条公式（不查缓存），供批量并行渲染和缓存回填调用。
+pub(crate) fn render_uncached(tex: &str, display: bool) -> String {
+    let qty = expand_qty(tex);
+    let expanded = expand_chem(&qty);
+    let tex_str: &str = &expanded;
+    KATEX_CTX.with(|ctx| {
+        let rendered = if display {
+            DISPLAY_SETTINGS.with(|settings| katex::render_to_string(ctx, tex_str, settings))
+        } else {
+            INLINE_SETTINGS.with(|settings| katex::render_to_string(ctx, tex_str, settings))
+        };
+        rendered
+            .map(sort_svg_attributes)
+            .unwrap_or_else(|_| crate::utils::html::escape_html(tex_str))
+    })
+}
+
+/// 带缓存渲染公式，返回共享 `Arc<str>`。
+pub(crate) fn render_cached(tex: &str, display: bool) -> Arc<str> {
+    if let Some(hit) = lookup_cached(tex, display) {
+        return hit;
+    }
+    let rendered: Arc<str> = Arc::from(render_uncached(tex, display));
+    store_cached(tex, display, Arc::clone(&rendered));
+    rendered
+}
+
 /// 渲染内联公式 `$...$`（定界符由 pulldown-cmark 剥除）→ HTML 字符串。
 ///
 /// 渲染失败（坏 TeX）时回退到 HTML 转义后的原文，保证文章不因一个坏公式全篇崩。
 pub fn render_inline(tex: &str) -> String {
-    let tex = expand_chem(&expand_qty(tex));
-    KATEX_CTX.with(|ctx| {
-        INLINE_SETTINGS.with(|settings| {
-            katex::render_to_string(ctx, &tex, settings)
-                .map(|html| sort_svg_attributes(&html))
-                .unwrap_or_else(|_| crate::utils::html::escape_html(&tex))
-        })
-    })
+    render_cached(tex, false).to_string()
 }
 
 /// 渲染块级公式 `$$...$$`（定界符由 pulldown-cmark 剥除）→ HTML 字符串。
@@ -309,23 +373,20 @@ pub fn render_inline(tex: &str) -> String {
 /// 与 [`render_inline`] 同样在失败时回退到转义原文。调用方负责块级包裹
 /// （如 `<p class="math-display">`），这里只产出 KaTeX 的 span 串。
 pub fn render_display(tex: &str) -> String {
-    let tex = expand_chem(&expand_qty(tex));
-    KATEX_CTX.with(|ctx| {
-        DISPLAY_SETTINGS.with(|settings| {
-            katex::render_to_string(ctx, &tex, settings)
-                .map(|html| sort_svg_attributes(&html))
-                .unwrap_or_else(|_| crate::utils::html::escape_html(&tex))
-        })
-    })
+    render_cached(tex, true).to_string()
 }
 
 /// 把 `<svg>` / `<path>` 开标签的属性按名称排序。
 ///
 /// `katex-rs` 用 `HashMap` 存 SVG 属性导致输出顺序不确定，会破坏富文本往返守卫
 /// （`posts::roundtrip`）的逐字渲染一致性判定。KaTeX 产出的属性值不含 `>` 与 `"`，可直接扫描。
-fn sort_svg_attributes(html: &str) -> String {
+fn sort_svg_attributes(html: String) -> String {
+    // 绝大多数公式不含 <svg>/<path>，零拷贝原样返回。
+    if !html.contains("<svg ") && !html.contains("<path ") {
+        return html;
+    }
     let mut out = String::with_capacity(html.len());
-    let mut rest = html;
+    let mut rest = html.as_str();
     while let Some(start) = ["<svg ", "<path "]
         .iter()
         .filter_map(|tag| rest.find(tag))
@@ -539,7 +600,7 @@ mod tests {
 
         let html = r#"<span class="a"><svg xmlns="x" width="1em" height="2em"><path d="M0 0 L1 1"/></svg></span>"#;
         assert_eq!(
-            sort_svg_attributes(html),
+            sort_svg_attributes(html.to_string()),
             r#"<span class="a"><svg height="2em" width="1em" xmlns="x"><path d="M0 0 L1 1"/></svg></span>"#
         );
     }

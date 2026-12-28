@@ -21,6 +21,8 @@ struct Run {
 
 /// 同一字重的 5 款西文字体与对应的 CJK 回退字体。
 struct FontSet {
+    /// ASCII（0..128）的预计算字宽查找表（已含 CJK 回退与 1000 默认值），O(1) 命中。
+    ascii: [[u16; 128]; 5],
     latin: [Vec<Run>; 5],
     cjk: Vec<Run>,
 }
@@ -65,7 +67,14 @@ fn decode(bytes: &[u8]) -> FontTables {
         let Ok(latin) = <[Vec<Run>; 5]>::try_from(set) else {
             panic!("{BAD}");
         };
-        FontSet { latin, cjk }
+        let mut ascii = [[1000u16; 128]; 5];
+        for cp in 0u16..128 {
+            let cjk_w = lookup(&cjk, cp);
+            for (font_idx, runs) in latin.iter().enumerate() {
+                ascii[font_idx][cp as usize] = lookup(runs, cp).or(cjk_w).unwrap_or(1000);
+            }
+        }
+        FontSet { ascii, latin, cjk }
     };
     let bold = into_set(tables.split_off(6));
     FontTables {
@@ -90,8 +99,19 @@ fn zero_width(ch: char) -> bool {
 /// 5 款西文字体各求一遍整串宽度（em），取最大值。
 fn width_em(set: &FontSet, text: &str) -> f64 {
     let mut sums = [0u64; 5];
-    for ch in text.chars().filter(|c| !zero_width(*c)) {
-        let Ok(cp) = u16::try_from(u32::from(ch)) else {
+    for ch in text.chars() {
+        let code = u32::from(ch);
+        if code < 128 {
+            let idx = code as usize;
+            for (sum, table) in sums.iter_mut().zip(&set.ascii) {
+                *sum += u64::from(table[idx]);
+            }
+            continue;
+        }
+        if zero_width(ch) {
+            continue;
+        }
+        let Ok(cp) = u16::try_from(code) else {
             // 基本多文种平面以外（emoji 等）按 1 em 计。
             sums.iter_mut().for_each(|sum| *sum += 1000);
             continue;

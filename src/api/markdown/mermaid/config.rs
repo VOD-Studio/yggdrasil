@@ -11,6 +11,8 @@
 //! 浅底白字。所以这里把专用变量全部显式给出；所有颜色都必须不透明，
 //! Mermaid 的 `fade()` 会直接替换 alpha（半透明的子图底色到了方块图里会变成 50% 黑）。
 
+use std::sync::LazyLock;
+
 use serde_json::{json, Map, Value};
 
 /// 一套主题的色调。
@@ -265,28 +267,20 @@ fn set(vars: &mut Map<String, Value>, key: String, color: &str) {
     vars.insert(key, Value::from(color));
 }
 
-/// 站点级 Mermaid 配置。
-///
-/// `node_spacing` 仅在子图框重叠、需要加大间距重排时传入；`source` 用来识别雷达图（见
-/// [`theme_variables`]）。
-pub(super) fn site_config(dark: bool, node_spacing: Option<u32>, source: &str) -> Value {
+fn build_base_site_config(dark: bool, radar: bool) -> Value {
     let t = tones(dark);
-    let mut flowchart = json!({
-        "curve": "basis",
-        "diagramPadding": 16,
-        "useMaxWidth": true,
-        "htmlLabels": true,
-    });
-    if let Some(spacing) = node_spacing {
-        flowchart["nodeSpacing"] = json!(spacing);
-    }
     json!({
         "layout": "dagre",
         "look": "classic",
         "theme": "base",
         "darkMode": dark,
         "securityLevel": "strict",
-        "flowchart": flowchart,
+        "flowchart": {
+            "curve": "basis",
+            "diagramPadding": 16,
+            "useMaxWidth": true,
+            "htmlLabels": true,
+        },
         // C4 与数据包图的颜色是图表配置而不是 themeVariables。
         // C4 形状保留标准的蓝/灰，只把关系线与标签跟随主题（默认 #444 在深色里看不见）；
         // 形状间距从 50 加到 70，否则横向关系的标签压到两侧形状上。
@@ -305,8 +299,31 @@ pub(super) fn site_config(dark: bool, node_spacing: Option<u32>, source: &str) -
             "blockStrokeColor": t.border_strong,
             "blockFillColor": t.node,
         },
-        "themeVariables": theme_variables(t, is_radar(source)),
+        "themeVariables": theme_variables(t, radar),
     })
+}
+
+/// 预构建 4 组默认 `(dark, radar)` 站点配置，避免每次渲染重建百余个 JSON 键。
+static BASE_SITE_CONFIGS: LazyLock<[Value; 4]> = LazyLock::new(|| {
+    [
+        build_base_site_config(false, false),
+        build_base_site_config(true, false),
+        build_base_site_config(false, true),
+        build_base_site_config(true, true),
+    ]
+});
+
+/// 站点级 Mermaid 配置。
+///
+/// `node_spacing` 仅在子图框重叠、需要加大间距重排时传入；`source` 用来识别雷达图（见
+/// [`theme_variables`]）。
+pub(super) fn site_config(dark: bool, node_spacing: Option<u32>, source: &str) -> Value {
+    let idx = usize::from(dark) | (usize::from(is_radar(source)) << 1);
+    let mut cfg = BASE_SITE_CONFIGS[idx].clone();
+    if let Some(spacing) = node_spacing {
+        cfg["flowchart"]["nodeSpacing"] = json!(spacing);
+    }
+    cfg
 }
 
 /// 图表类型关键字是否为雷达图；跳过空行、`%%` 注释与指令、YAML frontmatter。

@@ -1,7 +1,9 @@
 //! 语法高亮模块。
 //!
-//! 使用 `syntect` 将代码块转换为带 CSS class 的 HTML，
-//! 配合 `public/highlight.css` 中生成的主题规则实现亮/暗主题高亮。
+//! 高频语言优先使用单遍字节扫描的快速词法器（[`fast`]），小众语言回退到 `syntect`，
+//! 两者均输出 spaced CSS class 风格，与 `public/highlight.css` 的亮/暗主题规则配套。
+
+mod fast;
 
 pub mod server {
     use std::sync::LazyLock;
@@ -15,18 +17,21 @@ pub mod server {
     /// 生产镜像为 `FROM scratch`，无运行时 `syntaxes/` 目录，故编译期嵌入；
     /// 与 `syntaxes/` 目录的一致性由 `custom_syntax_list_matches_directory` 保证。
     pub(crate) const CUSTOM_SYNTAXES: &[(&str, &str)] = &[
-        ("JSX", include_str!("../syntaxes/JSX.sublime-syntax")),
-        ("Kotlin", include_str!("../syntaxes/Kotlin.sublime-syntax")),
-        ("Swift", include_str!("../syntaxes/Swift.sublime-syntax")),
-        ("TOML", include_str!("../syntaxes/TOML.sublime-syntax")),
-        ("TSX", include_str!("../syntaxes/TSX.sublime-syntax")),
+        ("JSX", include_str!("../../syntaxes/JSX.sublime-syntax")),
+        (
+            "Kotlin",
+            include_str!("../../syntaxes/Kotlin.sublime-syntax"),
+        ),
+        ("Swift", include_str!("../../syntaxes/Swift.sublime-syntax")),
+        ("TOML", include_str!("../../syntaxes/TOML.sublime-syntax")),
+        ("TSX", include_str!("../../syntaxes/TSX.sublime-syntax")),
         (
             "TypeScript",
-            include_str!("../syntaxes/TypeScript.sublime-syntax"),
+            include_str!("../../syntaxes/TypeScript.sublime-syntax"),
         ),
-        ("Vue", include_str!("../syntaxes/Vue.sublime-syntax")),
-        ("WGSL", include_str!("../syntaxes/WGSL.sublime-syntax")),
-        ("Zig", include_str!("../syntaxes/Zig.sublime-syntax")),
+        ("Vue", include_str!("../../syntaxes/Vue.sublime-syntax")),
+        ("WGSL", include_str!("../../syntaxes/WGSL.sublime-syntax")),
+        ("Zig", include_str!("../../syntaxes/Zig.sublime-syntax")),
     ];
 
     /// 全局语法集合，懒加载时合并内置语法与内嵌的自定义语法。
@@ -124,6 +129,9 @@ pub mod server {
     /// 输出使用 spaced CSS class 风格，便于与 `highlight.css` 中的选择器匹配。
     pub fn highlight_code(code: &str, lang: Option<&str>) -> String {
         let trimmed = code.trim();
+        if let Some(fast_html) = super::fast::try_highlight(trimmed, lang) {
+            return fast_html;
+        }
         let syntax = find_syntax(lang);
         let ss = &*SYNTAX_SET;
         let mut generator =

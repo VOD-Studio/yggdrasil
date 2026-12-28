@@ -3,9 +3,26 @@
 //! 基于 lol_html 清理不受信任的 HTML，限制允许的 tag/attribute/URL scheme，
 //! 分别提供文章正文（`clean_html`）与评论（`clean_comment_html`）两套白名单策略。
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use std::sync::LazyLock;
+
+/// 将 ASCII 短字符串原地小写化到栈缓冲区，避免每次元素/属性校验产生堆分配。
+#[inline]
+fn ascii_lower_stack<'a>(s: &str, buf: &'a mut [u8; 64]) -> Cow<'a, str> {
+    let bytes = s.as_bytes();
+    if bytes.len() <= buf.len() && bytes.is_ascii() {
+        for (dst, &src) in buf[..bytes.len()].iter_mut().zip(bytes) {
+            *dst = src.to_ascii_lowercase();
+        }
+        // SAFETY: 所有字节均为 ASCII，必然是合法 UTF-8。
+        let lowered = std::str::from_utf8(&buf[..bytes.len()]).expect("ASCII 字节必为合法 UTF-8");
+        Cow::Borrowed(lowered)
+    } else {
+        Cow::Owned(s.to_lowercase())
+    }
+}
 
 static DEFAULT_ALLOWED_TAGS: LazyLock<HashSet<&'static str>> = LazyLock::new(|| {
     HashSet::from([
@@ -177,17 +194,19 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
     // 解析 scheme 并与白名单对比；未知 scheme 默认拒绝。
     if let Some(colon_pos) = trimmed.find(':') {
         let scheme = &trimmed[..colon_pos];
-        let scheme_lower = scheme.to_lowercase();
-        if scheme_lower == "javascript" || scheme_lower == "vbscript" {
+        if scheme.bytes().any(|b| b.is_ascii_whitespace()) {
             return false;
         }
-        if scheme.contains(|c: char| c.is_ascii_whitespace()) {
+        let mut buf = [0u8; 64];
+        let scheme_lower = ascii_lower_stack(scheme, &mut buf);
+        let scheme_str: &str = &scheme_lower;
+        if scheme_str == "javascript" || scheme_str == "vbscript" {
             return false;
         }
-        if allowed_schemes.contains(scheme_lower.as_str()) {
+        if allowed_schemes.contains(scheme_str) {
             return true;
         }
-        if scheme_lower == "data" {
+        if scheme_str == "data" {
             return allow_data_uri && is_safe_data_uri(trimmed);
         }
         // 任何其它 scheme 均拒绝：file://、blob://、about:blank 等。
@@ -195,6 +214,11 @@ fn is_safe_url(url: &str, allowed_schemes: &HashSet<&str>, allow_data_uri: bool)
     }
     // 无 scheme 时只允许相对路径。
     trimmed.starts_with('/')
+}
+
+/// 校验文章正文上下文中的 URL 是否符合默认安全白名单（禁用 data URI）。
+pub(crate) fn is_safe_article_url(url: &str) -> bool {
+    is_safe_url(url, &DEFAULT_ALLOWED_SCHEMES, false)
 }
 
 type TagAttrs = HashMap<&'static str, HashSet<&'static str>>;
@@ -290,70 +314,72 @@ fn sanitize(input: &str, config: &SanitizerConfig) -> String {
     let link_rel = config.link_rel;
 
     let element_handler = move |el: &mut lol_html::html_content::Element| {
-        let tag = el.tag_name().to_lowercase();
+        let raw_tag = el.tag_name();
+        let mut tag_buf = [0u8; 64];
+        let tag_lower = ascii_lower_stack(&raw_tag, &mut tag_buf);
+        let tag: &str = &tag_lower;
 
-        if remove_tags.contains(tag.as_str()) {
+        if remove_tags.contains(tag) {
             el.remove();
             return Ok(());
         }
 
-        if !allowed_tags.contains(tag.as_str()) {
+        if !allowed_tags.contains(tag) {
             el.remove_and_keep_content();
             return Ok(());
         }
 
-        let attrs_to_remove: Vec<String> = el
-            .attributes()
-            .iter()
-            .filter_map(|attr| {
-                let name = attr.name();
-                let name_lower = name.to_lowercase();
-                // 仅保留白名单属性；对 href/src/cite 额外校验 URL 安全性。
-                let is_allowed = generic_attrs.contains(name_lower.as_str())
-                    || tag_attrs_map
-                        .get(tag.as_str())
-                        .is_some_and(|attrs| attrs.contains(name_lower.as_str()));
-                if is_allowed {
-                    if name_lower == "href" || name_lower == "src" || name_lower == "cite" {
-                        let val = attr.value();
-                        if !is_safe_url(&val, allowed_schemes, allow_data_uri) {
-                            return Some(name);
-                        }
+        let tag_allowed = tag_attrs_map.get(tag);
+        let is_input = tag == "input";
+        let mut attrs_to_remove: Vec<String> = Vec::new();
+        let mut attr_buf = [0u8; 64];
+
+        for attr in el.attributes() {
+            let name = attr.name();
+            let name_lower = ascii_lower_stack(&name, &mut attr_buf);
+            let name_str: &str = &name_lower;
+            // 仅保留白名单属性；对 href/src/cite 额外校验 URL 安全性。
+            let is_allowed = generic_attrs.contains(name_str)
+                || tag_allowed.is_some_and(|attrs| attrs.contains(name_str));
+            if is_allowed {
+                if name_str == "href" || name_str == "src" || name_str == "cite" {
+                    let val = attr.value();
+                    if !is_safe_url(&val, allowed_schemes, allow_data_uri) {
+                        attrs_to_remove.push(name);
+                        continue;
                     }
-                    // input 的 type 必须是 checkbox，其余取值（image/text/...）一概删除；
-                    // 缺失 type 的 input 由下面的兜底逻辑整标签移除。
-                    if tag == "input"
-                        && name_lower == "type"
-                        && attr.value().trim().to_lowercase() != "checkbox"
-                    {
-                        return Some(name);
-                    }
-                    None
-                } else {
-                    Some(name)
                 }
-            })
-            .collect();
+                // input 的 type 必须是 checkbox，其余取值（image/text/...）一概删除；
+                // 缺失 type 的 input 由下面的兜底逻辑整标签移除。
+                if is_input
+                    && name_str == "type"
+                    && !attr.value().trim().eq_ignore_ascii_case("checkbox")
+                {
+                    attrs_to_remove.push(name);
+                }
+            } else {
+                attrs_to_remove.push(name);
+            }
+        }
 
         for attr_name in attrs_to_remove {
             el.remove_attribute(&attr_name);
         }
 
-        if link_rel.is_some() && tag == "a" {
+        if tag == "a" {
             if let Some(rel) = link_rel {
-                let existing = el.get_attribute("rel").unwrap_or_default();
-                if existing != rel {
+                let needs_set = el.get_attribute("rel").as_deref() != Some(rel);
+                if needs_set {
                     el.set_attribute("rel", rel).ok();
                 }
             }
         }
 
         // input 兜底：无有效 type="checkbox" 时整标签移除（void 元素无正文内容）。
-        if tag == "input" {
+        if is_input {
             let type_ok = el
                 .get_attribute("type")
-                .map(|v| v.trim().to_lowercase() == "checkbox")
-                .unwrap_or(false);
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("checkbox"));
             if !type_ok {
                 el.remove();
                 return Ok(());

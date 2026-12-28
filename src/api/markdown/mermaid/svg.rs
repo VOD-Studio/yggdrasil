@@ -1,5 +1,7 @@
 //! merman 输出 SVG 的后处理：子图重叠检测与子图标题置顶。
 
+use std::borrow::Cow;
+
 const CLUSTERS: &str = r#"<g class="clusters">"#;
 
 /// 返回从 `start`（指向某个 `<g` 开标签）起、与之配对的 `</g>` 结束位置（不含）。
@@ -81,7 +83,10 @@ pub(super) fn has_cluster_overlap(svg: &str) -> bool {
 /// 后画的子图底色会盖住先画的子图标题（Mermaid 原版同样如此）。子图 `<g>` 无 transform，
 /// 标题坐标相对所在 clusters 组不变，移动不改变位置；不跨组移动，因为不同 root 组可能各带
 /// transform。外包一层同 class 的 `<g>` 以保留 `.cluster span` 等样式。
-pub(super) fn lift_cluster_labels(svg: &str) -> String {
+pub(super) fn lift_cluster_labels(svg: &str) -> Cow<'_, str> {
+    if !svg.contains(CLUSTERS) {
+        return Cow::Borrowed(svg);
+    }
     let mut out = String::with_capacity(svg.len() + 128);
     let mut rest = svg;
     while let Some(start) = rest.find(CLUSTERS) {
@@ -93,7 +98,7 @@ pub(super) fn lift_cluster_labels(svg: &str) -> String {
         rest = &rest[end..];
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
 /// 处理一个完整的 clusters 组；解析失败时原样输出该组。
@@ -130,10 +135,13 @@ const SELF_LABEL_LIFT: f64 = 8.0;
 /// Mermaid 把自调用标签居中放在生命线上、紧贴自环起点，开了 `autonumber` 时序号圆点压住
 /// 标签下沿。标签的 `<text>`（多行时为连续多个）紧挨在自环 `<path data-from=X data-to=X>`
 /// 之前；只改它们的 `y`，横向不动，图的边界不变。
-fn lift_self_message_labels(svg: &str) -> String {
+fn lift_self_message_labels(svg: &str) -> Cow<'_, str> {
     const PATH: &str = "<path ";
     const TEXT: &str = "<text ";
     const TEXT_END: &str = "</text>";
+    if !svg.contains("data-from=") {
+        return Cow::Borrowed(svg);
+    }
     // 需要改写的 y 属性值区间 (start, end)，按位置升序。
     let mut edits: Vec<(usize, usize)> = Vec::new();
     let mut from = 0;
@@ -174,7 +182,7 @@ fn lift_self_message_labels(svg: &str) -> String {
         edits.extend(found);
     }
     if edits.is_empty() {
-        return svg.to_string();
+        return Cow::Borrowed(svg);
     }
     edits.sort_unstable();
     let mut out = String::with_capacity(svg.len());
@@ -188,7 +196,7 @@ fn lift_self_message_labels(svg: &str) -> String {
         last = end;
     }
     out.push_str(&svg[last..]);
-    out
+    Cow::Owned(out)
 }
 
 /// 取开标签里 `name="…"` 的值（属性名前须为空格）。
@@ -204,7 +212,44 @@ fn attr_value<'a>(tag: &'a str, name: &str) -> Option<&'a str> {
 /// （字体实际宽度略超测量值时不裁掉文字，与 Mermaid 前端渲染时的修正一致）；
 /// `extra_css` 追加到 SVG 自带的第一个 `<style>` 末尾。
 pub(super) fn finish(svg: &str, extra_css: &str) -> String {
-    lift_self_message_labels(&lift_cluster_labels(svg.trim_end()))
-        .replacen("</style>", &format!("{extra_css}</style>"), 1)
-        .replace("<foreignObject ", r#"<foreignObject overflow="visible" "#)
+    let lifted = lift_cluster_labels(svg.trim_end());
+    let shifted = lift_self_message_labels(&lifted);
+    let src: &str = &shifted;
+
+    let style_pos = if extra_css.is_empty() {
+        None
+    } else {
+        src.find("</style>")
+    };
+    let has_fo = src.contains("<foreignObject ");
+    if style_pos.is_none() && !has_fo {
+        return src.to_string();
+    }
+
+    let mut out = String::with_capacity(src.len() + extra_css.len() + 64);
+    let mut cursor = 0;
+    if let Some(pos) = style_pos {
+        push_with_foreign_object_fix(&mut out, &src[..pos], has_fo);
+        out.push_str(extra_css);
+        out.push_str("</style>");
+        cursor = pos + "</style>".len();
+    }
+    push_with_foreign_object_fix(&mut out, &src[cursor..], has_fo);
+    out
+}
+
+fn push_with_foreign_object_fix(out: &mut String, slice: &str, has_fo: bool) {
+    const NEEDLE: &str = "<foreignObject ";
+    const REPL: &str = r#"<foreignObject overflow="visible" "#;
+    if !has_fo {
+        out.push_str(slice);
+        return;
+    }
+    let mut rest = slice;
+    while let Some(pos) = rest.find(NEEDLE) {
+        out.push_str(&rest[..pos]);
+        out.push_str(REPL);
+        rest = &rest[pos + NEEDLE.len()..];
+    }
+    out.push_str(rest);
 }

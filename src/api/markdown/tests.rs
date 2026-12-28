@@ -257,3 +257,45 @@ fn render_markdown_math() {
         assert_lacks(html, must_lack);
     }
 }
+
+#[test]
+fn render_markdown_fast_path_and_opaque_xss_equivalence() {
+    // 1. 无原始 HTML 快速路径必须过滤危险链接/图片协议、转义围栏语言并剥离表格对齐 style。
+    let md = concat!(
+        "## 标题 <script> & \"quote\"\n\n",
+        "[坏链](javascript:alert(1)) [好链](https://example.com \"t\\\"1\") [邮](mailto:a@b.com)\n\n",
+        "![坏图](javascript:alert(1)) ![外图](https://example.com/a.png \"图\")\n\n",
+        "| 左 | 右 |\n| :--- | ---: |\n| 1 | 2 |\n\n",
+        "```\"onclick=\"alert(1)\nlet x = 1;\n```\n"
+    );
+    let rendered = render_markdown_enhanced(md).html;
+    assert_lacks(
+        &rendered,
+        &["javascript:", "<script>", "text-align", "onclick=\"alert"],
+    );
+    assert_has(
+        &rendered,
+        &[
+            r#"<a rel="noopener noreferrer">坏链</a>"#,
+            r#"href="https://example.com""#,
+            r#"rel="noopener noreferrer""#,
+            r#"href="mailto:a@b.com""#,
+            r#"<img alt="坏图" />"#,
+            r#"<div class="table-wrap">"#,
+        ],
+    );
+    // 快速路径产出的 HTML 再过一次 clean_html 应保持稳定（无残留不安全属性或标签）。
+    assert_eq!(rendered, clean_html(&rendered));
+
+    // 2. 含原始 HTML 路径：事件属性剥离、脚本清除，且未闭合属性不会导致占位符属性逃逸。
+    let raw_xss = concat!(
+        "<div onclick=\"alert(1)\">\n\n",
+        "```rust\nfn safe() {}\n```\n\n",
+        "</div>\n\n",
+        "<script>alert(1)</script>\n\n",
+        "<table summary='prefix\n\n$E=mc^2$\n\n'><tr><td>ok</td></tr></table>\n"
+    );
+    let out = render_markdown_enhanced(raw_xss).html;
+    assert_lacks(&out, &["onclick", "<script>", "alert(1)", "katex"]);
+    assert_has(&out, &["entity name function rust", "safe", "ok"]);
+}

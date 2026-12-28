@@ -1,5 +1,59 @@
 //! 渲染后处理：/uploads/ 图片 blur-up 包裹与表格横向滚动容器。
 
+use std::fmt::Write as _;
+
+/// 为 `/uploads/` 图片直接写入 blur-up 双层 HTML 结构（无正则回扫）。
+///
+/// `src_escaped` 与 `alt_escaped` 应已按 HTML 属性规则转义。
+pub(super) fn push_blur_img(out: &mut String, src_raw: &str, src_escaped: &str, alt_escaped: &str) {
+    push_blur_img_with(
+        out,
+        src_raw,
+        src_escaped,
+        alt_escaped,
+        crate::api::image::get_image_dimensions,
+    );
+}
+
+fn push_blur_img_with<F>(
+    out: &mut String,
+    src_raw: &str,
+    src_escaped: &str,
+    alt_escaped: &str,
+    dims_fn: F,
+) where
+    F: Fn(&str) -> Option<(u32, u32)>,
+{
+    let rel_path = src_raw
+        .strip_prefix("/uploads/")
+        .unwrap_or(src_raw)
+        .split('?')
+        .next()
+        .unwrap_or("");
+
+    out.push_str(r#"<span class="blur-img""#);
+    if let Some((w, h)) = dims_fn(rel_path) {
+        let _ = write!(out, r#" style="--ar:{w} / {h};""#);
+    }
+    out.push_str(r#"><img class="blur-img-placeholder" src=""#);
+    out.push_str(src_escaped);
+    out.push_str("?w=20\"");
+    if !alt_escaped.is_empty() {
+        out.push_str(" alt=\"");
+        out.push_str(alt_escaped);
+        out.push('"');
+    }
+    out.push_str(r#"><img class="blur-img-full" data-src=""#);
+    out.push_str(src_escaped);
+    out.push_str("?w=800\"");
+    if !alt_escaped.is_empty() {
+        out.push_str(" alt=\"");
+        out.push_str(alt_escaped);
+        out.push('"');
+    }
+    out.push_str("></span>");
+}
+
 /// 把 HTML 里的 /uploads/ 图片转成 blur-up 双层结构。
 ///
 /// 仅处理 src 以 /uploads/ 开头的 img；外链图保持原样。
@@ -19,6 +73,9 @@ fn wrap_images_with_blur_with<F>(html: &str, dims_fn: F) -> String
 where
     F: Fn(&str) -> Option<(u32, u32)>,
 {
+    if !html.contains("/uploads/") {
+        return html.to_string();
+    }
     use regex::Regex;
     use std::sync::LazyLock;
 
@@ -33,34 +90,9 @@ where
         .replace_all(html, |caps: &regex::Captures| {
             let src = caps.get(1).map(|m| m.as_str()).unwrap_or("");
             let alt = caps.get(2).map(|m| m.as_str()).unwrap_or("");
-
-            // 从 src 解析 rel_path：去 /uploads/ 前缀 + 去 query
-            let rel_path = src
-                .strip_prefix("/uploads/")
-                .unwrap_or(src)
-                .split('?')
-                .next()
-                .unwrap_or("");
-
-            // 查 dimensions，算 aspect-ratio
-            // 注意：CSS aspect-ratio 用斜杠分隔（width / height），不是冒号
-            let ar_style = dims_fn(rel_path)
-                .map(|(w, h)| format!(" style=\"--ar:{} / {};\"", w, h))
-                .unwrap_or_default();
-
-            // alt 转义（src/alt 来自 markdown，pulldown-cmark 已转义过，这里直接用）
-            let alt_attr = if alt.is_empty() {
-                String::new()
-            } else {
-                format!(" alt=\"{}\"", alt)
-            };
-
-            format!(
-                "<span class=\"blur-img\"{ar}><img class=\"blur-img-placeholder\" src=\"{src}?w=20\"{alt_attr}><img class=\"blur-img-full\" data-src=\"{src}?w=800\"{alt_attr}></span>",
-                ar = ar_style,
-                src = src,
-                alt_attr = alt_attr,
-            )
+            let mut buf = String::with_capacity(src.len() * 2 + alt.len() * 2 + 128);
+            push_blur_img_with(&mut buf, src, src, alt, &dims_fn);
+            buf
         })
         .into_owned()
 }
@@ -75,6 +107,9 @@ where
 /// table 标签。对已包裹的 HTML 幂等（不会二次嵌套）——`table-wrap` div 内的 table
 /// 仍会被正则命中并再次包裹，故调用方仅在渲染管线调用一次。
 pub(super) fn wrap_tables(html: &str) -> String {
+    if !html.contains("<table") {
+        return html.to_string();
+    }
     use regex::Regex;
     use std::sync::LazyLock;
 

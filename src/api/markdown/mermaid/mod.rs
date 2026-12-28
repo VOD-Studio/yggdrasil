@@ -53,30 +53,104 @@ pub(crate) fn render_diagram(source: &str, ordinal: usize) -> Result<Arc<str>, S
         .map_err(|error| (*error).clone())
 }
 
-fn render_uncached(source: &str, ordinal: usize) -> Result<String, String> {
+fn diagram_ids(source: &str, ordinal: usize) -> (String, String) {
     let hash = hex::encode(&Sha256::digest(source.as_bytes())[..4]);
-    let svg_id = |variant: &str| {
-        merman::svg::sanitize_svg_id(&format!("mermaid-{hash}-{ordinal}-{variant}"))
-    };
-    let light_id = svg_id("l");
-    let mut light = render_one(false, None, source, &light_id)?;
+    let light_id = merman::svg::sanitize_svg_id(&format!("mermaid-{hash}-{ordinal}-l"));
+    let dark_id = merman::svg::sanitize_svg_id(&format!("mermaid-{hash}-{ordinal}-d"));
+    (light_id, dark_id)
+}
+
+fn finalize_pair(
+    source: &str,
+    light_id: &str,
+    dark_id: &str,
+    mut light: String,
+    dark_initial: Result<String, String>,
+) -> Result<String, String> {
     let mut node_spacing = None;
     for step in 1..=MAX_SPACING_STEPS {
         if !svg::has_cluster_overlap(&light) {
             break;
         }
         let spacing = 50 + 10 * step;
-        light = render_one(false, Some(spacing), source, &light_id)?;
+        light = render_one(false, Some(spacing), source, light_id)?;
         node_spacing = Some(spacing);
     }
-    // 深色沿用浅色最终的间距，两份几何一致。
-    let dark_id = svg_id("d");
-    let dark = render_one(true, node_spacing, source, &dark_id)?;
+    // 无子图重叠时直接复用并行预渲染的深色版本；有重叠时按最终间距重排，保证几何一致。
+    let dark = if let Some(spacing) = node_spacing {
+        render_one(true, Some(spacing), source, dark_id)?
+    } else {
+        dark_initial?
+    };
     Ok(format!(
         r#"<div class="mermaid-light">{}</div><div class="mermaid-dark">{}</div>"#,
-        svg::finish(&light, &config::fixup_css(&light_id, false)),
-        svg::finish(&dark, &config::fixup_css(&dark_id, true))
+        svg::finish(&light, &config::fixup_css(light_id, false)),
+        svg::finish(&dark, &config::fixup_css(dark_id, true))
     ))
+}
+
+fn render_uncached(source: &str, ordinal: usize) -> Result<String, String> {
+    let (light_id, dark_id) = diagram_ids(source, ordinal);
+    let tasks = vec![
+        (false, source.to_owned(), light_id.clone()),
+        (true, source.to_owned(), dark_id.clone()),
+    ];
+    let mut pair = crate::api::markdown::pool::par_map(tasks, |(dark, src, id)| {
+        render_one(dark, None, &src, &id)
+    });
+    let dark = pair.pop().expect("深色任务结果");
+    let light = pair.pop().expect("浅色任务结果")?;
+    finalize_pair(source, &light_id, &dark_id, light, dark)
+}
+
+/// 批量渲染一篇文档内的全部 Mermaid 图表：先查缓存，未命中项在线程池内并行渲染浅/深双主题。
+pub(crate) fn render_batch(requests: Vec<(String, usize)>) -> Vec<Result<Arc<str>, String>> {
+    if requests.is_empty() {
+        return Vec::new();
+    }
+    let mut results: Vec<Option<Result<Arc<str>, String>>> = vec![None; requests.len()];
+    let mut misses: Vec<(usize, String, usize, String, String)> = Vec::new();
+
+    for (idx, (source, ordinal)) in requests.into_iter().enumerate() {
+        let key = (source, ordinal);
+        if let Some(hit) = DIAGRAM_CACHE.get(&key) {
+            results[idx] = Some(Ok(hit));
+        } else {
+            let (source, ordinal) = key;
+            let (light_id, dark_id) = diagram_ids(&source, ordinal);
+            misses.push((idx, source, ordinal, light_id, dark_id));
+        }
+    }
+
+    if !misses.is_empty() {
+        let mut tasks: Vec<(bool, String, String)> = Vec::with_capacity(misses.len() * 2);
+        for (_, source, _, light_id, dark_id) in &misses {
+            tasks.push((false, source.clone(), light_id.clone()));
+            tasks.push((true, source.clone(), dark_id.clone()));
+        }
+        let mut rendered = crate::api::markdown::pool::par_map(tasks, |(dark, src, id)| {
+            render_one(dark, None, &src, &id)
+        })
+        .into_iter();
+
+        for (idx, source, ordinal, light_id, dark_id) in misses {
+            let light = rendered.next().expect("浅色渲染结果");
+            let dark = rendered.next().expect("深色渲染结果");
+            let final_res = light
+                .and_then(|l| finalize_pair(&source, &light_id, &dark_id, l, dark))
+                .map(|html| {
+                    let arc: Arc<str> = Arc::from(html);
+                    DIAGRAM_CACHE.insert((source, ordinal), Arc::clone(&arc));
+                    arc
+                });
+            results[idx] = Some(final_res);
+        }
+    }
+
+    results
+        .into_iter()
+        .map(|slot| slot.expect("每张图表应有渲染结果"))
+        .collect()
 }
 
 fn render_one(
@@ -112,17 +186,17 @@ fn render_one(
 /// 一次 Markdown 渲染中的全部图表：先写占位符，sanitize 之后再换成 SVG。
 ///
 /// 占位符含随机 nonce，只在本次渲染内有效，作者在正文里写同样的文字不会被替换。
-pub(super) struct Diagrams {
+#[cfg(test)]
+struct Diagrams {
     nonce: String,
-    seen: usize,
     rendered: Vec<Arc<str>>,
 }
 
+#[cfg(test)]
 impl Diagrams {
-    pub(super) fn new() -> Self {
+    fn new() -> Self {
         Self {
             nonce: uuid::Uuid::new_v4().simple().to_string(),
-            seen: 0,
             rendered: Vec::new(),
         }
     }
@@ -131,28 +205,8 @@ impl Diagrams {
         format!("ygg-mermaid-{}-{index}-end", self.nonce)
     }
 
-    /// 渲染一个 mermaid 代码块；成功写占位 `<figure>`，失败降级为转义后的源码。
-    pub(super) fn push(&mut self, html: &mut String, source: &str) {
-        let result = render_diagram(source, self.seen);
-        self.seen += 1;
-        match result {
-            Ok(inner) => {
-                html.push_str(r#"<figure class="mermaid-diagram">"#);
-                html.push_str(&self.marker(self.rendered.len()));
-                html.push_str("</figure>");
-                self.rendered.push(inner);
-            }
-            Err(e) => {
-                tracing::warn!(error = %e, "Mermaid 图表渲染失败");
-                html.push_str(r#"<pre class="mermaid-error"><code>"#);
-                html.push_str(&crate::utils::html::escape_html(source));
-                html.push_str("</code></pre>");
-            }
-        }
-    }
-
     /// 把已 sanitize 的 HTML 中的占位符换成 SVG。
-    pub(super) fn substitute(self, html: String) -> String {
+    fn substitute(self, html: String) -> String {
         if self.rendered.is_empty() {
             return html;
         }

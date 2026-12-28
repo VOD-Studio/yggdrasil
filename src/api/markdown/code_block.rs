@@ -20,27 +20,22 @@ pub(super) fn runnable_attrs(info: &str) -> Option<(String, String)> {
     }
 }
 
-/// 输出一个完整的围栏代码块 `<pre><code>…</code></pre>`。
+/// 判断围栏 info 是否声明为 Mermaid 图表块。
+pub(super) fn is_mermaid_fence(info: Option<&str>) -> bool {
+    info.and_then(|l| l.split_whitespace().next()) == Some("mermaid")
+}
+
+/// 将普通（非 Mermaid）围栏代码块直接写入目标缓冲 `<pre><code>…</code></pre>`。
 ///
 /// `info` 为围栏 info 字符串，`runnable` 为 [`runnable_attrs`] 的结果，`source` 为原始源码。
-pub(super) fn push_code_block(
+/// 所有属性值均经过 HTML 转义，输出可直接绕过二次 DOM 消毒。
+pub(super) fn push_highlighted_code_block(
     html: &mut String,
     info: Option<&str>,
     runnable: Option<(String, String)>,
     source: &str,
-    diagrams: &mut super::mermaid::Diagrams,
 ) {
-    // mermaid 代码块：服务端渲染成浅色、深色两份 SVG（先写占位符，sanitize 后替换）；
-    // 渲染失败时降级为转义后的源码。
-    let is_mermaid = info
-        .map(|l| l.split_whitespace().next() == Some("mermaid"))
-        .unwrap_or(false);
-    if is_mermaid {
-        diagrams.push(html, source);
-        return;
-    }
-    // 使用 syntect 对代码块进行服务端语法高亮。围栏信息可能带修饰
-    //（`python runnable {...}`），只取首个语言 token。
+    // 围栏信息可能带修饰（`python runnable {...}`），只取首个语言 token。
     let highlight_lang = info.and_then(|lang| lang.split_whitespace().next());
     let highlighted = crate::highlight::server::highlight_code(source, highlight_lang);
     // 可运行代码块：在 <pre> 上挂 data-runnable / data-lang / data-overrides / data-source，
@@ -54,12 +49,10 @@ pub(super) fn push_code_block(
         );
     } else {
         html.push_str("<pre><code");
-        if let Some(lang) = info {
-            // 围栏语言可能含 info 修饰（如 `python runnable {...}`），
-            // 高亮的 language-xxx 取纯语言 token（首个空白前）。
-            let clean_lang = lang.split_whitespace().next().unwrap_or("");
+        if let Some(clean_lang) = highlight_lang {
             if !clean_lang.is_empty() {
-                let _ = write!(html, " class=\"language-{clean_lang}\"");
+                let escaped_lang = crate::utils::html::escape_html(clean_lang);
+                let _ = write!(html, " class=\"language-{escaped_lang}\"");
             }
         }
         html.push('>');
