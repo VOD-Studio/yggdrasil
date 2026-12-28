@@ -12,6 +12,7 @@ use axum::Extension;
 use serde::Deserialize;
 
 use crate::api::settings;
+use crate::components::ui::IconName;
 use crate::models::share::ShareContext;
 use crate::static_assets;
 
@@ -62,17 +63,52 @@ enum UsageKind {
 
 #[derive(Deserialize)]
 struct Preview {
+    #[serde(default)]
     card: String,
-    detail: String,
+    #[serde(default)]
+    detail: Option<String>,
+    #[serde(default)]
+    stage_class: String,
+    #[serde(default)]
+    actions: String,
+    #[serde(default)]
+    after: String,
+    #[serde(default)]
     variants: Vec<[String; 2]>,
+}
+
+impl Preview {
+    fn detail_body(&self) -> &str {
+        self.detail.as_deref().unwrap_or(&self.card)
+    }
+}
+
+fn render_icon_grid() -> String {
+    use std::fmt::Write;
+    let mut html = String::from("<div class=\"showcase-icon-grid\">");
+    for icon in IconName::ALL {
+        let _ = write!(
+            html,
+            "<span title=\"{slug}\" class=\"showcase-icon-cell\"><svg class=\"lucide lucide-{slug}\" width=\"18\" height=\"18\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" focusable=\"false\">{body}</svg></span>",
+            slug = icon.slug(),
+            body = icon.body(),
+        );
+    }
+    html.push_str("</div>");
+    html
 }
 
 static CATALOGUE: LazyLock<Catalogue> = LazyLock::new(|| {
     serde_json::from_str(include_str!("showcase/data.json")).expect("组件图鉴清单必须是有效 JSON")
 });
 static PREVIEWS: LazyLock<HashMap<String, Preview>> = LazyLock::new(|| {
-    serde_json::from_str(include_str!("showcase/fixtures.json"))
-        .expect("组件图鉴演示必须是有效 JSON")
+    let mut map: HashMap<String, Preview> =
+        serde_json::from_str(include_str!("showcase/fixtures.json"))
+            .expect("组件图鉴演示必须是有效 JSON");
+    if let Some(icon) = map.get_mut("icon") {
+        icon.card = render_icon_grid();
+    }
+    map
 });
 
 static CARDS: LazyLock<Vec<Card<'static>>> = LazyLock::new(|| {
@@ -195,8 +231,7 @@ pub(super) async fn detail(
             .iter()
             .find(|[id, _]| id == &spec.group)
             .map_or("全部组件", |[_, label]| label.as_str()),
-        preview: &PREVIEWS[&spec.slug].detail,
-        variants: &PREVIEWS[&spec.slug].variants,
+        preview: &PREVIEWS[&spec.slug],
         sections: SECTIONS
             .into_iter()
             .filter(|(key, _)| *key != "keys" || !spec.keys.is_empty())
@@ -244,8 +279,7 @@ struct Detail<'a> {
     head: Head,
     spec: &'a Component,
     group: &'a str,
-    preview: &'a str,
-    variants: &'a [[String; 2]],
+    preview: &'a Preview,
     previous: Option<&'a Component>,
     next: Option<&'a Component>,
     sections: Vec<(&'a str, &'a str)>,
@@ -315,9 +349,9 @@ mod tests {
             for [name, _] in &preview.variants {
                 assert!(variants.insert(name), "重复的 {} 状态：{name}", entry.slug);
             }
-            let markup = [&preview.card, &preview.detail]
+            let markup = [preview.card.as_str(), preview.detail_body()]
                 .into_iter()
-                .chain(preview.variants.iter().map(|[_, html]| html));
+                .chain(preview.variants.iter().map(|[_, html]| html.as_str()));
             for html in markup {
                 assert!(!html.is_empty(), "缺少预览：{}", entry.slug);
                 assert!(!html.contains("<script"), "预览含有脚本：{}", entry.slug);

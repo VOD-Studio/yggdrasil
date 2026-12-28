@@ -17,7 +17,14 @@
                 <div class="showcase-detail-title"><h1>{{ spec.label }}</h1><code>{{ spec.name }}</code><span class="chip">{{ group }}</span></div>
                 <p class="showcase-detail-lead">{{ spec.description }}</p>
             </header>
-            <section id="preview" class="showcase-live-panel page-enter" style="--enter-index: 1" aria-labelledby="showcase-preview-title">{{ preview|safe }}{{ showcase::variants(variants) }}{% if spec.slug == "code-runner" %}{{ showcase::demo_runner(runner) }}{% endif %}</section>
+            <section id="preview" class="showcase-live-panel page-enter" style="--enter-index: 1" aria-labelledby="showcase-preview-title">
+                <div class="showcase-live-toolbar">
+                    <h2 id="showcase-preview-title">预览</h2>
+                    <div class="showcase-live-actions">{{ preview.actions|safe }}{% if spec.preview_mode == "interactive" %}<button type="button" class="btn btn-sm btn-ghost showcase-reset"><span class="btn-label">{{ icons::icon(crate::components::ui::IconName::RotateCcw, 16) }}恢复默认</span></button>{% endif %}</div>
+                </div>
+                <div class="showcase-live-preview{{ preview.stage_class }}"><div class="showcase-preview-instance">{{ preview.detail_body()|safe }}</div></div>
+                {{ preview.after|safe }}{{ showcase::variants(preview.variants) }}{% if spec.slug == "code-runner" %}{{ showcase::demo_runner(runner) }}{% endif %}
+            </section>
             <section id="props" class="showcase-detail-section" aria-labelledby="showcase-props-title">
                 <h2 id="showcase-props-title">属性</h2>
                 {% if spec.props.is_empty() %}
