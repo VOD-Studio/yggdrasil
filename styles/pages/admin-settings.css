@@ -165,11 +165,6 @@
   margin: 0;
 }
 
-.settings-mono {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-}
-
 .settings-segmented-square .segmented {
   border-radius: 8px;
 }

@@ -14,11 +14,6 @@
   margin-top: 1rem;
 }
 
-.sys-mono {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-}
-
 .sys-sub {
   color: var(--color-fg-3);
   font-size: 0.75rem;
@@ -347,19 +342,6 @@ td[data-warn] {
 .sys-backup-actions {
   display: flex;
   gap: 0.375rem;
-}
-
-.sys-file-button {
-  cursor: pointer;
-}
-
-.sys-file-button[aria-disabled="true"] {
-  cursor: wait;
-  opacity: 0.6;
-}
-
-.sys-file-button:has(input:focus-visible) {
-  box-shadow: var(--shadow-focus);
 }
 
 .sys-progress {

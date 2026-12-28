@@ -67,27 +67,9 @@
   color: var(--color-clay-text);
 }
 
-/* 本地副本恢复提示：与写作页同为暖色提示条。 */
+/* 本地副本恢复提示：共用 admin.css 的暖色提示条原语，左侧略宽。 */
 .admin-notes-banner {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.75rem;
-  margin-bottom: 0.75rem;
-  padding: 0.625rem 0.75rem 0.625rem 0.875rem;
-  border-radius: var(--radius-panel);
-  background-color: var(--color-warning-soft);
-  box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
-  font-size: 0.8125rem;
-}
-
-.admin-notes-banner > svg {
-  color: var(--color-warning);
-}
-
-.admin-notes-banner p {
-  flex: 1;
-  margin: 0;
+  padding-left: 0.875rem;
 }
 
 /* ---- 工具栏 ---- */
@@ -681,7 +663,7 @@ a.admin-notes-row:focus-visible .admin-notes-edit {
   width: 100%;
 }
 
-.note-editor
+:is(.note-editor, .note-edit)
   .write-editor
   .tiptap-editor
   .ProseMirror

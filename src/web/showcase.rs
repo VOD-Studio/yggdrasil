@@ -135,6 +135,8 @@ struct Card<'a> {
 
 struct Head {
     script: String,
+    palette_css: String,
+    runner_css: String,
     admin_css: String,
     highlight: String,
     versions: String,
@@ -144,6 +146,8 @@ impl Head {
     fn new() -> Self {
         Self {
             script: static_assets::url(static_assets::SHOWCASE_JS),
+            palette_css: static_assets::url(static_assets::PALETTE_CSS),
+            runner_css: static_assets::url(static_assets::RUNNER_CSS),
             admin_css: static_assets::url(static_assets::ADMIN_CSS),
             highlight: static_assets::url(static_assets::HIGHLIGHT_CSS),
             versions: static_assets::versions_json(),

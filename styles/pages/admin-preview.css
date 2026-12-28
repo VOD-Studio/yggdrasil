@@ -82,55 +82,29 @@
   font-size: 0.84375rem;
 }
 
-/* ---- 手机档：390px 画框 ---- */
-.post-preview[data-width="mobile"] .preview-frame {
-  width: 390px;
-  max-width: 100%;
-  margin-bottom: 2.5rem;
-  padding: 1.5rem 1.25rem 2.5rem;
-  box-sizing: border-box;
-  border-radius: 24px;
-  background-color: var(--color-surface-0);
-  box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 20px 60px rgb(0 0 0 / 0.12);
-}
+/* ---- 手机档：390px 画框；文字占满画框，与前台 767px 以下一致 ---- */
+.post-preview[data-width="mobile"] {
+  & .preview-frame {
+    width: 390px;
+    max-width: 100%;
+    margin-bottom: 2.5rem;
+    padding: 1.5rem 1.25rem 2.5rem;
+    box-sizing: border-box;
+    border-radius: 24px;
+    background-color: var(--color-surface-0);
+    box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 20px 60px rgb(0 0 0 / 0.12);
+  }
 
-/* 手机档文字占满画框，与前台 767px 以下一致。 */
-.post-preview[data-width="mobile"] .post-single {
-  --post-inset: 0px;
-}
+  & .post-single { --post-inset: 0px; }
+  & .post-header { padding-top: 0; }
+  & .post-title { font-size: 1.6875rem; line-height: 1.35; }
+  & .post-lede { font-size: 1.0625rem; }
+  & .post-content { font-size: 1rem; line-height: 1.85; }
+  & .post-content pre { margin-inline: -1.25rem; border-radius: 0; }
 
-.post-preview[data-width="mobile"] .post-header {
-  padding-top: 0;
-}
-
-.post-preview[data-width="mobile"] .post-title {
-  font-size: 1.6875rem;
-  line-height: 1.35;
-}
-
-.post-preview[data-width="mobile"] .post-lede {
-  font-size: 1.0625rem;
-}
-
-.post-preview[data-width="mobile"] .post-content {
-  font-size: 1rem;
-  line-height: 1.85;
-}
-
-.post-preview[data-width="mobile"] .post-content pre {
-  margin-inline: -1.25rem;
-  border-radius: 0;
-}
-
-/* 目录在手机上是悬浮条，固定定位会逃出画框，预览里不显示。 */
-.post-preview[data-width="mobile"] .post-toc,
-.post-preview[data-width="mobile"] .toc-pill,
-.post-preview[data-width="mobile"] .toc-progress-line {
-  display: none;
-}
-
-.post-preview[data-width="mobile"] .post-nav {
-  grid-template-columns: minmax(0, 1fr);
+  /* 目录在手机上是悬浮条，固定定位会逃出画框，预览里不显示。 */
+  & :is(.post-toc, .toc-pill, .toc-progress-line) { display: none; }
+  & .post-nav { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 767px) {

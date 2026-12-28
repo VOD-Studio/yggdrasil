@@ -176,11 +176,6 @@
   line-height: 1.6;
 }
 
-.admin-friend-mono {
-  font-family: var(--font-mono);
-  font-size: 0.8125rem;
-}
-
 .admin-friend-avatar-row {
   display: flex;
   align-items: center;

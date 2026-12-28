@@ -336,135 +336,119 @@
   }
 
   /* ---- 收起为图标栏 ---- */
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-side {
-    padding-inline: 0.5rem;
-    overflow: visible;
-  }
+  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar])) {
+    & .admin-side {
+      padding-inline: 0.5rem;
+      overflow: visible;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-side-head {
-    flex-direction: column;
-    gap: 0.625rem;
-    padding: 0.25rem 0 0.625rem;
-  }
+    & .admin-side-head {
+      flex-direction: column;
+      gap: 0.625rem;
+      padding: 0.25rem 0 0.625rem;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-side-head
-    > .tooltip-wrap {
-    margin-left: 0;
-  }
+    & .admin-side-head > .tooltip-wrap {
+      margin-left: 0;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    :is(.admin-side-text, .admin-side-badge, .admin-nav-count, .admin-user-text, .admin-side-theme, .admin-nav-dot, .admin-search-text, .admin-search-kbd) {
-    display: none;
-  }
+    & :is(.admin-side-text, .admin-side-badge, .admin-nav-count, .admin-user-text, .admin-side-theme, .admin-nav-dot, .admin-search-text, .admin-search-kbd) {
+      display: none;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-search {
-    justify-content: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    margin-inline: auto;
-    padding: 0;
-  }
+    & .admin-search {
+      justify-content: center;
+      width: 2.5rem;
+      height: 2.5rem;
+      margin-inline: auto;
+      padding: 0;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-nav {
-    overflow: visible;
-  }
+    & .admin-nav {
+      overflow: visible;
+    }
 
-  /* 文字留给读屏，图标栏只显示图标。 */
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-nav-text {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
+    /* 文字留给读屏，图标栏只显示图标。 */
+    & .admin-nav-text {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-nav-label {
-    height: var(--hairline);
-    margin: 0.625rem 0.5rem;
-    overflow: hidden;
-    background-color: var(--color-hairline);
-    color: transparent;
-  }
+    & .admin-nav-label {
+      height: var(--hairline);
+      margin: 0.625rem 0.5rem;
+      overflow: hidden;
+      background-color: var(--color-hairline);
+      color: transparent;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-nav-item {
-    justify-content: center;
-    width: 2.5rem;
-    height: 2.5rem;
-    margin-inline: auto;
-    padding: 0;
-  }
+    & .admin-nav-item {
+      justify-content: center;
+      width: 2.5rem;
+      height: 2.5rem;
+      margin-inline: auto;
+      padding: 0;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-nav-icon {
-    display: block;
-  }
+    & .admin-nav-icon {
+      display: block;
+    }
 
-  /* 当前项在图标右上角补一个陶土小方点。 */
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    [aria-current="page"]
-    > .admin-nav-dot {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    display: block;
-    width: 5px;
-    height: 5px;
-  }
+    /* 当前项在图标右上角补一个陶土小方点。 */
+    & [aria-current="page"] > .admin-nav-dot {
+      position: absolute;
+      top: 5px;
+      right: 5px;
+      display: block;
+      width: 5px;
+      height: 5px;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-user {
-    flex-direction: column;
-  }
+    & .admin-user {
+      flex-direction: column;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    .admin-user-link {
-    flex: none;
-    padding: 0.375rem;
-  }
+    & .admin-user-link {
+      flex: none;
+      padding: 0.375rem;
+    }
 
-  /* 图标栏的名称提示：与 .tooltip 同样式，朝右展开。 */
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    :is(.admin-nav-item, .admin-user-link, .admin-search)::after {
-    content: attr(data-tip);
-    position: absolute;
-    top: 50%;
-    left: calc(100% + 10px);
-    z-index: 50;
-    padding: 5px 9px;
-    border-radius: 7px;
-    background-color: var(--color-fg);
-    color: var(--color-surface-0);
-    font-size: 0.75rem;
-    font-weight: 500;
-    line-height: 1.4;
-    white-space: nowrap;
-    pointer-events: none;
-    opacity: 0;
-    translate: -4px -50%;
-    transition:
-      opacity 150ms var(--ease-out-expo),
-      translate 150ms var(--ease-out-expo);
-  }
+    /* 图标栏的名称提示：与 .tooltip 同样式，朝右展开。 */
+    & :is(.admin-nav-item, .admin-user-link, .admin-search)::after {
+      content: attr(data-tip);
+      position: absolute;
+      top: 50%;
+      left: calc(100% + 10px);
+      z-index: 50;
+      padding: 5px 9px;
+      border-radius: 7px;
+      background-color: var(--color-fg);
+      color: var(--color-surface-0);
+      font-size: 0.75rem;
+      font-weight: 500;
+      line-height: 1.4;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: 0;
+      translate: -4px -50%;
+      transition:
+        opacity 150ms var(--ease-out-expo),
+        translate 150ms var(--ease-out-expo);
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    :is(.admin-nav-item, .admin-user-link, .admin-search):hover::after {
-    opacity: 1;
-    translate: 0 -50%;
-    transition-delay: 300ms;
-  }
+    & :is(.admin-nav-item, .admin-user-link, .admin-search):hover::after {
+      opacity: 1;
+      translate: 0 -50%;
+      transition-delay: 300ms;
+    }
 
-  :is(.admin-shell[data-sidebar="collapsed"], html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]))
-    :is(.admin-nav-item, .admin-user-link, .admin-search):focus-visible::after {
-    opacity: 1;
-    translate: 0 -50%;
+    & :is(.admin-nav-item, .admin-user-link, .admin-search):focus-visible::after {
+      opacity: 1;
+      translate: 0 -50%;
+    }
   }
 
   /* ---- 主画布与顶栏 ---- */
@@ -964,10 +948,6 @@
     padding-top: 1.5rem;
   }
 
-
-}
-
-@layer components {
   .admin-user-avatar {
     width: 1.75rem;
     height: 1.75rem;
@@ -983,8 +963,10 @@
   .admin-user-name-placeholder { width: 4rem; height: 0.75rem; border-radius: 0.25rem; }
 }
 
-/* 无层页面的面板标题、页脚与行内输入原语。 */
+/* 无层页面的面板标题、页脚、表单与提示条原语。 */
 .asset-detail-head h2,
+.dash-panel-head h2,
+.dash-site h2,
 .logs-cleanup-head h2,
 .mcp-configs-head h3,
 .runner-admin-side h2,
@@ -1015,7 +997,8 @@
 }
 
 .admin-notebook-foot,
-.sys-export-foot {
+.sys-export-foot,
+.admin-profile-foot {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1038,4 +1021,52 @@
   outline: 0;
   background: transparent;
   color: var(--color-fg);
+}
+
+.admin-friend-mono,
+.settings-mono,
+.sys-mono {
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+}
+
+.admin-profile-upload,
+.sys-file-button {
+  cursor: pointer;
+}
+
+.admin-profile-upload[aria-disabled="true"],
+.sys-file-button[aria-disabled="true"] {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.admin-profile-upload:has(input:focus-visible),
+.sys-file-button:has(input:focus-visible) {
+  box-shadow: var(--shadow-focus);
+}
+
+.admin-notes-banner,
+.notes-compose-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-bottom: 0.75rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--radius-panel);
+  background-color: var(--color-warning-soft);
+  box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
+  font-size: 0.8125rem;
+}
+
+.admin-notes-banner > svg,
+.notes-compose-banner > svg {
+  color: var(--color-warning);
+}
+
+.admin-notes-banner p,
+.notes-compose-banner p {
+  flex: 1;
+  margin: 0;
 }

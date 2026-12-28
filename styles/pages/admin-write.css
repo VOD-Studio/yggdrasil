@@ -192,7 +192,8 @@ button.write-status:hover {
   padding: 3.5rem var(--write-gutter) 7.5rem;
 }
 
-.write-title {
+.write-title,
+.note-edit-title {
   display: block;
   width: 100%;
   min-height: 0;
@@ -204,13 +205,17 @@ button.write-status:hover {
   outline: 0;
   background: transparent;
   color: var(--color-fg);
+}
+
+.write-title {
   font-family: var(--font-serif);
   font-size: 2.125rem;
   font-weight: 500;
   line-height: 1.3;
 }
 
-.write-title::placeholder {
+.write-title::placeholder,
+.note-edit-title::placeholder {
   color: var(--color-fg-3);
 }
 

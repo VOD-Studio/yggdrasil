@@ -386,9 +386,8 @@ a.home-row:is(:hover, :focus-visible) .home-row-arrow { opacity: 1; transform: n
 /* ---- 窄屏 ---- */
 @media (max-width: 767px) {
   .home-hero { padding-block: 0.5rem 2.5rem; }
-  .home-title { font-size: 2.125rem; }
+  .home-title { padding-right: 0; font-size: 2.125rem; }
   .home-hero-mascot { display: none; }
-  .home-title { padding-right: 0; }
   .home-search-kbd { display: none; }
   .home-top-tags { flex-wrap: nowrap; overflow-x: auto; margin-inline: -1.5rem; padding-inline: 1.5rem; scrollbar-width: none; }
   .home-top-tags > * { flex-shrink: 0; }

@@ -177,9 +177,7 @@
       animation-duration: 2400ms;
     }
   }
-}
 
-@layer components {
   /* ---- 输入框 ----
      浅底加发丝线环；悬停环加深，聚焦换成陶土双环，aria-invalid 时红环。 */
   .field {
@@ -292,10 +290,6 @@
     color: var(--color-success);
   }
 
-
-}
-
-@layer components {
   /* ---- 对话框 ---- */
   .dialog-overlay {
     padding: 1.5rem;
@@ -444,10 +438,6 @@
     transition-delay: 0ms;
   }
 
-
-}
-
-@layer components {
   /* ---- 吉祥物贴图：像素风装饰图，放大保持硬边 ---- */
   .mascot {
     display: block;
@@ -502,9 +492,7 @@
   .empty-state-action {
     margin-top: 1.25rem;
   }
-}
 
-@layer components {
   /* ---- 徽章：状态与计数，语气用 badge-* 选择 ---- */
   .badge {
     display: inline-flex;
@@ -805,13 +793,11 @@
   .skeleton {
     width: var(--skeleton-width, auto);
     height: var(--skeleton-height, auto);
-    max-width: var(--skeleton-max-width, none);
     aspect-ratio: var(--skeleton-aspect-ratio, auto);
     margin-top: var(--skeleton-margin-top, 0);
     margin-right: var(--skeleton-margin-right, 0);
     margin-bottom: var(--skeleton-margin-bottom, 0);
     margin-left: var(--skeleton-margin-left, 0);
-    flex-shrink: var(--skeleton-flex-shrink, 1);
     border-radius: var(--skeleton-radius, 6px);
     background: linear-gradient(90deg, var(--color-ink-1) 0%, var(--color-ink-2) 50%, var(--color-ink-1) 100%);
     background-size: 200% 100%;
@@ -832,18 +818,12 @@
     }
   }
 
-
-}
-
-@layer components {
   /* 滑块测量完成前，选中项直接画浮起底色，首屏不闪。 */
   .segmented:not([data-ready]) > .segmented-item[data-active] {
     background-color: var(--color-surface-2);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   }
-}
 
-@layer components {
   /* ---- 菜单：「⋯」等触发的操作列表 ---- */
   .menu-wrap {
     display: inline-flex;
@@ -1023,10 +1003,35 @@
     --fade-end: transparent;
   }
 
+  /* ---- 前台分页 ---- */
+  .frontend-pagination {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    gap: 0.75rem;
+    margin-block: 2.5rem 1.5rem;
+  }
 
-}
+  .frontend-pagination > :is(a, button) {
+    width: max-content;
+    max-width: 100%;
+  }
 
-@layer components {
+  .frontend-pagination-count {
+    grid-column-start: 2;
+    grid-row-start: 1;
+    color: var(--color-fg-3);
+    font-size: 0.75rem;
+    line-height: 1rem;
+    white-space: nowrap;
+  }
+
+  .frontend-pagination-next {
+    grid-column-start: 3;
+    grid-row-start: 1;
+    justify-self: end;
+  }
+
   .btn-label {
     display: inline-flex;
     align-items: center;

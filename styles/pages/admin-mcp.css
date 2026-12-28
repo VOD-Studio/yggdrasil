@@ -395,8 +395,7 @@ td.mcp-col-notes {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .mcp-table .mcp-col-notes,
-  .mcp-table .mcp-col-used {
+  .mcp-table .mcp-col-notes {
     display: none;
   }
 

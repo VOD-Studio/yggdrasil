@@ -40,6 +40,24 @@
     scroll-margin-top: calc(var(--site-header-height) + 1.5rem);
   }
 
+  .anchor {
+    display: none;
+    color: var(--color-fg-2);
+  }
+
+  .md-content :is(h1, h2, h3, h4, h5, h6):hover .anchor {
+    display: inline-flex;
+    margin-inline-start: 0.5em;
+    font-weight: 500;
+    user-select: none;
+    text-decoration: none;
+    color: var(--color-fg-2);
+  }
+
+  .anchor:hover {
+    color: var(--color-fg) !important;
+  }
+
   /* 正文链接保留锚点和脚注自己的样式。 */
   .md-content a:not(.anchor, .fn-ref-link, .fn-backref) {
     color: var(--color-clay-text);
@@ -481,7 +499,14 @@
     .post-content pre:not(details > pre) code {
       padding-inline: 1.5rem;
     }
+
+    /* 旧文章兜底：未重建的文章是裸 table（无 .table-wrap 包裹），移动端需 block 化才能滚动。
+       选择器 .md-content > div > table 精确命中「片段容器直接子代的裸 table」，
+       不会误伤新文章 .table-wrap 内的 table（后者多一层 div，圆角视觉完整）。 */
+    .md-content > div > table {
+      display: block;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
+    }
   }
-
-
 }

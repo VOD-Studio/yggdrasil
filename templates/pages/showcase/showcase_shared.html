@@ -1,5 +1,7 @@
 {% import "components/icons.html" as icons %}
 {% macro assets(head) %}
+<link rel="stylesheet" href="{{ head.palette_css }}">
+<link rel="stylesheet" href="{{ head.runner_css }}">
 <link rel="stylesheet" href="{{ head.admin_css }}" id="ygg-admin-css">
 <link rel="stylesheet" href="{{ head.highlight }}">
 <script type="application/json" id="ygg-asset-versions">{{ head.versions|safe }}</script>

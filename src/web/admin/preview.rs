@@ -122,6 +122,7 @@ struct PreviewView<'a> {
 struct PreviewAssets {
     highlight: Option<String>,
     katex: Option<String>,
+    runner_css: Option<String>,
     enhance: String,
     lightbox_css: String,
     lightbox_js: String,
@@ -134,6 +135,10 @@ impl PreviewAssets {
         Self {
             highlight: styles.highlight_css(),
             katex: styles.katex_css(),
+            runner_css: view
+                .sections
+                .is_some()
+                .then(|| static_assets::url(static_assets::RUNNER_CSS)),
             enhance: static_assets::url(static_assets::ENHANCE_JS),
             lightbox_css: static_assets::url(static_assets::LIGHTBOX_CSS),
             lightbox_js: static_assets::url(static_assets::LIGHTBOX_JS),

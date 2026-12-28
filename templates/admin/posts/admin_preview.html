@@ -5,6 +5,7 @@
 {% if let Some(bundle) = assets %}
     {% if let Some(url) = bundle.highlight %}<link rel="stylesheet" href="{{ url }}">{% endif %}
     {% if let Some(url) = bundle.katex %}<link rel="stylesheet" href="{{ url }}">{% endif %}
+    {% if let Some(url) = bundle.runner_css %}<link rel="stylesheet" href="{{ url }}">{% endif %}
     <link rel="stylesheet" href="{{ bundle.lightbox_css }}" media="print" onload="this.media='all'">
     <noscript><link rel="stylesheet" href="{{ bundle.lightbox_css }}"></noscript>
     <script defer src="{{ bundle.enhance }}"></script>

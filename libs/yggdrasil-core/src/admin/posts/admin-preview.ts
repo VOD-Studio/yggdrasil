@@ -21,6 +21,7 @@ function enhance(scope: HTMLElement) {
   window.__initPostContent?.('article.post-single .post-content');
   window.__initTocSidebar?.();
   if (scope.querySelector('.runner[data-runner-source]')) {
+    void ensureStyle('/runner.css');
     if (window.__mountNativeRunners) window.__mountNativeRunners(scope);
     else void loadScript('/yggdrasil-core/yggdrasil-article-runner.js').catch(() => {});
   }

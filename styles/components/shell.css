@@ -73,7 +73,6 @@
   .site-width-default { max-width: 880px; }
   .site-width-article { max-width: 1240px; }
   .site-width-showcase { max-width: 72rem; }
-  .showcase-loading { padding-block: 5rem; }
 
   @media (min-width: 48rem) {
     .site-main { padding-block: 3rem; }
@@ -465,12 +464,9 @@
         opacity: 0;
       }
     }
-
   }
-}
 
-/* ======== 登录与注册：居中 popover 级面板 ======== */
-@layer components {
+  /* ======== 登录与注册：居中 popover 级面板 ======== */
   .auth {
     display: flex;
     flex-direction: column;
@@ -665,9 +661,7 @@
       height: 4.5rem;
     }
   }
-}
 
-@layer components {
   .mobile-nav-list {
     display: flex;
     flex-direction: column;

@@ -1,5 +1,6 @@
-/* ======== 后台文章列表 ========
-   结构见 src/pages/admin/posts.rs；表格、工具栏与批量操作条的通用样式在 admin.css。 */
+/* ======== 后台文章列表与回收站 ========
+   表格、工具栏与批量操作条的通用样式在 admin.css；文章与回收站在手机上共用 .admin-post-table
+   两行卡片布局，放在本文件末尾以覆盖桌面固定列宽。 */
 .admin-posts {
   max-width: 76rem;
 }
@@ -21,6 +22,7 @@
 .admin-posts-title a:hover {
   color: var(--color-clay-text);
 }
+
 .admin-posts-slug {
   display: block;
   margin-top: 2px;
@@ -34,36 +36,181 @@
 
 td.admin-posts-tags,
 td.admin-posts-words,
-td.admin-posts-date {
+td.admin-posts-date,
+td.admin-trash-deleted {
   color: var(--color-fg-2);
   font-size: 0.8125rem;
   white-space: nowrap;
 }
 
-/* 中等宽度先收起标签与字数。 */
+/* ---- 回收站 ---- */
+.admin-trash {
+  max-width: 61.25rem;
+}
+
+.admin-trash-settings {
+  color: var(--color-clay-text);
+  border-radius: 3px;
+}
+
+.admin-trash-settings:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.btn.admin-trash-empty {
+  color: var(--color-danger);
+}
+
+.admin-trash-title {
+  max-width: 22rem;
+}
+
+.admin-trash-name {
+  display: block;
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.admin-table th.admin-trash-left {
+  width: 30%;
+}
+
+.admin-table .admin-trash-actions {
+  width: 1%;
+  padding-block: 0.25rem;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.admin-trash-actions > div {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+}
+
+.btn.admin-trash-purge:hover:not(:disabled) {
+  color: var(--color-danger);
+}
+
+/* 剩余天数：细进度条加「剩 N 天」，5 天内条与文字换 Clay。 */
+.trash-left {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.trash-left-track {
+  flex: 1;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background-color: var(--color-ink-1);
+}
+
+.trash-left-bar {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background-color: var(--color-fg-3);
+  opacity: 0.5;
+}
+
+.trash-left-label {
+  flex: none;
+  width: 4.5rem;
+  color: var(--color-fg-3);
+  font-size: 0.78125rem;
+  white-space: nowrap;
+}
+
+.trash-left[data-urgent] .trash-left-bar {
+  background-color: var(--color-clay);
+  opacity: 1;
+}
+
+.trash-left[data-urgent] .trash-left-label {
+  color: var(--color-clay-text);
+}
+
+/* 中等宽度先收起标签、字数与回收站 slug。 */
 @media (max-width: 1100px) {
   .admin-posts-table .admin-posts-tags,
-  .admin-posts-table .admin-posts-words {
+  .admin-posts-table .admin-posts-words,
+  .admin-trash-table .admin-posts-slug {
     display: none;
   }
 }
 
-/* 手机：每行变成卡片——勾选、标题与菜单一行，状态与时间一行。 */
+/* 手机：每行变成两行卡片——勾选、标题与操作一行，状态与时间/剩余天数一行。 */
 @media (max-width: 767px) {
-
   .admin-posts-title a {
     font-size: 0.96875rem;
     white-space: normal;
   }
 
-  .admin-posts-slug {
+  .admin-posts-slug,
+  .admin-trash-table .admin-trash-deleted,
+  .admin-trash-table .trash-left-track,
+  .admin-post-table thead {
     display: none;
   }
 
-  .admin-posts-table .admin-posts-date {
+  .admin-posts-table .admin-posts-date,
+  .admin-trash-table .admin-trash-left {
     grid-row: 2;
     grid-column: 3;
+  }
+
+  .admin-posts-table .admin-posts-date {
     color: var(--color-fg-3);
     font-size: 0.78125rem;
+  }
+
+  .admin-post-table,
+  .admin-post-table tbody {
+    display: block;
+  }
+
+  .admin-post-table tr {
+    display: grid;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.375rem 0.75rem;
+    padding: 0.875rem 0.5rem 0.875rem 1rem;
+    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+  }
+
+  .admin-post-table td {
+    padding: 0;
+    box-shadow: none;
+  }
+
+  .admin-post-table .admin-table-check {
+    grid-row: 1 / 3;
+    grid-column: 1;
+    width: auto;
+  }
+
+  .admin-posts-table .admin-posts-title,
+  .admin-trash-table .admin-trash-title {
+    grid-row: 1;
+    grid-column: 2 / 4;
+    max-width: none;
+  }
+
+  .admin-posts-table .admin-posts-status,
+  .admin-trash-table .admin-trash-status {
+    grid-row: 2;
+    grid-column: 2;
+  }
+
+  .admin-posts-table .admin-table-actions,
+  .admin-trash-table .admin-trash-actions {
+    grid-row: 1 / 3;
+    grid-column: 4;
+    width: auto;
   }
 }

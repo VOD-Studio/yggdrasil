@@ -2,7 +2,6 @@
 [data-vt-enter-handled] :is(.animate-page-enter, .page-enter, .home-enter):not(
   .animate-modal-panel-enter *,
   [role="dialog"] *,
-  .animate-select-enter *,
   .popover-panel *,
   .listbox *,
   .palette *
@@ -26,7 +25,6 @@
   .archive-tags-list > li { transform: none !important; }
   .page-enter,
   .animate-page-enter,
-  .animate-select-enter,
   .animate-modal-overlay-enter,
   .animate-modal-panel-enter,
   .skeleton,

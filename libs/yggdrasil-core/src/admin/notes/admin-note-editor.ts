@@ -57,6 +57,7 @@ async function enhancePreview(preview: HTMLElement) {
   if (preview.dataset.katex === 'true') void ensureStyle('/katex/katex.min.css');
   void ensureStyle('/lightbox/lightbox.css');
   if (preview.dataset.runnable === 'true') {
+    void ensureStyle('/runner.css');
     window.__loadBrowserLibrary = loadBrowserLibrary;
     void loadScript('/yggdrasil-core/yggdrasil-article-runner.js')
       .then(() => {
@@ -225,11 +226,14 @@ function mountEditor(root: HTMLElement) {
     previewLoading = true;
     render();
     try {
-      const preview = await fetchHtmlFragment(
-        `/admin/fragments/notes/edit/${state.saved.id}/preview`,
-        '[data-note-preview]',
-        { signal, errorMessage: '找不到这条笔记' },
-      );
+      const [preview] = await Promise.all([
+        fetchHtmlFragment(
+          `/admin/fragments/notes/edit/${state.saved.id}/preview`,
+          '[data-note-preview]',
+          { signal, errorMessage: '找不到这条笔记' },
+        ),
+        ensureStyle('/notes.css', true),
+      ]);
       editor.hidden = true;
       composer.unmount();
       previewSlot.replaceChildren(preview);
