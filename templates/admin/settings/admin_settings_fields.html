@@ -28,7 +28,8 @@
         <input class="{{ class }} field-input" id="{{ field.id }}" type="{{ kind }}" value="{{ section.text(field.key) }}" placeholder="{{ placeholder }}"{% if *maxlength > 0 %} maxlength="{{ maxlength }}"{% endif %} data-setting-key="{{ field.key }}">
         {{ hint(field.hint) }}
     {% when Control::Number with { min, max, step, unit, divisor } %}
-        {{ number(field, section.number(field.key) / divisor, min, max, step, unit, divisor) }}
+        {% let val = section.number(field.key) / divisor %}
+        {{ controls::number_field(field.id, val, min, max, step, unit, val <= *min, val >= *max, field.key, divisor, field.hint) }}
     {% when Control::Switch %}
     {% when Control::Radio with { label, options } %}
         {% let selected = section.option(field.key, options) %}
@@ -68,18 +69,6 @@
         </div>
         {{ hint(field.hint) }}
     {% endmatch %}
-{% endmacro %}
-
-{% macro number(field, value, min, max, step, unit, divisor) %}
-<div data-number-field>
-    <div class="field number-field">
-        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="减少" data-number-step="-1"{% if value <= *min %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Minus, 14) }}</button>
-        <input id="{{ field.id }}" type="text" inputmode="numeric" value="{{ value }}" data-number-min="{{ min }}" data-number-max="{{ max }}" data-number-step="{{ step }}" data-setting-key="{{ field.key }}" data-setting-scale="{{ divisor }}"{% if !field.hint.is_empty() %} aria-describedby="{{ field.id }}-help"{% endif %}>
-        <span class="number-unit">{{ unit }}</span>
-        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="增加" data-number-step="1"{% if value >= *max %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Plus, 14) }}</button>
-    </div>
-    <p id="{{ field.id }}-help" class="field-hint" data-number-hint="{{ field.hint }}"{% if field.hint.is_empty() %} hidden{% endif %}>{{ field.hint }}</p>
-</div>
 {% endmacro %}
 
 {% macro hint(text) %}

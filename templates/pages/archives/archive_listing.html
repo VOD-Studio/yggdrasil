@@ -48,7 +48,7 @@
 <div class="archive-more">
     <button type="button" class="btn btn-secondary" data-archive-more>
         <span class="btn-label">加载更早的文章</span>
-        {% include "pages/archives/archive_spinner.html" %}
+        <template><span class="btn-spinner">{{ icons::icon(labels.loader, 16) }}</span></template>
     </button>
     <p class="archive-more-error" role="alert" hidden>没能加载更早的文章，再试一次。</p>
 </div>

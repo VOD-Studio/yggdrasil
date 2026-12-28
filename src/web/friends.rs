@@ -89,8 +89,6 @@ struct FriendsListing<'a> {
     retry_path: &'static str,
     go: IconName,
     empty: IconName,
-    retry: IconName,
-    loader: IconName,
 }
 
 impl<'a> FriendsListing<'a> {
@@ -100,8 +98,6 @@ impl<'a> FriendsListing<'a> {
             retry_path: RETRY_PATH,
             go: IconName::ArrowUpRight,
             empty: IconName::Users,
-            retry: IconName::RotateCw,
-            loader: IconName::LoaderCircle,
         }
     }
 

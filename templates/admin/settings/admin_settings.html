@@ -1,6 +1,5 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "admin/settings/admin_settings_fields.html" as form %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 {% block admin_main %}
@@ -47,5 +46,4 @@
         </div>
     </div>
 </div>
-{{ toasts::toasts() }}
 {% endblock %}

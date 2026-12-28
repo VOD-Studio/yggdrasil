@@ -3,8 +3,7 @@
 {% import "admin/shared/admin_controls.html" as controls %}
 {% import "components/assets/asset_upload.html" as upload %}
 {% import "components/feedback/load_error.html" as error %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
-{% import "components/editor/admin_write_skeleton.html" as placeholder %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
@@ -61,24 +60,12 @@
     <template data-asset-load-error><div data-asset-list style="display:contents">{{ error::load_error("素材加载失败", "") }}</div></template>
     <template data-asset-loading>
         <ul class="asset-grid" aria-hidden="true">
-            {% for _ in 0..18 %}<li class="asset-tile"><div class="asset-tile-thumb">{{ placeholder::skeleton_box("100%", "100%", "0", "") }}</div><div class="asset-tile-text">{{ placeholder::skeleton_box("0.9rem", "75%", "0.25rem", "") }}{{ placeholder::skeleton_box("0.75rem", "55%", "0.25rem", "") }}</div></li>{% endfor %}
+            {% for _ in 0..18 %}<li class="asset-tile"><div class="asset-tile-thumb">{{ shared_ui::skeleton_box("100%", "100%", "0", "") }}</div><div class="asset-tile-text">{{ shared_ui::skeleton_box("0.9rem", "75%", "0.25rem", "") }}{{ shared_ui::skeleton_box("0.75rem", "55%", "0.25rem", "") }}</div></li>{% endfor %}
         </ul>
     </template>
     <template data-asset-confirm>
-        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="asset-confirm-title">
-                <div class="confirm-dialog-body">
-                    <span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Trash, 18) }}</span>
-                    <div><h2 id="asset-confirm-title"></h2><p></p></div>
-                </div>
-                <div class="confirm-dialog-actions">
-                    <button class="btn btn-ghost" type="button" data-asset-confirm-cancel>取消</button>
-                    <button class="btn btn-danger" type="button" data-asset-confirm-apply>删除</button>
-                </div>
-            </div>
-        </div>
+        {{ shared_ui::confirm_dialog(crate::components::ui::IconName::Trash, "asset-confirm-title", "", "", "", "data-asset-confirm-cancel", "data-asset-confirm-apply", "删除") }}
     </template>
     {{ upload::uploader() }}
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

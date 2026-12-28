@@ -1,4 +1,5 @@
 {% import "components/icons.html" as icons %}
+{% import "components/ui.html" as shared_ui %}
 
 {% macro icon_button(icon, label, action, placement, align) %}
 <span class="tooltip-wrap">
@@ -74,44 +75,8 @@
             </div>
         </dialog>
         <template data-note-trash-confirm>
-          <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="note-trash-title">
-                <div class="confirm-dialog-body">
-                    <span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Trash, 18) }}</span>
-                    <div><h2 id="note-trash-title">把这条笔记移入回收站？</h2><p>公开版会撤回，AI 知识库也不再收录。之后可以在回收站恢复为私密草稿。</p></div>
-                </div>
-                <div class="confirm-dialog-actions">
-                    <button class="btn btn-ghost" type="button" data-note-setting="cancel-trash">取消</button>
-                    <button class="btn btn-danger" type="button" data-note-setting="confirm-trash">移入回收站</button>
-                </div>
-            </div>
-          </div>
+            {{ shared_ui::confirm_dialog(crate::components::ui::IconName::Trash, "note-trash-title", "把这条笔记移入回收站？", "公开版会撤回，AI 知识库也不再收录。之后可以在回收站恢复为私密草稿。", "", "data-note-setting=\"cancel-trash\"", "data-note-setting=\"confirm-trash\"", "移入回收站") }}
         </template>
     </aside>
-</template>
-{% endmacro %}
-
-{% macro toasts() %}
-<div class="toast-region" role="region" aria-label="通知" aria-live="polite" data-note-toasts></div>
-<template data-note-toast="info">
-    <div class="toast" role="status" data-tone="info">
-        <span class="toast-icon">{{ icons::icon(crate::components::ui::IconName::Info, 16) }}</span>
-        <span class="toast-message"></span>
-        <button class="btn btn-xs btn-ghost btn-icon" type="button" aria-label="关闭提示">{{ icons::icon(crate::components::ui::IconName::X, 14) }}</button>
-    </div>
-</template>
-<template data-note-toast="success">
-    <div class="toast" role="status" data-tone="success">
-        <span class="toast-icon">{{ icons::icon(crate::components::ui::IconName::CircleCheck, 16) }}</span>
-        <span class="toast-message"></span>
-        <button class="btn btn-xs btn-ghost btn-icon" type="button" aria-label="关闭提示">{{ icons::icon(crate::components::ui::IconName::X, 12) }}</button>
-    </div>
-</template>
-<template data-note-toast="danger">
-    <div class="toast" role="alert" data-tone="danger">
-        <span class="toast-icon">{{ icons::icon(crate::components::ui::IconName::CircleAlert, 16) }}</span>
-        <span class="toast-message"></span>
-        <button class="btn btn-xs btn-ghost btn-icon" type="button" aria-label="关闭提示">{{ icons::icon(crate::components::ui::IconName::X, 12) }}</button>
-    </div>
 </template>
 {% endmacro %}

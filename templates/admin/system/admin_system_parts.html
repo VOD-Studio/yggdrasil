@@ -1,6 +1,6 @@
 {% import "components/icons.html" as icons %}
 {% import "admin/shared/admin_controls.html" as controls %}
-{% import "components/editor/admin_write_skeleton.html" as skeleton %}
+{% import "components/ui.html" as skeleton %}
 
 {% macro meter(m) %}
 <span class="sys-meter"{% if m.warning %} data-warn="true"{% endif %} aria-hidden="true"><span style="width: {{ m.width }}"></span></span>

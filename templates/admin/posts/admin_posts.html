@@ -4,7 +4,7 @@
 {% import "admin/posts/admin_posts_ui.html" as ui %}
 {% import "admin/posts/admin_posts_loading.html" as placeholders %}
 {% import "components/feedback/load_error.html" as error %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
@@ -63,14 +63,7 @@
     </div>
     {% if table.trash %}
     <template data-post-confirm>
-        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="post-confirm-title" aria-describedby="post-confirm-description">
-                <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Trash, 18) }}</span>
-                    <div><h2 id="post-confirm-title" class="confirm-dialog-title"></h2><p id="post-confirm-description" class="confirm-dialog-description"></p></div>
-                </div>
-                <div class="confirm-dialog-actions"><button class="btn btn-ghost" type="button" data-post-confirm-action="cancel">取消</button><button class="btn btn-danger" type="button" data-post-confirm-action="delete">彻底删除</button></div>
-            </div>
-        </div>
+        {{ shared_ui::confirm_dialog(crate::components::ui::IconName::Trash, "post-confirm-title", "", "", "id=\"post-confirm-description\" class=\"confirm-dialog-description\"", "data-post-confirm-action=\"cancel\"", "data-post-confirm-action=\"delete\"", "彻底删除") }}
     </template>
     {% else %}
     <template data-post-empty="filtered">{{ ui::empty(false, true, false, table.retention) }}</template>
@@ -94,6 +87,5 @@
         </div>
     </template>
     {% endif %}
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

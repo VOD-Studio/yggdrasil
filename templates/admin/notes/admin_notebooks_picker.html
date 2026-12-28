@@ -1,8 +1,9 @@
 {% import "components/icons.html" as icons %}
 {% import "components/feedback/load_error.html" as error %}
+{% import "components/ui.html" as shared_ui %}
 
 {% macro check() %}
-<span class="ygg-cb"><input type="checkbox"><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+<span class="ygg-cb"><input type="checkbox">{{ shared_ui::cb_mark() }}</span>
 {% endmacro %}
 
 {% macro navigate(icon, label, action, align) %}

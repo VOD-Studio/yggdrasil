@@ -2,8 +2,7 @@
 {% import "components/icons.html" as icons %}
 {% import "admin/shared/admin_controls.html" as controls %}
 {% import "components/feedback/load_error.html" as error %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
-{% import "components/editor/admin_write_skeleton.html" as placeholder %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
@@ -61,9 +60,9 @@
         <div class="admin-panel admin-notes-list" aria-hidden="true"><ul>
             {% for _ in 0..6 %}
             <li class="admin-notes-row">
-                {{ placeholder::skeleton_box("30px", "30px", "0.5rem", "") }}
-                <span class="admin-notes-main">{{ placeholder::skeleton_box("1rem", "calc(3 / 5 * 100%)", "0.25rem", "") }}{{ placeholder::skeleton_box("0.75rem", "calc(2 / 5 * 100%)", "0.25rem", "--skeleton-margin-top:0.5rem") }}</span>
-                {{ placeholder::skeleton_box("0.75rem", "2.5rem", "0.25rem", "") }}
+                {{ shared_ui::skeleton_box("30px", "30px", "0.5rem", "") }}
+                <span class="admin-notes-main">{{ shared_ui::skeleton_box("1rem", "calc(3 / 5 * 100%)", "0.25rem", "") }}{{ shared_ui::skeleton_box("0.75rem", "calc(2 / 5 * 100%)", "0.25rem", "--skeleton-margin-top:0.5rem") }}</span>
+                {{ shared_ui::skeleton_box("0.75rem", "2.5rem", "0.25rem", "") }}
             </li>
             {% endfor %}
         </ul></div>
@@ -81,15 +80,9 @@
         ("include_knowledge", "批量收录到 AI 知识库？", crate::components::ui::IconName::BookOpen, "确认收录")
     ] %}
     <template data-note-list-confirm="{{ action }}">
-        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-label="{{ title }}">
-                <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(icon, 18) }}</span><div><h2>{{ title }}</h2><p data-confirm-desc></p></div></div>
-                <div class="confirm-dialog-actions"><button class="btn btn-ghost" type="button" data-confirm-cancel>取消</button><button class="btn btn-danger" type="button" data-confirm-apply>{{ label }}</button></div>
-            </div>
-        </div>
+        {{ shared_ui::confirm_dialog(icon, "", title, "", "data-confirm-desc", "data-confirm-cancel", "data-confirm-apply", label) }}
     </template>
     {% endfor %}
     <a class="admin-fab" href="/admin/notes/new" aria-label="写笔记">{{ icons::icon(crate::components::ui::IconName::Plus, 18) }}写笔记</a>
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

@@ -1,7 +1,7 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "components/icons.html" as icons %}
 {% import "components/assets/note_asset_picker.html" as picker %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 {% block admin_main %}
@@ -54,21 +54,9 @@
             </div>
         </form>
     </div>
-    {{ toasts::toasts() }}
     {{ picker::picker() }}
     <template data-friend-confirm>
-        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" aria-modal="true" aria-labelledby="friend-delete-title" tabindex="-1">
-                <div class="confirm-dialog-body">
-                    <span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Trash, 18) }}</span>
-                    <div><h2 id="friend-delete-title">删除这条友链？</h2><p data-friend-delete-message></p></div>
-                </div>
-                <div class="confirm-dialog-actions">
-                    <button class="btn btn-ghost" type="button" data-friend-action="cancel-delete">取消</button>
-                    <button class="btn btn-danger" type="button" data-friend-action="confirm-delete">删除</button>
-                </div>
-            </div>
-        </div>
+        {{ shared_ui::confirm_dialog(crate::components::ui::IconName::Trash, "friend-delete-title", "删除这条友链？", "", "data-friend-delete-message", "data-friend-action=\"cancel-delete\"", "data-friend-action=\"confirm-delete\"", "删除") }}
     </template>
 </div>
 {% endblock %}

@@ -1,6 +1,7 @@
 {% import "admin/posts/admin_posts_ui.html" as ui %}
 {% import "components/icons.html" as icons %}
 {% import "components/feedback/load_error.html" as error %}
+{% import "components/ui.html" as shared_ui %}
 
 <div data-post-table data-page="{{ page }}" data-total="{{ total }}" {% if let Some(count) = post_total %}data-post-total="{{ count }}" {% endif %}style="display:contents">
     <template data-post-summary-value>{{ ui::summary(self) }}</template>
@@ -61,14 +62,7 @@
                 {% endfor %}
             </tbody>
         </table>
-        <nav class="table-pager" aria-label="分页导航">
-            <span class="table-pager-range">{{ self.range() }}</span>
-            {% if pages > 1 %}<div class="table-pager-controls">
-                {{ ui::icon_button(crate::components::ui::IconName::ChevronLeft, "上一页", "", "previous", 16, "top", "center", page <= 1) }}
-                <span class="table-pager-page" aria-current="page">{{ page }} / {{ pages }}</span>
-                {{ ui::icon_button(crate::components::ui::IconName::ChevronRight, "下一页", "", "next", 16, "top", "end", page >= pages) }}
-            </div>{% endif %}
-        </nav>
+        {{ shared_ui::table_pager(self.range(), page, pages, "data-post-action") }}
     </div>
     {% endif %}
 </div>

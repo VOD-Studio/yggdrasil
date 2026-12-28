@@ -1,7 +1,7 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "components/icons.html" as icons %}
 {% import "components/assets/note_asset_picker.html" as picker %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
@@ -72,7 +72,7 @@
             <div class="admin-profile-row">
                 <span class="admin-profile-label">MCP 令牌</span>
                 <div>
-                    <label class="admin-profile-check"><span class="ygg-cb"><input type="checkbox" data-revoke-mcp><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>同时吊销我的全部 MCP 令牌</label>
+                    <label class="admin-profile-check"><span class="ygg-cb"><input type="checkbox" data-revoke-mcp>{{ shared_ui::cb_mark() }}</span>同时吊销我的全部 MCP 令牌</label>
                     <p class="admin-profile-hint">令牌默认不随改密失效。怀疑密码泄露时勾选，AI 客户端需重新配置令牌。</p>
                 </div>
             </div>
@@ -84,7 +84,6 @@
         <button type="button" class="btn btn-outline" data-danger="true" data-admin-action="logout">{{ icons::icon(crate::components::ui::IconName::LogOut, 15) }}退出登录</button>
     </section>
     {{ picker::picker() }}
-    {{ toasts::toasts() }}
     <template data-profile-side-avatar>
         <img class="admin-user-avatar avatar-image" loading="lazy" decoding="async" data-admin-avatar>
         <span class="admin-user-avatar avatar-placeholder" role="img" hidden>{{ icons::with_class(crate::components::ui::IconName::Image, 16, "avatar-placeholder-icon") }}</span>

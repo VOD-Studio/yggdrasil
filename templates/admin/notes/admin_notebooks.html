@@ -1,9 +1,9 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "components/icons.html" as icons %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
 {% import "admin/notes/admin_notebooks_picker.html" as picker %}
 {% import "admin/notes/admin_notebook_editor.html" as editor %}
 {% import "components/feedback/load_error.html" as error %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
@@ -18,14 +18,8 @@
     <template data-book-editor-error><div class="admin-panel admin-notebook-editor" data-book-editor>{{ error::load_error("笔记本加载失败", "") }}</div></template>
     <template data-book-order-row>{{ editor::order_row("", "", "", 0, false, false) }}</template>
     <template data-book-archive-confirm>
-        <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-            <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-label="归档这个笔记本？">
-                <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::Archive, 18) }}</span><div><h2>归档这个笔记本？</h2><p>公开目录会隐藏，笔记本身不受影响：已发布的笔记仍然公开，AI 授权也保留。之后可以在「已归档」里恢复。</p></div></div>
-                <div class="confirm-dialog-actions"><button class="btn btn-ghost" type="button" data-book-action="cancel-archive">取消</button><button class="btn btn-danger" type="button" data-book-action="archive">归档</button></div>
-            </div>
-        </div>
+        {{ shared_ui::confirm_dialog(crate::components::ui::IconName::Archive, "", "归档这个笔记本？", "公开目录会隐藏，笔记本身不受影响：已发布的笔记仍然公开，AI 授权也保留。之后可以在「已归档」里恢复。", "", "data-book-action=\"cancel-archive\"", "data-book-action=\"archive\"", "归档") }}
     </template>
     {{ picker::picker() }}
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

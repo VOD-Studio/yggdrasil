@@ -1,4 +1,5 @@
 {% import "components/icons.html" as icons %}
+{% import "components/feedback/load_error.html" as error %}
 <header class="friends-header page-enter">
     <div>
         <h1 class="friends-title page-title">友链</h1>
@@ -40,14 +41,5 @@
     </ul>
     {% endif %}
 {% else %}
-<div class="load-error friends-error" role="group" aria-label="友链暂时没能加载">
-    <div class="load-error-copy">
-        <h3>友链暂时没能加载</h3>
-        <p role="status" aria-live="polite" aria-atomic="true"><span>网络或服务出了点问题，稍后再试一次。</span><span class="sr-only" hidden>正在重新加载，请稍候。</span></p>
-    </div>
-    <button type="button" class="btn btn-secondary" data-friends-retry="{{ retry_path }}">
-        <span class="btn-label">{{ icons::icon(retry, 16) }}重新加载</span>
-        <template class="friends-retry-spinner"><span class="btn-spinner">{{ icons::icon(loader, 16) }}</span></template>
-    </button>
-</div>
+{{ error::load_error_attr("友链暂时没能加载", "friends-error", "data-friends-retry", retry_path) }}
 {% endif %}

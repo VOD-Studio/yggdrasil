@@ -1,4 +1,5 @@
 {% import "components/icons.html" as icons %}
+{% import "components/ui.html" as shared_ui %}
 
 {% macro tab() %}
 <div class="sys-backup-head">
@@ -48,12 +49,7 @@
 </template>
 {% for (action, title, apply, icon) in [("restore", "用这份备份恢复数据库？", "确认恢复", crate::components::ui::IconName::RotateCcw), ("delete", "删除这份备份？", "确认删除", crate::components::ui::IconName::Trash)] %}
 <template data-backup-confirm="{{ action }}">
-    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-        <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="sys-backup-{{ action }}">
-            <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(icon, 18) }}</span><div><h2 id="sys-backup-{{ action }}">{{ title }}</h2><p></p></div></div>
-            <div class="confirm-dialog-actions"><button class="btn btn-ghost" type="button" data-backup-cancel>取消</button><button class="btn btn-danger" type="button" data-backup-confirmed>{{ apply }}</button></div>
-        </div>
-    </div>
+    {{ shared_ui::confirm_dialog(icon, format!("sys-backup-{}", action), title, "", "", "data-backup-cancel", "data-backup-confirmed", apply) }}
 </template>
 {% endfor %}
 {% endmacro %}

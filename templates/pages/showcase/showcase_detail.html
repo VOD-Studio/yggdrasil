@@ -1,7 +1,7 @@
 {% extends "layouts/public.html" %}
 {% import "components/icons.html" as icons %}
 {% import "pages/showcase/showcase_shared.html" as showcase %}
-{% import "components/editor/note_editor_settings.html" as notifications %}
+{% import "components/feedback/toasts.html" as notifications %}
 {% macro neighbor(item, class, hint) %}
 <a class="{{ class }}" href="/about/components/{{ item.slug }}"><span class="showcase-neighbor-hint">{{ hint }}</span><span class="showcase-neighbor-name">{{ item.label }} <code>{{ item.name }}</code></span></a>
 {% endmacro %}

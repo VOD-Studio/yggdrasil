@@ -24,13 +24,21 @@
 {% endmacro %}
 
 {% macro number(id, value, min, max, step, unit) %}
+{{ number_field(id, value, min, max, step, unit, value <= min, value >= max, "", 1, "") }}
+{% endmacro %}
+
+{% macro number_field(id, value, min, max, step, unit, at_min, at_max, setting_key, scale, hint) %}
 <div data-number-field>
     <div class="field number-field">
-        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="减少" data-number-step="-1"{% if value <= min %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Minus, 14) }}</button>
-        <input id="{{ id }}" type="text" inputmode="numeric" value="{{ value }}" data-number-min="{{ min }}" data-number-max="{{ max }}" data-number-step="{{ step }}">
+        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="减少" data-number-step="-1"{% if at_min %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Minus, 14) }}</button>
+        <input id="{{ id }}" type="text" inputmode="numeric" value="{{ value }}" data-number-min="{{ min }}" data-number-max="{{ max }}" data-number-step="{{ step }}"{% if !setting_key.is_empty() %} data-setting-key="{{ setting_key }}" data-setting-scale="{{ scale }}"{% if !hint.is_empty() %} aria-describedby="{{ id }}-help"{% endif %}{% endif %}>
         <span class="number-unit">{{ unit }}</span>
-        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="增加" data-number-step="1"{% if value >= max %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Plus, 14) }}</button>
+        <button class="btn btn-sm btn-icon btn-ghost" type="button" aria-label="增加" data-number-step="1"{% if at_max %} disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::Plus, 14) }}</button>
     </div>
+    {% if !setting_key.is_empty() %}
+    <p id="{{ id }}-help" class="field-hint" data-number-hint="{{ hint }}"{% if hint.is_empty() %} hidden{% endif %}>{{ hint }}</p>
+    {% else %}
     <p id="{{ id }}-hint" class="field-hint" data-tone="danger" hidden>超出范围：请输入 {{ min }} 到 {{ max }} 之间的整数。</p>
+    {% endif %}
 </div>
 {% endmacro %}

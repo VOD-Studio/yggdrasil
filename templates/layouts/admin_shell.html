@@ -3,6 +3,7 @@
 {% import "components/theme_toggle.html" as theme %}
 {% import "admin/shared/admin_avatar.html" as avatar %}
 {% import "admin/shared/admin_palette.html" as commands %}
+{% import "components/feedback/toasts.html" as toasts %}
 
 {% macro icon_button(icon, label, extra, action, small, placement, align) %}
 <span class="tooltip-wrap">
@@ -100,4 +101,5 @@
     {{ sidebar(true) }}
 </div>
 {% if shell.user.is_some() %}{{ commands::palette() }}{% endif %}
+{{ toasts::toasts() }}
 {% endblock %}

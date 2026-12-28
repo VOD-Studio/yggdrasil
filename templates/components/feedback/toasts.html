@@ -1,0 +1,18 @@
+{% import "components/icons.html" as icons %}
+
+{% macro toasts() %}
+<div class="toast-region" role="region" aria-label="通知" aria-live="polite" data-note-toasts></div>
+{% for (tone, role, icon, close_size) in [
+    ("info", "status", crate::components::ui::IconName::Info, 14),
+    ("success", "status", crate::components::ui::IconName::CircleCheck, 12),
+    ("danger", "alert", crate::components::ui::IconName::CircleAlert, 12)
+] %}
+<template data-note-toast="{{ tone }}">
+    <div class="toast" role="{{ role }}" data-tone="{{ tone }}">
+        <span class="toast-icon">{{ icons::icon(icon, 16) }}</span>
+        <span class="toast-message"></span>
+        <button class="btn btn-xs btn-ghost btn-icon" type="button" aria-label="关闭提示">{{ icons::icon(crate::components::ui::IconName::X, close_size) }}</button>
+    </div>
+</template>
+{% endfor %}
+{% endmacro %}

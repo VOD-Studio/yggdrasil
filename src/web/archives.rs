@@ -183,7 +183,6 @@ struct IndexLabels {
     mascot: Option<&'static str>,
     empty_icon: IconName,
     error_title: &'static str,
-    retry: IconName,
     loader: IconName,
 }
 
@@ -209,7 +208,6 @@ impl IndexLabels {
             mascot,
             empty_icon: IconName::Inbox,
             error_title,
-            retry: IconName::RotateCw,
             loader: IconName::LoaderCircle,
         }
     }

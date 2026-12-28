@@ -1,0 +1,44 @@
+{% import "components/icons.html" as icons %}
+
+{% macro cb_mark() -%}
+<svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg>
+{%- endmacro %}
+
+{% macro skeleton_box(height, width, radius, extra) -%}
+<div class="skeleton" style="--skeleton-height:{{ height }};--skeleton-width:{{ width }};--skeleton-radius:{{ radius }}{% if !extra.is_empty() %};{{ extra }}{% endif %}"></div>
+{%- endmacro %}
+
+{% macro pager_button(icon, label, attr_name, action, align, disabled) -%}
+<span class="tooltip-wrap">
+    <button class="btn btn-sm btn-ghost btn-icon" type="button" {{ attr_name }}="{{ action }}" aria-label="{{ label }}"{% if disabled %} disabled{% endif %}>{{ icons::icon(icon, 16) }}</button>
+    <span class="tooltip" role="tooltip" data-placement="top" data-align="{{ align }}">{{ label }}</span>
+</span>
+{%- endmacro %}
+
+{% macro table_pager(range, page, pages, attr_name) -%}
+<nav class="table-pager" aria-label="分页导航">
+    <span class="table-pager-range">{{ range }}</span>
+    {% if pages > 1 %}
+    <div class="table-pager-controls">
+        {{ pager_button(crate::components::ui::IconName::ChevronLeft, "上一页", attr_name, "previous", "center", page <= 1) }}
+        <span class="table-pager-page" aria-current="page">{{ page }} / {{ pages }}</span>
+        {{ pager_button(crate::components::ui::IconName::ChevronRight, "下一页", attr_name, "next", "end", page >= pages) }}
+    </div>
+    {% endif %}
+</nav>
+{%- endmacro %}
+
+{% macro confirm_dialog(icon, title_id, title, body, desc_attr, cancel_attr, confirm_attr, confirm_label) -%}
+<div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
+    <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true"{% if !title_id.is_empty() %} aria-labelledby="{{ title_id }}"{% else %} aria-label="{{ title }}"{% endif %}>
+        <div class="confirm-dialog-body">
+            <span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(icon, 18) }}</span>
+            <div><h2{% if !title_id.is_empty() %} id="{{ title_id }}"{% endif %}>{{ title }}</h2><p{% if !desc_attr.is_empty() %} {{ desc_attr|safe }}{% endif %}>{{ body }}</p></div>
+        </div>
+        <div class="confirm-dialog-actions">
+            <button class="btn btn-ghost" type="button" {{ cancel_attr|safe }}>取消</button>
+            <button class="btn btn-danger" type="button" {{ confirm_attr|safe }}>{{ confirm_label }}</button>
+        </div>
+    </div>
+</div>
+{%- endmacro %}

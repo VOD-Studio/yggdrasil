@@ -1,5 +1,4 @@
 {% extends "layouts/admin_shell.html" %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
 {% import "admin/posts/admin_preview_missing.html" as fallback %}
 
 {% block admin_head %}
@@ -20,5 +19,4 @@
 {% block admin_main %}
 {{ body|safe }}
 <template data-preview-failed>{{ fallback::missing() }}</template>
-{{ toasts::toasts() }}
 {% endblock %}

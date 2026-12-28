@@ -1,5 +1,6 @@
 {% import "components/icons.html" as icons %}
 {% import "components/feedback/load_error.html" as error %}
+{% import "components/ui.html" as shared_ui %}
 <div data-comment-rows data-status="{{ status }}" data-page="{{ page }}" data-pending="{{ counts.pending }}" data-approved="{{ counts.approved }}" data-spam="{{ counts.spam }}" data-trash="{{ counts.trash }}" data-failed="{{ failed }}" style="display:contents">
     <template data-comment-info>{{ self.info() }}</template>
     {% if failed %}
@@ -19,7 +20,7 @@
     <div class="admin-panel admin-comment-list">
         {% for row in rows %}
         <article class="admin-comment" data-comment-id="{{ row.comment.id }}" data-comment-post="{{ row.comment.post_id }}" data-comment-author="{{ row.comment.author_name }}" {% if row.comment.parent_id.is_some() %}data-reply="true"{% endif %}>
-            <span class="ygg-cb"><input type="checkbox" aria-label="{{ row.selection_label }}" data-comment-select><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+            <span class="ygg-cb"><input type="checkbox" aria-label="{{ row.selection_label }}" data-comment-select>{{ shared_ui::cb_mark() }}</span>
             {% if row.comment.avatar_url.is_empty() %}
             <span class="admin-comment-avatar" aria-hidden="true">{{ row.initial }}</span>
             {% else %}
@@ -51,22 +52,7 @@
             </div>
         </article>
         {% endfor %}
-        <nav class="table-pager" aria-label="分页导航">
-            <span class="table-pager-range">{{ self.range() }}</span>
-            {% if self.pages() > 1 %}
-            <div class="table-pager-controls">
-                <span class="tooltip-wrap">
-                    <button type="button" aria-label="上一页" class="btn btn-sm btn-ghost btn-icon" data-comment-action="previous" {% if page <= 1 %}disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::ChevronLeft, 16) }}</button>
-                    <span class="tooltip" role="tooltip" data-placement="top" data-align="center">上一页</span>
-                </span>
-                <span class="table-pager-page" aria-current="page">{{ page }} / {{ self.pages() }}</span>
-                <span class="tooltip-wrap">
-                    <button type="button" aria-label="下一页" class="btn btn-sm btn-ghost btn-icon" data-comment-action="next" {% if page >= self.pages() %}disabled{% endif %}>{{ icons::icon(crate::components::ui::IconName::ChevronRight, 16) }}</button>
-                    <span class="tooltip" role="tooltip" data-placement="top" data-align="end">下一页</span>
-                </span>
-            </div>
-            {% endif %}
-        </nav>
+        {{ shared_ui::table_pager(self.range(), page, self.pages(), "data-comment-action") }}
     </div>
     {% endif %}
 </div>

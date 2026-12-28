@@ -1,7 +1,7 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "components/icons.html" as icons %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
 {% import "components/feedback/load_error.html" as error %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 {% block admin_main %}
@@ -18,7 +18,7 @@
                 {% endfor %}
             </div>
         </div>
-        <span class="ygg-cb" {% if panel.rows.is_empty() %}hidden{% endif %}><input type="checkbox" aria-label="选择本页全部评论" data-comment-select-all><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+        <span class="ygg-cb" {% if panel.rows.is_empty() %}hidden{% endif %}><input type="checkbox" aria-label="选择本页全部评论" data-comment-select-all>{{ shared_ui::cb_mark() }}</span>
     </div>
     {{ panel|safe }}
     <div class="batch-bar" role="toolbar" aria-label="批量操作" data-comment-batch hidden>
@@ -44,17 +44,16 @@
         <div class="admin-panel admin-comment-list" aria-hidden="true">
             {% for _ in 0..5 %}
             <div class="admin-comment">
-                <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:1rem;--skeleton-radius:0.25rem"></div>
-                <div class="skeleton" style="--skeleton-height:30px;--skeleton-width:30px;--skeleton-radius:9999px"></div>
+                {{ shared_ui::skeleton_box("1rem", "1rem", "0.25rem", "") }}
+                {{ shared_ui::skeleton_box("30px", "30px", "9999px", "") }}
                 <div class="admin-comment-body">
-                    <div class="skeleton" style="--skeleton-height:0.875rem;--skeleton-width:10rem;--skeleton-radius:0.25rem"></div>
-                    <div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:calc(4 / 5 * 100%);--skeleton-radius:0.25rem;--skeleton-margin-top:0.625rem"></div>
-                    <div class="skeleton" style="--skeleton-height:0.75rem;--skeleton-width:12rem;--skeleton-radius:0.25rem;--skeleton-margin-top:0.75rem"></div>
+                    {{ shared_ui::skeleton_box("0.875rem", "10rem", "0.25rem", "") }}
+                    {{ shared_ui::skeleton_box("1rem", "calc(4 / 5 * 100%)", "0.25rem", "--skeleton-margin-top:0.625rem") }}
+                    {{ shared_ui::skeleton_box("0.75rem", "12rem", "0.25rem", "--skeleton-margin-top:0.75rem") }}
                 </div>
             </div>
             {% endfor %}
         </div>
     </template>
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

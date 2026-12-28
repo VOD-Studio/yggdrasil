@@ -1,7 +1,8 @@
 {% import "components/icons.html" as icons %}
+{% import "components/ui.html" as shared_ui %}
 
 {% macro checkbox(label, action) %}
-<span class="ygg-cb"><input type="checkbox" aria-label="{{ label }}" data-post-action="{{ action }}"><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>
+<span class="ygg-cb"><input type="checkbox" aria-label="{{ label }}" data-post-action="{{ action }}">{{ shared_ui::cb_mark() }}</span>
 {% endmacro %}
 
 {% macro icon_button(icon, label, class, action, size, placement, align, disabled) %}

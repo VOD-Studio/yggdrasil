@@ -1,7 +1,7 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "components/icons.html" as icons %}
 {% import "admin/shared/admin_controls.html" as controls %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
+{% import "components/ui.html" as shared_ui %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
@@ -53,8 +53,7 @@
             <button class="logs-to-bottom" type="button" data-logs-action="bottom" hidden>回到底部</button>
         </section>
     </div>
-    <template data-logs-skeleton><div class="logs-skeleton">{% for width in [88,72,81,64,77] %}<div class="skeleton" style="--skeleton-height:1rem;--skeleton-width:{{ width }}%;--skeleton-radius:0.25rem"></div>{% endfor %}</div></template>
+    <template data-logs-skeleton><div class="logs-skeleton">{% for width in [88,72,81,64,77] %}{{ shared_ui::skeleton_box("1rem", format!("{}%", width), "0.25rem", "") }}{% endfor %}</div></template>
     <template data-logs-row><div class="logs-row"><time></time><span class="logs-level"></span><button class="logs-target" type="button" title="只看这个 target"></button><span class="logs-message"></span></div></template>
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

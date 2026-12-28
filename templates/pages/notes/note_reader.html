@@ -1,6 +1,7 @@
 {% extends "layouts/public.html" %}
 {% import "pages/notes/note_inline_editor.html" as inline %}
 {% import "components/editor/note_editor_settings.html" as settings %}
+{% import "components/feedback/toasts.html" as toasts %}
 {% import "components/assets/note_asset_picker.html" as assets_picker %}
 
 {% block public_head %}
@@ -27,7 +28,7 @@
     {% if reading.owner.is_some() %}
     {{ inline::editor("document") }}
     {{ settings::settings(true) }}
-    {{ settings::toasts() }}
+    {{ toasts::toasts() }}
     {{ assets_picker::picker() }}
     {% endif %}
 </div>

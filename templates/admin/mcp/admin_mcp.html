@@ -1,7 +1,6 @@
 {% extends "layouts/admin_shell.html" %}
 {% import "components/icons.html" as icons %}
 {% import "admin/mcp/admin_mcp_dialogs.html" as dialogs %}
-{% import "components/editor/note_editor_settings.html" as toasts %}
 
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 {% block admin_main %}
@@ -22,6 +21,5 @@
     {{ dialogs::editor([crate::models::mcp_token::TokenScope::Read, crate::models::mcp_token::TokenScope::Write, crate::models::mcp_token::TokenScope::Admin]) }}
     {{ dialogs::token() }}
     {{ dialogs::revoke() }}
-    {{ toasts::toasts() }}
 </div>
 {% endblock %}

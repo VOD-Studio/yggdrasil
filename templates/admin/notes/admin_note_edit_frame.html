@@ -1,6 +1,7 @@
 {% import "components/icons.html" as icons %}
 {% import "components/feedback/load_error.html" as error %}
 {% import "components/editor/admin_write_skeleton.html" as loading %}
+{% import "components/ui.html" as shared_ui %}
 
 {% if let Some(initial) = initial %}
 <div class="write-page note-editor" data-note-edit>
@@ -56,7 +57,7 @@
                         <p class="write-notice" role="alert" data-note-editor-error hidden>编辑器初始化失败，请刷新后重试</p>
                         <div data-note-upload-errors style="display:contents"></div>
                         <div class="note-editor-skeleton" role="status" aria-label="正在加载正文编辑器" hidden>
-                            {{ loading::skeleton_box("1rem", "100%", "0.25rem", "") }}{{ loading::skeleton_box("1rem", "92%", "0.25rem", "") }}{{ loading::skeleton_box("1rem", "75%", "0.25rem", "") }}
+                            {{ shared_ui::skeleton_box("1rem", "100%", "0.25rem", "") }}{{ shared_ui::skeleton_box("1rem", "92%", "0.25rem", "") }}{{ shared_ui::skeleton_box("1rem", "75%", "0.25rem", "") }}
                         </div>
                         <div id="note-tiptap" class="write-editor"></div>
                     </div>

@@ -1,4 +1,5 @@
 {% import "components/icons.html" as icons %}
+{% import "components/ui.html" as shared_ui %}
 
 {% macro close() %}
 <span class="tooltip-wrap">
@@ -8,7 +9,7 @@
 {% endmacro %}
 
 {% macro checkbox(key, title) %}
-<label class="mcp-check"><span class="ygg-cb"><input type="checkbox" data-grant="{{ key }}"><svg class="ygg-cb-mark" viewBox="0 0 16 16"><path class="ygg-cb-check" d="M3.5 8.5l3 3 6-6.5"></path></svg></span>{{ title }}</label>
+<label class="mcp-check"><span class="ygg-cb"><input type="checkbox" data-grant="{{ key }}">{{ shared_ui::cb_mark() }}</span>{{ title }}</label>
 {% endmacro %}
 
 {% macro editor(scopes) %}
@@ -107,13 +108,6 @@
 
 {% macro revoke() %}
 <template data-mcp-template="revoke">
-    <div class="dialog-overlay modal-overlay animate-modal-overlay-enter dialog-overlay-compact">
-        <div class="dialog-panel modal-panel animate-modal-panel-enter confirm-dialog" role="alertdialog" tabindex="-1" aria-modal="true" aria-labelledby="mcp-revoke-title">
-            <div class="confirm-dialog-body"><span class="confirm-dialog-icon" aria-hidden="true">{{ icons::icon(crate::components::ui::IconName::KeyRound, 18) }}</span>
-                <div><h2 id="mcp-revoke-title">吊销这个令牌？</h2><p data-mcp-subtitle></p></div>
-            </div>
-            <div class="confirm-dialog-actions"><button type="button" class="btn btn-ghost" data-mcp-close>取消</button><button type="button" class="btn btn-danger" data-mcp-revoke>吊销</button></div>
-        </div>
-    </div>
+    {{ shared_ui::confirm_dialog(crate::components::ui::IconName::KeyRound, "mcp-revoke-title", "吊销这个令牌？", "", "data-mcp-subtitle", "data-mcp-close", "data-mcp-revoke", "吊销") }}
 </template>
 {% endmacro %}

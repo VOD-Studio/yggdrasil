@@ -1,12 +1,6 @@
 {% import "components/icons.html" as icons %}
 {% import "components/feedback/load_error.html" as error %}
-
-{% macro pager_button(icon, label, action, align, disabled) %}
-<span class="tooltip-wrap">
-    <button class="btn btn-sm btn-ghost btn-icon" type="button" data-asset-action="{{ action }}" aria-label="{{ label }}"{% if disabled %} disabled{% endif %}>{{ icons::icon(icon, 16) }}</button>
-    <span class="tooltip" role="tooltip" data-placement="top" data-align="{{ align }}">{{ label }}</span>
-</span>
-{% endmacro %}
+{% import "components/ui.html" as shared_ui %}
 
 <div data-asset-list data-page="{{ page }}" data-purgeable="{{ self.purgeable() }}" style="display:contents">
     {% if let Some(data) = data %}
@@ -35,16 +29,7 @@
         </li>
     {% endfor %}
     </ul>
-    <div class="admin-panel asset-pager"><nav class="table-pager" aria-label="分页导航">
-        <span class="table-pager-range">{{ self.range(data.total) }}</span>
-        {% if self.pages() > 1 %}
-        <div class="table-pager-controls">
-            {{ pager_button(crate::components::ui::IconName::ChevronLeft, "上一页", "previous", "center", page <= 1) }}
-            <span class="table-pager-page" aria-current="page">{{ page }} / {{ self.pages() }}</span>
-            {{ pager_button(crate::components::ui::IconName::ChevronRight, "下一页", "next", "end", page >= self.pages()) }}
-        </div>
-        {% endif %}
-    </nav></div>
+    <div class="admin-panel asset-pager">{{ shared_ui::table_pager(self.range(data.total), page, self.pages(), "data-asset-action") }}</div>
     {% else %}
     <div class="admin-panel"><section class="empty-state">
         {% if filtered %}
