@@ -30,19 +30,23 @@ pub(crate) const HOME_PATH: &str = "/";
 /// 同路由的首个客户端可能很慢。其他客户端最多等这么久，之后各自完成渲染。
 const FILL_WAIT: Duration = Duration::from_secs(1);
 
-#[derive(Clone)]
+/// 标识本次 GET 请求绕过了整页 SSR 缓存，并携带预协商的响应编码（`None` 表示 406）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SsrBypassed(pub Option<Encoding>);
+
 struct CachedPage {
     body: Bytes,
     /// 写入后补齐的预压缩变体；补齐前为空，命中交给外层压缩层现压。
     encoded: Arc<[(Encoding, Bytes)]>,
-    headers: HeaderMap,
+    /// 扁平化头列表，避免每次缓存命中整表克隆 `HeaderMap`。
+    headers: Box<[(header::HeaderName, HeaderValue)]>,
     created: Instant,
     etag: HeaderValue,
     generation: u64,
 }
 
 struct HtmlCache {
-    pages: moka::sync::Cache<String, CachedPage>,
+    pages: moka::sync::Cache<String, Arc<CachedPage>>,
     generation: AtomicU64,
     home_generation: AtomicU64,
     gate: Mutex<HashMap<String, Arc<FillSignal>>>,
@@ -62,7 +66,7 @@ enum FillOutcome {
 type FillSignal = watch::Sender<Option<FillOutcome>>;
 
 enum CacheAccess<'a> {
-    Hit(CachedPage),
+    Hit(Arc<CachedPage>),
     Fill(Fill<'a>),
     Wait(watch::Receiver<Option<FillOutcome>>),
 }
@@ -100,7 +104,7 @@ impl HtmlCache {
         Self {
             pages: moka::sync::Cache::builder()
                 .max_capacity(capacity)
-                .weigher(|key: &String, page: &CachedPage| {
+                .weigher(|key: &String, page: &Arc<CachedPage>| {
                     let encoded: usize = page.encoded.iter().map(|(_, bytes)| bytes.len()).sum();
                     (key.len() + page.body.len() + encoded + 1024) as u32
                 })
@@ -141,7 +145,7 @@ impl HtmlCache {
         }
     }
 
-    fn get(&self, path: &str) -> Option<CachedPage> {
+    fn get(&self, path: &str) -> Option<Arc<CachedPage>> {
         self.pages
             .get(path)
             .filter(|page| page.generation == self.generation(path))
@@ -194,16 +198,26 @@ impl HtmlCache {
             return None;
         }
         let body = Bytes::from(body);
+        let mut flat_headers = Vec::with_capacity(headers.len());
+        let mut last_name: Option<header::HeaderName> = None;
+        for (name, value) in headers {
+            if let Some(name) = name {
+                last_name = Some(name);
+            }
+            if let Some(ref name) = last_name {
+                flat_headers.push((name.clone(), value));
+            }
+        }
         self.pages.insert(
             path,
-            CachedPage {
+            Arc::new(CachedPage {
                 body: body.clone(),
                 encoded: Arc::new([]),
-                headers,
+                headers: flat_headers.into_boxed_slice(),
                 etag: etag.clone(),
                 generation,
                 created: Instant::now(),
-            },
+            }),
         );
         Some((etag, body))
     }
@@ -225,10 +239,14 @@ impl HtmlCache {
         };
         self.pages.insert(
             path.to_owned(),
-            CachedPage {
+            Arc::new(CachedPage {
+                body: page.body.clone(),
                 encoded: encoded.into(),
-                ..page
-            },
+                headers: page.headers.clone(),
+                created: page.created,
+                etag: page.etag.clone(),
+                generation: page.generation,
+            }),
         );
     }
 }
@@ -258,32 +276,38 @@ fn precompress(path: String, etag: HeaderValue, generation: u64, body: Bytes) {
 /// 命中响应。协商出的编码有预压缩变体时直接返回；否则给出原始 HTML，由外层压缩层
 /// 现压或回 406。启用压缩时一律带 `Vary: Accept-Encoding`（含 304）。
 fn hit_response(
-    page: CachedPage,
+    page: Arc<CachedPage>,
     request: &HeaderMap,
     algorithms: Option<CompressionAlgorithms>,
 ) -> Response {
     let unchanged = matches_if_none_match(request, &page.etag);
-    let variant = algorithms
-        .and_then(|algorithms| compression::negotiate(request, algorithms))
-        .and_then(|encoding| page.encoded.iter().find(|(e, _)| *e == encoding).cloned())
-        .filter(|_| !unchanged);
-    let mut response = Response::new(match (&variant, unchanged) {
+    let variant = if unchanged {
+        None
+    } else {
+        algorithms
+            .and_then(|algorithms| compression::negotiate(request, algorithms))
+            .and_then(|encoding| page.encoded.iter().find(|(e, _)| *e == encoding))
+    };
+    let mut response = Response::new(match (variant, unchanged) {
         (_, true) => Body::empty(),
         (Some((_, bytes)), false) => Body::from(bytes.clone()),
-        (None, false) => Body::from(page.body),
+        (None, false) => Body::from(page.body.clone()),
     });
-    *response.headers_mut() = page.headers;
     if unchanged {
         *response.status_mut() = StatusCode::NOT_MODIFIED;
     }
     let headers = response.headers_mut();
+    headers.reserve(page.headers.len() + 6);
+    for (name, value) in &page.headers {
+        headers.append(name.clone(), value.clone());
+    }
     if let Some((encoding, _)) = variant {
         headers.insert(header::CONTENT_ENCODING, encoding.header_value());
     }
     if algorithms.is_some() {
         headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     }
-    headers.insert(header::ETAG, page.etag);
+    headers.insert(header::ETAG, page.etag.clone());
     headers.insert(
         header::AGE,
         HeaderValue::from(page.created.elapsed().as_secs()),
@@ -380,13 +404,19 @@ struct CaptureBody {
 
 /// 在压缩层内侧缓存原始 HTML，保持 SSR 流式响应和现有静态资源预压缩行为。
 pub async fn cache_public_html(
-    req: axum::extract::Request,
+    mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let authenticated = req.headers().contains_key(header::COOKIE)
         || req.headers().contains_key(header::AUTHORIZATION);
     let cacheable = cacheable_request(req.method(), req.uri(), req.headers());
     if !HTML_CACHE.enabled || !cacheable {
+        if HTML_CACHE.enabled && req.method() == Method::GET {
+            let negotiated = compression::algorithms()
+                .map(|algorithms| compression::negotiate(req.headers(), algorithms))
+                .unwrap_or(Some(Encoding::Identity));
+            req.extensions_mut().insert(SsrBypassed(negotiated));
+        }
         let mut response = next.run(req).await;
         response
             .headers_mut()
@@ -501,12 +531,18 @@ pub async fn cache_public_html(
 // 每次源站失效都同步请求清边缘缓存：`tasks::edge_purge` 防抖合并，未配置凭据时只是空信号。
 pub fn invalidate_ssr_all_public() {
     HTML_CACHE.invalidate_all();
+    crate::web::spliced::invalidate_all();
     crate::tasks::edge_purge::request_purge();
 }
 
 pub(crate) fn invalidate_home() {
     HTML_CACHE.invalidate_home();
+    crate::web::spliced::invalidate_home();
     crate::tasks::edge_purge::request_home_purge();
+}
+
+pub(crate) fn is_enabled() -> bool {
+    HTML_CACHE.enabled
 }
 
 pub(crate) fn current_generation(path: &str) -> u64 {

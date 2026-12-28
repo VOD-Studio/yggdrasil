@@ -10,9 +10,10 @@ use crate::components::ui::IconName;
 use crate::models::post::Tag;
 use crate::models::share::ShareContext;
 use crate::routes::Route;
+use crate::ssr_cache::SsrBypassed;
 
 use super::public::PublicShell;
-use super::{render, Document};
+use super::{spliced, Document};
 
 const TOP_TAGS: usize = 8;
 const MAX_YEARS: usize = 8;
@@ -21,22 +22,23 @@ const BAR_MAX_PX: f64 = 96.0;
 pub(super) async fn page(
     OriginalUri(uri): OriginalUri,
     share: Option<Extension<ShareContext>>,
+    bypass: Option<Extension<SsrBypassed>>,
 ) -> Response {
-    let route = uri
-        .path_and_query()
-        .map_or(uri.path(), |value| value.as_str());
-    let doc = Document::new("关于 · Yggdrasil", route);
+    let path = uri.path();
+    let route = uri.path_and_query().map_or(path, |value| value.as_str());
+    let share = share.map(|Extension(share)| share).unwrap_or_default();
+    let bypass = bypass.map(|Extension(value)| value);
+    if let Some(response) = spliced::try_serve(path, route, &share, bypass) {
+        return response;
+    }
+    let generation = crate::ssr_cache::current_generation(path);
     let (years, tags, release, settings) = tokio::join!(
         posts::posts_per_year(),
         posts::list_public_tags(),
         changelog::latest_release(),
         settings::get_site_settings(),
     );
-    let shell = PublicShell::new(
-        &doc,
-        share.map(|Extension(share)| share).unwrap_or_default(),
-        settings.map(|value| value.github_url).unwrap_or_default(),
-    );
+    let github_url = settings.map(|value| value.github_url).unwrap_or_default();
     let years = years.unwrap_or_default();
     let total = years.iter().map(|year| year.count).sum();
     let first = years.first().map(|year| year.year).unwrap_or_default();
@@ -48,19 +50,31 @@ pub(super) async fn page(
     let release_label = date.map_or_else(|| version.clone(), |date| format!("{version} · {date}"));
     let tags = tag_bars(tags);
     let (years, year_label) = year_bars(&years);
-    render(&AboutPage {
-        doc,
-        shell,
-        total,
-        first,
-        tags,
-        years,
-        year_label,
-        version,
-        release_label,
-        arrow_icon: IconName::ArrowRight,
-        rss_icon: IconName::Rss,
-    })
+    spliced::render_and_store(
+        path,
+        route,
+        share.clone(),
+        generation,
+        bypass,
+        |render_route| {
+            let doc = Document::new("关于 · Yggdrasil", render_route);
+            let shell = PublicShell::new(&doc, share.clone(), github_url.clone());
+            AboutPage {
+                doc,
+                shell,
+                total,
+                first,
+                tags,
+                years,
+                year_label,
+                version,
+                release_label,
+                arrow_icon: IconName::ArrowRight,
+                rss_icon: IconName::Rss,
+            }
+            .render()
+        },
+    )
 }
 
 #[derive(Template)]

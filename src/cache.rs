@@ -16,7 +16,7 @@ use crate::api::feed::{FeedCache, RenderedFeed};
 use crate::api::posts::{ArchiveResponse, PostOutline, PostSearchHit, PostSuggestion, YearCount};
 use crate::models::comment::PublicComment;
 use crate::models::friend_link::FriendLink;
-use crate::models::note::{NoteStats, Notebook};
+use crate::models::note::{NoteStats, Notebook, RecentNote};
 use crate::models::post::{PostListItem, PostStats, Tag};
 use crate::models::public_post::PublicPost;
 use crate::models::settings::{ImageCacheSettings, SecuritySettings, SiteSettings};
@@ -63,6 +63,8 @@ impl<T: Clone + Send + Sync + 'static> PublicNoteCache<T> {
 static NOTE_STATS_CACHE: LazyLock<PublicNoteCache<NoteStats>> = LazyLock::new(PublicNoteCache::new);
 static PUBLIC_NOTEBOOKS_CACHE: LazyLock<PublicNoteCache<Vec<Notebook>>> =
     LazyLock::new(PublicNoteCache::new);
+static RECENT_PUBLIC_NOTES_CACHE: LazyLock<PublicNoteCache<Vec<RecentNote>>> =
+    LazyLock::new(PublicNoteCache::new);
 
 pub(crate) async fn note_stats() -> Result<NoteStats, ApiError> {
     NOTE_STATS_CACHE.get(crate::notes::store::stats(8)).await
@@ -73,8 +75,15 @@ pub(crate) async fn public_notebooks() -> Result<Vec<Notebook>, ApiError> {
     PUBLIC_NOTEBOOKS_CACHE.get(notebooks(Access::Public)).await
 }
 
+pub(crate) async fn recent_public_notes() -> Result<Vec<RecentNote>, ApiError> {
+    RECENT_PUBLIC_NOTES_CACHE
+        .get(crate::notes::store::recent_public())
+        .await
+}
+
 pub(crate) fn invalidate_note_stats() {
     NOTE_STATS_CACHE.invalidate();
+    RECENT_PUBLIC_NOTES_CACHE.invalidate();
 }
 
 pub(crate) fn invalidate_public_notebooks() {

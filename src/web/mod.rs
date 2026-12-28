@@ -16,6 +16,7 @@ mod notes_stream;
 mod public;
 mod search;
 pub(crate) mod showcase;
+pub(crate) mod spliced;
 mod writing_guide;
 
 use askama::Template;
@@ -133,11 +134,19 @@ fn stylesheet_preload_header(html: &str) -> Option<HeaderValue> {
     if links.is_empty() {
         return None;
     }
-    let header_value = links
-        .into_iter()
-        .map(|href| format!("<{href}>; rel=preload; as=style"))
-        .collect::<Vec<_>>()
-        .join(", ");
+    let total_len: usize = links
+        .iter()
+        .map(|href| href.len() + "; rel=preload; as=style, ".len() + 2)
+        .sum();
+    let mut header_value = String::with_capacity(total_len);
+    for (idx, href) in links.into_iter().enumerate() {
+        if idx > 0 {
+            header_value.push_str(", ");
+        }
+        header_value.push('<');
+        header_value.push_str(href);
+        header_value.push_str(">; rel=preload; as=style");
+    }
     HeaderValue::from_str(&header_value).ok()
 }
 

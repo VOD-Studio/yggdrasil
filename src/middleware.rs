@@ -160,8 +160,8 @@ pub(crate) fn cache_control_for_path(
 /// `ssr_cache::cache_public_html` 自行设置（边缘缓存 + 写入后清 EdgeOne），其余页面
 /// （查询串变体、搜索、404 等）一律 `no-cache`，否则 CDN 会把改过或删掉的内容再给 5 分钟。
 /// `/doc/` 下是随发版更新的静态 rustdoc 页面，不在此列。
-fn is_dynamic_html(path: &str, response: &axum::response::Response) -> bool {
-    !path.starts_with("/doc/")
+fn is_dynamic_html(is_doc_path: bool, response: &axum::response::Response) -> bool {
+    !is_doc_path
         && response
             .headers()
             .get(axum::http::header::CONTENT_TYPE)
@@ -176,8 +176,9 @@ pub(crate) async fn add_cache_control(
 ) -> axum::response::Response {
     use axum::http::header;
 
-    let path = req.uri().path().to_string();
-    let cache_value = cache_control_for_path(&path, req.uri().query(), req.method());
+    let path = req.uri().path();
+    let is_doc_path = path.starts_with("/doc/");
+    let cache_value = cache_control_for_path(path, req.uri().query(), req.method());
 
     let mut response = next.run(req).await;
 
@@ -189,7 +190,7 @@ pub(crate) async fn add_cache_control(
     };
     let cache_value = cache_value.map(|value| {
         if (!cacheable_status && is_long_lived(&value))
-            || (value == PUBLIC_DEFAULT && is_dynamic_html(&path, &response))
+            || (value == PUBLIC_DEFAULT && is_dynamic_html(is_doc_path, &response))
         {
             axum::http::HeaderValue::from_static("public, no-cache")
         } else {
@@ -256,8 +257,7 @@ pub(crate) async fn admin_guard(
     use axum::http::{header, StatusCode};
     use axum::response::Response;
 
-    let path = req.uri().path().to_string();
-    if !crate::routes::is_admin_path(&path) {
+    if !crate::routes::is_admin_path(req.uri().path()) {
         return next.run(req).await;
     }
 
@@ -357,30 +357,41 @@ pub(crate) async fn version_headers_middleware(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    use axum::http::{header, HeaderName, HeaderValue};
+    use std::sync::LazyLock;
+
+    static HEADERS: LazyLock<[(HeaderName, HeaderValue); 4]> = LazyLock::new(|| {
+        [
+            (
+                header::SERVER,
+                HeaderValue::from_str(&format!(
+                    "yggdrasil/{}",
+                    crate::build_info::BUILD_INFO.version
+                ))
+                .unwrap_or_else(|_| HeaderValue::from_static("yggdrasil")),
+            ),
+            (
+                HeaderName::from_static("x-yggdrasil-version"),
+                HeaderValue::from_static(crate::build_info::BUILD_INFO.version),
+            ),
+            (
+                HeaderName::from_static("x-yggdrasil-git"),
+                HeaderValue::from_str(crate::build_info::BUILD_INFO.git_describe)
+                    .unwrap_or_else(|_| HeaderValue::from_static("unknown")),
+            ),
+            (
+                HeaderName::from_static("x-yggdrasil-hash"),
+                HeaderValue::from_str(crate::build_info::BUILD_INFO.git_hash)
+                    .unwrap_or_else(|_| HeaderValue::from_static("unknown")),
+            ),
+        ]
+    });
+
     let mut response = next.run(req).await;
     let h = response.headers_mut();
-    h.insert(
-        axum::http::header::SERVER,
-        axum::http::HeaderValue::from_str(&format!(
-            "yggdrasil/{}",
-            crate::build_info::BUILD_INFO.version
-        ))
-        .unwrap_or_else(|_| axum::http::HeaderValue::from_static("yggdrasil")),
-    );
-    h.insert(
-        axum::http::header::HeaderName::from_static("x-yggdrasil-version"),
-        axum::http::HeaderValue::from_static(crate::build_info::BUILD_INFO.version),
-    );
-    h.insert(
-        axum::http::header::HeaderName::from_static("x-yggdrasil-git"),
-        axum::http::HeaderValue::from_str(crate::build_info::BUILD_INFO.git_describe)
-            .unwrap_or_else(|_| axum::http::HeaderValue::from_static("unknown")),
-    );
-    h.insert(
-        axum::http::header::HeaderName::from_static("x-yggdrasil-hash"),
-        axum::http::HeaderValue::from_str(crate::build_info::BUILD_INFO.git_hash)
-            .unwrap_or_else(|_| axum::http::HeaderValue::from_static("unknown")),
-    );
+    for (name, value) in &*HEADERS {
+        h.insert(name.clone(), value.clone());
+    }
     response
 }
 
