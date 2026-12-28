@@ -22,12 +22,14 @@ use crate::api::settings::{load_backup_settings, save_last_backup_run};
 use crate::db::pool::get_conn;
 use crate::models::settings::LastBackupRun;
 
-/// 设置变更通知。`Notify` 单 permit 语义足够：多次保存折叠为一次重排。
+/// 设置变更通知。使用 `notify_one` 的单 permit 语义：即使调度器当前正在读库或执行备份、
+/// 尚未进入 `.notified().await`，本次通知仍会保留 permit 并在下一轮立即唤醒重排，
+/// 避免 `notify_waiters` 丢唤醒。
 static SETTINGS_CHANGED: LazyLock<Notify> = LazyLock::new(Notify::new);
 
 /// 唤醒调度器立即重读设置并重排（`update_backup_settings` 调用）。
 pub(crate) fn notify_settings_changed() {
-    SETTINGS_CHANGED.notify_waiters();
+    SETTINGS_CHANGED.notify_one();
 }
 
 /// 启动自动备份调度循环。
@@ -123,5 +125,19 @@ async fn persist_last_run(outcome: &Result<BackupRunOutcome, String>) {
             }
         }
         Err(e) => tracing::error!("Auto-backup: failed to get DB connection for last_run: {e:?}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn notify_settings_changed_preserves_permit_before_await() {
+        // 先触发通知再等待，必须立即被唤醒，不能发生丢唤醒挂起。
+        notify_settings_changed();
+        tokio::time::timeout(Duration::from_millis(100), SETTINGS_CHANGED.notified())
+            .await
+            .expect("提前发出的设置变更通知不得丢失");
     }
 }

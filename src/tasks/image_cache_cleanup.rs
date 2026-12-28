@@ -43,6 +43,55 @@ pub async fn cleanup_image_cache() -> io::Result<()> {
     Ok(())
 }
 
+/// 返回配对缓存文件路径（`.dat` ↔ `.ct`），确保清理时成对移除，不留下无 `.ct` 的孤立条目。
+fn cache_pair_sibling(path: &Path) -> Option<PathBuf> {
+    match path.extension().and_then(|e| e.to_str()) {
+        Some("dat") => Some(path.with_extension("ct")),
+        Some("ct") => Some(path.with_extension("dat")),
+        _ => None,
+    }
+}
+
+/// 删除缓存文件并尽力一并删除配对的 `.ct`/`.dat` 兄弟文件，记录已删路径和释放字节数。
+async fn remove_cache_entry_with_sibling(
+    path: PathBuf,
+    size: u64,
+    removed_set: &mut std::collections::HashSet<PathBuf>,
+    deleted: &mut Vec<PathBuf>,
+    bytes_freed: &mut u64,
+) -> u64 {
+    if !removed_set.insert(path.clone()) {
+        return 0;
+    }
+    let mut freed = 0u64;
+    match tokio::fs::remove_file(&path).await {
+        Ok(_) => {
+            deleted.push(path.clone());
+            *bytes_freed += size;
+            freed += size;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return 0,
+        Err(e) => {
+            tracing::warn!("Failed to remove cache file {:?}: {:?}", path, e);
+            return 0;
+        }
+    }
+    if let Some(sibling) = cache_pair_sibling(&path) {
+        if removed_set.insert(sibling.clone()) {
+            let sibling_size = tokio::fs::metadata(&sibling)
+                .await
+                .map(|m| m.len())
+                .unwrap_or(0);
+            if tokio::fs::remove_file(&sibling).await.is_ok() {
+                deleted.push(sibling);
+                *bytes_freed += sibling_size;
+                freed += sibling_size;
+            }
+        }
+    }
+    freed
+}
+
 /// 清理指定目录下的图片磁盘缓存。
 ///
 /// 返回被删除文件的路径列表以及释放的总字节数。
@@ -66,27 +115,28 @@ pub async fn cleanup_image_cache_at(
     collect_files(base, &mut entries).await?;
 
     let mut deleted = Vec::new();
+    let mut removed_set = std::collections::HashSet::new();
     let mut bytes_freed: u64 = 0;
 
-    // 第一轮：删除超过保留期限的文件。
+    // 第一轮：删除超过保留期限的文件及其配对文件。
     let mut remaining: Vec<(PathBuf, u64, SystemTime)> = Vec::new();
     for (path, size, mtime) in entries {
         if mtime < cutoff {
-            match tokio::fs::remove_file(&path).await {
-                Ok(_) => {
-                    deleted.push(path);
-                    bytes_freed += size;
-                }
-                Err(e) => {
-                    tracing::warn!("Failed to remove expired cache file {:?}: {:?}", path, e);
-                }
-            }
+            remove_cache_entry_with_sibling(
+                path,
+                size,
+                &mut removed_set,
+                &mut deleted,
+                &mut bytes_freed,
+            )
+            .await;
         } else {
             remaining.push((path, size, mtime));
         }
     }
+    remaining.retain(|(path, _, _)| !removed_set.contains(path));
 
-    // 第二轮：若总大小仍超过上限，按修改时间从旧到新删除。
+    // 第二轮：若总大小仍超过上限，按修改时间从旧到新成对删除。
     let max_bytes = max_mb.saturating_mul(BYTES_PER_MB);
     let mut total: u64 = remaining.iter().map(|(_, size, _)| size).sum();
     if total > max_bytes {
@@ -95,20 +145,15 @@ pub async fn cleanup_image_cache_at(
             if total <= max_bytes {
                 break;
             }
-            match tokio::fs::remove_file(&path).await {
-                Ok(_) => {
-                    total -= size;
-                    deleted.push(path);
-                    bytes_freed += size;
-                }
-                Err(e) => {
-                    tracing::warn!(
-                        "Failed to remove cache file {:?} for size cap: {:?}",
-                        path,
-                        e
-                    );
-                }
-            }
+            let freed = remove_cache_entry_with_sibling(
+                path,
+                size,
+                &mut removed_set,
+                &mut deleted,
+                &mut bytes_freed,
+            )
+            .await;
+            total = total.saturating_sub(freed);
         }
     }
 
@@ -264,6 +309,25 @@ mod tests {
         assert!(linked_dir.is_symlink());
         assert!(linked_file.is_symlink());
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn cleanup_removes_dat_and_ct_sibling_pairs_together() {
+        let dir = temp_cache_dir();
+        tokio::fs::create_dir_all(&dir).await.unwrap();
+
+        let dat = dir.join("cache_abc.dat");
+        let ct = dir.join("cache_abc.ct");
+        write_with_mtime(&dat, b"image-bytes", SystemTime::UNIX_EPOCH);
+        // 即使 .ct 修改时间较新，删除过期 .dat 时也必须一并清理 .ct，不留半截缓存对。
+        tokio::fs::write(&ct, b"image/webp").await.unwrap();
+
+        let (deleted, _) = cleanup_image_cache_at(&dir, 1024, 1).await.unwrap();
+        assert_eq!(deleted.len(), 2);
+        assert!(!dat.exists());
+        assert!(!ct.exists());
+
+        tokio::fs::remove_dir_all(&dir).await.unwrap();
     }
 
     #[tokio::test]

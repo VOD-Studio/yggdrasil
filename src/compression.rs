@@ -192,7 +192,8 @@ pub(crate) fn negotiate(
 
 /// 协商最佳编码，并一并返回客户端是否接受未压缩的 `identity` 表示（RFC 9110 §12.5.3）。
 ///
-/// 使用栈数组保存显式编码表，避免热路径堆分配。
+/// 按编码枚举下标直接汇总最高 q 值（固定 5 槽），既无堆分配也不受 16 项截断，
+/// 同时保证 `selected` 与 `accepts_identity` 对重复编码取最大 q 值的规则完全一致。
 fn negotiate_with_identity(
     headers: &HeaderMap,
     algorithms: CompressionAlgorithms,
@@ -201,9 +202,15 @@ fn negotiate_with_identity(
         return (Some(Encoding::Identity), true);
     }
 
-    let mut explicit = [(Encoding::Identity, 0u16); 16];
-    let mut explicit_len = 0usize;
-    let mut wildcard = None;
+    const ALL_ENCODINGS: [Encoding; 5] = [
+        Encoding::Identity,
+        Encoding::Deflate,
+        Encoding::Gzip,
+        Encoding::Brotli,
+        Encoding::Zstd,
+    ];
+    let mut explicit_q: [Option<u16>; 5] = [None; 5];
+    let mut wildcard: Option<u16> = None;
     let entries = headers
         .get_all(header::ACCEPT_ENCODING)
         .iter()
@@ -218,21 +225,16 @@ fn negotiate_with_identity(
             continue;
         };
         if token == "*" {
-            wildcard.get_or_insert(q);
+            wildcard = Some(wildcard.map_or(q, |prev| prev.max(q)));
         } else if let Some(encoding) = Encoding::parse(token) {
-            if algorithms.supports(encoding) && explicit_len < explicit.len() {
-                explicit[explicit_len] = (encoding, q);
-                explicit_len += 1;
+            if algorithms.supports(encoding) {
+                let slot = &mut explicit_q[encoding as usize];
+                *slot = Some(slot.map_or(q, |prev| prev.max(q)));
             }
         }
     }
 
-    let explicit = &explicit[..explicit_len];
-    let explicit_identity_q = explicit
-        .iter()
-        .filter(|(encoding, _)| *encoding == Encoding::Identity)
-        .map(|&(_, q)| q)
-        .max();
+    let explicit_identity_q = explicit_q[Encoding::Identity as usize];
     let accepts_identity = match (explicit_identity_q, wildcard) {
         (Some(q), _) => q > 0,
         (None, Some(q)) => q > 0,
@@ -246,16 +248,17 @@ fn negotiate_with_identity(
             .map(|(encoding, _)| encoding)
     };
     let selected = match wildcard {
-        None => best(&mut explicit.iter().copied())
-            .or_else(|| accepts_identity.then_some(Encoding::Identity)),
+        None => best(
+            &mut ALL_ENCODINGS
+                .into_iter()
+                .filter_map(|encoding| explicit_q[encoding as usize].map(|q| (encoding, q))),
+        )
+        .or_else(|| accepts_identity.then_some(Encoding::Identity)),
         Some(wildcard) => best(
             &mut std::iter::once(Encoding::Identity)
                 .chain(algorithms.encodings())
                 .map(|encoding| {
-                    let q = explicit
-                        .iter()
-                        .find(|(listed, _)| *listed == encoding)
-                        .map_or(wildcard, |&(_, q)| q);
+                    let q = explicit_q[encoding as usize].unwrap_or(wildcard);
                     (encoding, q)
                 }),
         ),
@@ -290,11 +293,16 @@ impl Effort {
 fn brotli_window(len: Option<usize>) -> i32 {
     const MIN: i32 = 18;
     const MAX: i32 = 22;
-    // 窗口实际容量为 2^lgwin - 16 字节。
-    len.map_or(MAX, |len| {
-        let bits = (len + 16).next_power_of_two().trailing_zeros();
-        (bits as i32).clamp(MIN, MAX)
-    })
+    // 窗口实际容量为 2^lgwin - 16 字节；先截断上限，杜绝 `len + 16` 或 `next_power_of_two` 溢出。
+    const MAX_EXACT: usize = (1usize << MAX) - 16;
+    match len {
+        None => MAX,
+        Some(len) if len >= MAX_EXACT => MAX,
+        Some(len) => {
+            let bits = (len + 16).next_power_of_two().trailing_zeros();
+            (bits as i32).clamp(MIN, MAX)
+        }
+    }
 }
 
 /// 同步编码器：增量写入，`finish` 收尾；输出追加到调用方的 Vec。
@@ -741,6 +749,19 @@ mod tests {
             ("br, gzip", "*;q=0", None),
             ("br, gzip", "identity, *;q=0", Some(Encoding::Identity)),
             ("br, gzip", "br;q=0.1, *;q=0.5", Some(Encoding::Gzip)),
+            // 重复编码取最大 q 值，与 accepts_identity 保持一致，不出现 (None, true) 矛盾。
+            (
+                "br, gzip",
+                "identity;q=0, identity;q=1, *;q=0",
+                Some(Encoding::Identity),
+            ),
+            // 超过 16 项的 Accept-Encoding 不得因固定列表截断丢失末尾有效编码。
+            (
+                "br, gzip",
+                "gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, \
+                 gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, gzip;q=0, br",
+                Some(Encoding::Brotli),
+            ),
         ];
         for (config, accept, expected) in cases {
             let mut headers = HeaderMap::new();
@@ -776,6 +797,8 @@ mod tests {
             (Some((1 << 18) - 15), 19),
             (Some((1 << 21) - 15), 22),
             (Some(1 << 30), 22),
+            (Some(usize::MAX - 15), 22),
+            (Some(usize::MAX), 22),
         ] {
             assert_eq!(brotli_window(len), expected, "len={len:?}");
         }

@@ -14,13 +14,20 @@ use crate::models::system::SystemSnapshot;
 static SNAPSHOT: LazyLock<tokio::sync::RwLock<SystemSnapshot>> =
     LazyLock::new(|| tokio::sync::RwLock::new(SystemSnapshot::default()));
 
-/// 采样间隔，由环境变量 `SYSINFO_SAMPLE_SECS` 配置，默认 0.5 秒，下限 0.05 秒。
+/// 解析并钳位采样间隔到 `[0.05, 3600]` 秒，过滤 NaN / Inf 避免 `Duration::from_secs_f64` panic。
+fn parse_sample_interval(raw: Option<&str>) -> Duration {
+    let secs = raw
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .filter(|s| s.is_finite())
+        .unwrap_or(0.5)
+        .clamp(0.05, 3600.0);
+    Duration::from_secs_f64(secs)
+}
+
+/// 采样间隔，由环境变量 `SYSINFO_SAMPLE_SECS` 配置，默认 0.5 秒，范围 `[0.05, 3600]` 秒。
 fn sample_interval() -> Duration {
-    let secs = std::env::var("SYSINFO_SAMPLE_SECS")
-        .ok()
-        .and_then(|s| s.parse::<f64>().ok())
-        .unwrap_or(0.5);
-    Duration::from_secs_f64(secs.max(0.05))
+    let raw = std::env::var("SYSINFO_SAMPLE_SECS").ok();
+    parse_sample_interval(raw.as_deref())
 }
 
 /// 启动后台采样任务。应在 main 启动流程（migrate 之后、serve 之前）调用一次。
@@ -40,12 +47,15 @@ pub fn spawn_sampler() {
         let interval = sample_interval();
         // 首次 refresh 建立基线，CPU% 在下一轮才有意义。
         sys.refresh_cpu_usage();
-        let disks = Disks::new_with_refreshed_list().ok();
+        let mut disks = Disks::new_with_refreshed_list().ok();
 
         loop {
             tokio::time::sleep(interval).await;
             sys.refresh_cpu_usage();
             sys.refresh_memory();
+            if let Some(d) = disks.as_mut() {
+                d.refresh(true);
+            }
             let load = System::load_average().unwrap_or_default();
 
             // 主磁盘：取空间最大的盘（通常是数据盘）。
@@ -75,4 +85,39 @@ pub fn spawn_sampler() {
 /// 读取最新快照（只读，毫秒级返回，不触发采样）。
 pub async fn read_snapshot() -> SystemSnapshot {
     SNAPSHOT.read().await.clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_interval_guards_non_finite_and_extreme_values() {
+        assert_eq!(parse_sample_interval(None), Duration::from_millis(500));
+        assert_eq!(
+            parse_sample_interval(Some("NaN")),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            parse_sample_interval(Some("inf")),
+            Duration::from_millis(500)
+        );
+        assert_eq!(
+            parse_sample_interval(Some("-inf")),
+            Duration::from_millis(500)
+        );
+        assert_eq!(parse_sample_interval(Some("-5")), Duration::from_millis(50));
+        assert_eq!(
+            parse_sample_interval(Some("0.01")),
+            Duration::from_millis(50)
+        );
+        assert_eq!(
+            parse_sample_interval(Some("1e300")),
+            Duration::from_secs(3600)
+        );
+        assert_eq!(
+            parse_sample_interval(Some("0.25")),
+            Duration::from_millis(250)
+        );
+    }
 }

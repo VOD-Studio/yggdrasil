@@ -256,11 +256,15 @@ pub(crate) async fn process_image_upload(
     let mime_type = detect_mime(&data).ok_or(UploadError::BadType)?;
 
     // 2. 仅读 header 校验尺寸/像素上限，并拿回 (w,h) 供 assets 登记，避免二次解析。
-    //    超限直接拒绝，避免大图 decode 后被静默降级（原 fallback 存原图）。
+    //    超限与损坏区分返回，避免把损坏头误报为超限。
     let (img_width, img_height) =
         crate::api::image::upload_dimensions(&data, mime_type).map_err(|msg| {
             tracing::warn!("upload dimensions check failed: {msg}");
-            UploadError::Oversized
+            if msg.contains("损坏") {
+                UploadError::Corrupt
+            } else {
+                UploadError::Oversized
+            }
         })?;
 
     let alt = alt.map(|value| value.trim().to_string());
@@ -328,9 +332,9 @@ pub(crate) async fn process_image_upload(
         }
     }
 
-    // 5. 转码：GIF/WebP 原样；JPEG/PNG 仅在 WebP 更小时转。
+    // 5. 转码与解码验真：GIF/WebP 原样；JPEG/PNG 必须完整解码通过，仅在 WebP 更小时转。
     //    Bytes clone 廉价（引用计数 +1），move 进阻塞闭包无需全文件深拷贝。
-    let (final_data, final_ext) = transcode(data, mime_type, is_gif, is_webp).await;
+    let (final_data, final_ext) = transcode(data, mime_type, is_gif, is_webp).await?;
 
     // 6. 落盘路径：补写幽灵记录且扩展名不变时沿用原路径，文章里已有的 URL 随之恢复；
     //    否则按上传时间组织目录：uploads/YYYY/MM/DD。
@@ -477,21 +481,22 @@ fn validate_raw_image(data: &[u8], mime_type: &str) -> bool {
     }
 }
 
-/// 转码核心（同步）：GIF/WebP 保持原格式，JPEG/PNG 尝试转 WebP（更小才采用）。
+/// 转码核心（同步）：GIF/WebP 保持原格式，JPEG/PNG 解码验真后尝试转 WebP（更小才采用）。
+/// 损坏的 JPEG/PNG 拒绝入库，不再静默回退保存原始损坏字节。
 fn transcode_image_blocking(
     data: &[u8],
     mime: &'static str,
     is_gif: bool,
     is_webp: bool,
-) -> (Vec<u8>, String) {
+) -> Result<(Vec<u8>, String), UploadError> {
     if is_gif {
-        return (data.to_vec(), "gif".to_string());
+        return Ok((data.to_vec(), "gif".to_string()));
     }
     if is_webp {
-        return (data.to_vec(), "webp".to_string());
+        return Ok((data.to_vec(), "webp".to_string()));
     }
 
-    // JPEG/PNG → 尝试 WebP。
+    // JPEG/PNG → 完整解码验真并尝试转 WebP。
     let format = match mime {
         "image/jpeg" => image::ImageFormat::Jpeg,
         "image/png" => image::ImageFormat::Png,
@@ -513,46 +518,36 @@ fn transcode_image_blocking(
                         data.len(),
                         webp_data.len()
                     );
-                    (webp_data, "webp".to_string())
+                    Ok((webp_data, "webp".to_string()))
                 }
                 Ok(_) => {
                     // WebP 更大，保留原格式。
-                    (data.to_vec(), mime_to_ext(mime).to_string())
+                    Ok((data.to_vec(), mime_to_ext(mime).to_string()))
                 }
                 Err(e) => {
                     tracing::warn!("WebP encode failed ({}), keeping original", e);
-                    (data.to_vec(), mime_to_ext(mime).to_string())
+                    Ok((data.to_vec(), mime_to_ext(mime).to_string()))
                 }
             }
         }
-        // 到这里尺寸校验已通过（超限在 header 阶段被拒），decode 失败只能是真损坏。
+        // 到这里尺寸校验已通过（超限在 header 阶段被拒），decode 失败即图片数据损坏，直接拒绝。
         Err(e) => {
-            tracing::warn!("Failed to decode image ({}), keeping original format", e);
-            (data.to_vec(), mime_to_ext(mime).to_string())
+            tracing::warn!("Failed to decode uploaded image ({}), rejecting", e);
+            Err(UploadError::Corrupt)
         }
     }
 }
 
-/// 在阻塞线程中执行转码，避免阻塞 async 运行时。
-/// Bytes clone 廉价（引用计数 +1）；join 失败（panic）时回退原格式。
+/// 在阻塞线程中执行转码与解码验真，避免阻塞 async 运行时。
 async fn transcode(
     data: bytes::Bytes,
     mime: &'static str,
     is_gif: bool,
     is_webp: bool,
-) -> (Vec<u8>, String) {
-    let for_task = data.clone();
-    match tokio::task::spawn_blocking(move || {
-        transcode_image_blocking(&for_task, mime, is_gif, is_webp)
-    })
-    .await
-    {
-        Ok(result) => result,
-        Err(e) => {
-            tracing::warn!("transcode task panicked ({}), keeping original", e);
-            (data.to_vec(), mime_to_ext(mime).to_string())
-        }
-    }
+) -> Result<(Vec<u8>, String), UploadError> {
+    tokio::task::spawn_blocking(move || transcode_image_blocking(&data, mime, is_gif, is_webp))
+        .await
+        .map_err(|e| UploadError::internal(e, "transcode task"))?
 }
 
 #[cfg(test)]
@@ -801,13 +796,13 @@ mod tests {
         let grad = gradient_image();
         let gif = encode_with(&grad, image::ImageFormat::Gif);
         assert_eq!(
-            transcode_image_blocking(&gif, "image/gif", true, false),
+            transcode_image_blocking(&gif, "image/gif", true, false).unwrap(),
             (gif, "gif".into())
         );
 
         let webp = crate::infra::webp::encode(&grad, 85.0, 2).unwrap();
         assert_eq!(
-            transcode_image_blocking(&webp, "image/webp", false, true),
+            transcode_image_blocking(&webp, "image/webp", false, true).unwrap(),
             (webp, "webp".into())
         );
 
@@ -815,7 +810,7 @@ mod tests {
             (encode_with(&grad, image::ImageFormat::Png), "image/png"),
             (encode_jpeg(&grad, 90), "image/jpeg"),
         ] {
-            let (data, ext) = transcode_image_blocking(&raw, mime, false, false);
+            let (data, ext) = transcode_image_blocking(&raw, mime, false, false).unwrap();
             assert_eq!(ext, "webp");
             assert!(data.len() < raw.len());
             assert_eq!(detect_mime(&data), Some("image/webp"));
@@ -823,9 +818,16 @@ mod tests {
 
         let jpeg = encode_jpeg(&noise_image(), 10);
         assert_eq!(
-            transcode_image_blocking(&jpeg, "image/jpeg", false, false),
+            transcode_image_blocking(&jpeg, "image/jpeg", false, false).unwrap(),
             (jpeg, "jpg".into())
         );
+
+        // 损坏的 JPEG/PNG 必须拒绝，不得静默保留原字节。
+        let corrupt_png = b"\x89PNG\r\n\x1a\nnot-a-valid-png-body";
+        assert!(matches!(
+            transcode_image_blocking(corrupt_png, "image/png", false, false),
+            Err(UploadError::Corrupt)
+        ));
     }
 
     #[test]

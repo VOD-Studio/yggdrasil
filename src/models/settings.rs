@@ -451,7 +451,7 @@ define_settings! {
 }
 
 impl_clamps!(WebpSettings {
-    clamp_quality(f32) = [MIN_WEBP_QUALITY = 0.0, MAX_WEBP_QUALITY = 100.0];
+    clamp_quality(f32) = [MIN_WEBP_QUALITY = 0.0, MAX_WEBP_QUALITY = 100.0] else DEFAULT_WEBP_QUALITY;
     clamp_method(u32) = max (MAX_WEBP_METHOD = 6);
 });
 
@@ -659,7 +659,7 @@ mod tests {
         check!(RateLimitSettings::clamp_burst => 0 => MIN_RATE_LIMIT_BURST, 15 => 15);
         check!(RateLimitSettings::clamp_daily => 0 => MIN_RATE_LIMIT_DAILY, 50 => 50);
         check!(RateLimitSettings::clamp_gc_interval => 0 => MIN_RATE_LIMIT_GC_INTERVAL_SECS, 300 => 300);
-        check!(WebpSettings::clamp_quality => -1.0 => 0.0, 50.0 => 50.0, 150.0 => 100.0);
+        check!(WebpSettings::clamp_quality => -1.0 => 0.0, 50.0 => 50.0, 150.0 => 100.0, f32::NAN => DEFAULT_WEBP_QUALITY);
         check!(WebpSettings::clamp_method => 0 => 0, 3 => 3, 9 => MAX_WEBP_METHOD);
         check!(ImageLimitSettings::clamp_max_dimension => 0 => MIN_IMAGE_MAX_DIMENSION, 2048 => 2048);
         check!(ImageLimitSettings::clamp_max_pixels => 0 => MIN_IMAGE_MAX_PIXELS, 99_999_999 => 99_999_999);

@@ -23,14 +23,19 @@ fn per_sec_limiter(per_sec: u32, burst: u32) -> IpLimiter {
     RateLimiter::keyed(Quota::per_second(nz(per_sec)).allow_burst(nz(burst)))
 }
 
-/// governor 0.8 无 `Quota::per_day`，用 `with_period(24h)` + `allow_burst(daily)`
-/// 模拟：每 24h 补充 1 token、突发上限即日额度，等效于「每日最多 daily 次」。
+/// 按每日 `daily` 次构造限流配额：每 `86400s / daily` 补充 1 个令牌、突发容量为 `daily`，
+/// 保证完整 24 小时可恢复全部 `daily` 次配额（而非每 24 小时仅补 1 个令牌）。
+fn daily_quota(daily: u32) -> Quota {
+    const DAY_NANOS: u64 = 86_400 * 1_000_000_000;
+    let count = u64::from(daily.max(1));
+    let period = Duration::from_nanos((DAY_NANOS / count).max(1));
+    Quota::with_period(period)
+        .expect("period 至少为 1ns，Quota::with_period 不可能失败")
+        .allow_burst(nz(daily))
+}
+
 fn daily_limiter(daily: u32) -> IpLimiter {
-    RateLimiter::keyed(
-        Quota::with_period(Duration::from_secs(86_400))
-            .expect("with_period 仅在 Duration 为 0 时返回 None；86_400s 必然 Some")
-            .allow_burst(nz(daily)),
-    )
+    RateLimiter::keyed(daily_quota(daily))
 }
 
 /// 全部 IP 键控限流器集合：集中构造并向 GC 暴露统一遍历入口。
@@ -420,6 +425,21 @@ mod tests {
     #[serial_test::serial]
     fn check_strict_real_ip_uses_strict_bucket() {
         assert_burst_blocked(50, 6, || check_strict_limit("198.51.100.42"));
+    }
+
+    #[test]
+    fn daily_quota_replenishes_full_daily_allowance_within_24h() {
+        let q50 = daily_quota(50);
+        assert_eq!(q50.burst_size().get(), 50);
+        assert_eq!(q50.replenish_interval(), Duration::from_secs(86_400 / 50));
+
+        let q1 = daily_quota(1);
+        assert_eq!(q1.burst_size().get(), 1);
+        assert_eq!(q1.replenish_interval(), Duration::from_secs(86_400));
+
+        // 极端输入 0 / u32::MAX 不得 panic。
+        assert_eq!(daily_quota(0).burst_size().get(), 1);
+        assert_eq!(daily_quota(u32::MAX).burst_size().get(), u32::MAX);
     }
 
     #[test]

@@ -292,27 +292,36 @@ fn read_dimensions_by_mime(data: &[u8], mime_type: &str) -> Result<(u32, u32), &
 ///
 /// [`get_image_dimensions`] 只读 64 KiB 前缀；全解码器构造时会扫描所有 VP8X chunk，
 /// 面对 > 64 KiB 的 VP8X WebP 截断缓冲会失败，因此直接解析前 30 字节内的三种子格式：
-/// - `VP8 `（lossy）：byte 26-27 width、28-29 height，`u16_le & 0x3FFF`
-/// - `VP8L`（lossless）：byte 21-24 为 `u32_le`，`width=(1+h)&0x3FFF`、`height=(1+(h>>14))&0x3FFF`
-/// - `VP8X`（extended）：byte 24-26 / 27-29 各为 24-bit LE，`+1` 得画布尺寸
+/// - `VP8 `（lossy）：至少 30 字节，byte 26-27 width、28-29 height，`u16_le & 0x3FFF`
+/// - `VP8L`（lossless）：至少 25 字节且 byte 20 为 `0x2f`，byte 21-24 为 `u32_le`，
+///   `width = (h & 0x3FFF) + 1`、`height = ((h >> 14) & 0x3FFF) + 1`（范围 1..=16384）
+/// - `VP8X`（extended）：至少 30 字节，byte 24-26 / 27-29 各为 24-bit LE，`+1` 得画布尺寸
 fn read_webp_dimensions(data: &[u8]) -> Option<(u32, u32)> {
-    // RIFF(4) + size(4) + WEBP(4) + chunk(4) = 16 字节签名；VP8X 尺寸到 byte 29。
-    if data.len() < 30 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
+    if data.len() < 16 || &data[0..4] != b"RIFF" || &data[8..12] != b"WEBP" {
         return None;
     }
     let dims = match &data[12..16] {
         b"VP8 " => {
+            if data.len() < 30 {
+                return None;
+            }
             // lossy：byte 26-27 / 28-29 为 u16_le，低 14 位是尺寸（高 2 位是缩放系数）。
             let w = u16::from_le_bytes([data[26], data[27]]) & 0x3FFF;
             let h = u16::from_le_bytes([data[28], data[29]]) & 0x3FFF;
             (w as u32, h as u32)
         }
         b"VP8L" => {
-            // lossless：byte 21-24 为 u32_le bitstream header。
+            // lossless：byte 20 为签名 0x2f，byte 21-24 为 u32_le bitstream header。
+            if data.len() < 25 || data[20] != 0x2f {
+                return None;
+            }
             let h = u32::from_le_bytes([data[21], data[22], data[23], data[24]]);
-            ((1 + h) & 0x3FFF, (1 + (h >> 14)) & 0x3FFF)
+            ((h & 0x3FFF) + 1, ((h >> 14) & 0x3FFF) + 1)
         }
         b"VP8X" => {
+            if data.len() < 30 {
+                return None;
+            }
             // extended：byte 24-26 / 27-29 各为 24-bit LE，+1 得画布尺寸。
             let w = u32::from_le_bytes([data[24], data[25], data[26], 0]) + 1;
             let h = u32::from_le_bytes([data[27], data[28], data[29], 0]) + 1;
@@ -363,8 +372,15 @@ fn is_animated_image(data: &[u8], format: image::ImageFormat) -> bool {
                         found = true;
                         break;
                     }
-                    // chunk 体 2 字节对齐（RIFF 规范）。
-                    pos += 8 + ((chunk_size + 1) & !1);
+                    // chunk 体 2 字节对齐（RIFF 规范），checked_add 防止畸形极大 chunk_size 溢出死循环。
+                    let Some(next) = chunk_size
+                        .checked_add(1)
+                        .map(|n| n & !1)
+                        .and_then(|padded| pos.checked_add(8)?.checked_add(padded))
+                    else {
+                        break;
+                    };
+                    pos = next;
                 }
                 found
             }
@@ -498,7 +514,14 @@ fn process_image_blocking(
 /// 确认解析后真实路径仍在 uploads 目录内（纵深防御，抵御符号链接等绕过）。
 /// 文件不存在或 uploads 目录不存在时只做第一层校验（由后续 read 报 404）。
 async fn is_path_safe(path: &str) -> bool {
-    if path.contains("..") || path.contains('\0') || path.starts_with('/') {
+    if path.is_empty()
+        || path.contains("..")
+        || path.contains('\0')
+        || path.starts_with('/')
+        || path.contains('\\')
+        || path == ".cache"
+        || path.starts_with(".cache/")
+    {
         return false;
     }
     let candidate = std::path::Path::new("uploads").join(path);
@@ -558,12 +581,12 @@ fn disk_cache_base(cache_key: &str) -> String {
 
 async fn read_disk_cache(cache_key: &str) -> Option<CachedImage> {
     let base = disk_cache_base(cache_key);
+    // 必须同时读取 .dat 与 .ct；缺少 .ct 说明条目半写或被拆分清理，按未命中回源而非下发 octet-stream。
     let data = tokio::fs::read(format!("{}.dat", base)).await.ok()?;
     let ct_str = tokio::fs::read_to_string(format!("{}.ct", base))
         .await
-        .ok()
-        .unwrap_or_else(|| "application/octet-stream".to_string());
-    let content_type = HeaderValue::from_str(&ct_str).ok()?;
+        .ok()?;
+    let content_type = HeaderValue::from_str(ct_str.trim()).ok()?;
     Some(CachedImage::new(Bytes::from(data), content_type))
 }
 
@@ -578,11 +601,12 @@ async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
         .to_str()
         .unwrap_or("application/octet-stream");
 
-    // 原子写：先写 .tmp 再 rename，避免并发请求读到 .dat 与 .ct 错配的半成品（L5）。
+    // 原子写：唯一临时文件名防并发覆盖，且先发布 .ct 再发布 .dat，确保读者看到 .dat 时 .ct 已就绪。
+    let nonce = uuid::Uuid::new_v4().simple();
     let dat_path = format!("{}.dat", base);
     let ct_path = format!("{}.ct", base);
-    let dat_tmp = format!("{}.dat.tmp", base);
-    let ct_tmp = format!("{}.ct.tmp", base);
+    let dat_tmp = format!("{}.{}.dat.tmp", base, nonce);
+    let ct_tmp = format!("{}.{}.ct.tmp", base, nonce);
 
     // 两个临时文件都写成功后才 rename；任一失败则清理半成品。
     let writes_ok = tokio::fs::write(&dat_tmp, &cached.data).await.is_ok()
@@ -595,10 +619,16 @@ async fn write_disk_cache(cache_key: &str, cached: &CachedImage) {
         return;
     }
 
-    let rename_dat = tokio::fs::rename(&dat_tmp, &dat_path).await;
     let rename_ct = tokio::fs::rename(&ct_tmp, &ct_path).await;
-    if rename_dat.is_err() || rename_ct.is_err() {
-        // rename 失败：清理可能残留的临时文件与目标，避免读到错配内容。
+    let rename_dat = if rename_ct.is_ok() {
+        tokio::fs::rename(&dat_tmp, &dat_path).await
+    } else {
+        Err(std::io::Error::other(
+            "skipped dat rename after ct rename failed",
+        ))
+    };
+    if rename_ct.is_err() || rename_dat.is_err() {
+        // rename 失败：清理可能残留的临时文件，避免读到错配内容。
         let _ = tokio::fs::remove_file(&dat_tmp).await;
         let _ = tokio::fs::remove_file(&ct_tmp).await;
         tracing::warn!("Failed to atomically rename disk cache at {}", base);
@@ -692,14 +722,22 @@ pub async fn serve_image(
         return cached.response(PROCESSED_CACHE_CONTROL, &headers);
     }
 
-    if let Some(cached) = read_disk_cache(&cache_key).await {
-        IMAGE_CACHE.insert(cache_key, cached.clone()).await;
-        return cached.response(PROCESSED_CACHE_CONTROL, &headers);
+    // 磁盘缓存无法按路径前缀失效：查磁盘缓存前先确认原图仍在磁盘上，
+    // 防止已删除素材被旧的 `uploads/.cache/` 条目复活。
+    let source_exists = matches!(tokio::fs::try_exists(&file_path).await, Ok(true));
+    if source_exists {
+        if let Some(cached) = read_disk_cache(&cache_key).await {
+            IMAGE_CACHE.insert(cache_key, cached.clone()).await;
+            return cached.response(PROCESSED_CACHE_CONTROL, &headers);
+        }
     }
 
     // 两层缓存均未命中的每个请求按各自 IP 计费；只合并后续生成，不共享限流错误。
     if let Err(resp) = crate::api::rate_limit::check_image_limit(&request_ip().await) {
         return *resp;
+    }
+    if !source_exists {
+        return StatusCode::NOT_FOUND.into_response();
     }
 
     match load_processed_image(&IMAGE_CACHE, &cache_key, path, params).await {
@@ -834,6 +872,16 @@ mod tests {
         for (case, data, expected) in [
             ("vp8", synth_vp8_riff(640, 480), Some((640, 480))),
             ("vp8l", synth_vp8l_riff(100, 50), Some((100, 50))),
+            (
+                "vp8l_max",
+                synth_vp8l_riff(16384, 16384),
+                Some((16384, 16384)),
+            ),
+            (
+                "vp8l_25bytes",
+                synth_vp8l_riff(100, 50)[..25].to_vec(),
+                Some((100, 50)),
+            ),
             ("vp8x", synth_vp8x_riff(1920, 1080), Some((1920, 1080))),
             ("bad_sig", bad_sig, None),
             ("short", b"RIFF\x00\x00\x00\x00WEBP".to_vec(), None),
@@ -1085,6 +1133,9 @@ mod tests {
             ("foo/../../bar", false),
             ("foo\0bar", false),
             ("/etc/passwd", false),
+            (".cache", false),
+            (".cache/cache_deadbeef.dat", false),
+            ("a\\b.png", false),
         ] {
             assert_eq!(is_path_safe(path).await, expected, "path: {path:?}");
         }
