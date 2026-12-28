@@ -120,10 +120,15 @@ fn is_simple_ident(s: &str) -> bool {
     !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
+/// 按 PostgreSQL 规则双引号转义标识符，避免保留字或特殊列名破坏导出的 SQL。
+fn quote_ident(name: &str) -> String {
+    format!("\"{}\"", name.replace('"', "\"\""))
+}
+
 /// CSV 导出：用 COPY ... TO STDOUT WITH CSV 流式（大表不 OOM）。
 ///
-/// 流式响应在函数返回后才消费完，无法在同一连接上以事务包住整个 COPY，
-/// 这里只依赖 [`parse_source`] 的 AST 只读校验。
+/// 流式响应在函数返回后才消费完，必须把连接句柄一并移入响应流，直到 `CopyOutStream`
+/// 结束或被丢弃后再归还连接池，避免其他请求复用仍在 COPY 中的连接。
 async fn export_csv(
     source_sql: String,
     include_columns: bool,
@@ -133,14 +138,26 @@ async fn export_csv(
         .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, "数据库不可用".to_string()))?;
 
     let header_clause = if include_columns { "HEADER" } else { "" };
-    let copy_stmt = format!("COPY ({}) TO STDOUT WITH CSV {}", source_sql, header_clause);
+    let copy_stmt = format!(
+        "COPY ({}) TO STDOUT WITH CSV {}",
+        trim_statement_tail(&source_sql),
+        header_clause
+    );
     let stream = client.copy_out(&copy_stmt).await.map_err(|e| {
         tracing::error!("Export COPY failed: {}", e);
         (StatusCode::INTERNAL_SERVER_ERROR, "COPY 失败".to_string())
     })?;
 
-    // tokio_postgres 的 copy_out 流产出 Bytes，直接转 axum Body。
-    let mapped = stream.map(|res| res.map_err(std::io::Error::other));
+    // 元组顺序保证 stream 先于 client 释放，连接在 COPY 彻底结束后才归还池。
+    let mapped = futures::stream::unfold(
+        (Box::pin(stream), client),
+        |(mut stream, client)| async move {
+            stream
+                .next()
+                .await
+                .map(|res| (res.map_err(std::io::Error::other), (stream, client)))
+        },
+    );
     let body = Body::from_stream(mapped);
     Ok((body, "text/csv; charset=utf-8", "export.csv".to_string()))
 }
@@ -195,11 +212,16 @@ async fn export_sql(
         };
         let types: Vec<Type> = stmt.columns().iter().map(|c| c.type_().clone()).collect();
         let col_clause = if include_columns && !types.is_empty() {
-            let names: Vec<&str> = stmt.columns().iter().map(|c| c.name()).collect();
-            format!("({})", names.join(", "))
+            let names: Vec<String> = stmt
+                .columns()
+                .iter()
+                .map(|c| quote_ident(c.name()))
+                .collect();
+            format!(" ({})", names.join(", "))
         } else {
             String::new()
         };
+        let table_ident = quote_ident(&source.table_name);
         let rows = if source.query_only && !types.is_empty() {
             tx.query_raw(
                 text_cast_query(&source.sql, types.len()).as_str(),
@@ -239,8 +261,8 @@ async fn export_sql(
                 }
             };
             buf.push_str(&format!(
-                "INSERT INTO {} {} VALUES ({});\n",
-                source.table_name,
+                "INSERT INTO {}{} VALUES ({});\n",
+                table_ident,
                 col_clause,
                 vals.join(", ")
             ));
@@ -580,6 +602,13 @@ mod tests {
         ] {
             assert_eq!(trim_statement_tail(sql), want, "{sql:?}");
         }
+    }
+
+    #[test]
+    fn quote_ident_escapes_reserved_words_and_quotes() {
+        assert_eq!(quote_ident("order"), "\"order\"");
+        assert_eq!(quote_ident("a\"b"), "\"a\"\"b\"");
+        assert_eq!(quote_ident("export"), "\"export\"");
     }
 
     #[test]

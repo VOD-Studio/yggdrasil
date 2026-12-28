@@ -96,7 +96,7 @@ pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
     let migration = client
         .query_opt(
             "SELECT version, applied_at FROM schema_migrations \
-             ORDER BY applied_at DESC LIMIT 1",
+             ORDER BY applied_at DESC, version DESC LIMIT 1",
             &[],
         )
         .await
@@ -126,8 +126,10 @@ pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
     let mut tables = Vec::with_capacity(table_rows.len());
     for r in table_rows {
         let name: String = r.get(0);
-        let reltuples: i64 = r.get(1);
-        let total_size: i64 = r.get(4);
+        let reltuples: i64 = r.get::<_, Option<i64>>(1).unwrap_or(0);
+        let table_size: i64 = r.get::<_, Option<i64>>(2).unwrap_or(0);
+        let index_size: i64 = r.get::<_, Option<i64>>(3).unwrap_or(0);
+        let total_size: i64 = r.get::<_, Option<i64>>(4).unwrap_or(0);
         // 表名可能含大写/特殊字符，需 PG 标识符双引号转义。
         let (row_count, estimated) = if total_size < COUNT_SIZE_THRESHOLD {
             let ident = format!("\"{}\"", name.replace('"', "\"\""));
@@ -144,13 +146,13 @@ pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
             name,
             row_count,
             row_count_estimated: estimated,
-            table_size_bytes: r.get(2),
-            index_size_bytes: r.get(3),
+            table_size_bytes: table_size,
+            index_size_bytes: index_size,
             total_size_bytes: total_size,
             last_vacuum: r.get(5),
             last_analyze: r.get(6),
-            dead_tuples: r.get(7),
-            live_tuples: r.get(8),
+            dead_tuples: r.get::<_, Option<i64>>(7).unwrap_or(0),
+            live_tuples: r.get::<_, Option<i64>>(8).unwrap_or(0),
         });
     }
 
@@ -163,7 +165,7 @@ pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
              JOIN pg_class cl ON cl.oid = i.indrelid \
              JOIN pg_namespace n ON n.oid = cl.relnamespace \
              WHERE n.nspname = 'public' \
-             ORDER BY pg_relation_size(c.oid) DESC LIMIT 10",
+             ORDER BY pg_relation_size(c.oid) DESC NULLS LAST LIMIT 10",
             &[],
         )
         .await
@@ -173,7 +175,7 @@ pub(crate) async fn load_db_status() -> Result<DbStatus, ApiError> {
         .map(|r| IndexInfo {
             name: r.get(0),
             table_name: r.get(1),
-            size_bytes: r.get(2),
+            size_bytes: r.get::<_, Option<i64>>(2).unwrap_or(0),
         })
         .collect();
 

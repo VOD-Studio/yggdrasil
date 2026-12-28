@@ -32,6 +32,7 @@ struct ServerOptions {
 
 /// 服务端入口。
 pub fn run() {
+    crate::api::database::system_status::mark_started();
     // 加载 .env 环境变量；不存在 .env 是正常部署场景。
     dotenvy::dotenv().ok();
     init_tracing();

@@ -35,6 +35,9 @@ pub struct TaskProgress {
     pub status: TaskStatus,
     pub error: Option<String>,
     pub created_at: DateTime<Utc>,
+    /// 终态完成时间（用于按完成时刻而非创建时刻清理，避免长任务刚完成即被驱逐）。
+    #[serde(skip)]
+    pub finished_at: Option<DateTime<Utc>>,
     /// 完成后的备份文件名（下载/恢复用）。
     pub result_filename: Option<String>,
 }
@@ -46,6 +49,7 @@ static TASKS: LazyLock<DashMap<String, TaskProgress>> = LazyLock::new(DashMap::n
 /// pub(crate)：定时备份调度任务（[`crate::tasks::backup`]）也需要注册，
 /// 让 admin 打开面板时能看到进行中的自动备份。
 pub(crate) fn insert(id: String, kind: TaskKind) {
+    gc_old();
     TASKS.insert(
         id.clone(),
         TaskProgress {
@@ -57,6 +61,7 @@ pub(crate) fn insert(id: String, kind: TaskKind) {
             status: TaskStatus::Running,
             error: None,
             created_at: Utc::now(),
+            finished_at: None,
             result_filename: None,
         },
     );
@@ -79,6 +84,9 @@ fn update(
         p.detail = detail;
         p.error = error;
         p.result_filename = result_filename;
+        if matches!(p.status, TaskStatus::Done | TaskStatus::Failed) {
+            p.finished_at = Some(Utc::now());
+        }
     }
 }
 
@@ -115,11 +123,13 @@ pub(super) fn finish(
     );
 }
 
-/// 惰性清理已完成超过 1 小时的任务（查询时顺便清）。
+/// 惰性清理已完成超过 1 小时的任务（查询和新建任务时均会触发）。
 fn gc_old() {
     let cutoff = Utc::now() - chrono::Duration::hours(1);
     TASKS.retain(|_, p| {
-        !(matches!(p.status, TaskStatus::Done | TaskStatus::Failed) && p.created_at < cutoff)
+        let is_terminal = matches!(p.status, TaskStatus::Done | TaskStatus::Failed);
+        let ended_at = p.finished_at.unwrap_or(p.created_at);
+        !(is_terminal && ended_at < cutoff)
     });
 }
 

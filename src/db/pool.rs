@@ -29,6 +29,18 @@ fn backoff_for(attempt: u32, jitter_ratio: f64) -> Duration {
     Duration::from_millis(core.saturating_add(jitter))
 }
 
+const DEFAULT_STATEMENT_TIMEOUT_SECS: u32 = 30;
+const MIN_STATEMENT_TIMEOUT_SECS: u32 = 1;
+const MAX_STATEMENT_TIMEOUT_SECS: u32 = 3600;
+
+/// 解析并钳位 `STATEMENT_TIMEOUT_SECS` 到 `[1, 3600]` 秒：
+/// 避免 `0` 关闭超时保护，或极大值乘以 1000 时发生 `u32` 溢出。
+fn parse_statement_timeout_secs(raw: Option<&str>) -> u32 {
+    raw.and_then(|s| s.trim().parse::<u32>().ok())
+        .map(|secs| secs.clamp(MIN_STATEMENT_TIMEOUT_SECS, MAX_STATEMENT_TIMEOUT_SECS))
+        .unwrap_or(DEFAULT_STATEMENT_TIMEOUT_SECS)
+}
+
 /// 解析 `DATABASE_URL` 并注入 `statement_timeout`，返回配置好的 `tokio_postgres::Config`。
 ///
 /// 把原本写死在 `DB_POOL` LazyLock 闭包里的逻辑抽出来，便于：
@@ -44,15 +56,13 @@ pub(crate) fn build_pg_config() -> Result<tokio_postgres::Config, String> {
         .map_err(|e| format!("Invalid DATABASE_URL format: {e}"))?;
 
     // statement_timeout：防止单条慢查询（如全表扫搜索）长时间占用连接拖垮池。
-    // 默认 30s，可由 STATEMENT_TIMEOUT_SECS 覆盖。
-    let statement_timeout_secs = std::env::var("STATEMENT_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u32>().ok())
-        .unwrap_or(30);
+    // 默认 30s，可由 STATEMENT_TIMEOUT_SECS 覆盖，钳位在 1..=3600 秒。
+    let raw_timeout = std::env::var("STATEMENT_TIMEOUT_SECS").ok();
+    let statement_timeout_secs = parse_statement_timeout_secs(raw_timeout.as_deref());
     // 通过 libpq options 传递 GUC；tokio-postgres 在建连时执行。
     pg_cfg.options(format!(
         "-c statement_timeout={}",
-        statement_timeout_secs * 1000
+        u64::from(statement_timeout_secs) * 1000
     ));
 
     Ok(pg_cfg)
@@ -321,15 +331,20 @@ pub async fn ensure_database() -> Result<(), String> {
         return Ok(());
     }
 
-    // 5. 不存在则创建。db_name 已通过 is_simple_ident 校验，可安全拼到 SQL。
+    // 5. 不存在则创建。db_name 已通过 is_simple_ident 校验并加双引号，
+    //    并发启动时命中 42P04（DUPLICATE_DATABASE）视作幂等成功。
     tracing::info!("target database {:?} does not exist, creating", db_name);
-    let stmt = format!("CREATE DATABASE {db_name}");
-    client.batch_execute(&stmt).await.map_err(|e| {
-        format!(
+    let stmt = format!("CREATE DATABASE \"{db_name}\"");
+    if let Err(e) = client.batch_execute(&stmt).await {
+        if e.code() == Some(&tokio_postgres::error::SqlState::DUPLICATE_DATABASE) {
+            tracing::info!("target database {:?} was created concurrently", db_name);
+            return Ok(());
+        }
+        return Err(format!(
             "failed to create database {db_name:?}: {}",
             crate::db::format_with_sources(&e)
-        )
-    })?;
+        ));
+    }
     tracing::info!("created database {:?}", db_name);
     Ok(())
 }
@@ -379,6 +394,16 @@ mod tests {
         assert!(is_simple_ident("_ygg"));
         assert!(is_simple_ident("db_1"));
         assert!(is_simple_ident("YggDrasil09"));
+    }
+
+    #[test]
+    fn statement_timeout_is_clamped_against_zero_and_overflow() {
+        assert_eq!(parse_statement_timeout_secs(None), 30);
+        assert_eq!(parse_statement_timeout_secs(Some("bad")), 30);
+        assert_eq!(parse_statement_timeout_secs(Some("0")), 1);
+        assert_eq!(parse_statement_timeout_secs(Some("4294967")), 3600);
+        assert_eq!(parse_statement_timeout_secs(Some("4294967295")), 3600);
+        assert_eq!(parse_statement_timeout_secs(Some("60")), 60);
     }
 
     #[test]

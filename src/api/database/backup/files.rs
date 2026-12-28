@@ -16,7 +16,10 @@ const PG_DUMP_COMPLETE: &[u8] = b"-- PostgreSQL database dump complete";
 
 /// SQL 文件名 → 配对 uploads 打包文件名（`X.sql` → `X_uploads.tar.gz`）。
 pub(super) fn uploads_archive_name(sql_filename: &str) -> String {
-    format!("{}_uploads.tar.gz", sql_filename.trim_end_matches(".sql"))
+    format!(
+        "{}_uploads.tar.gz",
+        sql_filename.strip_suffix(".sql").unwrap_or(sql_filename)
+    )
 }
 
 /// 备份文件名戳：`YYYYmmdd_HHMMSS_mmm_<6 位十六进制随机>`。
@@ -110,10 +113,11 @@ pub(super) fn backup_path(filename: &str) -> PathBuf {
     }
 }
 
-/// 校验备份文件名是否符合白名单（仅字母数字下划线点连字符）。
-/// 返回 true 表示安全可用。提取为纯函数便于单测覆盖路径穿越边界。
+/// 校验备份文件名是否符合白名单（非点开头，仅字母数字下划线点连字符）。
+/// 拒绝 `.`、`..` 以及 `.staging`/`.import-*.tmp` 等内部隐藏项。
 pub(super) fn is_valid_backup_filename(filename: &str) -> bool {
     !filename.is_empty()
+        && !filename.starts_with('.')
         && filename
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
@@ -159,10 +163,12 @@ pub(super) fn has_valid_signature(content: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// 仅读取文件首行（用于签名校验，避免把整个备份文件读入内存）。
+/// 仅读取文件首行（上限 4 KiB，避免无换行大文件撑爆内存）。
+#[cfg(test)]
 pub(super) fn read_first_line(path: impl AsRef<Path>) -> std::io::Result<String> {
     use std::io::BufRead;
-    let mut reader = std::io::BufReader::new(std::fs::File::open(path)?);
+    let file = std::fs::File::open(path)?;
+    let mut reader = std::io::BufReader::new(file.take(BACKUP_METADATA_WINDOW as u64));
     let mut line = String::new();
     reader.read_line(&mut line)?;
     Ok(line)
@@ -309,13 +315,17 @@ mod tests {
 
     #[test]
     fn filename_rejects_path_traversal() {
-        // 路径穿越:白名单只允许字母数字下划线点连字符,/ 和 .. 都应被拒。
+        // 路径穿越与点开头隐藏文件：白名单拒绝 /、..、. 及内部 .staging/.import-*.tmp。
         for evil in [
             "../etc/passwd",
             "..\\windows\\win.ini",
             "/etc/passwd",
             "a/../../b",
             "backup.sql/../../etc",
+            ".",
+            "..",
+            ".staging",
+            ".import-123.tmp",
         ] {
             assert!(!is_valid_backup_filename(evil), "路径穿越应被拒: {evil}");
         }
@@ -437,6 +447,11 @@ mod tests {
         assert_eq!(
             uploads_archive_name("auto_20260810_040000_sqlfallback.sql"),
             "auto_20260810_040000_sqlfallback_uploads.tar.gz"
+        );
+        // 仅剥离最后一个 `.sql` 后缀，避免双后缀文件名剥多。
+        assert_eq!(
+            uploads_archive_name("weird.sql.sql"),
+            "weird.sql_uploads.tar.gz"
         );
     }
 

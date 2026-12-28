@@ -9,7 +9,9 @@
 //! 表达式内的子查询不展开：PostgreSQL 语法不允许在那里出现数据修改语句或
 //! `SELECT INTO`，sqlparser 即使能解析，数据库也会拒绝执行。
 
-use sqlparser::ast::{Query, SetExpr, Statement, TableFactor, TableWithJoins, UtilityOption};
+use sqlparser::ast::{
+    CopySource, Query, SetExpr, Statement, TableFactor, TableWithJoins, UtilityOption,
+};
 
 /// 语句是否只读：顶层 `Query` 或非 ANALYZE 的 `EXPLAIN <Query>`，且查询树无副作用。
 pub(crate) fn is_read_only_statement(stmt: &Statement) -> bool {
@@ -50,17 +52,52 @@ fn push_executed<'a>(stmt: &'a Statement, out: &mut Vec<&'a Statement>) {
                 push_executed(dml, out);
             }
         }
+        Statement::Insert(insert) => {
+            if let Some(source) = &insert.source {
+                for dml in QueryEffects::of(source).dml {
+                    push_executed(dml, out);
+                }
+            }
+        }
+        Statement::CreateTable(create) => {
+            if let Some(query) = &create.query {
+                for dml in QueryEffects::of(query).dml {
+                    push_executed(dml, out);
+                }
+            }
+        }
+        Statement::CreateView(view) => {
+            for dml in QueryEffects::of(&view.query).dml {
+                push_executed(dml, out);
+            }
+        }
+        Statement::Copy {
+            source: CopySource::Query(query),
+            ..
+        } => {
+            for dml in QueryEffects::of(query).dml {
+                push_executed(dml, out);
+            }
+        }
+        Statement::Merge(merge) => {
+            if let TableFactor::Derived { subquery, .. } = &merge.source {
+                for dml in QueryEffects::of(subquery).dml {
+                    push_executed(dml, out);
+                }
+            }
+        }
         _ => {}
     }
 }
 
-/// `EXPLAIN (ANALYZE ...)` 选项形式是否开启了 ANALYZE。
+/// `EXPLAIN (ANALYZE ...)` / `EXPLAIN (ANALYSE ...)` 选项形式是否开启了 ANALYZE。
 ///
 /// 只有参数明确为 PostgreSQL 布尔假值（`false`/`off`/`no`/`0` 及其可接受的前缀）
 /// 才视为关闭；无法识别的参数一律按开启处理。
 fn options_enable_analyze(options: Option<&[UtilityOption]>) -> bool {
     options.unwrap_or_default().iter().any(|opt| {
-        opt.name.value.eq_ignore_ascii_case("analyze")
+        (opt.name.value.eq_ignore_ascii_case("analyze")
+            || opt.name.value.eq_ignore_ascii_case("analyse"))
             && match &opt.arg {
                 None => true,
                 Some(arg) => !is_pg_false(&arg.to_string()),
@@ -195,6 +232,8 @@ mod tests {
             "EXPLAIN (ANALYZE true) SELECT 1",
             "EXPLAIN (FORMAT JSON, ANALYZE on) SELECT 1",
             "EXPLAIN (analyze 1) SELECT 1",
+            "EXPLAIN (ANALYSE) SELECT 1",
+            "EXPLAIN (ANALYSE true) DELETE FROM posts WHERE id = 1",
         ] {
             assert!(!is_read_only_statement(&parse_one(sql)), "应拒绝：{sql}");
         }
@@ -249,6 +288,20 @@ mod tests {
         let cte = parse_one("WITH d AS (UPDATE posts SET title = 'x' RETURNING *) SELECT * FROM d");
         let executed = executed_statements(&cte);
         assert!(executed.iter().any(|s| matches!(s, Statement::Update(_))));
+
+        // INSERT / CREATE TABLE AS / COPY 内嵌的数据修改 CTE 也必须被展开检查。
+        for sql in [
+            "INSERT INTO logs WITH d AS (DELETE FROM posts RETURNING id) SELECT id FROM d",
+            "CREATE TABLE t AS WITH d AS (DELETE FROM posts RETURNING id) SELECT id FROM d",
+            "COPY (WITH d AS (DELETE FROM posts RETURNING id) SELECT id FROM d) TO STDOUT",
+        ] {
+            let stmt = parse_one(sql);
+            let executed = executed_statements(&stmt);
+            assert!(
+                executed.iter().any(|s| matches!(s, Statement::Delete(_))),
+                "应检出内层 DELETE: {sql}"
+            );
+        }
 
         let select = parse_one("SELECT 1");
         assert_eq!(executed_statements(&select).len(), 1);

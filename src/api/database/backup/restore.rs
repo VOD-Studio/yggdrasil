@@ -1,6 +1,7 @@
 //! COPY 感知的 SQL 预处理、原子恢复、临时文件清理与缓存失效。
 
 use super::commands::psql_restore_command;
+use super::creation::BackupGuard;
 use crate::api::database::tasks;
 use std::fs::File;
 use std::path::PathBuf;
@@ -59,12 +60,239 @@ fn is_allowed_restore_meta_command(line: &[u8]) -> bool {
         && fields.next().is_none()
 }
 
+/// 跟踪跨行 PostgreSQL/psql 词法状态，防止注释、字符串或美元引号导致
+/// `COPY ... FROM stdin;` 误判或漏检行内 `psql` 元命令。
+#[derive(Default)]
+struct RestoreSqlLexState {
+    in_copy_data: bool,
+    block_comment_depth: usize,
+    in_single_quote: bool,
+    single_quote_escape: bool,
+    in_double_quote: bool,
+    dollar_tag: Option<Vec<u8>>,
+}
+
+impl RestoreSqlLexState {
+    fn is_top_level(&self) -> bool {
+        !self.in_copy_data
+            && self.block_comment_depth == 0
+            && !self.in_single_quote
+            && !self.in_double_quote
+            && self.dollar_tag.is_none()
+    }
+}
+
+fn is_pg_ident_start(b: u8) -> bool {
+    b.is_ascii_alphabetic() || b == b'_' || b >= 0x80
+}
+
+fn is_pg_ident_cont(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'$' || b >= 0x80
+}
+
+/// 若 `line[pos..]` 是合法的 PostgreSQL 美元引号分隔符（`$$` 或 `$tag$`），返回其字节长度。
+fn match_dollar_quote_tag(line: &[u8], pos: usize) -> Option<usize> {
+    if line.get(pos) != Some(&b'$') {
+        return None;
+    }
+    let next = *line.get(pos + 1)?;
+    if next == b'$' {
+        return Some(2);
+    }
+    if !is_pg_ident_start(next) {
+        return None;
+    }
+    let mut i = pos + 2;
+    while let Some(&b) = line.get(i) {
+        if b == b'$' {
+            return Some(i - pos + 1);
+        }
+        if b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80 {
+            i += 1;
+        } else {
+            return None;
+        }
+    }
+    None
+}
+
+/// 扫描单行非 COPY SQL，推进跨行词法状态并拒绝所有顶层未授权 `\` 元命令、
+/// 非规范 `COPY ... FROM STDIN` 以及关闭 `standard_conforming_strings` 的语句。
+fn scan_restore_sql_line(sql_line: &[u8], state: &mut RestoreSqlLexState) -> std::io::Result<bool> {
+    let started_top_level = state.is_top_level();
+    let is_standard_copy =
+        started_top_level && sql_line.starts_with(b"COPY ") && sql_line.ends_with(b" FROM stdin;");
+
+    let mut top_level_tokens: Vec<Vec<u8>> = Vec::new();
+    let mut cur_token: Vec<u8> = Vec::new();
+    let mut prev_was_ident_char = false;
+    let mut i = 0;
+
+    let flush_token = |cur: &mut Vec<u8>, tokens: &mut Vec<Vec<u8>>| {
+        if !cur.is_empty() {
+            tokens.push(std::mem::take(cur));
+        }
+    };
+
+    while i < sql_line.len() {
+        if state.block_comment_depth > 0 {
+            if sql_line[i..].starts_with(b"/*") {
+                state.block_comment_depth += 1;
+                i += 2;
+            } else if sql_line[i..].starts_with(b"*/") {
+                state.block_comment_depth -= 1;
+                i += 2;
+            } else {
+                i += 1;
+            }
+            prev_was_ident_char = false;
+            continue;
+        }
+
+        if let Some(tag) = state.dollar_tag.as_deref() {
+            if sql_line[i..].starts_with(tag) {
+                i += tag.len();
+                state.dollar_tag = None;
+            } else {
+                i += 1;
+            }
+            prev_was_ident_char = false;
+            continue;
+        }
+
+        if state.in_single_quote {
+            let b = sql_line[i];
+            if state.single_quote_escape && b == b'\\' {
+                // `E'...'` 内的反斜杠转义下一字节；若反斜杠在行尾，吞掉当前字节即可。
+                i = (i + 2).min(sql_line.len());
+                continue;
+            }
+            if b == b'\'' {
+                if sql_line.get(i + 1) == Some(&b'\'') {
+                    i += 2;
+                } else {
+                    state.in_single_quote = false;
+                    state.single_quote_escape = false;
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+            prev_was_ident_char = false;
+            continue;
+        }
+
+        if state.in_double_quote {
+            if sql_line[i] == b'"' {
+                if sql_line.get(i + 1) == Some(&b'"') {
+                    i += 2;
+                } else {
+                    state.in_double_quote = false;
+                    i += 1;
+                }
+            } else {
+                i += 1;
+            }
+            prev_was_ident_char = false;
+            continue;
+        }
+
+        // 顶层 SQL
+        let b = sql_line[i];
+        if sql_line[i..].starts_with(b"--") {
+            flush_token(&mut cur_token, &mut top_level_tokens);
+            break;
+        }
+        if sql_line[i..].starts_with(b"/*") {
+            flush_token(&mut cur_token, &mut top_level_tokens);
+            state.block_comment_depth = 1;
+            i += 2;
+            prev_was_ident_char = false;
+            continue;
+        }
+        if b == b'\\' {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "unsupported psql meta-command in restore file",
+            ));
+        }
+        if (b == b'E' || b == b'e') && !prev_was_ident_char && sql_line.get(i + 1) == Some(&b'\'') {
+            flush_token(&mut cur_token, &mut top_level_tokens);
+            state.in_single_quote = true;
+            state.single_quote_escape = true;
+            i += 2;
+            prev_was_ident_char = false;
+            continue;
+        }
+        if b == b'\'' {
+            flush_token(&mut cur_token, &mut top_level_tokens);
+            state.in_single_quote = true;
+            state.single_quote_escape = false;
+            i += 1;
+            prev_was_ident_char = false;
+            continue;
+        }
+        if b == b'"' {
+            flush_token(&mut cur_token, &mut top_level_tokens);
+            state.in_double_quote = true;
+            i += 1;
+            prev_was_ident_char = false;
+            continue;
+        }
+        if b == b'$' && !prev_was_ident_char {
+            if let Some(tag_len) = match_dollar_quote_tag(sql_line, i) {
+                flush_token(&mut cur_token, &mut top_level_tokens);
+                state.dollar_tag = Some(sql_line[i..i + tag_len].to_vec());
+                i += tag_len;
+                prev_was_ident_char = false;
+                continue;
+            }
+        }
+        if is_pg_ident_cont(b) {
+            cur_token.push(b.to_ascii_lowercase());
+            prev_was_ident_char = true;
+        } else {
+            flush_token(&mut cur_token, &mut top_level_tokens);
+            prev_was_ident_char = false;
+        }
+        i += 1;
+    }
+    flush_token(&mut cur_token, &mut top_level_tokens);
+
+    // 禁止关闭 standard_conforming_strings，防止切换 psql 字符串转义规则造成词法错位。
+    if top_level_tokens
+        .iter()
+        .any(|t| t.as_slice() == b"standard_conforming_strings")
+        && !top_level_tokens.iter().any(|t| t.as_slice() == b"on")
+    {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "disabling standard_conforming_strings is not allowed in restore file",
+        ));
+    }
+
+    let ended_top_level = state.is_top_level();
+    // 防止非标准写法（如大小写混写/多行 `COPY ... FROM STDIN`）让 psql 进入 COPY 模式而过滤器未同步。
+    if !is_standard_copy {
+        let has_copy = top_level_tokens.iter().any(|t| t.as_slice() == b"copy");
+        let has_stdin = top_level_tokens.iter().any(|t| t.as_slice() == b"stdin");
+        if has_copy && has_stdin {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "non-standard COPY FROM stdin syntax in restore file",
+            ));
+        }
+    }
+
+    Ok(is_standard_copy && ended_top_level)
+}
+
 fn write_owner_neutral_restore_sql(
     mut input: impl std::io::BufRead,
     mut output: impl std::io::Write,
 ) -> std::io::Result<usize> {
     let mut line = Vec::new();
-    let mut in_copy_data = false;
+    let mut state = RestoreSqlLexState::default();
     let mut removed = 0;
     loop {
         line.clear();
@@ -72,28 +300,39 @@ fn write_owner_neutral_restore_sql(
             break;
         }
         let sql_line = sql_line_without_eol(&line);
-        if in_copy_data {
+        if state.in_copy_data {
             output.write_all(&line)?;
             if sql_line == b"\\." {
-                in_copy_data = false;
+                state.in_copy_data = false;
             }
             continue;
         }
-        if sql_line.starts_with(b"COPY ") && sql_line.ends_with(b" FROM stdin;") {
-            in_copy_data = true;
+
+        let started_top_level = state.is_top_level();
+        if started_top_level && is_allowed_restore_meta_command(&line) {
             output.write_all(&line)?;
-        } else if is_legacy_pg_dump_owner_statement(&line) {
-            removed += 1;
-        } else if trim_restore_line_start(sql_line).first() == Some(&b'\\')
-            && !is_allowed_restore_meta_command(&line)
+            continue;
+        }
+
+        let enters_copy = scan_restore_sql_line(sql_line, &mut state)?;
+        if enters_copy {
+            state.in_copy_data = true;
+            output.write_all(&line)?;
+        } else if started_top_level
+            && state.is_top_level()
+            && is_legacy_pg_dump_owner_statement(&line)
         {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                "unsupported psql meta-command in restore file",
-            ));
+            removed += 1;
         } else {
             output.write_all(&line)?;
         }
+    }
+
+    if !state.is_top_level() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "unterminated SQL construct in restore file",
+        ));
     }
 
     output.flush()?;
@@ -158,7 +397,7 @@ impl Drop for PreparedRestoreSql {
 /// **恢复成功后失效全量缓存**：恢复会用备份时刻的数据重建 posts 等表，
 /// 现有 moka 缓存（列表/标签/单篇/统计/搜索）与 SSR 世代号必须一并冲刷，
 /// 否则前端仍读旧数据。
-pub(super) async fn run_restore(task_id: &str, source: File) {
+pub(super) async fn run_restore(task_id: &str, source: File, _guard: BackupGuard) {
     let db_url = match std::env::var("DATABASE_URL") {
         Ok(u) if !u.is_empty() => u,
         _ => {
@@ -170,7 +409,7 @@ pub(super) async fn run_restore(task_id: &str, source: File) {
         std::process::Command::new("psql")
             .arg("--version")
             .output()
-            .is_ok()
+            .is_ok_and(|o| o.status.success())
     })
     .await
     .unwrap_or(false);
@@ -195,12 +434,15 @@ pub(super) async fn run_restore(task_id: &str, source: File) {
         }
 
         let mut command = psql_restore_command(&db_url, &prepared.path)?;
-        command.output()
+        // 使用 spawn + wait_with_output 保留 Stdio::null()，避免缓冲大量 psql stdout。
+        command.spawn()?.wait_with_output()
     })
     .await
     .unwrap_or_else(|join_e| Err(std::io::Error::other(join_e.to_string())));
     match restore_result {
         Ok(o) if o.status.success() => {
+            // 丢弃池内空闲旧连接，避免 DROP/CREATE 重建表后残留陈旧 prepared statement 缓存。
+            crate::db::pool::DB_POOL.retain(|_, _| false);
             // 恢复会覆盖文章、评论、用户、设置、笔记与素材元数据；所有内存/磁盘缓存
             // 必须一起冲刷。generation 仅用于观测，不能替代物理 SSR 删除。
             crate::cache::invalidate_shared_content();
@@ -280,6 +522,52 @@ mod tests {
         let output = String::from_utf8(output).expect("test SQL is UTF-8");
         assert!(output.contains("\\restrict abc123"));
         assert!(output.contains("\\unrestrict abc123"));
+    }
+
+    #[test]
+    fn restore_rejects_inline_and_comment_or_quote_desynced_meta_commands() {
+        let payloads = [
+            // 行内 psql 元命令（不以 `\` 开头）
+            "SELECT 1; \\! id\n",
+            // 块注释夹带伪 COPY 行，试图让过滤器进入 in_copy_data 后放行 `\!`
+            "/*\nCOPY public.t FROM stdin;\n*/\n\\! id\n",
+            // 嵌套块注释夹带伪 COPY 行
+            "/* outer /* inner */\nCOPY public.t FROM stdin;\n*/\n\\! id\n",
+            // 单引号多行字符串夹带伪 COPY 行
+            "SELECT '\nCOPY public.t FROM stdin;\n';\n\\! id\n",
+            // 美元引号夹带伪 COPY 行
+            "SELECT $q$\nCOPY public.t FROM stdin;\n$q$;\n\\! id\n",
+            // 非标准大小写 COPY FROM STDIN 试图绕过状态机
+            "COPY public.t FROM STDIN;\n/*\n\\.\n\\! id\n",
+            // 禁止关闭 standard_conforming_strings 切换转义语义
+            "SET standard_conforming_strings = off;\nSELECT 1;\n",
+            // 未闭合块注释
+            "/* unclosed comment\n",
+        ];
+        for sql in payloads {
+            let mut output = Vec::new();
+            let err = write_owner_neutral_restore_sql(std::io::Cursor::new(sql), &mut output)
+                .expect_err(&format!("应拒绝构造的恢复载荷: {sql:?}"));
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidData, "{sql:?}");
+        }
+    }
+
+    #[test]
+    fn restore_preserves_backslashes_inside_quotes_and_dollar_quoted_functions() {
+        let sql = concat!(
+            "SET standard_conforming_strings = on;\n",
+            "SELECT E'escaped \\' quote \\\\ backslash';\n",
+            "SELECT 'literal \\! not a meta command';\n",
+            "CREATE FUNCTION public.f() RETURNS text LANGUAGE sql AS $$\n",
+            "  SELECT '\\! inside dollar quote';\n",
+            "$$;\n",
+            "-- comment with \\! inside\n",
+            "/* block /* nested */ \\! comment */\n",
+        );
+        let mut output = Vec::new();
+        write_owner_neutral_restore_sql(std::io::Cursor::new(sql), &mut output)
+            .expect("合法 SQL 中的引号与注释内反斜杠应保留");
+        assert_eq!(String::from_utf8(output).unwrap(), sql);
     }
     /// Real pg_dump/psql regression. Requires a disposable ygg_backup_test database;
     /// uses its own URL so it can run independently of the application's global pool.

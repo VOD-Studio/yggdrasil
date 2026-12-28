@@ -42,15 +42,29 @@ pub static EMAIL_REGEX: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock:
 /// 此前 `api/upload.rs` 与 `mcp/tools/media.rs` 各定义一份相同的常量。
 pub const MAX_FILE_SIZE: usize = 5 * 1024 * 1024;
 
-/// 启动期数据库迁移超时窗口（秒），由 `MIGRATE_STARTUP_TIMEOUT_SECS` 控制，默认 30。
+const DEFAULT_MIGRATE_STARTUP_TIMEOUT_SECS: u64 = 30;
+const MIN_MIGRATE_STARTUP_TIMEOUT_SECS: u64 = 1;
+const MAX_MIGRATE_STARTUP_TIMEOUT_SECS: u64 = 3600;
+
+fn parse_migrate_startup_timeout_value(raw: Option<&str>) -> u64 {
+    raw.and_then(|s| s.trim().parse::<u64>().ok())
+        .map(|secs| {
+            secs.clamp(
+                MIN_MIGRATE_STARTUP_TIMEOUT_SECS,
+                MAX_MIGRATE_STARTUP_TIMEOUT_SECS,
+            )
+        })
+        .unwrap_or(DEFAULT_MIGRATE_STARTUP_TIMEOUT_SECS)
+}
+
+/// 启动期数据库迁移超时窗口（秒），由 `MIGRATE_STARTUP_TIMEOUT_SECS` 控制，默认 30，
+/// 钳位在 `[1, 3600]` 秒，避免极大值导致 `Instant + Duration` 溢出 panic。
 ///
 /// 此前 `main.rs` 与 `db/pool.rs`（`get_conn_for_startup`、`ensure_database_exists` 两处）
 /// 各有一份逐字相同的 `.ok().and_then(parse).unwrap_or(30)` 解析链。
 pub fn parse_migrate_startup_timeout() -> u64 {
-    std::env::var("MIGRATE_STARTUP_TIMEOUT_SECS")
-        .ok()
-        .and_then(|s| s.parse::<u64>().ok())
-        .unwrap_or(30)
+    let raw = std::env::var("MIGRATE_STARTUP_TIMEOUT_SECS").ok();
+    parse_migrate_startup_timeout_value(raw.as_deref())
 }
 
 /// 默认匿名公开页 HTML 缓存时长（秒）。
@@ -113,6 +127,19 @@ mod tests {
         for value in ["0", "false", "no", "off"] {
             assert!(!parse_bool_value(Some(value), true));
         }
+    }
+
+    #[test]
+    fn parse_migrate_startup_timeout_clamps_extremes() {
+        use super::parse_migrate_startup_timeout_value;
+        assert_eq!(parse_migrate_startup_timeout_value(None), 30);
+        assert_eq!(parse_migrate_startup_timeout_value(Some("bad")), 30);
+        assert_eq!(parse_migrate_startup_timeout_value(Some("0")), 1);
+        assert_eq!(
+            parse_migrate_startup_timeout_value(Some("18446744073709551615")),
+            3600
+        );
+        assert_eq!(parse_migrate_startup_timeout_value(Some("90")), 90);
     }
 
     #[test]

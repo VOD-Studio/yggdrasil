@@ -159,12 +159,14 @@ pub(crate) async fn restore_backup_request(
         .rewind()
         .map_err(|_| AppError::Internal("重新定位备份文件失败"))?;
 
+    let guard = creation::BackupGuard::try_acquire()
+        .ok_or_else(|| AppError::BadRequest(creation::BACKUP_BUSY.to_string()))?;
     let task_id = uuid::Uuid::new_v4().to_string();
     tasks::insert(task_id.clone(), TaskKind::Restore);
     let tid = task_id.clone();
-    // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件。
+    // 复用已查验的文件句柄，避免恢复时按文件名重新打开别的文件；持有单飞守卫与备份互斥。
     tokio::spawn(async move {
-        restore::run_restore(&tid, source).await;
+        restore::run_restore(&tid, source, guard).await;
     });
     Ok(task_id)
 }

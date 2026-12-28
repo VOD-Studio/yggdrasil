@@ -145,6 +145,8 @@ fn create_uploads_tarball(uploads_dir: &Path, out_path: &Path) -> Result<(), Str
 fn write_uploads_tarball(uploads_dir: &Path, file: File) -> std::io::Result<()> {
     let gz = flate2::write::GzEncoder::new(file, flate2::Compression::default());
     let mut builder = tar::Builder::new(gz);
+    // 禁止跟随符号链接，防止 uploads/ 下的恶意软链把宿主文件打入备份归档。
+    builder.follow_symlinks(false);
     if uploads_dir.is_dir() {
         for entry in std::fs::read_dir(uploads_dir)? {
             let entry = entry?;
@@ -152,10 +154,14 @@ fn write_uploads_tarball(uploads_dir: &Path, file: File) -> std::io::Result<()> 
             if name == ".cache" || name == ".gitkeep" {
                 continue;
             }
+            let file_type = entry.file_type()?;
+            if file_type.is_symlink() {
+                continue;
+            }
             let path = entry.path();
-            if path.is_dir() {
+            if file_type.is_dir() {
                 builder.append_dir_all(&name, &path)?;
-            } else if path.is_file() {
+            } else if file_type.is_file() {
                 builder.append_path_with_name(&path, &name)?;
             }
         }

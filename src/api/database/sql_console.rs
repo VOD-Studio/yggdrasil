@@ -133,8 +133,44 @@ fn check_guards(asts: &[sqlparser::ast::Statement], confirm_dangerous: bool) -> 
             Statement::CreateDatabase { .. } => {
                 return GuardResult::Forbidden("禁止 CREATE DATABASE".to_string());
             }
-            // 护栏 1：需确认的高危语句（DROP TABLE/VIEW/INDEX 等、TRUNCATE、ALTER）
-            Statement::Drop { .. } | Statement::Truncate { .. } | Statement::AlterTable { .. } => {
+            // 护栏 1：需确认的高危语句（各类 DROP/TRUNCATE/ALTER/MERGE/COPY/权限变更/过程调用）
+            Statement::Drop { .. }
+            | Statement::DropFunction(_)
+            | Statement::DropTrigger(_)
+            | Statement::DropExtension(_)
+            | Statement::DropDomain(_)
+            | Statement::DropPolicy(_)
+            | Statement::DropRule(_)
+            | Statement::DropProcedure { .. }
+            | Statement::DropSecret { .. }
+            | Statement::DropOperator(_)
+            | Statement::DropOperatorFamily(_)
+            | Statement::DropOperatorClass(_)
+            | Statement::Truncate(_)
+            | Statement::AlterTable(_)
+            | Statement::AlterSchema(_)
+            | Statement::AlterIndex { .. }
+            | Statement::AlterView(_)
+            | Statement::AlterFunction(_)
+            | Statement::AlterType(_)
+            | Statement::AlterCollation(_)
+            | Statement::AlterOperator(_)
+            | Statement::AlterOperatorFamily(_)
+            | Statement::AlterOperatorClass(_)
+            | Statement::AlterTextSearch(_)
+            | Statement::AlterRole { .. }
+            | Statement::AlterUser(_)
+            | Statement::AlterPolicy(_)
+            | Statement::AlterTrigger(_)
+            | Statement::AlterDefaultPrivileges(_)
+            | Statement::Merge(_)
+            | Statement::Copy { .. }
+            | Statement::Grant(_)
+            | Statement::GrantRole(_)
+            | Statement::Revoke(_)
+            | Statement::RevokeRole(_)
+            | Statement::Call(_)
+            | Statement::Execute { .. } => {
                 if !confirm_dangerous {
                     return GuardResult::NeedsConfirm;
                 }
@@ -227,6 +263,139 @@ fn col_json<'a, T: tokio_postgres::types::FromSql<'a> + serde::Serialize>(
         .unwrap_or(serde_json::Value::Null)
 }
 
+/// PostgreSQL `json`/`jsonb` 列原始解码器（不依赖 tokio-postgres 的 serde_json feature）。
+struct PgJson(serde_json::Value);
+
+impl<'a> tokio_postgres::types::FromSql<'a> for PgJson {
+    fn from_sql(
+        ty: &tokio_postgres::types::Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        let payload = if *ty == tokio_postgres::types::Type::JSONB {
+            if raw.first() != Some(&1) {
+                return Err("unsupported jsonb binary version".into());
+            }
+            &raw[1..]
+        } else {
+            raw
+        };
+        Ok(Self(serde_json::from_slice(payload)?))
+    }
+
+    fn accepts(ty: &tokio_postgres::types::Type) -> bool {
+        matches!(
+            *ty,
+            tokio_postgres::types::Type::JSON | tokio_postgres::types::Type::JSONB
+        )
+    }
+}
+
+/// PostgreSQL `numeric` 二进制格式解码为无损十进制字符串。
+struct PgNumeric(String);
+
+fn decode_pg_numeric(raw: &[u8]) -> Result<String, &'static str> {
+    if raw.len() < 8 {
+        return Err("numeric payload too short");
+    }
+    let ndigits = u16::from_be_bytes([raw[0], raw[1]]) as usize;
+    let weight = i16::from_be_bytes([raw[2], raw[3]]);
+    let sign = u16::from_be_bytes([raw[4], raw[5]]);
+    let dscale = u16::from_be_bytes([raw[6], raw[7]]) as usize;
+    if raw.len() != 8 + ndigits * 2 {
+        return Err("numeric length mismatch");
+    }
+    match sign {
+        0xC000 => return Ok("NaN".to_string()),
+        0xD000 => return Ok("Infinity".to_string()),
+        0xF000 => return Ok("-Infinity".to_string()),
+        0x0000 | 0x4000 => {}
+        _ => return Err("unknown numeric sign"),
+    }
+    let digits: Vec<u16> = (0..ndigits)
+        .map(|i| u16::from_be_bytes([raw[8 + i * 2], raw[9 + i * 2]]))
+        .collect();
+
+    let mut out = String::new();
+    if sign == 0x4000 {
+        out.push('-');
+    }
+    if weight < 0 || digits.is_empty() {
+        out.push('0');
+    } else {
+        for idx in 0..=(weight as usize) {
+            let d = digits.get(idx).copied().unwrap_or(0);
+            if idx == 0 {
+                out.push_str(&d.to_string());
+            } else {
+                out.push_str(&format!("{d:04}"));
+            }
+        }
+    }
+    if dscale > 0 {
+        out.push('.');
+        let mut frac = String::with_capacity(dscale + 4);
+        if weight < -1 {
+            let leading_zero_groups = (-(weight as i32) - 1) as usize;
+            for _ in 0..leading_zero_groups {
+                if frac.len() >= dscale {
+                    break;
+                }
+                frac.push_str("0000");
+            }
+        }
+        let frac_start = if weight < 0 {
+            0
+        } else {
+            (weight as usize).saturating_add(1)
+        };
+        for &d in digits.get(frac_start..).unwrap_or(&[]) {
+            if frac.len() >= dscale {
+                break;
+            }
+            frac.push_str(&format!("{d:04}"));
+        }
+        while frac.len() < dscale {
+            frac.push('0');
+        }
+        frac.truncate(dscale);
+        out.push_str(&frac);
+    }
+    Ok(out)
+}
+
+impl<'a> tokio_postgres::types::FromSql<'a> for PgNumeric {
+    fn from_sql(
+        _ty: &tokio_postgres::types::Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        decode_pg_numeric(raw).map(Self).map_err(Into::into)
+    }
+
+    fn accepts(ty: &tokio_postgres::types::Type) -> bool {
+        *ty == tokio_postgres::types::Type::NUMERIC
+    }
+}
+
+/// 兜底解码器：对枚举或未知类型按 UTF-8 文本读取，非 UTF-8 二进制则按十六进制展示，
+/// 避免 SQL 控制台把合法非 NULL 值静默显示为 `null`。
+struct PgFallback(String);
+
+impl<'a> tokio_postgres::types::FromSql<'a> for PgFallback {
+    fn from_sql(
+        _ty: &tokio_postgres::types::Type,
+        raw: &'a [u8],
+    ) -> Result<Self, Box<dyn std::error::Error + Sync + Send>> {
+        match std::str::from_utf8(raw) {
+            Ok(s) => Ok(Self(s.to_string())),
+            Err(_) => Ok(Self(format!("\\x{}", hex::encode(raw)))),
+        }
+    }
+
+    fn accepts(_ty: &tokio_postgres::types::Type) -> bool {
+        true
+    }
+}
+
 /// 把一列的值转成 JSON（按 PG 类型名分发）。
 fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
     match row
@@ -238,11 +407,68 @@ fn col_to_json(row: &tokio_postgres::Row, idx: usize) -> serde_json::Value {
         "int2" => col_json::<i16>(row, idx),
         "int4" => col_json::<i32>(row, idx),
         "int8" => col_json::<i64>(row, idx),
+        "oid" => col_json::<u32>(row, idx),
         "float4" => col_json::<f32>(row, idx),
         "float8" => col_json::<f64>(row, idx),
         "bool" => col_json::<bool>(row, idx),
-        // 其余（text/varchar/timestamp/jsonb/...）一律按字符串取，失败则 null
-        _ => col_json::<String>(row, idx),
+        "timestamptz" => col_json::<chrono::DateTime<chrono::Utc>>(row, idx),
+        "timestamp" => col_json::<chrono::NaiveDateTime>(row, idx),
+        "date" => col_json::<chrono::NaiveDate>(row, idx),
+        "time" => col_json::<chrono::NaiveTime>(row, idx),
+        "uuid" => row
+            .try_get::<_, Option<uuid::Uuid>>(idx)
+            .ok()
+            .flatten()
+            .map(|u| serde_json::Value::String(u.to_string()))
+            .unwrap_or(serde_json::Value::Null),
+        "bytea" => row
+            .try_get::<_, Option<Vec<u8>>>(idx)
+            .ok()
+            .flatten()
+            .map(|bytes| serde_json::Value::String(format!("\\x{}", hex::encode(bytes))))
+            .unwrap_or(serde_json::Value::Null),
+        "json" | "jsonb" => row
+            .try_get::<_, Option<PgJson>>(idx)
+            .ok()
+            .flatten()
+            .map(|j| j.0)
+            .unwrap_or(serde_json::Value::Null),
+        "numeric" => row
+            .try_get::<_, Option<PgNumeric>>(idx)
+            .ok()
+            .flatten()
+            .map(|n| serde_json::Value::String(n.0))
+            .unwrap_or(serde_json::Value::Null),
+        "_text" | "_varchar" | "_bpchar" | "_name" => col_json::<Vec<Option<String>>>(row, idx),
+        "_int4" => col_json::<Vec<Option<i32>>>(row, idx),
+        "_int8" => col_json::<Vec<Option<i64>>>(row, idx),
+        "_bool" => col_json::<Vec<Option<bool>>>(row, idx),
+        "_uuid" => row
+            .try_get::<_, Option<Vec<Option<uuid::Uuid>>>>(idx)
+            .ok()
+            .flatten()
+            .map(|items| {
+                serde_json::Value::Array(
+                    items
+                        .into_iter()
+                        .map(|item| {
+                            item.map(|u| serde_json::Value::String(u.to_string()))
+                                .unwrap_or(serde_json::Value::Null)
+                        })
+                        .collect(),
+                )
+            })
+            .unwrap_or(serde_json::Value::Null),
+        _ => match row.try_get::<_, Option<String>>(idx) {
+            Ok(Some(s)) => serde_json::Value::String(s),
+            Ok(None) => serde_json::Value::Null,
+            Err(_) => row
+                .try_get::<_, Option<PgFallback>>(idx)
+                .ok()
+                .flatten()
+                .map(|v| serde_json::Value::String(v.0))
+                .unwrap_or(serde_json::Value::Null),
+        },
     }
 }
 
@@ -284,13 +510,12 @@ pub(crate) async fn execute_sql_request(
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let start = std::time::Instant::now;
 
     // 逐条执行 AST 重序列化结果，确保执行语句与护栏检查完全一致。
     let mut last_result = SqlResult::default();
     for stmt in &asts {
         let stmt_sql = stmt.to_string();
-        last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain, start).await?;
+        last_result = execute_one(&client, stmt, &stmt_sql, opts.with_explain).await?;
         if last_result.error.is_some() {
             break;
         }
@@ -318,8 +543,8 @@ async fn execute_one(
     stmt: &sqlparser::ast::Statement,
     stmt_sql: &str,
     with_explain: bool,
-    start: impl Fn() -> std::time::Instant + Copy,
 ) -> Result<SqlResult, ApiError> {
+    let started = std::time::Instant::now();
     let statement_type = statement_type_name(stmt);
     let read_only = is_read_only(stmt);
     // 只有查询（SELECT/VALUES/WITH…）是表表达式，能加 EXPLAIN 前缀或包成子查询；
@@ -330,7 +555,7 @@ async fn execute_one(
         Ok(SqlResult {
             statement_type,
             error: Some(format_sql_error(error)),
-            elapsed_ms: start().elapsed().as_millis() as u64,
+            elapsed_ms: started.elapsed().as_millis() as u64,
             ..Default::default()
         })
     };
@@ -349,7 +574,7 @@ async fn execute_one(
         return Ok(SqlResult {
             statement_type,
             explain: Some(explain),
-            elapsed_ms: start().elapsed().as_millis() as u64,
+            elapsed_ms: started.elapsed().as_millis() as u64,
             ..Default::default()
         });
     }
@@ -384,7 +609,7 @@ async fn execute_one(
             rows: data,
             truncated,
             statement_type,
-            elapsed_ms: start().elapsed().as_millis() as u64,
+            elapsed_ms: started.elapsed().as_millis() as u64,
             ..Default::default()
         })
     } else {
@@ -395,7 +620,7 @@ async fn execute_one(
         Ok(SqlResult {
             affected_rows: affected,
             statement_type,
-            elapsed_ms: start().elapsed().as_millis() as u64,
+            elapsed_ms: started.elapsed().as_millis() as u64,
             ..Default::default()
         })
     }
@@ -520,6 +745,37 @@ mod tests {
                 true,
                 Expect::Forbidden("WHERE"),
             ),
+            (
+                "INSERT INTO logs WITH d AS (DELETE FROM posts RETURNING id) SELECT id FROM d",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            (
+                "CREATE TABLE t AS WITH d AS (DELETE FROM posts RETURNING id) SELECT id FROM d",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            (
+                "COPY (WITH d AS (DELETE FROM posts RETURNING id) SELECT id FROM d) TO STDOUT",
+                true,
+                Expect::Forbidden("WHERE"),
+            ),
+            ("DROP FUNCTION my_fn()", false, Expect::NeedsConfirm),
+            ("DROP FUNCTION my_fn()", true, Expect::Allowed),
+            ("DROP TRIGGER tg ON posts", false, Expect::NeedsConfirm),
+            ("DROP EXTENSION pg_trgm", false, Expect::NeedsConfirm),
+            (
+                "ALTER ROLE yggdrasil NOSUPERUSER",
+                false,
+                Expect::NeedsConfirm,
+            ),
+            ("ALTER VIEW v RENAME TO v2", false, Expect::NeedsConfirm),
+            (
+                "MERGE INTO posts p USING src s ON p.id = s.id WHEN MATCHED THEN DELETE",
+                false,
+                Expect::NeedsConfirm,
+            ),
+            ("COPY posts FROM '/tmp/x'", false, Expect::NeedsConfirm),
         ] {
             let result = check_guards(&parse(sql), confirm);
             match (result, expect) {
@@ -595,6 +851,38 @@ mod tests {
     }
 
     #[test]
+    fn pg_json_and_numeric_decoders_handle_binary_formats() {
+        use tokio_postgres::types::{FromSql, Type};
+
+        let json_val = PgJson::from_sql(&Type::JSON, br#"{"a":1,"b":"ok"}"#).unwrap();
+        assert_eq!(json_val.0, serde_json::json!({"a": 1, "b": "ok"}));
+        let jsonb_val = PgJson::from_sql(&Type::JSONB, b"\x01[1,true,null]").unwrap();
+        assert_eq!(jsonb_val.0, serde_json::json!([1, true, null]));
+        assert!(PgJson::from_sql(&Type::JSONB, b"\x02{}").is_err());
+
+        // -12345.67: ndigits=3, weight=1, sign=0x4000, dscale=2, digits=[1, 2345, 6700]
+        let mut raw = Vec::new();
+        for w in [3u16, 1u16, 0x4000u16, 2u16, 1u16, 2345u16, 6700u16] {
+            raw.extend_from_slice(&w.to_be_bytes());
+        }
+        assert_eq!(decode_pg_numeric(&raw).unwrap(), "-12345.67");
+
+        // 0.000005: ndigits=1, weight=-2, sign=0, dscale=6, digits=[500]
+        let mut small = Vec::new();
+        for w in [1u16, (-2i16) as u16, 0u16, 6u16, 500u16] {
+            small.extend_from_slice(&w.to_be_bytes());
+        }
+        assert_eq!(decode_pg_numeric(&small).unwrap(), "0.000005");
+
+        // NaN: ndigits=0, weight=0, sign=0xC000, dscale=0
+        let mut nan = Vec::new();
+        for w in [0u16, 0u16, 0xC000u16, 0u16] {
+            nan.extend_from_slice(&w.to_be_bytes());
+        }
+        assert_eq!(decode_pg_numeric(&nan).unwrap(), "NaN");
+    }
+
+    #[test]
     #[ignore = "requires DATABASE_URL"]
     fn sql_console_database_runs_show_and_explain_statements() {
         crate::db::TEST_DATABASE_RUNTIME.block_on(show_and_explain_impl());
@@ -607,15 +895,9 @@ mod tests {
             let client = &client;
             async move {
                 let stmt = parse(sql).remove(0);
-                execute_one(
-                    client,
-                    &stmt,
-                    &stmt.to_string(),
-                    with_explain,
-                    std::time::Instant::now,
-                )
-                .await
-                .unwrap()
+                execute_one(client, &stmt, &stmt.to_string(), with_explain)
+                    .await
+                    .unwrap()
             }
         };
 

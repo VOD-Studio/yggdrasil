@@ -42,9 +42,14 @@ pub struct ServerStatus {
     pub caches: Vec<CacheStat>,
 }
 
-/// 进程启动时刻（LazyLock），用于计算运行时间。
+/// 进程启动时刻（LazyLock），由 `startup::run` 显式预热以准确记录进程运行时长。
 static STARTED_AT: std::sync::LazyLock<std::time::Instant> =
     std::sync::LazyLock::new(std::time::Instant::now);
+
+/// 在服务启动入口初始化进程启动时刻，避免延迟到首次查询状态页才开始计时。
+pub(crate) fn mark_started() {
+    let _ = *STARTED_AT;
+}
 
 pub(crate) async fn load_server_status() -> Result<ServerStatus, ApiError> {
     let pool_status = DB_POOL.status();

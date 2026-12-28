@@ -1,10 +1,20 @@
 //! 管理员备份导入和下载 HTTP 处理器。
 
 use super::files::{
-    backup_partition_free_space, backup_path, has_valid_signature, is_valid_backup_filename,
-    publish_no_overwrite, read_first_line, BACKUP_DIR,
+    backup_partition_free_space, backup_path, is_valid_backup_filename, publish_no_overwrite,
+    read_backup_header, BACKUP_DIR,
 };
 use super::MULTIPART_FRAME_SLACK;
+use std::path::PathBuf;
+
+/// RAII 临时文件守卫：任何提前返回、超时或客户端断连取消都清理 `.import-*.tmp`。
+struct TempImportGuard(PathBuf);
+
+impl Drop for TempImportGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 
 /// 单文件默认上限，可由 BACKUP_IMPORT_MAX_MB 覆盖。
 const DEFAULT_IMPORT_MAX_MB: u64 = 512;
@@ -74,7 +84,7 @@ pub async fn import_backup(
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok());
     if let Some(cl) = content_length {
-        if cl > max_bytes + MULTIPART_FRAME_SLACK {
+        if cl > max_bytes.saturating_add(MULTIPART_FRAME_SLACK) {
             return Err(upload_error(
                 StatusCode::PAYLOAD_TOO_LARGE,
                 "文件超过导入上限",
@@ -146,6 +156,7 @@ pub async fn import_backup(
             ));
         }
     };
+    let _tmp_guard = TempImportGuard(tmp_path.clone());
     let mut written: u64 = 0;
     let stream_result: Result<(), (StatusCode, &'static str)> = loop {
         match field.chunk().await {
@@ -180,14 +191,15 @@ pub async fn import_backup(
     };
     drop(out);
     if let Err((status, msg)) = stream_result {
-        let _ = std::fs::remove_file(&tmp_path);
         return Err(upload_error(status, msg));
     }
 
-    // 7. 导入时即签名校验：非本系统文件拒收且不留盘。
-    let first_line = read_first_line(&tmp_path).unwrap_or_default();
-    if !has_valid_signature(&first_line) {
-        let _ = std::fs::remove_file(&tmp_path);
+    // 7. 导入时即签名校验：固定 4 KiB 窗口读取，防止无换行大文件耗尽内存。
+    let valid_signature = std::fs::File::open(&tmp_path)
+        .and_then(|mut file| read_backup_header(&mut file))
+        .map(|(valid, _)| valid)
+        .unwrap_or(false);
+    if !valid_signature {
         return Err(upload_error(
             StatusCode::BAD_REQUEST,
             "非本系统生成的备份文件，拒绝导入",

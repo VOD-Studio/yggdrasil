@@ -17,9 +17,26 @@ fn pg_command_with_db_config(
         )
     })?;
     let mut command = std::process::Command::new(program);
-    // pg_dump/psql 不读取 DATABASE_URL；移除继承的敏感环境变量，只保留
-    // 拆出的 PG* 连接参数，避免子进程环境再次暴露完整 URI。
-    command.env_remove("DATABASE_URL");
+    // pg_dump/psql 不读取 DATABASE_URL；先清除继承的 DATABASE_URL 与全部 PG*
+    // 环境变量，防止宿主残留变量覆盖未在 DATABASE_URL 中显式指定的字段。
+    for key in [
+        "DATABASE_URL",
+        "PGHOST",
+        "PGHOSTADDR",
+        "PGPORT",
+        "PGUSER",
+        "PGPASSWORD",
+        "PGDATABASE",
+        "PGOPTIONS",
+        "PGAPPNAME",
+        "PGSSLMODE",
+        "PGCONNECT_TIMEOUT",
+        "PGPASSFILE",
+        "PGSERVICE",
+        "PGSERVICEFILE",
+    ] {
+        command.env_remove(key);
+    }
 
     let hosts: Vec<String> = config
         .get_hosts()
@@ -134,5 +151,12 @@ mod tests {
             "{args:?}"
         );
         assert!(!args.iter().any(|arg| arg.contains("secret")), "{args:?}");
+        // 未在 URL 中设置的 PG* 变量必须显式 env_remove，不继承宿主环境。
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "PGSERVICE" && value.is_none()));
+        assert!(command
+            .get_envs()
+            .any(|(key, value)| key == "PGPASSFILE" && value.is_none()));
     }
 }
