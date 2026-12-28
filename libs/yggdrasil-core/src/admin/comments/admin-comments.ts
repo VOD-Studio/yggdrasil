@@ -1,7 +1,8 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { updateNavCount } from '../shared/admin-nav-count';
 
 interface ReplyResult {
@@ -104,13 +105,11 @@ async function load() {
   const params = new URLSearchParams({ page: String(page) });
   if (status) params.set('status', status);
   try {
-    const response = await fetch(`/admin/fragments/comments?${params}`, { signal: request.signal });
-    if (!response.ok || response.redirected) throw new Error('评论列表加载失败');
-    const fragment = document.createElement('template');
-    fragment.innerHTML = await response.text();
-    const next = fragment.content.querySelector<HTMLElement>('[data-comment-rows]');
-    if (!next) throw new Error('评论列表响应无效');
-    if (request.signal.aborted) return;
+    const next = await fetchHtmlFragment(
+      `/admin/fragments/comments?${params}`,
+      '[data-comment-rows]',
+      { signal: request.signal, errorMessage: '评论列表加载失败' },
+    );
     if (reply) {
       const row = next.querySelector<HTMLElement>(`[data-comment-id="${replyingTo}"]`);
       const trigger = row?.querySelector<HTMLButtonElement>('[data-comment-action="reply"]');

@@ -1,10 +1,10 @@
-import { assetUrl } from '@yggdrasil/shared';
-import type { pickAssets } from '../../shared/assets/notes-asset-picker';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { clearFriendWrite, rememberFriendWrite } from '../../shared/friends/friend-write-feedback';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { mountModal } from '../../shared/ui/modal';
+import { loadAssetPicker } from '../../shared/ui/runtime-assets';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 
 interface FriendValues {
   name: string;
@@ -39,7 +39,6 @@ let dragging: HTMLElement | null = null;
 let dropTarget: HTMLElement | null = null;
 let reordering = false;
 let picking = false;
-let pickerModule: Promise<typeof pickAssets> | undefined;
 let dismissDelete: (() => void) | undefined;
 let failedAvatar = '';
 let previewUrl = '';
@@ -141,15 +140,18 @@ for (const image of root.querySelectorAll<HTMLImageElement>('[data-friend-avatar
 }
 
 async function refresh() {
-  const response = await fetch('/admin/fragments/friends', { signal });
-  if (!response.ok || response.redirected) throw new Error('友链加载失败');
-  const markup = document.createElement('template');
-  markup.innerHTML = await response.text();
-  const node = markup.content.querySelector('[data-friend-list]');
-  if (signal.aborted || !node) return;
-  list().replaceWith(node);
-  if (selected !== null && !rows().some((row) => Number(row.dataset.friendId) === selected)) edit();
-  markSelected();
+  try {
+    const node = await fetchHtmlFragment('/admin/fragments/friends', '[data-friend-list]', {
+      signal,
+      errorMessage: '友链加载失败',
+    });
+    list().replaceWith(node);
+    if (selected !== null && !rows().some((row) => Number(row.dataset.friendId) === selected))
+      edit();
+    markSelected();
+  } catch (error) {
+    if (!signal.aborted) throw error;
+  }
 }
 
 function reportWriteError(action: string, error: unknown, receipt?: string) {
@@ -242,23 +244,13 @@ async function assets() {
   picking = true;
   const id = selected;
   try {
-    const url = assetUrl('/yggdrasil-core/yggdrasil-asset-picker.js');
-    pickerModule ??= import(/* @vite-ignore */ url).then(
-      (module: { pickAssets: typeof pickAssets }) => module.pickAssets,
-    );
-    const [item] = await (await pickerModule)(
-      form.parentElement!,
-      signal,
-      () => {},
-      '选择头像',
-      false,
-    );
+    const pick = await loadAssetPicker();
+    const [item] = await pick(form.parentElement!, signal, () => {}, '选择头像', false);
     if (!item || selected !== id || signal.aborted) return;
     avatar.value = item.src;
     failedAvatar = '';
     updateAvatar();
   } catch (error) {
-    pickerModule = undefined;
     if (!signal.aborted) showNoteToast(editorFailure('素材库加载失败', error), 'danger');
   } finally {
     picking = false;

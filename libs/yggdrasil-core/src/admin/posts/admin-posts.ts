@@ -1,8 +1,10 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { copyText } from '../../shared/ui/clipboard';
 import { mountModal } from '../../shared/ui/modal';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { updateNavCount } from '../shared/admin-nav-count';
@@ -132,14 +134,11 @@ async function load(restoreScroll?: number) {
   if (filters.tag) params.set('tag', filters.tag);
   if (filters.search_query) params.set('q', filters.search_query);
   try {
-    const url = `/admin/fragments/posts${trash ? '/trash' : ''}?${params}`;
-    const response = await fetch(url, { signal: request.signal });
-    if (!response.ok || response.redirected) throw new Error('服务暂时不可用');
-    const next = document.createElement('template');
-    next.innerHTML = await response.text();
-    const content = next.content.querySelector<HTMLElement>('[data-post-table]');
-    if (!content) throw new Error('列表响应无效');
-    if (request.signal.aborted) return;
+    const content = await fetchHtmlFragment(
+      `/admin/fragments/posts${trash ? '/trash' : ''}?${params}`,
+      '[data-post-table]',
+      { signal: request.signal },
+    );
     table.replaceWith(content);
     table = content;
     filters.page = Number(content.dataset.page);
@@ -555,10 +554,12 @@ root.addEventListener(
         break;
       case 'copy':
         if (row) {
-          const write = navigator.clipboard?.writeText(location.origin + row.dataset.postUrl);
-          const failed = () => showNoteToast('复制失败，请手动复制地址栏中的链接', 'danger');
-          if (write) void write.then(() => showNoteToast('已复制文章链接'), failed);
-          else failed();
+          void copyText(location.origin + row.dataset.postUrl, root).then((copied) => {
+            showNoteToast(
+              copied ? '已复制文章链接' : '复制失败，请手动复制地址栏中的链接',
+              copied ? 'success' : 'danger',
+            );
+          });
         }
         break;
       case 'rebuild':

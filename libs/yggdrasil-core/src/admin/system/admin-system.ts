@@ -1,3 +1,4 @@
+import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { bindSegmented } from '../../shared/ui/segmented';
 import { bindSelect, encodePathComponent } from '../shared/admin-controls';
 import { bindSystemBackup } from './admin-system-backup';
@@ -103,12 +104,9 @@ function bindStatus(tab: string, signal: AbortSignal, initial: boolean) {
     if (retry) retry.disabled = true;
     let next: HTMLElement;
     try {
-      const response = await fetch(`/admin/fragments/system/${tab}`, { signal });
-      if (!response.ok) throw new Error();
-      const result = document.createElement('template');
-      result.innerHTML = await response.text();
-      next = result.content.querySelector<HTMLElement>('[data-sys-status]')!;
-      if (!next) throw new Error();
+      next = await fetchHtmlFragment(`/admin/fragments/system/${tab}`, '[data-sys-status]', {
+        signal,
+      });
     } catch {
       const result = template(`error-${tab}`) as DocumentFragment;
       next = result.firstElementChild as HTMLElement;

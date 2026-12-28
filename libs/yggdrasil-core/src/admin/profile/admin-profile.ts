@@ -1,8 +1,8 @@
-import { assetUrl } from '@yggdrasil/shared';
-import type { pickAssets } from '../../shared/assets/notes-asset-picker';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure, uploadNoteEditorImage } from '../../shared/editor/notes-editor-transport';
+import { validateImageFile } from '../../shared/net/fragment';
+import { loadAssetPicker } from '../../shared/ui/runtime-assets';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 
 interface Profile {
   username: string;
@@ -37,7 +37,6 @@ function bindInfo(form: HTMLFormElement) {
   let uploading = false;
   let choosing = false;
   let failed = false;
-  let picker: Promise<typeof pickAssets> | undefined;
 
   function render() {
     const dirty =
@@ -125,11 +124,8 @@ function bindInfo(form: HTMLFormElement) {
       if (choosing) return;
       choosing = true;
       try {
-        const url = assetUrl('/yggdrasil-core/yggdrasil-asset-picker.js');
-        picker ??= import(/* @vite-ignore */ url).then(
-          (module: { pickAssets: typeof pickAssets }) => module.pickAssets,
-        );
-        const [selection] = await (await picker)(
+        const pick = await loadAssetPicker();
+        const [selection] = await pick(
           root,
           signal,
           (value) => {
@@ -142,7 +138,6 @@ function bindInfo(form: HTMLFormElement) {
         );
         if (selection && !signal.aborted) setAvatar(selection.src);
       } catch (error) {
-        picker = undefined;
         if (!signal.aborted) showNoteToast(editorFailure('素材库加载失败', error), 'danger');
       } finally {
         choosing = false;
@@ -156,12 +151,9 @@ function bindInfo(form: HTMLFormElement) {
       const upload = file.files?.[0];
       file.value = '';
       if (!upload || uploading) return;
-      if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(upload.type)) {
-        showNoteToast('不支持的文件类型（仅 JPEG / PNG / GIF / WebP）', 'danger');
-        return;
-      }
-      if (upload.size > 5 * 1024 * 1024) {
-        showNoteToast('大小超过 5MB 限制', 'danger');
+      const invalid = validateImageFile(upload);
+      if (invalid) {
+        showNoteToast(invalid, 'danger');
         return;
       }
       uploading = true;

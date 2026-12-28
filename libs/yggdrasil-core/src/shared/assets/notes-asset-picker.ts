@@ -1,5 +1,6 @@
 import { notesRpc } from '../editor/notes-editor-state';
 import { editorFailure, uploadNoteEditorImage } from '../editor/notes-editor-transport';
+import { validateImageFile } from '../net/fragment';
 import { mountModal } from '../ui/modal';
 
 export interface AssetSelection {
@@ -210,10 +211,9 @@ export function pickAssets(
     const upload = file.files?.[0];
     file.value = '';
     if (!upload || uploading) return;
-    if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(upload.type)) {
-      error = '上传失败：不支持的文件类型（仅 JPEG / PNG / GIF / WebP）';
-    } else if (upload.size > 5 * 1024 * 1024) {
-      error = '上传失败：大小超过 5MB 限制';
+    const invalid = validateImageFile(upload);
+    if (invalid) {
+      error = `上传失败：${invalid}`;
     } else {
       error = '';
       uploading = true;

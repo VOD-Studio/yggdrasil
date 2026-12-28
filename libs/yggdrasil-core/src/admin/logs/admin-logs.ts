@@ -1,6 +1,7 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindNumber, bindSelect } from '../shared/admin-controls';
 
 interface LogEntry {
@@ -169,15 +170,12 @@ function connect() {
   }
 }
 
-async function history(request: AbortSignal, cursor?: string) {
+function history(request: AbortSignal, cursor?: string) {
   const address = `/admin/fragments/logs?${filters()}${cursor ? `&before=${cursor}` : ''}`;
-  const response = await fetch(address, { signal: request });
-  if (!response.ok || response.redirected) throw new Error('历史日志加载失败');
-  const fragment = document.createElement('template');
-  fragment.innerHTML = await response.text();
-  const page = fragment.content.querySelector<HTMLElement>('[data-logs-rows]');
-  if (!page) throw new Error('历史日志响应无效');
-  return page;
+  return fetchHtmlFragment(address, '[data-logs-rows]', {
+    signal: request,
+    errorMessage: '历史日志加载失败',
+  });
 }
 
 async function load() {

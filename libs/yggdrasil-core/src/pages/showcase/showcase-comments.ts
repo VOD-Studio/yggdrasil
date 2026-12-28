@@ -1,5 +1,6 @@
 import { loadBrowserLibrary } from '../../shared/browser-library';
 import { relativeCommentTime } from '../../shared/comments/comment-storage';
+import { onVisible } from '../../shared/ui/runtime-assets';
 import type { Fixture } from './showcase-controls';
 
 const forms = '.comment-form';
@@ -261,15 +262,7 @@ export function bindShowcaseComments(
       { signal: life },
     );
     if (detail || form === reply) void load();
-    else {
-      const observer = new IntersectionObserver((entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
-        void load();
-      });
-      observer.observe(form);
-      life.addEventListener('abort', () => observer.disconnect(), { once: true });
-    }
+    else onVisible(form, life, () => void load());
   }
 
   content.addEventListener(

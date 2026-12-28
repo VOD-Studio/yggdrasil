@@ -8,6 +8,8 @@ import {
   saveAuthor,
   savePending,
 } from '../../shared/comments/comment-storage';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { ensureStyle } from '../../shared/ui/runtime-assets';
 import { avatar, type CommentDraft, mountCommentForm, type Viewer } from './article-comment-form';
 import { appendPendingComment, mountCommentStickerMotion } from './article-sticker-media';
 
@@ -53,17 +55,6 @@ declare global {
   interface Window {
     __initLightbox: (selectors: string | string[]) => void;
   }
-}
-
-function addStyles(url?: string) {
-  if (!url) return;
-  const href = new URL(url, location.href).href;
-  const links = document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]');
-  if ([...links].some((link) => link.href === href)) return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = url;
-  document.head.append(link);
 }
 
 export function initArticleComments(section: HTMLElement) {
@@ -203,13 +194,12 @@ export function initArticleComments(section: HTMLElement) {
       }
     }, 200);
     try {
-      const response = await fetch(`/api/article/comments/${post}`, { signal: request.signal });
-      if (!response.ok) throw new Error('读取评论失败');
-      const wrapper = document.createElement('template');
-      wrapper.innerHTML = await response.text();
-      if (request.signal.aborted || signal.aborted) return;
-      const body = wrapper.content.querySelector<HTMLTemplateElement>('[data-comment-response]');
-      if (!body) throw new Error('评论列表响应异常');
+      const body = await fetchHtmlFragment<HTMLTemplateElement>(
+        `/api/article/comments/${post}`,
+        '[data-comment-response]',
+        { signal: request.signal, allowRedirect: true, errorMessage: '读取评论失败' },
+      );
+      if (signal.aborted) return;
 
       const next = new Map<string, CommentRow>();
       for (const element of body.content.querySelectorAll<HTMLElement>('[data-comment-id]')) {
@@ -231,8 +221,8 @@ export function initArticleComments(section: HTMLElement) {
       approved = next;
       total = Number(body.dataset.count);
       removeApproved(new Set(pending.filter(({ id }) => approved.has(id)).map(({ id }) => id)));
-      addStyles(body.dataset.highlight);
-      addStyles(body.dataset.katex);
+      if (body.dataset.highlight) void ensureStyle(body.dataset.highlight);
+      if (body.dataset.katex) void ensureStyle(body.dataset.katex);
       renderList();
     } catch {
       if (!request.signal.aborted && !signal.aborted) {

@@ -1,4 +1,4 @@
-export {};
+import { fetchHtmlDocument } from '../../shared/net/fragment';
 
 const page = document.querySelector<HTMLElement>('.friends')!;
 
@@ -62,14 +62,14 @@ if (retry) {
     message.textContent = '网络或服务出了点问题，稍后再试一次。';
     loading.hidden = false;
     try {
-      const response = await fetch(retry.dataset.friendsRetry!);
-      if (!response.ok) throw new Error('友链加载失败');
-      const fragment = document.createElement('template');
-      fragment.innerHTML = await response.text();
-      const header = fragment.content.querySelector('.friends-header');
+      const content = await fetchHtmlDocument(retry.dataset.friendsRetry!, {
+        allowRedirect: true,
+        errorMessage: '友链加载失败',
+      });
+      const header = content.querySelector('.friends-header');
       if (!header) throw new Error('友链列表响应无效');
       page.querySelector('.friends-header')!.replaceWith(header);
-      error.replaceWith(fragment.content);
+      error.replaceWith(content);
       checkCachedAvatars();
     } catch {
       message.textContent = '这次仍未加载成功，稍后再试一次吧。';

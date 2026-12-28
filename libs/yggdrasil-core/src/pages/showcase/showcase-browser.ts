@@ -1,7 +1,7 @@
 import type { ThemeName } from '@yggdrasil/shared';
 import { type BrowserLibrary, loadBrowserLibrary } from '../../shared/browser-library';
-import { loadLightbox } from '../../shared/reading/lightbox-loader';
 import { initPostContent } from '../../shared/reading/post-content';
+import { initLightboxFor, onVisible } from '../../shared/ui/runtime-assets';
 
 const markdown =
   '# 一页正在生长的笔记\n\n选中这句话，可以试试加粗或链接。\n\n- 编辑正文\n- 切换 Markdown 源码\n\n> 图鉴里的修改只留在本页。';
@@ -155,15 +155,7 @@ export function bindBrowserPreview(
 
   signal.addEventListener('abort', () => cleanup?.(), { once: true });
   if (detail) void load();
-  else {
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      void load();
-    });
-    observer.observe(scope);
-    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
-  }
+  else onVisible(scope, signal, () => void load());
 }
 
 function bindTerminal(
@@ -227,12 +219,7 @@ export function bindShowcaseLightbox(selector: string, owner: HTMLElement, signa
   const selectorId = owner.dataset.previewOwner;
   const fullSelector = `[data-preview-owner="${selectorId}"] ${selector}`;
   if (selector === '.post-content') initPostContent(fullSelector);
-  void loadLightbox().then(
-    () => {
-      if (!signal.aborted) window.__initLightbox?.(fullSelector);
-    },
-    () => {},
-  );
+  initLightboxFor(fullSelector, signal);
   signal.addEventListener('abort', () => closeShowcaseLightbox(owner), { once: true });
   window.addEventListener('pagehide', () => closeShowcaseLightbox(owner), { signal });
 }

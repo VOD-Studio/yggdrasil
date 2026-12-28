@@ -1,3 +1,5 @@
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+
 const day = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
 const pad = (number: number) => String(number).padStart(2, '0');
 const date = () => {
@@ -51,33 +53,29 @@ document.addEventListener('click', async (event) => {
   const spinner = button.querySelector<HTMLTemplateElement>('template');
   if (spinner) button.append(spinner.content.cloneNode(true));
   try {
-    const response = await fetch('/admin/fragments/dashboard');
-    if (!response.ok || response.redirected) throw new Error('仪表盘加载失败');
-    const template = document.createElement('template');
-    template.innerHTML = await response.text();
-    const next = template.content.querySelector('[data-dashboard]');
-    if (next) {
-      const tiles = dashboard.querySelectorAll('.dash-tile');
-      for (const [index, tile] of [...next.querySelectorAll('.dash-tile')].entries()) {
-        if (tiles[index]?.querySelector('.skeleton')) tiles[index].replaceWith(tile);
-      }
-      const errors = dashboard.querySelector('.dash-tiles-error');
-      const remaining = next.querySelector('.dash-tiles-error');
-      if (errors && !remaining) errors.remove();
-      for (const panel of dashboard.querySelectorAll('section[aria-labelledby]')) {
-        if (panel.querySelector('[data-retry]')) {
-          const source = next.querySelector(
-            `section[aria-labelledby="${panel.getAttribute('aria-labelledby')}"]`,
-          );
-          if (source) panel.replaceWith(source);
-        }
-      }
-      const currentSummary = dashboard.querySelector('.admin-page-head p');
-      const newSummary = next.querySelector('.admin-page-head p');
-      if (currentSummary?.childNodes.length === 1 && newSummary)
-        currentSummary.replaceWith(newSummary);
-      date();
+    const next = await fetchHtmlFragment('/admin/fragments/dashboard', '[data-dashboard]', {
+      errorMessage: '仪表盘加载失败',
+    });
+    const tiles = dashboard.querySelectorAll('.dash-tile');
+    for (const [index, tile] of [...next.querySelectorAll('.dash-tile')].entries()) {
+      if (tiles[index]?.querySelector('.skeleton')) tiles[index].replaceWith(tile);
     }
+    const errors = dashboard.querySelector('.dash-tiles-error');
+    const remaining = next.querySelector('.dash-tiles-error');
+    if (errors && !remaining) errors.remove();
+    for (const panel of dashboard.querySelectorAll('section[aria-labelledby]')) {
+      if (panel.querySelector('[data-retry]')) {
+        const source = next.querySelector(
+          `section[aria-labelledby="${panel.getAttribute('aria-labelledby')}"]`,
+        );
+        if (source) panel.replaceWith(source);
+      }
+    }
+    const currentSummary = dashboard.querySelector('.admin-page-head p');
+    const newSummary = next.querySelector('.admin-page-head p');
+    if (currentSummary?.childNodes.length === 1 && newSummary)
+      currentSummary.replaceWith(newSummary);
+    date();
   } catch {
     // 保留当前各面板和重试入口。
   } finally {

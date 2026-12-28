@@ -1,4 +1,5 @@
-import { assetUrl } from '@yggdrasil/shared';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { ensureStyle, initLightboxFor, loadScript } from '../../shared/ui/runtime-assets';
 
 interface StreamFilter {
   query: string;
@@ -24,7 +25,6 @@ const query = form.querySelector<HTMLInputElement>('input')!;
 const base: StreamFilter = { query: '', kind: '', tag: '' };
 const lifetime = new AbortController();
 const { signal } = lifetime;
-const scripts = new Map<string, Promise<void>>();
 const buttonRequests = new WeakMap<HTMLButtonElement, AbortController>();
 const storageKey = 'yggNotesFilter';
 let rows = stream.querySelector<HTMLElement>('[data-notes-stream-rows]')!;
@@ -68,61 +68,23 @@ function relativeDays(root: HTMLElement) {
   }
 }
 
-function style(path: string) {
-  const url = new URL(assetUrl(path), location.href).href;
-  if (
-    [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some(
-      (link) => link.href === url,
-    )
-  )
-    return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = url;
-  document.head.append(link);
-}
-
-function script(path: string, ready: () => boolean) {
-  if (ready()) return Promise.resolve();
-  const running = scripts.get(path);
-  if (running) return running;
-  const loading = new Promise<void>((resolve, reject) => {
-    const url = new URL(assetUrl(path), location.href).href;
-    const previous = [...document.scripts].find((entry) => entry.src === url);
-    const element = previous ?? document.createElement('script');
-    element.onload = () => resolve();
-    element.onerror = () => {
-      element.remove();
-      scripts.delete(path);
-      reject(new Error('正文增强资源加载失败'));
-    };
-    if (!previous) {
-      element.src = url;
-      document.head.append(element);
-    }
-  });
-  scripts.set(path, loading);
-  return loading;
-}
-
 function enhance(root: HTMLElement) {
-  if (root.dataset.highlight === 'true' || root.querySelector('pre')) style('/highlight.css');
-  if (root.dataset.katex === 'true' || root.querySelector('.katex')) style('/katex/katex.min.css');
+  if (root.dataset.highlight === 'true' || root.querySelector('pre'))
+    void ensureStyle('/highlight.css');
+  if (root.dataset.katex === 'true' || root.querySelector('.katex'))
+    void ensureStyle('/katex/katex.min.css');
   const parts = root.querySelectorAll<HTMLElement>('.post-content');
   if (parts.length) {
-    style('/lightbox/lightbox.css');
-    void script('/yggdrasil-core/yggdrasil-enhance.js', () => Boolean(window.__initPostContent))
+    void loadScript('/yggdrasil-core/yggdrasil-enhance.js', () => Boolean(window.__initPostContent))
       .then(() => {
         for (const part of parts) if (part.isConnected) window.__initPostContent(part);
       })
       .catch(() => {});
-    void script('/lightbox/lightbox.js', () => Boolean(window.__initLightbox))
-      .then(() => window.__initLightbox('.notes-stream .post-content'))
-      .catch(() => {});
+    initLightboxFor('.notes-stream .post-content', signal);
   }
   if (root.querySelector('[data-runner-language]')) {
-    style('/runner.css');
-    void script('/yggdrasil-core/yggdrasil-article-runner.js', () =>
+    void ensureStyle('/runner.css');
+    void loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
       Boolean(window.__mountNativeRunners),
     )
       .then(() => {
@@ -196,13 +158,11 @@ async function load(filter: StreamFilter, number: number) {
       page: String(number),
     });
     if (filter.kind) params.set('kind', filter.kind);
-    const response = await fetch(`/api/notes/stream-html?${params}`, { signal: request.signal });
-    if (!response.ok) throw new Error('加载笔记失败');
-    const fragment = document.createElement('template');
-    fragment.innerHTML = await response.text();
-    const next = fragment.content.querySelector<HTMLElement>('[data-notes-stream-rows]');
-    if (!next) throw new Error('笔记列表响应无效');
-    if (request.signal.aborted) return;
+    const next = await fetchHtmlFragment(
+      `/api/notes/stream-html?${params}`,
+      '[data-notes-stream-rows]',
+      { signal: request.signal, allowRedirect: true, errorMessage: '加载笔记失败' },
+    );
     if (number === 1) {
       rendered = filter;
       if (sameFilter(filter, base))

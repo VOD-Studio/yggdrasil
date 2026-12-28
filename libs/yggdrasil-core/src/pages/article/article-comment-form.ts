@@ -4,6 +4,7 @@ import {
   commentJson,
   parseCommentJson,
 } from '../../shared/comments/comment-storage';
+import { onVisible } from '../../shared/ui/runtime-assets';
 import { mountStickerPicker } from './article-sticker-picker';
 
 export interface Viewer {
@@ -352,19 +353,8 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
     { signal },
   );
 
-  const observer = parent
-    ? undefined
-    : new IntersectionObserver(
-        (entries) => {
-          if (entries.some((entry) => entry.isIntersecting)) {
-            observer?.disconnect();
-            void load();
-          }
-        },
-        { rootMargin: '300px' },
-      );
-  observer?.observe(root);
   if (parent) void load();
+  else onVisible(root, signal, () => void load(), '300px');
   showNotice(draft.notice);
   setViewer(viewer);
 
@@ -373,7 +363,6 @@ export function mountCommentForm(root: HTMLElement, options: Options) {
     dispose() {
       draft.author = { name: name.value, email: email.value, url: url.value };
       lifetime.abort();
-      observer?.disconnect();
       editor?.destroy();
       editor = undefined;
     },

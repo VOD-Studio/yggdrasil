@@ -1,7 +1,7 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindNumber, bindSelect } from '../shared/admin-controls';
 import { backupTimeUtc, bindBackupTime, displayBackupTime } from './admin-settings-time';
 

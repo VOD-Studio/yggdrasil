@@ -1,8 +1,10 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { bindLeaveGuard } from '../../shared/navigation/leave-guard';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { mountModal } from '../../shared/ui/modal';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
 
 type BatchAction = keyof typeof batchLabels;
@@ -134,13 +136,14 @@ async function load(restoreScroll?: number) {
     if (filters[key]) params.set(key, filters[key]);
   }
   try {
-    const response = await fetch(`/admin/fragments/notes?${params}`, { signal: request.signal });
-    if (!response.ok || response.redirected) throw new Error('笔记列表加载失败');
-    const html = document.createElement('template');
-    html.innerHTML = await response.text();
-    const next = html.content.querySelector<HTMLElement>('[data-note-list-rows]');
-    if (!next) throw new Error('笔记列表加载失败');
-    if (request.signal.aborted) return;
+    const next = await fetchHtmlFragment(
+      `/admin/fragments/notes?${params}`,
+      '[data-note-list-rows]',
+      {
+        signal: request.signal,
+        errorMessage: '笔记列表加载失败',
+      },
+    );
     rows.replaceWith(next);
     rows = next;
     filters.page = Number(next.dataset.page) || filters.page;
@@ -508,45 +511,25 @@ function bindQuickNote() {
     },
     { signal },
   );
-  document.addEventListener(
-    'click',
-    (event) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.shiftKey ||
-        event.altKey
-      )
-        return;
-      if (!body.value && !busy) return;
-      const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
-      const route = link && new URL(link.href);
-      const newNote = (event.target as Element).closest('[data-note-list-action="new"]');
-      if (
-        !newNote &&
-        (!route ||
-          link.download ||
-          (link.target && link.target !== '_self') ||
-          route.origin !== location.origin ||
-          (route.pathname === location.pathname && route.search === location.search))
-      )
-        return;
+  bindLeaveGuard(
+    signal,
+    () => {
+      if (!body.value && !busy) return true;
       flush();
-      if (
-        !confirm('还有未保存内容，或保存 / 上传尚未完成。确定离开？本地恢复副本不等于保存成功。')
-      ) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        return;
-      }
-      leaving = true;
-      window.setTimeout(() => {
-        leaving = false;
-      }, 1000);
+      return confirm(
+        '还有未保存内容，或保存 / 上传尚未完成。确定离开？本地恢复副本不等于保存成功。',
+      );
     },
-    { capture: true, signal },
+    {
+      extraSelector: '[data-note-list-action="new"]',
+      onAllow() {
+        if (!body.value && !busy) return;
+        leaving = true;
+        window.setTimeout(() => {
+          leaving = false;
+        }, 1000);
+      },
+    },
   );
   window.addEventListener(
     'beforeunload',

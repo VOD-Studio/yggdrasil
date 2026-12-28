@@ -1,5 +1,7 @@
 /** 前台和后台笔记编辑器共用的保存、恢复与会话副本。 */
 
+import { formatActionError } from '../net/fragment';
+
 export type NoteKind = 'moment' | 'topic';
 export type NoteAction =
   | 'publish'
@@ -173,11 +175,7 @@ const messages = {
   restore: ['恢复失败', '已恢复为草稿'],
 } satisfies Record<NoteAction, [string, string]>;
 
-function failure(action: string, error: unknown) {
-  return error instanceof Error && error.message
-    ? `${action}：${error.message}`
-    : `${action}，请稍后再试`;
-}
+const failure = formatActionError;
 
 export class NotesEditorState {
   draft: NoteDraft;

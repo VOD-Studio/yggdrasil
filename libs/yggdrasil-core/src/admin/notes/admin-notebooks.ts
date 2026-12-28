@@ -1,7 +1,8 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { mountModal } from '../../shared/ui/modal';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { type NotebookEntry, openNotebookPicker } from './admin-notebook-picker';
 
 const root = document.querySelector<HTMLElement>('[data-admin-notebooks]')!;
@@ -23,15 +24,8 @@ function markSelection() {
     item.setAttribute('aria-pressed', String(Number(item.dataset.bookId) === selection));
 }
 
-async function fragment(url: string, selector: string, request: AbortController) {
-  const response = await fetch(url, { signal: request.signal, cache: 'no-store' });
-  if (!response.ok || response.redirected) throw new Error('服务暂时不可用');
-  const html = document.createElement('template');
-  html.innerHTML = await response.text();
-  const selected = html.content.querySelector<HTMLElement>(selector);
-  if (!selected) throw new Error('服务暂时不可用');
-  request.signal.throwIfAborted();
-  return selected;
+function fragment(url: string, selector: string, request: AbortController) {
+  return fetchHtmlFragment(url, selector, { signal: request.signal, cache: 'no-store' });
 }
 
 function beginRequest() {

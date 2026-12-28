@@ -1,6 +1,6 @@
 import type { pickAssets } from '../../shared/assets/notes-asset-picker';
 import { editorFailure, uploadNoteEditorImage } from '../../shared/editor/notes-editor-transport';
-import { loadLightbox } from '../../shared/reading/lightbox-loader';
+import { initLightboxFor } from '../../shared/ui/runtime-assets';
 
 export function bindWriteCover(
   root: HTMLElement,
@@ -57,17 +57,6 @@ export function bindWriteCover(
     for (const file of fileInputs) file.disabled = uploading;
   }
 
-  function initLightbox() {
-    if (window.__initLightbox) {
-      window.__initLightbox('.cover-preview');
-      return;
-    }
-    void loadLightbox().then(
-      () => window.__initLightbox?.('.cover-preview'),
-      () => {},
-    );
-  }
-
   function observeImage(element: HTMLImageElement) {
     const errorMessage = '封面图加载失败，请检查链接';
     element.addEventListener('load', render, { signal });
@@ -81,7 +70,7 @@ export function bindWriteCover(
       { signal },
     );
     if (element.complete && !element.naturalWidth) setError(errorMessage);
-    initLightbox();
+    initLightboxFor('.cover-preview', signal);
   }
 
   function set(valueAfter: string) {

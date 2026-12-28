@@ -1,3 +1,4 @@
+import { formatActionError } from '../net/fragment';
 import { notesRpc } from './notes-editor-state';
 
 interface ExecutionOptions {
@@ -12,11 +13,7 @@ interface Task {
   result?: { duration_ms: number; stdout: string; stderr: string } | null;
 }
 
-export function editorFailure(action: string, error: unknown) {
-  return error instanceof Error && error.message
-    ? `${action}：${error.message}`
-    : `${action}，请稍后再试`;
-}
+export const editorFailure = formatActionError;
 
 export async function uploadNoteEditorImage(
   path: '/api/notes/upload' | '/api/upload',

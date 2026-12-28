@@ -1,4 +1,4 @@
-export {};
+import { fetchHtmlDocument } from '../../shared/net/fragment';
 
 const page = document.querySelector<HTMLElement>('.archive[data-archive-fragment]')!;
 const toggle = page.querySelector<HTMLButtonElement>('.archive-tags-toggle');
@@ -73,12 +73,13 @@ function resetOlder() {
 async function fetchListing(signal: AbortSignal, pageNumber?: number): Promise<DocumentFragment> {
   const url = new URL(fragmentUrl, location.origin);
   if (pageNumber !== undefined) url.searchParams.set('page', String(pageNumber));
-  const response = await fetch(url, { signal });
-  if (!response.ok) throw new Error('文章列表加载失败');
-  const template = document.createElement('template');
-  template.innerHTML = await response.text();
-  if (!template.content.querySelector('[data-vt-list]')) throw new Error('文章列表响应无效');
-  return template.content;
+  const content = await fetchHtmlDocument(url, {
+    signal,
+    allowRedirect: true,
+    errorMessage: '文章列表加载失败',
+  });
+  if (!content.querySelector('[data-vt-list]')) throw new Error('文章列表响应无效');
+  return content;
 }
 
 async function retry(signal: AbortSignal) {

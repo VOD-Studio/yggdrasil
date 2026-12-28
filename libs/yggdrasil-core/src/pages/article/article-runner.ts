@@ -1,6 +1,7 @@
 import type { ThemeName } from '@yggdrasil/shared';
 import { loadBrowserLibrary } from '../../shared/browser-library';
 import { execute, type Phase, type RunOutcome } from '../../shared/reading/runner-transport';
+import { onVisible } from '../../shared/ui/runtime-assets';
 
 interface Editor {
   getValue(): string;
@@ -490,19 +491,10 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
     status.textContent = '示例';
     showOutput();
   }
-  const observer = new IntersectionObserver(
-    (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      activate();
-    },
-    { rootMargin: example ? '0px' : '0px 0px 100% 0px' },
-  );
-  observer.observe(editorHost);
+  onVisible(editorHost, signal, activate, example ? '0px' : '0px 0px 100% 0px');
 
   return () => {
     life.abort();
-    observer.disconnect();
     clearTimeout(copyTimer);
     editor?.destroy();
     terminal?.destroy();

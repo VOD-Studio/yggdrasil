@@ -1,4 +1,4 @@
-export {};
+import { fetchHtmlDocument } from '../../shared/net/fragment';
 
 const notebook = document.querySelector<HTMLElement>('[data-notebook]')!;
 const endpoint = `/api/notes/book/${notebook.dataset.notebook}`;
@@ -31,25 +31,25 @@ notebook.addEventListener('click', async (event) => {
       action === 'catalog'
         ? `catalog-html?entries_failed=${entriesFailed ?? 'false'}`
         : `entries-html?page=${page}`;
-    const response = await fetch(`${endpoint}/${path}`, { signal });
-    if (!response.ok) throw new Error('笔记本加载失败');
-    const fragment = document.createElement('template');
-    fragment.innerHTML = await response.text();
-    if (signal.aborted) return;
+    const content = await fetchHtmlDocument(`${endpoint}/${path}`, {
+      signal,
+      allowRedirect: true,
+      errorMessage: '笔记本加载失败',
+    });
 
     if (action === 'catalog') {
-      const catalog = fragment.content.querySelector<HTMLElement>('[data-notebook-catalog]');
+      const catalog = content.querySelector<HTMLElement>('[data-notebook-catalog]');
       if (!catalog) throw new Error('笔记本响应无效');
       document.title = catalog.dataset.title!;
       notebook.replaceChildren(catalog);
     } else if (action === 'listing') {
-      const listing = fragment.content.querySelector('[data-notebook-listing]');
+      const listing = content.querySelector('[data-notebook-listing]');
       if (!listing) throw new Error('笔记本目录响应无效');
       const start = listing.querySelector<HTMLTemplateElement>('[data-notebook-start]');
       if (start) notebook.querySelector('.notebook-header')?.append(start.content.cloneNode(true));
       notebook.querySelector('[data-notebook-listing]')!.replaceWith(listing);
     } else {
-      const rows = fragment.content.querySelector<HTMLTemplateElement>('[data-notebook-rows]');
+      const rows = content.querySelector<HTMLTemplateElement>('[data-notebook-rows]');
       const list = notebook.querySelector('.notebook-entries')!;
       if (!rows) throw new Error('笔记本条目响应无效');
       const arrived = rows.content.childElementCount;

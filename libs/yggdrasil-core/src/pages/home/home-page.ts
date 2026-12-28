@@ -1,4 +1,5 @@
 import { onPageActivate } from '../../shared/navigation/prerender';
+import { fetchHtmlDocument } from '../../shared/net/fragment';
 import { rememberHomeOrigin, takeHomeReturn } from './home-history';
 
 const home = document.querySelector<HTMLElement>('.home[data-home-page]')!;
@@ -82,20 +83,19 @@ if (retry) {
       const url = new URL(home.dataset.homeRetryUrl!, location.origin);
       url.searchParams.set('page', home.dataset.homePage!);
       if (home.dataset.homeOutline) url.searchParams.set('outline', home.dataset.homeOutline);
-      const response = await fetch(url, { signal: operation.signal });
-      if (!response.ok) throw new Error('文章列表加载失败');
-      const result = document.createElement('template');
-      result.innerHTML = await response.text();
-      if (!result.content.querySelector('#home-posts')) throw new Error('文章列表响应无效');
-      const updated = result.content.querySelector<HTMLTemplateElement>(
-        '[data-home-updated-status]',
-      );
+      const content = await fetchHtmlDocument(url, {
+        signal: operation.signal,
+        allowRedirect: true,
+        errorMessage: '文章列表加载失败',
+      });
+      if (!content.querySelector('#home-posts')) throw new Error('文章列表响应无效');
+      const updated = content.querySelector<HTMLTemplateElement>('[data-home-updated-status]');
       if (updated) {
         const status = home.querySelector('.home-status')!;
         status.insertBefore(updated.content, status.querySelector('[data-home-tag-separator]'));
         updated.remove();
       }
-      home.querySelector('#home-posts')!.replaceWith(result.content);
+      home.querySelector('#home-posts')!.replaceWith(content);
     } catch {
       if (!operation.signal.aborted) message.textContent = '这次仍未加载成功，稍后再试一次吧。';
     } finally {

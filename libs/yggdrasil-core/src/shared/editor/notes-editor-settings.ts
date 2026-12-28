@@ -1,5 +1,7 @@
-import { assetUrl } from '@yggdrasil/shared';
+import { formatActionError } from '../net/fragment';
 import { mountModal } from '../ui/modal';
+import { ensureStyle } from '../ui/runtime-assets';
+import { showToast } from '../ui/toast';
 import {
   type NoteAction,
   type NotesEditorState,
@@ -26,20 +28,6 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: strin
   return value;
 }
 
-function appendStyle(path: string) {
-  const href = new URL(assetUrl(path), location.href).href;
-  if (
-    [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some(
-      (link) => link.href === href,
-    )
-  )
-    return;
-  const link = element('link', '');
-  link.rel = 'stylesheet';
-  link.href = href;
-  document.head.append(link);
-}
-
 function previewTitle(note: SavedNote) {
   return note.title.trim()
     ? note.title
@@ -47,21 +35,7 @@ function previewTitle(note: SavedNote) {
         (note.kind === 'topic' ? '主题笔记' : '随记');
 }
 
-export function showNoteToast(message: string, tone: 'info' | 'success' | 'danger' = 'success') {
-  const target = document.querySelector('[data-note-toasts]')!;
-  const template = document.querySelector<HTMLTemplateElement>(`[data-note-toast="${tone}"]`)!;
-  const node = template.content.firstElementChild!.cloneNode(true) as HTMLElement;
-  node.querySelector('.toast-message')!.textContent = message;
-  target.append(node);
-  while (target.children.length > 3) target.firstElementChild?.remove();
-  const dismiss = () => {
-    if (node.dataset.leaving) return;
-    node.dataset.leaving = 'true';
-    window.setTimeout(() => node.remove(), 180);
-  };
-  node.querySelector('button')!.addEventListener('click', dismiss);
-  window.setTimeout(dismiss, tone === 'danger' ? 6000 : 3600);
-}
+export const showNoteToast = showToast;
 
 export function mountNoteSettings(
   target: HTMLElement,
@@ -206,10 +180,7 @@ export function mountNoteSettings(
       if (signal.aborted || historyKey !== key) return;
       hint.hidden = false;
       hint.setAttribute('role', 'alert');
-      hint.textContent =
-        error instanceof Error && error.message
-          ? `历史版本加载失败：${error.message}`
-          : '历史版本加载失败，请稍后再试';
+      hint.textContent = formatActionError('历史版本加载失败', error);
     }
   }
 
@@ -228,8 +199,8 @@ export function mountNoteSettings(
       const note = await notesRpc<SavedNote>('get_owned_note', { id, version }, request.signal);
       if (request.signal.aborted || !preview.open) return;
       const html = note.content_html;
-      if (/<pre[ >]/.test(html)) appendStyle('/highlight.css');
-      if (html.includes('class="katex')) appendStyle('/katex/katex.min.css');
+      if (/<pre[ >]/.test(html)) void ensureStyle('/highlight.css');
+      if (html.includes('class="katex')) void ensureStyle('/katex/katex.min.css');
       previewMessage.hidden = true;
       const heading = element('h3', 'note-history-dialog-title', previewTitle(note));
       if (html.trim()) {
@@ -242,10 +213,7 @@ export function mountNoteSettings(
     } catch (error) {
       if (request.signal.aborted || !preview.open) return;
       previewMessage.setAttribute('role', 'alert');
-      previewMessage.textContent =
-        error instanceof Error && error.message
-          ? `版本预览加载失败：${error.message}`
-          : '版本预览加载失败，请稍后再试';
+      previewMessage.textContent = formatActionError('版本预览加载失败', error);
       previewRetry.hidden = false;
     }
   }

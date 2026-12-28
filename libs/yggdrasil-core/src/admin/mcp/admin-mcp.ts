@@ -1,8 +1,11 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { copyText } from '../../shared/ui/clipboard';
 import { mountModal } from '../../shared/ui/modal';
+import { ensureStyle } from '../../shared/ui/runtime-assets';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 
@@ -97,13 +100,9 @@ async function refresh() {
   const request = new AbortController();
   refreshing = request;
   try {
-    const result = await fetch('/admin/fragments/mcp', { signal: request.signal });
-    if (!result.ok || result.redirected) throw new Error('服务暂时不可用');
-    const inert = document.createElement('template');
-    inert.innerHTML = await result.text();
-    const next = inert.content.querySelector<HTMLElement>('[data-mcp-list]');
-    if (!next) throw new Error('令牌列表响应无效');
-    if (request.signal.aborted) return;
+    const next = await fetchHtmlFragment('/admin/fragments/mcp', '[data-mcp-list]', {
+      signal: request.signal,
+    });
     menuClose?.();
     list.replaceWith(next);
     list = next;
@@ -125,16 +124,6 @@ async function configs(id: string, request: AbortSignal): Promise<Configs | null
   return result.json();
 }
 
-async function writeClipboard(text: string) {
-  try {
-    if (!navigator.clipboard) return false;
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 async function copyPrompt(button: HTMLButtonElement) {
   if (!chosen || copying) return;
   const label = button.querySelector<HTMLElement>('[data-mcp-copy-label]')!;
@@ -149,7 +138,7 @@ async function copyPrompt(button: HTMLButtonElement) {
       showNoteToast('这个令牌已失效，请换一个或新建', 'danger');
       return;
     }
-    if (!(await writeClipboard(config.agent_prompt))) {
+    if (!(await copyText(config.agent_prompt, root))) {
       showNoteToast('浏览器拒绝了剪贴板写入，请在令牌的接入配置里手动复制', 'danger');
       return;
     }
@@ -337,15 +326,6 @@ function edit(summary?: TokenSummary) {
   if (creating) name.focus();
 }
 
-function highlightStyles() {
-  if (document.getElementById('ygg-highlight-css')) return;
-  const link = document.createElement('link');
-  link.id = 'ygg-highlight-css';
-  link.rel = 'stylesheet';
-  link.href = root.dataset.mcpHighlight!;
-  document.head.append(link);
-}
-
 function splitTitle(title: string) {
   const index = title.indexOf('（');
   return index < 0
@@ -360,7 +340,7 @@ function splitTitle(title: string) {
 }
 
 async function copyFlash(text: string, label: string) {
-  if (await writeClipboard(text)) showNoteToast(`已复制${label}`);
+  if (await copyText(text, root)) showNoteToast(`已复制${label}`);
   else showNoteToast('复制失败，请手动选中复制', 'danger');
 }
 
@@ -403,7 +383,7 @@ function showToken(summary: TokenSummary, token: string, created: boolean, initi
   function ready(value: Configs) {
     if (request.aborted) return;
     data = value;
-    highlightStyles();
+    void ensureStyle(root.dataset.mcpHighlight!);
     const buttons = value.snippets.map((snippet, index) => {
       const button = document.createElement('button');
       button.type = 'button';

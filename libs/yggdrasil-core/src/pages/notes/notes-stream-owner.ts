@@ -1,7 +1,8 @@
 import { assetUrl } from '@yggdrasil/shared';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { type NoteDraft, notesRpc, type SavedNote } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import type { mountInlineNoteEditor } from './notes-inline-editor';
 
 const page = document.querySelector<HTMLElement>('[data-notes-stream-page]')!;
@@ -114,17 +115,14 @@ async function place(note: SavedNote) {
     return;
 
   try {
-    const response = await fetch(
+    const day = await fetchHtmlFragment(
       `/api/notes/${note.id}/stream-card-html?${new URLSearchParams({ tag: currentFilter.tag })}`,
-      { signal },
+      '[data-note-day]',
+      { signal, allowRedirect: true, errorMessage: '没能加载已发布的笔记' },
     );
-    if (!response.ok) throw new Error('没能加载已发布的笔记');
-    const markup = document.createElement('template');
-    markup.innerHTML = await response.text();
-    if (signal.aborted || stream.filter() !== currentFilter) return;
-    const day = markup.content.querySelector<HTMLElement>('[data-note-day]');
-    const card = day?.querySelector<HTMLElement>('article');
-    if (!day || !card) throw new Error('没能加载已发布的笔记');
+    if (stream.filter() !== currentFilter) return;
+    const card = day.querySelector<HTMLElement>('article');
+    if (!card) throw new Error('没能加载已发布的笔记');
     const rows = page.querySelector('[data-notes-stream-rows]')!;
     if (original?.isConnected) {
       const clock = original.querySelector('.note-moment-time');

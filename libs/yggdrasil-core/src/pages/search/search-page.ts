@@ -1,3 +1,4 @@
+import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { bindSegmented } from '../../shared/ui/segmented';
 
 type Order = 'relevance' | 'latest';
@@ -108,13 +109,12 @@ async function load(query: string) {
   try {
     const url = new URL(fragmentUrl, location.origin);
     if (query) url.searchParams.set('q', query);
-    const response = await fetch(url, { signal: operation.signal });
-    if (!response.ok) throw new Error('搜索请求失败');
-    const wrapper = document.createElement('template');
-    wrapper.innerHTML = await response.text();
+    const result = await fetchHtmlFragment<HTMLTemplateElement>(url, '[data-search-response]', {
+      signal: operation.signal,
+      allowRedirect: true,
+      errorMessage: '搜索请求失败',
+    });
     if (request !== operation) return;
-    const result = wrapper.content.querySelector<HTMLTemplateElement>('[data-search-response]');
-    if (!result) throw new Error('搜索结果响应无效');
     if (!query) suggestions = result.innerHTML;
     status.textContent = result.dataset.status ?? '';
     content.replaceChildren(result.content);

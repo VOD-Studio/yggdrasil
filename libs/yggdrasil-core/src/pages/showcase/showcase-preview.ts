@@ -1,6 +1,7 @@
 import { bindSqlRows } from '../../admin/system/admin-system-sql';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { disposeTocSidebar, initTocSidebar } from '../../shared/reading/toc-sidebar';
+import { onVisible } from '../../shared/ui/runtime-assets';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { mountRunner } from '../article/article-runner';
 import { bindShowcasePicker, bindShowcaseUpload } from './showcase-assets';
 import {
@@ -89,16 +90,12 @@ export function bindShowcasePreview(
     const stub = content.querySelector<HTMLElement>('.showcase-comment-loading');
     if (!stub) bindShowcaseComments(root, slug, detail, fixture, signal);
     else {
-      const observer = new IntersectionObserver((entries) => {
-        if (!entries.some((entry) => entry.isIntersecting)) return;
-        observer.disconnect();
+      onVisible(stub, signal, () => {
         const ready = fixture('card-ready');
-        if (!ready || signal.aborted) return;
+        if (!ready) return;
         stub.replaceWith(ready);
         bindShowcaseComments(root, slug, detail, fixture, signal);
       });
-      observer.observe(stub);
-      signal.addEventListener('abort', () => observer.disconnect(), { once: true });
     }
   } else if (overlays.includes(slug)) {
     bindShowcaseOverlay(content, slug, fixture, signal);
@@ -179,14 +176,6 @@ function bindRunner(content: HTMLElement, fixture: Fixture, detail: boolean, sig
 
   if (tabs) bindDemoTabs(tabs, signal, (index) => render(index === 1));
   if (detail) render(false);
-  else {
-    const observer = new IntersectionObserver((entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
-      observer.disconnect();
-      render(false);
-    });
-    observer.observe(root);
-    signal.addEventListener('abort', () => observer.disconnect(), { once: true });
-  }
+  else onVisible(root, signal, () => render(false));
   signal.addEventListener('abort', () => dispose?.(), { once: true });
 }

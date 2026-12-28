@@ -1,6 +1,6 @@
 import { pickAssets } from '../../shared/assets/notes-asset-picker';
 import { noteComposer } from '../../shared/editor/notes-composer';
-import { mountNoteSettings, showNoteToast } from '../../shared/editor/notes-editor-settings';
+import { mountNoteSettings } from '../../shared/editor/notes-editor-settings';
 import {
   type NoteDraft,
   type NoteKind,
@@ -9,6 +9,7 @@ import {
 } from '../../shared/editor/notes-editor-state';
 import type { runEditorCode } from '../../shared/editor/notes-editor-transport';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 
 type Variant = 'document' | 'moment' | 'compose';
 

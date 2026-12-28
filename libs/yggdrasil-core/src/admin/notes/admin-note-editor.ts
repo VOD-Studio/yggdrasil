@@ -1,15 +1,17 @@
-import { assetUrl } from '@yggdrasil/shared';
-import type { pickAssets } from '../../shared/assets/notes-asset-picker';
 import { loadBrowserLibrary } from '../../shared/browser-library';
 import { noteComposer } from '../../shared/editor/notes-composer';
-import { mountNoteSettings, showNoteToast } from '../../shared/editor/notes-editor-settings';
+import { mountNoteSettings } from '../../shared/editor/notes-editor-settings';
 import {
   type NoteKind,
   NotesEditorState,
   type SavedNote,
 } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { bindLeaveGuard } from '../../shared/navigation/leave-guard';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { ensureStyle, loadAssetPicker, loadScript } from '../../shared/ui/runtime-assets';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 
 type SettingsSeed = NonNullable<Parameters<typeof mountNoteSettings>[4]>;
 interface Initial extends Omit<SettingsSeed, 'version'> {
@@ -24,7 +26,6 @@ declare global {
 }
 
 const frame = document.querySelector<HTMLElement>('[data-note-edit-frame]')!;
-const scripts = new Map<string, Promise<void>>();
 mountFrame();
 
 function mountFrame() {
@@ -51,53 +52,21 @@ function mountFrame() {
   });
 }
 
-function style(path: string) {
-  const href = new URL(assetUrl(path), location.href).href;
-  if (
-    [...document.querySelectorAll<HTMLLinkElement>('link[rel=stylesheet]')].some(
-      (link) => link.href === href,
-    )
-  )
-    return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = href;
-  document.head.append(link);
-}
-
-function script(path: string) {
-  const existing = scripts.get(path);
-  if (existing) return existing;
-  const loading = new Promise<void>((resolve, reject) => {
-    const node = document.createElement('script');
-    node.src = assetUrl(path);
-    node.onload = () => resolve();
-    node.onerror = () => {
-      node.remove();
-      scripts.delete(path);
-      reject(new Error('增强脚本加载失败'));
-    };
-    document.head.append(node);
-  });
-  scripts.set(path, loading);
-  return loading;
-}
-
 async function enhancePreview(preview: HTMLElement) {
-  if (preview.dataset.highlight === 'true') style('/highlight.css');
-  if (preview.dataset.katex === 'true') style('/katex/katex.min.css');
-  style('/lightbox/lightbox.css');
+  if (preview.dataset.highlight === 'true') void ensureStyle('/highlight.css');
+  if (preview.dataset.katex === 'true') void ensureStyle('/katex/katex.min.css');
+  void ensureStyle('/lightbox/lightbox.css');
   if (preview.dataset.runnable === 'true') {
     window.__loadBrowserLibrary = loadBrowserLibrary;
-    void script('/yggdrasil-core/yggdrasil-article-runner.js')
+    void loadScript('/yggdrasil-core/yggdrasil-article-runner.js')
       .then(() => {
         if (preview.isConnected) window.__mountNativeRunners?.(preview);
       })
       .catch(() => {});
   }
   await Promise.allSettled([
-    script('/yggdrasil-core/yggdrasil-enhance.js'),
-    script('/lightbox/lightbox.js'),
+    loadScript('/yggdrasil-core/yggdrasil-enhance.js'),
+    loadScript('/lightbox/lightbox.js'),
   ]);
   if (!preview.isConnected) return;
   const selector = '#note-content .post-content';
@@ -129,7 +98,6 @@ function mountEditor(root: HTMLElement) {
   let rawTags = initial.note?.tags.join(', ') ?? '';
   let epoch = 0;
   let previewLoading = false;
-  let picker: Promise<typeof pickAssets> | undefined;
 
   const state = new NotesEditorState(
     initial.owner,
@@ -139,25 +107,9 @@ function mountEditor(root: HTMLElement) {
     render,
     showNoteToast,
   );
-  const composer = noteComposer(
-    editorWrap,
-    state,
-    signal,
-    () => {
-      if (!picker) {
-        const url = assetUrl('/yggdrasil-core/yggdrasil-asset-picker.js');
-        picker = import(/* @vite-ignore */ url).then(
-          (mod: { pickAssets: typeof pickAssets }) => mod.pickAssets,
-          (err: unknown) => {
-            picker = undefined;
-            throw err;
-          },
-        );
-      }
-      return picker;
-    },
-    { pickerFailure: (message) => showNoteToast(message, 'danger') },
-  );
+  const composer = noteComposer(editorWrap, state, signal, loadAssetPicker, {
+    pickerFailure: (message) => showNoteToast(message, 'danger'),
+  });
 
   const frozen = () => Boolean(state.recovery || state.saved?.deleted_at);
   const locked = () => state.busy || frozen();
@@ -273,15 +225,11 @@ function mountEditor(root: HTMLElement) {
     previewLoading = true;
     render();
     try {
-      const response = await fetch(`/admin/fragments/notes/edit/${state.saved.id}/preview`, {
-        signal,
-      });
-      if (!response.ok || response.redirected) throw new Error('服务暂时不可用');
-      const html = document.createElement('template');
-      html.innerHTML = await response.text();
-      if (signal.aborted) return;
-      const preview = html.content.querySelector<HTMLElement>('[data-note-preview]');
-      if (!preview) throw new Error('找不到这条笔记');
+      const preview = await fetchHtmlFragment(
+        `/admin/fragments/notes/edit/${state.saved.id}/preview`,
+        '[data-note-preview]',
+        { signal, errorMessage: '找不到这条笔记' },
+      );
       editor.hidden = true;
       composer.unmount();
       previewSlot.replaceChildren(preview);
@@ -349,32 +297,7 @@ function mountEditor(root: HTMLElement) {
     },
     { signal },
   );
-  document.addEventListener(
-    'click',
-    (event) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.shiftKey
-      )
-        return;
-      const link = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
-      if (!link || link.download || (link.target && link.target !== '_self')) return;
-      const url = new URL(link.href);
-      if (
-        url.origin !== location.origin ||
-        (url.pathname === location.pathname && url.search === location.search)
-      )
-        return;
-      if (state.confirmLeaving()) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    },
-    { capture: true, signal },
-  );
+  bindLeaveGuard(signal, () => state.confirmLeaving());
 
   window.addEventListener(
     'pagehide',

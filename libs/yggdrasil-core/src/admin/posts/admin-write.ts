@@ -1,13 +1,13 @@
-import { assetUrl } from '@yggdrasil/shared';
-import type { pickAssets } from '../../shared/assets/notes-asset-picker';
 import { loadBrowserLibrary } from '../../shared/browser-library';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import {
   editorFailure,
   runEditorCode,
   uploadNoteEditorImage,
 } from '../../shared/editor/notes-editor-transport';
+import { bindLeaveGuard } from '../../shared/navigation/leave-guard';
+import { loadAssetPicker } from '../../shared/ui/runtime-assets';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { bindWriteCover } from './admin-write-cover';
 
@@ -130,27 +130,12 @@ function mountWriter(root: HTMLElement) {
   let recovery: Draft | undefined;
   let failed: { message: string; status: Status } | undefined;
   let editor: Editor | undefined;
-  let assetPicker: Promise<typeof pickAssets> | undefined;
   let menuClose: ((restore?: boolean) => void) | undefined;
   let previousTags: string | undefined;
   let previousLength = -1;
   let previousContent: string | undefined;
 
-  const picker = () => {
-    if (!assetPicker) {
-      const url = assetUrl('/yggdrasil-core/yggdrasil-asset-picker.js');
-      assetPicker = import(/* @vite-ignore */ url).then(
-        (mod: { pickAssets: typeof pickAssets }) => mod.pickAssets,
-        (error: unknown) => {
-          assetPicker = undefined;
-          throw error;
-        },
-      );
-    }
-    return assetPicker;
-  };
-
-  const cover = bindWriteCover(root, signal, picker, (value) => {
+  const cover = bindWriteCover(root, signal, loadAssetPicker, (value) => {
     draft.cover_image = value;
     changed();
   });
@@ -301,7 +286,7 @@ function mountWriter(root: HTMLElement) {
     if (pickerActive || !editor) return;
     pickerActive = true;
     try {
-      const open = await picker();
+      const open = await loadAssetPicker();
       const picks = await open(
         root,
         signal,
@@ -660,38 +645,14 @@ function mountWriter(root: HTMLElement) {
     },
     { signal },
   );
-  document.addEventListener(
-    'click',
-    (event) => {
-      if (
-        event.defaultPrevented ||
-        event.button !== 0 ||
-        event.ctrlKey ||
-        event.metaKey ||
-        event.altKey ||
-        event.shiftKey
-      )
-        return;
-      const anchor = (event.target as Element).closest<HTMLAnchorElement>('a[href]');
-      if (!anchor || anchor.download || (anchor.target && anchor.target !== '_self')) return;
-      const url = new URL(anchor.href);
-      if (
-        url.origin !== location.origin ||
-        (url.pathname === location.pathname && url.search === location.search)
-      )
-        return;
-      if (!allowLeave()) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        return;
-      }
+  bindLeaveGuard(signal, allowLeave, {
+    onAllow() {
       permitLeave = true;
       window.setTimeout(() => {
         permitLeave = false;
       }, 1000);
     },
-    { capture: true, signal },
-  );
+  });
   window.addEventListener(
     'beforeunload',
     (event) => {

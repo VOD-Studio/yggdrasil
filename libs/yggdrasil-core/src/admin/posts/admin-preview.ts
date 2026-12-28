@@ -1,9 +1,10 @@
-import { assetUrl } from '@yggdrasil/shared';
 import { loadBrowserLibrary } from '../../shared/browser-library';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { ensureStyle, loadScript } from '../../shared/ui/runtime-assets';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 
 window.__loadBrowserLibrary = loadBrowserLibrary;
 
@@ -14,31 +15,14 @@ let width = 'desktop';
 let viewportControls: AbortController | undefined;
 let publishing = false;
 
-function enableStyles(scope: HTMLElement) {
-  const styles = [
-    ['.md-content pre code', '/highlight.css'],
-    ['.katex', '/katex/katex.min.css'],
-  ] as const;
-  for (const [selector, path] of styles) {
-    if (!scope.querySelector(selector) || document.querySelector(`link[href^="${path}"]`)) continue;
-    const link = document.createElement('link');
-    link.rel = 'stylesheet';
-    link.href = assetUrl(path);
-    document.head.append(link);
-  }
-}
-
 function enhance(scope: HTMLElement) {
-  enableStyles(scope);
+  if (scope.querySelector('.md-content pre code')) void ensureStyle('/highlight.css');
+  if (scope.querySelector('.katex')) void ensureStyle('/katex/katex.min.css');
   window.__initPostContent?.('article.post-single .post-content');
   window.__initTocSidebar?.();
   if (scope.querySelector('.runner[data-runner-source]')) {
     if (window.__mountNativeRunners) window.__mountNativeRunners(scope);
-    else {
-      const script = document.createElement('script');
-      script.src = assetUrl('/yggdrasil-core/yggdrasil-article-runner.js');
-      document.head.append(script);
-    }
+    else void loadScript('/yggdrasil-core/yggdrasil-article-runner.js').catch(() => {});
   }
 }
 
@@ -74,14 +58,11 @@ function replace(scope: HTMLElement, next: HTMLElement) {
 }
 
 async function refresh(scope: HTMLElement) {
-  const result = await fetch(scope.dataset.previewSource!, { signal });
-  if (!result.ok || result.redirected) throw new Error('文章预览加载失败');
-  const page = document.createElement('template');
-  page.innerHTML = await result.text();
-  const next = page.content.querySelector<HTMLElement>(
+  const next = await fetchHtmlFragment(
+    scope.dataset.previewSource!,
     '[data-preview-source], [data-preview-missing]',
+    { signal, errorMessage: '文章预览加载失败' },
   );
-  if (!next) throw new Error('文章预览响应无效');
   replace(scope, next);
 }
 

@@ -1,4 +1,5 @@
 import { uploadNoteEditorImage } from '../../shared/editor/notes-editor-transport';
+import { validateImageFile } from '../../shared/net/fragment';
 import { mountModal } from '../../shared/ui/modal';
 
 type State = 'queued' | 'uploading' | 'done' | 'failed';
@@ -15,9 +16,6 @@ interface Batch {
   remaining: number;
   uploaded: boolean;
 }
-
-const MAX_BYTES = 5 * 1024 * 1024;
-const MIME = new Set(['image/jpeg', 'image/png', 'image/gif', 'image/webp']);
 
 export function formatAssetBytes(bytes: number) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
@@ -139,11 +137,7 @@ export function assetUploader(root: HTMLElement, lifetime: AbortSignal, refreshe
   function enqueue(files: FileList | null | undefined) {
     const batch: Batch = { remaining: 0, uploaded: false };
     for (const file of Array.from(files ?? [])) {
-      const error = !MIME.has(file.type)
-        ? '不支持的文件类型（仅 JPEG / PNG / GIF / WebP）'
-        : file.size > MAX_BYTES
-          ? '大小超过 5MB 限制'
-          : '';
+      const error = validateImageFile(file) ?? '';
       const item: Item = {
         id: ++next,
         name: file.name,

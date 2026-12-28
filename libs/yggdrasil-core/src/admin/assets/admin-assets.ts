@@ -1,9 +1,11 @@
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
-import { loadLightbox } from '../../shared/reading/lightbox-loader';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { copyText } from '../../shared/ui/clipboard';
 import { mountModal } from '../../shared/ui/modal';
+import { initLightboxFor } from '../../shared/ui/runtime-assets';
 import { bindSegmented } from '../../shared/ui/segmented';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
 import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { updateNavCount } from '../shared/admin-nav-count';
@@ -108,17 +110,6 @@ function listStats(next: HTMLElement) {
   tabControl.measure();
 }
 
-function bindLightbox() {
-  if (window.__initLightbox) {
-    window.__initLightbox('.assets-lightbox');
-    return;
-  }
-  void loadLightbox().then(
-    () => window.__initLightbox?.('.assets-lightbox'),
-    () => {},
-  );
-}
-
 function showDetail(next: HTMLElement) {
   const current = slot.querySelector<HTMLElement>('[data-asset-detail]');
   if (
@@ -132,7 +123,7 @@ function showDetail(next: HTMLElement) {
   slot.replaceChildren(next);
   slot.hidden = false;
   root.dataset.detail = 'true';
-  bindLightbox();
+  initLightboxFor('.assets-lightbox', signal);
 }
 
 function hideDetail() {
@@ -145,15 +136,8 @@ function hideDetail() {
   mark();
 }
 
-async function htmlPart(url: string, selector: string, request: AbortController) {
-  const response = await fetch(url, { signal: request.signal, cache: 'no-store' });
-  if (!response.ok || response.redirected) throw new Error('服务暂时不可用');
-  const holder = document.createElement('template');
-  holder.innerHTML = await response.text();
-  const content = holder.content.querySelector<HTMLElement>(selector);
-  if (!content) throw new Error('服务暂时不可用');
-  request.signal.throwIfAborted();
-  return content;
+function htmlPart(url: string, selector: string, request: AbortController) {
+  return fetchHtmlFragment(url, selector, { signal: request.signal, cache: 'no-store' });
 }
 
 async function openDetail(id: string) {
@@ -275,26 +259,11 @@ async function saveAlt(input: HTMLInputElement) {
 async function copy() {
   const path = slot.querySelector('.asset-detail-path')?.textContent;
   if (!path) return;
-  const value = `${location.origin}${path}`;
-  try {
-    await navigator.clipboard.writeText(value);
-    showNoteToast('已复制图片链接');
-  } catch {
-    const current = document.activeElement;
-    const text = document.createElement('textarea');
-    text.value = value;
-    text.style.position = 'fixed';
-    text.style.opacity = '0';
-    root.append(text);
-    text.select();
-    const copied = document.execCommand('copy');
-    text.remove();
-    if (current instanceof HTMLElement) current.focus({ preventScroll: true });
-    showNoteToast(
-      copied ? '已复制图片链接' : '复制失败，请手动复制路径',
-      copied ? 'success' : 'danger',
-    );
-  }
+  const copied = await copyText(`${location.origin}${path}`, root);
+  showNoteToast(
+    copied ? '已复制图片链接' : '复制失败，请手动复制路径',
+    copied ? 'success' : 'danger',
+  );
 }
 
 function menu(last = false) {

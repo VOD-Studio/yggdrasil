@@ -1,7 +1,9 @@
 import { assetUrl } from '@yggdrasil/shared';
-import { showNoteToast } from '../../shared/editor/notes-editor-settings';
 import { notesRpc, type SavedNote } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { fetchHtmlFragment } from '../../shared/net/fragment';
+import { ensureStyle, loadScript } from '../../shared/ui/runtime-assets';
+import { showToast as showNoteToast } from '../../shared/ui/toast';
 import type { mountInlineNoteEditor } from './notes-inline-editor';
 
 const page = document.querySelector<HTMLElement>('[data-note-reader-page]')!;
@@ -12,7 +14,6 @@ let current = page.querySelector<HTMLElement>('.note-reader-view')!;
 let opening = false;
 let editor: ReturnType<typeof mountInlineNoteEditor> | undefined;
 let editorModule: Promise<{ mountInlineNoteEditor: typeof mountInlineNoteEditor }> | undefined;
-let runnerScript: Promise<void> | undefined;
 
 function setOwnerStatus(saved: SavedNote) {
   const actions = current.querySelector('[data-note-owner]');
@@ -36,62 +37,34 @@ function setOwnerStatus(saved: SavedNote) {
   if (!status) actions.prepend(next);
 }
 
-function addStyle(path: string) {
-  const href = new URL(assetUrl(path), location.href).href;
-  if (
-    [...document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some(
-      (link) => link.href === href,
-    )
-  )
-    return;
-  const link = document.createElement('link');
-  link.rel = 'stylesheet';
-  link.href = href;
-  document.head.append(link);
-}
-
 async function mountRunners(view: HTMLElement) {
   if (!view.querySelector('[data-runner-language]')) return;
-  addStyle('/runner.css');
-  if (!window.__mountNativeRunners) {
-    runnerScript ??= new Promise<void>((resolve, reject) => {
-      const script = document.createElement('script');
-      script.src = assetUrl('/yggdrasil-core/yggdrasil-article-runner.js');
-      script.onload = () => resolve();
-      script.onerror = () => {
-        script.remove();
-        reject(new Error('运行器加载失败'));
-      };
-      document.head.append(script);
-    });
-    try {
-      await runnerScript;
-    } catch {
-      runnerScript = undefined;
-      return;
-    }
+  void ensureStyle('/runner.css');
+  try {
+    await loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
+      Boolean(window.__mountNativeRunners),
+    );
+  } catch {
+    return;
   }
   if (view.isConnected) window.__mountNativeRunners?.(view);
 }
 
 async function refreshPublished(version: number) {
-  const response = await fetch(`/api${location.pathname}/reader-html${location.search}`, {
-    signal,
-  });
-  if (!response.ok) throw new Error('没能加载已发布的笔记');
-  const result = document.createElement('template');
-  result.innerHTML = await response.text();
-  if (signal.aborted) return;
-  const view = result.content.querySelector<HTMLElement>('.note-reader-view');
-  if (!view || Number(view.dataset.noteVersion) < version) throw new Error('没能加载已发布的笔记');
+  const view = await fetchHtmlFragment(
+    `/api${location.pathname}/reader-html${location.search}`,
+    '.note-reader-view',
+    { signal, allowRedirect: true, errorMessage: '没能加载已发布的笔记' },
+  );
+  if (Number(view.dataset.noteVersion) < version) throw new Error('没能加载已发布的笔记');
   window.__disposeNativeRunners?.(current);
   window.__disposeTocSidebar?.('#note-rail-toc');
   current.replaceWith(view);
   current = view;
   document.title = `${view.dataset.noteTitle} · 笔记`;
   const body = view.querySelector<HTMLElement>('.note-document .post-content')!;
-  if (body.querySelector('pre')) addStyle('/highlight.css');
-  if (body.querySelector('.katex')) addStyle('/katex/katex.min.css');
+  if (body.querySelector('pre')) void ensureStyle('/highlight.css');
+  if (body.querySelector('.katex')) void ensureStyle('/katex/katex.min.css');
   window.__initPostContent?.(body);
   window.__initLightbox?.('.note-document .post-content');
   window.__initTocSidebar?.('#note-rail-toc', '#note-content');
