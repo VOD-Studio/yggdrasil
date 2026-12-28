@@ -16,12 +16,9 @@ use crate::components::post::{
 use crate::models::public_post::PublicPost;
 use crate::models::share::{PostShareCard, ShareContext};
 use crate::routes::{match_route, Route, RouteTarget};
-use crate::ssr_cache::SsrBypassed;
 use crate::{static_assets, utils::time};
 
-use super::{
-    article_comments::CommentRows, not_found, public::PublicShell, render, spliced, Document,
-};
+use super::{article_comments::CommentRows, not_found, public::PublicShell, render, Document};
 
 pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new()
@@ -29,22 +26,13 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/article/comments/{id}", get(comment_rows))
 }
 
-async fn page(
-    OriginalUri(uri): OriginalUri,
-    share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
-) -> Response {
+async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContext>>) -> Response {
     let path = uri.path();
     let Some(RouteTarget::Post { slug }) = match_route(path) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     let route = uri.path_and_query().map_or(path, |value| value.as_str());
     let share = share.map(|Extension(share)| share).unwrap_or_default();
-    let bypass = bypass.map(|Extension(value)| value);
-    if let Some(response) = spliced::try_serve(path, route, &share, bypass) {
-        return response;
-    }
-    let generation = crate::ssr_cache::current_generation(path);
     let (post, settings) = tokio::join!(
         posts::load_public_post(&slug),
         settings::get_site_settings()
@@ -53,29 +41,19 @@ async fn page(
     match post {
         Ok(Some(post)) => {
             let title = format!("{} · Yggdrasil", post.title);
+            let doc = Document::new(&title, route);
             let fragments = post
                 .content_html
                 .as_deref()
                 .filter(|body| body.contains(r#"<pre data-runnable="true""#))
                 .map(split_content_fragments_cached);
-            spliced::render_and_store(
-                path,
-                route,
-                share.clone(),
-                generation,
-                bypass,
-                |render_route| {
-                    let doc = Document::new(&title, render_route);
-                    ArticlePage::new(
-                        doc,
-                        &post,
-                        share.clone(),
-                        github.clone(),
-                        fragments.as_ref().map(|fragments| fragments.as_slice()),
-                    )
-                    .render()
-                },
-            )
+            render(&ArticlePage::new(
+                doc,
+                &post,
+                share,
+                github,
+                fragments.as_ref().map(|f| f.as_slice()),
+            ))
         }
         Ok(None) => not_found::page(route, Some(share)).await,
         Err(err) if crate::utils::error::is_not_found(&err) => {

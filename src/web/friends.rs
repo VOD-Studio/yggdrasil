@@ -11,11 +11,10 @@ use crate::api::settings::{self, SiteCard};
 use crate::components::ui::IconName;
 use crate::models::friend_link::FriendLink;
 use crate::models::share::ShareContext;
-use crate::ssr_cache::SsrBypassed;
 use crate::static_assets;
 
 use super::public::PublicShell;
-use super::{render, spliced, Document};
+use super::{render, Document};
 
 const RETRY_PATH: &str = "/api/friends/list-html";
 
@@ -27,19 +26,11 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> axum::Router<S> {
         .route(RETRY_PATH, get(listing))
 }
 
-async fn page(
-    OriginalUri(uri): OriginalUri,
-    share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
-) -> Response {
-    let path = uri.path();
-    let route = uri.path_and_query().map_or(path, |value| value.as_str());
+async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContext>>) -> Response {
+    let route = uri
+        .path_and_query()
+        .map_or(uri.path(), |value| value.as_str());
     let share = share.map(|Extension(share)| share).unwrap_or_default();
-    let bypass = bypass.map(|Extension(value)| value);
-    if let Some(response) = spliced::try_serve(path, route, &share, bypass) {
-        return response;
-    }
-    let generation = crate::ssr_cache::current_generation(path);
     let (links, settings, security) = tokio::join!(
         list_friend_links(),
         settings::get_site_settings(),
@@ -62,23 +53,15 @@ async fn page(
             rows.push(("订阅", feed, true));
         }
     }
-    let build = |render_route: &str| {
-        let doc = Document::new("友链 · Yggdrasil", render_route);
-        let shell = PublicShell::new(&doc, share.clone(), github_url.clone());
-        FriendsPage {
-            doc,
-            shell,
-            rows,
-            listing: FriendsListing::new(links.as_deref().ok()),
-            script: static_assets::url(static_assets::FRIENDS_JS),
-        }
-        .render()
-    };
-    if links.is_ok() {
-        spliced::render_and_store(path, route, share.clone(), generation, bypass, build)
-    } else {
-        spliced::render_and_store(path, route, share.clone(), generation, None, build)
-    }
+    let doc = Document::new("友链 · Yggdrasil", route);
+    let shell = PublicShell::new(&doc, share, github_url);
+    render(&FriendsPage {
+        doc,
+        shell,
+        rows,
+        listing: FriendsListing::new(links.as_deref().ok()),
+        script: static_assets::url(static_assets::FRIENDS_JS),
+    })
 }
 
 async fn listing() -> Response {

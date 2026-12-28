@@ -1,10 +1,7 @@
 //! HTTP 响应压缩：`COMPRESSION_ALGORITHMS` 配置、`Accept-Encoding` 协商、编码器与动态压缩中间件。
 //!
 //! 协商与跳过规则沿用 tower-http 0.7 的 `CompressionLayer`。动态响应由 [`compress`] 现压；
-//! SSR HTML 缓存命中时按同一协商挑选预压缩变体（`ssr_cache`）；动态 SSR 绕过整页缓存时
-//! 可复用 `splice` 的预压缩模板拼接引擎。
-
-pub(crate) mod splice;
+//! SSR HTML 缓存命中时按同一协商挑选预压缩变体（`ssr_cache`）。
 
 use std::io;
 use std::sync::LazyLock;
@@ -195,62 +192,12 @@ pub(crate) fn negotiate(
 
 /// 协商最佳编码，并一并返回客户端是否接受未压缩的 `identity` 表示（RFC 9110 §12.5.3）。
 ///
-/// 高频精确头值走 O(1) 零分配快速路径；通用路径使用栈数组避免热路径堆分配。
+/// 使用栈数组保存显式编码表，避免热路径堆分配。
 fn negotiate_with_identity(
     headers: &HeaderMap,
     algorithms: CompressionAlgorithms,
 ) -> (Option<Encoding>, bool) {
-    let mut header_iter = headers.get_all(header::ACCEPT_ENCODING).iter();
-    if let Some(first) = header_iter.next() {
-        if header_iter.next().is_none() {
-            if let Ok(raw) = first.to_str() {
-                match raw {
-                    "br" => {
-                        return if algorithms.brotli {
-                            (Some(Encoding::Brotli), true)
-                        } else {
-                            (Some(Encoding::Identity), true)
-                        };
-                    }
-                    "gzip" => {
-                        return if algorithms.gzip {
-                            (Some(Encoding::Gzip), true)
-                        } else {
-                            (Some(Encoding::Identity), true)
-                        };
-                    }
-                    "identity" | "" => return (Some(Encoding::Identity), true),
-                    "gzip, deflate, br, zstd" => {
-                        let best = if algorithms.zstd {
-                            Encoding::Zstd
-                        } else if algorithms.brotli {
-                            Encoding::Brotli
-                        } else if algorithms.gzip {
-                            Encoding::Gzip
-                        } else if algorithms.deflate {
-                            Encoding::Deflate
-                        } else {
-                            Encoding::Identity
-                        };
-                        return (Some(best), true);
-                    }
-                    "gzip, deflate, br" => {
-                        let best = if algorithms.brotli {
-                            Encoding::Brotli
-                        } else if algorithms.gzip {
-                            Encoding::Gzip
-                        } else if algorithms.deflate {
-                            Encoding::Deflate
-                        } else {
-                            Encoding::Identity
-                        };
-                        return (Some(best), true);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    } else {
+    if headers.get(header::ACCEPT_ENCODING).is_none() {
         return (Some(Encoding::Identity), true);
     }
 

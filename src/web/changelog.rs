@@ -13,11 +13,10 @@ use crate::api::settings;
 use crate::components::enhance_assets::MarkdownStyles;
 use crate::components::ui::IconName;
 use crate::models::share::ShareContext;
-use crate::ssr_cache::SsrBypassed;
 use crate::static_assets;
 
 use super::public::PublicShell;
-use super::{render, spliced, Document};
+use super::{render, Document};
 
 struct ChangelogHtml {
     content: String,
@@ -72,61 +71,42 @@ async fn rendered() -> Result<&'static ChangelogHtml, ApiError> {
 pub(super) async fn page(
     OriginalUri(uri): OriginalUri,
     share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
 ) -> Response {
-    let path = uri.path();
-    let route = uri.path_and_query().map_or(path, |value| value.as_str());
+    let route = uri
+        .path_and_query()
+        .map_or(uri.path(), |value| value.as_str());
     let share = share.map(|Extension(share)| share).unwrap_or_default();
-    let bypass = bypass.map(|Extension(value)| value);
-    if let Some(response) = spliced::try_serve(path, route, &share, bypass) {
-        return response;
-    }
-    let generation = crate::ssr_cache::current_generation(path);
     let (data, settings) = tokio::join!(rendered(), settings::get_site_settings());
     let data = data.ok();
     let github_url = settings.map(|value| value.github_url).unwrap_or_default();
     let styles = data.map(|data| data.styles).unwrap_or_default();
-    if data.is_some() {
-        return spliced::render_and_store(
-            path,
-            route,
-            share.clone(),
-            generation,
-            bypass,
-            |render_route| {
-                let doc = Document::new("更新日志 · Yggdrasil", render_route);
-                let shell = PublicShell::new(&doc, share.clone(), github_url.clone());
-                ChangelogPage {
-                    doc,
-                    shell,
-                    data,
-                    changelog_css: static_assets::url(static_assets::CHANGELOG_CSS),
-                    highlight: styles
-                        .highlight
-                        .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
-                    katex: styles
-                        .katex
-                        .then(|| static_assets::url(static_assets::KATEX_CSS)),
-                    script: data
-                        .filter(|data| data.has_index)
-                        .map(|_| static_assets::url(static_assets::CHANGELOG_JS)),
-                }
-                .render()
-            },
-        );
-    }
-    let doc = Document::new("Yggdrasil Blog", route);
+    let title = if data.is_some() {
+        "更新日志 · Yggdrasil"
+    } else {
+        "Yggdrasil Blog"
+    };
+    let doc = Document::new(title, route);
     let shell = PublicShell::new(&doc, share, github_url);
-    let page = ChangelogPage {
+    let response = render(&ChangelogPage {
         doc,
         shell,
-        data: None,
+        data,
         changelog_css: static_assets::url(static_assets::CHANGELOG_CSS),
-        highlight: None,
-        katex: None,
-        script: None,
-    };
-    (StatusCode::INTERNAL_SERVER_ERROR, render(&page)).into_response()
+        highlight: styles
+            .highlight
+            .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
+        katex: styles
+            .katex
+            .then(|| static_assets::url(static_assets::KATEX_CSS)),
+        script: data
+            .filter(|data| data.has_index)
+            .map(|_| static_assets::url(static_assets::CHANGELOG_JS)),
+    });
+    if data.is_some() {
+        response
+    } else {
+        (StatusCode::INTERNAL_SERVER_ERROR, response).into_response()
+    }
 }
 
 #[derive(Template)]

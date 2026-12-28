@@ -16,7 +16,6 @@ mod notes_stream;
 mod public;
 mod search;
 pub(crate) mod showcase;
-pub(crate) mod spliced;
 mod writing_guide;
 
 use askama::Template;

@@ -12,10 +12,9 @@ use crate::api::{error::ApiError, posts, settings};
 use crate::components::{mascot::Mascot, ui::IconName};
 use crate::models::{archive::ArchivePost, post::PostListItem, post::Tag, share::ShareContext};
 use crate::routes::{match_route, Route, RouteTarget};
-use crate::ssr_cache::SsrBypassed;
 use crate::{static_assets, utils::time};
 
-use super::{public::PublicShell, render, spliced, Document};
+use super::{public::PublicShell, render, Document};
 
 const TAG_PREVIEW: usize = 16;
 const ARCHIVE_FRAGMENT: &str = "/api/archives/list-html";
@@ -33,74 +32,54 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
 async fn archives(
     OriginalUri(uri): OriginalUri,
     share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
 ) -> Response {
-    page(&uri, share, bypass, Index::Archive).await
+    page(&uri, share, Index::Archive).await
 }
 
-async fn tag(
-    OriginalUri(uri): OriginalUri,
-    share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
-) -> Response {
+async fn tag(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContext>>) -> Response {
     let Some(RouteTarget::Tag { tag }) = match_route(uri.path()) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    page(&uri, share, bypass, Index::Tag(&tag)).await
+    page(&uri, share, Index::Tag(&tag)).await
 }
 
 async fn page(
     uri: &axum::http::Uri,
     share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
     index: Index<'_>,
 ) -> Response {
     let path = uri.path();
     let route = uri.path_and_query().map_or(path, |value| value.as_str());
     let share = share.map(|Extension(share)| share).unwrap_or_default();
-    let bypass = bypass.map(|Extension(value)| value);
-    if let Some(response) = spliced::try_serve(path, route, &share, bypass) {
-        return response;
-    }
-    let generation = crate::ssr_cache::current_generation(path);
     let (posts, tags, settings) = tokio::join!(
         index.posts(1),
         posts::list_public_tags(),
         settings::get_site_settings(),
     );
     let title = index.document_title();
+    let doc = Document::new(&title, route);
     let github_url = settings
         .map(|settings| settings.github_url)
         .unwrap_or_default();
+    let shell = PublicShell::new(&doc, share, github_url);
     let raw_tags = tags.map(|response| response.tags).unwrap_or_default();
+    let tags = tag_links(&raw_tags, index.tag());
     let fragment_url = path.strip_prefix("/tags/").map_or_else(
         || ARCHIVE_FRAGMENT.to_owned(),
         |segment| format!("{TAG_FRAGMENT_PREFIX}/{segment}"),
     );
-    let build = |render_route: &str| {
-        let doc = Document::new(&title, render_route);
-        let shell = PublicShell::new(&doc, share.clone(), github_url.clone());
-        let tags = tag_links(&raw_tags, index.tag());
-        let listing = posts.as_ref().ok().map(Listing::from_posts);
-        IndexPage {
-            doc,
-            shell,
-            tag: index.tag(),
-            expandable: tags.len() > TAG_PREVIEW,
-            tags,
-            listing,
-            fragment_url: fragment_url.clone(),
-            labels: IndexLabels::new(index),
-            back: IconName::ArrowLeft,
-            script: static_assets::url(static_assets::ARCHIVES_JS),
-        }
-        .render()
-    };
-    if posts.is_ok() {
-        spliced::render_and_store(path, route, share.clone(), generation, bypass, build)
-    } else {
-        spliced::render_and_store(path, route, share.clone(), generation, None, build)
-    }
+    render(&IndexPage {
+        doc,
+        shell,
+        tag: index.tag(),
+        expandable: tags.len() > TAG_PREVIEW,
+        tags,
+        listing: posts.as_ref().ok().map(Listing::from_posts),
+        fragment_url,
+        labels: IndexLabels::new(index),
+        back: IconName::ArrowLeft,
+        script: static_assets::url(static_assets::ARCHIVES_JS),
+    })
 }
 
 #[derive(Deserialize)]

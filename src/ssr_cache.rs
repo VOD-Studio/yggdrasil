@@ -10,11 +10,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::body::{Body, BodyDataStream};
+use axum::body::{Body, HttpBody};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::Response;
 use bytes::Bytes;
-use futures::StreamExt;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -29,10 +28,6 @@ const _: () = assert!(crate::models::settings::MAX_SSR_CACHE_MAX_PAGE_BYTES <= M
 pub(crate) const HOME_PATH: &str = "/";
 /// 同路由的首个客户端可能很慢。其他客户端最多等这么久，之后各自完成渲染。
 const FILL_WAIT: Duration = Duration::from_secs(1);
-
-/// 标识本次 GET 请求绕过了整页 SSR 缓存，并携带预协商的响应编码（`None` 表示 406）。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct SsrBypassed(pub Option<Encoding>);
 
 struct CachedPage {
     body: Bytes,
@@ -180,9 +175,10 @@ impl HtmlCache {
         &self,
         path: String,
         headers: HeaderMap,
-        body: Vec<u8>,
+        body: impl Into<Bytes>,
         generation: u64,
     ) -> Option<(HeaderValue, Bytes)> {
+        let body = body.into();
         if !self.enabled || body.len() > self.max_page_bytes {
             return None;
         }
@@ -197,7 +193,6 @@ impl HtmlCache {
         {
             return None;
         }
-        let body = Bytes::from(body);
         let mut flat_headers = Vec::with_capacity(headers.len());
         let mut last_name: Option<header::HeaderName> = None;
         for (name, value) in headers {
@@ -395,28 +390,15 @@ fn cacheable_response(response: &Response) -> bool {
             })
 }
 
-struct CaptureBody {
-    input: BodyDataStream,
-    buffer: Option<Vec<u8>>,
-    headers: HeaderMap,
-    fill: Option<Fill<'static>>,
-}
-
-/// 在压缩层内侧缓存原始 HTML，保持 SSR 流式响应和现有静态资源预压缩行为。
+/// 在压缩层内侧缓存原始 HTML，保持精确响应体长度和现有静态资源预压缩行为。
 pub async fn cache_public_html(
-    mut req: axum::extract::Request,
+    req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let authenticated = req.headers().contains_key(header::COOKIE)
         || req.headers().contains_key(header::AUTHORIZATION);
     let cacheable = cacheable_request(req.method(), req.uri(), req.headers());
     if !HTML_CACHE.enabled || !cacheable {
-        if HTML_CACHE.enabled && req.method() == Method::GET {
-            let negotiated = compression::algorithms()
-                .map(|algorithms| compression::negotiate(req.headers(), algorithms))
-                .unwrap_or(Some(Encoding::Identity));
-            req.extensions_mut().insert(SsrBypassed(negotiated));
-        }
         let mut response = next.run(req).await;
         response
             .headers_mut()
@@ -476,6 +458,14 @@ pub async fn cache_public_html(
         return response;
     };
     let (parts, body) = response.into_parts();
+    let exact = body.size_hint().exact();
+    if exact.is_none_or(|len| len > HTML_CACHE.max_page_bytes as u64) {
+        fill.bypass();
+        return Response::from_parts(parts, body);
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, HTML_CACHE.max_page_bytes).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
     let mut headers = parts.headers.clone();
     for name in [
         header::CONTENT_LENGTH,
@@ -484,65 +474,24 @@ pub async fn cache_public_html(
     ] {
         headers.remove(name);
     }
-    let state = CaptureBody {
-        input: body.into_data_stream(),
-        buffer: Some(Vec::new()),
-        headers,
-        fill: Some(fill),
-    };
-    let stream = futures::stream::unfold(state, |mut state| async move {
-        match state.input.next().await {
-            Some(Ok(chunk)) => {
-                if let Some(buffer) = state.buffer.as_mut() {
-                    if buffer.len() + chunk.len() <= HTML_CACHE.max_page_bytes {
-                        buffer.extend_from_slice(&chunk);
-                    } else {
-                        state.buffer = None;
-                        if let Some(fill) = state.fill.take() {
-                            fill.bypass();
-                        }
-                    }
-                }
-                Some((Ok::<_, axum::Error>(chunk), state))
-            }
-            Some(Err(error)) => {
-                state.buffer = None;
-                state.fill.take();
-                Some((Err(error), state))
-            }
-            None => {
-                if let (Some(buffer), Some(fill)) = (state.buffer.take(), state.fill.take()) {
-                    if let Some((etag, body)) =
-                        HTML_CACHE.insert(fill.path.clone(), state.headers, buffer, fill.generation)
-                    {
-                        precompress(fill.path.clone(), etag, fill.generation, body);
-                    }
-                }
-                None
-            }
-        }
-    })
-    // 压缩层等下游在流结束后可能再次 poll；unfold 对此会 panic，中断该响应。
-    .fuse();
-    Response::from_parts(parts, Body::from_stream(stream))
+    if let Some((etag, cached)) =
+        HTML_CACHE.insert(fill.path.clone(), headers, bytes.clone(), fill.generation)
+    {
+        precompress(fill.path.clone(), etag, fill.generation, cached);
+    }
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 // 内容写入通常同时影响详情、列表、归档与相邻导航；小型缓存统一失效避免遗漏。
 // 每次源站失效都同步请求清边缘缓存：`tasks::edge_purge` 防抖合并，未配置凭据时只是空信号。
 pub fn invalidate_ssr_all_public() {
     HTML_CACHE.invalidate_all();
-    crate::web::spliced::invalidate_all();
     crate::tasks::edge_purge::request_purge();
 }
 
 pub(crate) fn invalidate_home() {
     HTML_CACHE.invalidate_home();
-    crate::web::spliced::invalidate_home();
     crate::tasks::edge_purge::request_home_purge();
-}
-
-pub(crate) fn is_enabled() -> bool {
-    HTML_CACHE.enabled
 }
 
 pub(crate) fn current_generation(path: &str) -> u64 {

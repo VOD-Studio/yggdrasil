@@ -20,10 +20,9 @@ use crate::models::{
     share::ShareContext,
 };
 use crate::routes::{match_route, Route, RouteTarget};
-use crate::ssr_cache::SsrBypassed;
 use crate::{static_assets, utils::time};
 
-use super::{not_found, public::PublicShell, render, spliced, Document};
+use super::{not_found, public::PublicShell, render, Document};
 
 const POSTS_PER_PAGE: i32 = 10;
 const RETRY_URL: &str = "/api/home/list-html";
@@ -35,15 +34,10 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route(RETRY_URL, get(fragment))
 }
 
-async fn page(
-    OriginalUri(uri): OriginalUri,
-    share: Option<Extension<ShareContext>>,
-    bypass: Option<Extension<SsrBypassed>>,
-) -> Response {
+async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContext>>) -> Response {
     let path = uri.path();
     let route = uri.path_and_query().map_or(path, |value| value.as_str());
     let share = share.map(|Extension(value)| value).unwrap_or_default();
-    let bypass = bypass.map(|Extension(value)| value);
     let current = match match_route(path) {
         Some(RouteTarget::Home { page: None }) => 1,
         Some(RouteTarget::Home { page: Some(raw) }) => match raw.parse::<i32>() {
@@ -52,10 +46,6 @@ async fn page(
         },
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
-    if let Some(response) = spliced::try_serve(path, route, &share, bypass) {
-        return response;
-    }
-    let generation = crate::ssr_cache::current_generation(path);
     let first = current == 1;
     let (posts, settings, desk) = tokio::join!(
         posts::list_published_posts(current, POSTS_PER_PAGE),
@@ -83,38 +73,30 @@ async fn page(
     } else {
         format!("第 {current} 页 · Yggdrasil").into()
     };
-    let build = |render_route: &str| {
-        let doc = Document::new(&title, render_route);
-        let desk = desk.as_ref().map(|data| Desk {
-            tagline: settings.home_tagline(),
-            tags: &data.tags,
-            notes: &data.notes,
-            outline: data.outline.as_ref(),
-            wave: Mascot::Wave.src(),
-        });
-        let shell = PublicShell::new(&doc, share.clone(), settings.github_url.clone());
-        let outline = desk.as_ref().and_then(|desk| desk.outline);
-        HomePage {
-            doc,
-            shell,
-            desk,
-            listing: posts
-                .as_ref()
-                .ok()
-                .map(|posts| Listing::new(current, posts, outline)),
-            retry_outline: outline.map(|outline| outline.slug.as_str()),
-            current,
-            ui: HomeUi::new(),
-            script: static_assets::url(static_assets::HOME_JS),
-            retry_url: RETRY_URL,
-        }
-        .render()
-    };
-    if posts.is_ok() {
-        spliced::render_and_store(path, route, share.clone(), generation, bypass, build)
-    } else {
-        spliced::render_and_store(path, route, share.clone(), generation, None, build)
-    }
+    let doc = Document::new(&title, route);
+    let desk = desk.as_ref().map(|data| Desk {
+        tagline: settings.home_tagline(),
+        tags: &data.tags,
+        notes: &data.notes,
+        outline: data.outline.as_ref(),
+        wave: Mascot::Wave.src(),
+    });
+    let shell = PublicShell::new(&doc, share, settings.github_url.clone());
+    let outline = desk.as_ref().and_then(|desk| desk.outline);
+    render(&HomePage {
+        doc,
+        shell,
+        desk,
+        listing: posts
+            .as_ref()
+            .ok()
+            .map(|posts| Listing::new(current, posts, outline)),
+        retry_outline: outline.map(|outline| outline.slug.as_str()),
+        current,
+        ui: HomeUi::new(),
+        script: static_assets::url(static_assets::HOME_JS),
+        retry_url: RETRY_URL,
+    })
 }
 
 #[derive(Deserialize)]
