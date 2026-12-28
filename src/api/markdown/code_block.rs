@@ -37,7 +37,7 @@ pub(super) fn push_highlighted_code_block(
 ) {
     // 围栏信息可能带修饰（`python runnable {...}`），只取首个语言 token。
     let highlight_lang = info.and_then(|lang| lang.split_whitespace().next());
-    let highlighted = crate::highlight::server::highlight_code(source, highlight_lang);
+    let highlighted = crate::highlight::highlight_code(source, highlight_lang);
     // 可运行代码块：在 <pre> 上挂 data-runnable / data-lang / data-overrides / data-source，
     // 阅读者（post_content.rs）客户端扫描这些标记原地挂载 CodeRunner 组件。
     // data-source 为 HTML 转义后的原始源码，供阅读器无损提取（避免反解高亮 HTML）。

@@ -1,156 +1,145 @@
 //! 语法高亮模块。
 //!
-//! 高频语言优先使用单遍字节扫描的快速词法器（[`fast`]），小众语言回退到 `syntect`，
-//! 两者均输出 spaced CSS class 风格，与 `public/highlight.css` 的亮/暗主题规则配套。
+//! 基于 `syntect` 与编译期内嵌的自定义 `.sublime-syntax` 语法定义生成 spaced CSS class
+//! 风格的高亮 HTML，与 `public/highlight.css` 的亮/暗主题规则配套。
 
-mod fast;
+use std::sync::LazyLock;
 
-pub mod server {
-    use std::sync::LazyLock;
+use syntect::html::{ClassStyle, ClassedHTMLGenerator};
+use syntect::parsing::{SyntaxDefinition, SyntaxSet};
+use syntect::util::LinesWithEndings;
 
-    use syntect::html::{ClassStyle, ClassedHTMLGenerator};
-    use syntect::parsing::{SyntaxDefinition, SyntaxSet};
-    use syntect::util::LinesWithEndings;
+/// 编译期内嵌的自定义语法定义（文件名 stem → .sublime-syntax 内容）。
+///
+/// 生产镜像为 `FROM scratch`，无运行时 `syntaxes/` 目录，故编译期嵌入；
+/// 与 `syntaxes/` 目录的一致性由 `custom_syntax_list_matches_directory` 保证。
+pub(crate) const CUSTOM_SYNTAXES: &[(&str, &str)] = &[
+    ("JSX", include_str!("../syntaxes/JSX.sublime-syntax")),
+    ("Kotlin", include_str!("../syntaxes/Kotlin.sublime-syntax")),
+    ("Swift", include_str!("../syntaxes/Swift.sublime-syntax")),
+    ("TOML", include_str!("../syntaxes/TOML.sublime-syntax")),
+    ("TSX", include_str!("../syntaxes/TSX.sublime-syntax")),
+    (
+        "TypeScript",
+        include_str!("../syntaxes/TypeScript.sublime-syntax"),
+    ),
+    ("Vue", include_str!("../syntaxes/Vue.sublime-syntax")),
+    ("WGSL", include_str!("../syntaxes/WGSL.sublime-syntax")),
+    ("Zig", include_str!("../syntaxes/Zig.sublime-syntax")),
+];
 
-    /// 编译期内嵌的自定义语法定义（文件名 stem → .sublime-syntax 内容）。
-    ///
-    /// 生产镜像为 `FROM scratch`，无运行时 `syntaxes/` 目录，故编译期嵌入；
-    /// 与 `syntaxes/` 目录的一致性由 `custom_syntax_list_matches_directory` 保证。
-    pub(crate) const CUSTOM_SYNTAXES: &[(&str, &str)] = &[
-        ("JSX", include_str!("../../syntaxes/JSX.sublime-syntax")),
-        (
-            "Kotlin",
-            include_str!("../../syntaxes/Kotlin.sublime-syntax"),
-        ),
-        ("Swift", include_str!("../../syntaxes/Swift.sublime-syntax")),
-        ("TOML", include_str!("../../syntaxes/TOML.sublime-syntax")),
-        ("TSX", include_str!("../../syntaxes/TSX.sublime-syntax")),
-        (
-            "TypeScript",
-            include_str!("../../syntaxes/TypeScript.sublime-syntax"),
-        ),
-        ("Vue", include_str!("../../syntaxes/Vue.sublime-syntax")),
-        ("WGSL", include_str!("../../syntaxes/WGSL.sublime-syntax")),
-        ("Zig", include_str!("../../syntaxes/Zig.sublime-syntax")),
-    ];
-
-    /// 全局语法集合，懒加载时合并内置语法与内嵌的自定义语法。
-    pub(crate) static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
-        let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
-        for (name, src) in CUSTOM_SYNTAXES {
-            match SyntaxDefinition::load_from_str(src, true, Some(name)) {
-                Ok(def) => {
-                    builder.add(def);
-                }
-                Err(e) => tracing::warn!("Failed to load embedded syntax {}: {:?}", name, e),
+/// 全局语法集合，懒加载时合并内置语法与内嵌的自定义语法。
+pub(crate) static SYNTAX_SET: LazyLock<SyntaxSet> = LazyLock::new(|| {
+    let mut builder = SyntaxSet::load_defaults_newlines().into_builder();
+    for (name, src) in CUSTOM_SYNTAXES {
+        match SyntaxDefinition::load_from_str(src, true, Some(name)) {
+            Ok(def) => {
+                builder.add(def);
             }
+            Err(e) => tracing::warn!("Failed to load embedded syntax {}: {:?}", name, e),
         }
-        let built = builder.build();
-        tracing::info!(
-            "SyntaxSet built: {} syntaxes, swift={:?}",
-            built.syntaxes().len(),
-            built.find_syntax_by_extension("swift").map(|s| &s.name)
-        );
-        built
-    });
+    }
+    let built = builder.build();
+    tracing::info!(
+        "SyntaxSet built: {} syntaxes, swift={:?}",
+        built.syntaxes().len(),
+        built.find_syntax_by_extension("swift").map(|s| &s.name)
+    );
+    built
+});
 
-    /// 根据语言标识查找对应的语法定义。
-    ///
-    /// 依次尝试：扩展名、语法名称、小写扩展名/名称、常用别名映射。
-    /// 如果全部失败，则回退到纯文本语法。
-    fn find_syntax(lang: Option<&str>) -> &'static syntect::parsing::SyntaxReference {
-        let ss = &*SYNTAX_SET;
-        if let Some(lang) = lang {
-            if !lang.is_empty() {
-                // 尝试按扩展名匹配
-                if let Some(s) = ss.find_syntax_by_extension(lang) {
+/// 根据语言标识查找对应的语法定义。
+///
+/// 依次尝试：扩展名、语法名称、小写扩展名/名称、常用别名映射。
+/// 如果全部失败，则回退到纯文本语法。
+fn find_syntax(lang: Option<&str>) -> &'static syntect::parsing::SyntaxReference {
+    let ss = &*SYNTAX_SET;
+    if let Some(lang) = lang {
+        if !lang.is_empty() {
+            // 尝试按扩展名匹配
+            if let Some(s) = ss.find_syntax_by_extension(lang) {
+                return s;
+            }
+            // 尝试按语法名称匹配
+            if let Some(s) = ss.find_syntax_by_name(lang) {
+                return s;
+            }
+            // 小写扩展名再匹配一次（部分语言的扩展名习惯小写）
+            let lower = lang.to_lowercase();
+            if lower != lang {
+                if let Some(s) = ss.find_syntax_by_extension(&lower) {
                     return s;
                 }
-                // 尝试按语法名称匹配
-                if let Some(s) = ss.find_syntax_by_name(lang) {
-                    return s;
-                }
-                // 小写扩展名再匹配一次（部分语言的扩展名习惯小写）
-                let lower = lang.to_lowercase();
-                if lower != lang {
-                    if let Some(s) = ss.find_syntax_by_extension(&lower) {
+            }
+            // 大小写不敏感的语法名称匹配（syntect 的语法名通常首字母大写，如 Haskell）
+            if let Some(s) = ss
+                .syntaxes()
+                .iter()
+                .find(|s| s.name.eq_ignore_ascii_case(lang))
+            {
+                return s;
+            }
+            // 常用语言别名映射表
+            const ALIASES: &[(&str, &str)] = &[
+                ("rust", "rs"),
+                ("js", "js"),
+                ("javascript", "js"),
+                ("typescript", "ts"),
+                // bun 运行器跑的是 TypeScript，归一化后用 ts 语法高亮。
+                ("bun", "ts"),
+                ("py", "py"),
+                ("python", "py"),
+                ("rb", "rb"),
+                ("ruby", "rb"),
+                ("sh", "sh"),
+                ("bash", "sh"),
+                ("yaml", "yaml"),
+                ("yml", "yaml"),
+                ("md", "md"),
+                ("markdown", "md"),
+                ("kotlin", "kt"),
+                ("swift", "swift"),
+                ("golang", "go"),
+                // Vue SFC：file_extensions 已含 vue，此条兜底大写 ```Vue 等边界。
+                ("vue", "vue"),
+            ];
+            for &(from, to) in ALIASES {
+                // 别名比较同样不区分大小写，保证 "RUST" 与 "rust" 等价。
+                if lang.eq_ignore_ascii_case(from) {
+                    if let Some(s) = ss.find_syntax_by_extension(to) {
                         return s;
                     }
                 }
-                // 大小写不敏感的语法名称匹配（syntect 的语法名通常首字母大写，如 Haskell）
-                if let Some(s) = ss
-                    .syntaxes()
-                    .iter()
-                    .find(|s| s.name.eq_ignore_ascii_case(lang))
-                {
-                    return s;
-                }
-                // 常用语言别名映射表
-                let aliases: &[(&str, &str)] = &[
-                    ("rust", "rs"),
-                    ("js", "js"),
-                    ("javascript", "js"),
-                    ("typescript", "ts"),
-                    // bun 运行器跑的是 TypeScript，归一化后用 ts 语法高亮。
-                    ("bun", "ts"),
-                    ("py", "py"),
-                    ("python", "py"),
-                    ("rb", "rb"),
-                    ("ruby", "rb"),
-                    ("sh", "sh"),
-                    ("bash", "sh"),
-                    ("yaml", "yaml"),
-                    ("yml", "yaml"),
-                    ("md", "md"),
-                    ("markdown", "md"),
-                    ("kotlin", "kt"),
-                    ("swift", "swift"),
-                    ("golang", "go"),
-                    // Vue SFC:file_extensions 已含 vue,此条兜底大写 ```Vue 等边界。
-                    ("vue", "vue"),
-                ];
-                for &(from, to) in aliases {
-                    // 别名比较同样不区分大小写，保证 "RUST" 与 "rust" 等价。
-                    if lang.eq_ignore_ascii_case(from) {
-                        if let Some(s) = ss.find_syntax_by_extension(to) {
-                            return s;
-                        }
-                    }
-                }
             }
         }
-        ss.find_syntax_by_extension("txt")
-            .or_else(|| ss.find_syntax_by_name("Plain Text"))
-            .expect("no plain text syntax")
+    }
+    ss.find_syntax_by_extension("txt")
+        .or_else(|| ss.find_syntax_by_name("Plain Text"))
+        .expect("no plain text syntax")
+}
+
+/// 对给定代码字符串按指定语言进行高亮，返回 HTML 字符串。
+///
+/// 输出使用 spaced CSS class 风格，便于与 `highlight.css` 中的选择器匹配。
+pub fn highlight_code(code: &str, lang: Option<&str>) -> String {
+    let trimmed = code.trim();
+    let syntax = find_syntax(lang);
+    let ss = &*SYNTAX_SET;
+    let mut generator = ClassedHTMLGenerator::new_with_class_style(syntax, ss, ClassStyle::Spaced);
+
+    // 逐行解析，出错时记录警告并继续
+    for line in LinesWithEndings::from(trimmed) {
+        if let Err(e) = generator.parse_html_for_line_which_includes_newline(line) {
+            tracing::warn!("syntect parse error: {:?}", e);
+        }
     }
 
-    /// 对给定代码字符串按指定语言进行高亮，返回 HTML 字符串。
-    ///
-    /// 输出使用 spaced CSS class 风格，便于与 `highlight.css` 中的选择器匹配。
-    pub fn highlight_code(code: &str, lang: Option<&str>) -> String {
-        let trimmed = code.trim();
-        if let Some(fast_html) = super::fast::try_highlight(trimmed, lang) {
-            return fast_html;
-        }
-        let syntax = find_syntax(lang);
-        let ss = &*SYNTAX_SET;
-        let mut generator =
-            ClassedHTMLGenerator::new_with_class_style(syntax, ss, ClassStyle::Spaced);
-
-        // 逐行解析，出错时记录警告并继续
-        for line in LinesWithEndings::from(trimmed) {
-            if let Err(e) = generator.parse_html_for_line_which_includes_newline(line) {
-                tracing::warn!("syntect parse error: {:?}", e);
-            }
-        }
-
-        generator.finalize()
-    }
+    generator.finalize()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::server::*;
+    use super::*;
 
     #[test]
     fn custom_syntax_list_matches_directory() {
@@ -450,6 +439,18 @@ mod tests {
     fn highlight_code_edge_cases() {
         assert!(highlight_code("", None).is_empty());
         assert!(!highlight_code("key: value", Some("yml")).is_empty());
+
+        // 非 ASCII 多字节字符在任意位置都不应触发字节边界 panic。
+        for (code, lang) in [
+            ("<div 中文>内容</div>", "html"),
+            ("变量 = 1 — 2", "python"),
+            (".a { color: —; }", "css"),
+            ("SELECT 中文 FROM t;", "sql"),
+            ("echo —", "sh"),
+        ] {
+            let out = highlight_code(code, Some(lang));
+            assert!(!out.is_empty(), "{lang} 多字节输入应正常高亮");
+        }
 
         let multi = highlight_code("fn a() {}\nfn b() {}", Some("rust"));
         assert_eq!(

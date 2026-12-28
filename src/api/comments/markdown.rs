@@ -113,8 +113,7 @@ pub fn render_comment_markdown(md: &str) -> String {
             Event::End(TagEnd::CodeBlock) => {
                 // 根据是否有语言信息决定高亮或转义。
                 let html = if let Some(ref lang) = code_lang {
-                    let highlighted =
-                        crate::highlight::server::highlight_code(&code_buffer, Some(lang));
+                    let highlighted = crate::highlight::highlight_code(&code_buffer, Some(lang));
                     format!("<pre><code>{}</code></pre>", highlighted)
                 } else {
                     format!(

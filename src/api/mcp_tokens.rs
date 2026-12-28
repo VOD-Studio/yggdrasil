@@ -13,7 +13,7 @@ use crate::models::mcp_token::{CreateTokenResponse, McpTokenSummary, NoteGrant, 
 
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
-use crate::highlight::server::highlight_code;
+use crate::highlight::highlight_code;
 use crate::mcp::auth::{hash_token, TOKEN_PREFIX};
 use crate::mcp::crypto::{decrypt_token, encrypt_token};
 
@@ -418,7 +418,7 @@ fn row_to_token_summary(row: &tokio_postgres::Row) -> McpTokenSummary {
 
 /// 单个客户端配置片段：标题 + 原始文本（供复制）+ syntect 高亮 HTML（供展示）。
 ///
-/// 高亮 HTML 由 `crate::highlight::server::highlight_code` 生成（spaced CSS class 风格，
+/// 高亮 HTML 由 `crate::highlight::highlight_code` 生成（spaced CSS class 风格，
 /// 配合 `public/highlight.css`）；前端需将其置于 `.md-content pre code` 作用域下，
 /// 对应文章高亮 CSS 对正文和组件图鉴的选择器作用域。
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
