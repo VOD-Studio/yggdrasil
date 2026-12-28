@@ -1,3 +1,11 @@
+/* 注册为非继承属性：写入 .post-toc 的 --toc-progress 不会级联触发整个目录子树的样式重算。
+   各进度指示器由 toc-sidebar.ts 直接更新其独立合成属性。 */
+@property --toc-progress {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
 @layer components {
   /* ===== 文章目录 =====
      默认是浮层形态：底部悬浮条「目录 · 当前小节 · 百分比」，点开后目录浮起
@@ -29,6 +37,7 @@
     color: var(--color-fg);
     font-size: 0.875rem;
     cursor: pointer;
+    contain: layout style paint;
     transition: transform 150ms var(--ease-press);
   }
 
@@ -53,7 +62,7 @@
   .toc-pill-ring-value {
     stroke: var(--color-clay);
     stroke-linecap: round;
-    stroke-dasharray: calc(var(--toc-progress, 0) * 100) 100;
+    stroke-dasharray: 0 100;
     transform: rotate(-90deg);
     transform-origin: center;
   }
@@ -86,6 +95,7 @@
     inset: 0;
     z-index: 45;
     background-color: rgb(28 26 22 / 0.24);
+    contain: strict;
     opacity: 0;
     visibility: hidden;
     transition:
@@ -117,6 +127,7 @@
     background-color: var(--color-popover);
     box-shadow: var(--shadow-popover);
     outline: none;
+    contain: layout style;
     opacity: 0;
     visibility: hidden;
     transform: translateY(8px) scale(0.98);
@@ -131,6 +142,7 @@
     opacity: 1;
     visibility: visible;
     transform: none;
+    will-change: transform, opacity;
     transition:
       opacity 200ms var(--ease-out-expo),
       transform var(--spring-snappy-duration) var(--ease-spring-snappy);
@@ -235,8 +247,9 @@
     width: 100%;
     height: 100%;
     background-color: var(--color-clay);
-    transform: scaleX(var(--toc-progress, 0));
+    transform: scaleX(0);
     transform-origin: left;
+    will-change: transform;
   }
 
   /* 手机：悬浮条撑满两侧，目录从底部抽出，页头下方一条 2px 阅读进度线。 */
@@ -250,8 +263,9 @@
       width: 100%;
       height: 2px;
       background-color: var(--color-clay);
-      transform: scaleX(var(--toc-progress, 0));
+      transform: scaleX(0);
       transform-origin: left;
+      will-change: transform;
       pointer-events: none;
     }
 

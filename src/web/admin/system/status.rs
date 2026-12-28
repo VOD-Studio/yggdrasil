@@ -53,7 +53,7 @@ impl Metric {
 }
 
 struct Meter {
-    width: String,
+    ratio: String,
     warning: bool,
 }
 
@@ -61,7 +61,7 @@ impl Meter {
     fn new(pct: f64, calm: bool) -> Self {
         let pct = pct.clamp(0.0, 100.0);
         Self {
-            width: format!("{pct:.1}%"),
+            ratio: format!("{:.4}", pct / 100.0),
             warning: !calm && pct >= 80.0,
         }
     }

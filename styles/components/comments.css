@@ -330,6 +330,7 @@
     display: flex;
     gap: 0.75rem;
     padding: 1rem 0;
+    contain: style;
   }
 
   .comment-list > .comment:not(.is-child) + .comment:not(.is-child),

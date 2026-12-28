@@ -185,6 +185,7 @@ td.admin-trash-deleted {
 
   .admin-post-table td {
     padding: 0;
+    border-bottom: 0;
     box-shadow: none;
   }
 

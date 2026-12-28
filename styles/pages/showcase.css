@@ -94,7 +94,12 @@
   box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   cursor: pointer;
   scroll-margin-top: 6rem;
+  contain: style;
   transition: box-shadow 220ms var(--ease-out-expo);
+}
+/* 瀑布流首轮量出精确高度后启用屏外裁剪：回切「全部」与滚动时跳过屏外 50 张卡片的样式与绘制。 */
+.showcase-card[data-cv-ready="true"] {
+  content-visibility: auto;
 }
 .showcase-card:hover { box-shadow: 0 0 0 var(--hairline) var(--color-hairline), 0 8px 28px rgb(0 0 0 / 0.06); }
 /* 选中描边只在有详情栏时有意义。 */

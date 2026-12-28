@@ -316,6 +316,7 @@
     background-color: var(--color-surface-2);
     color: var(--color-fg);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-lg);
+    contain: style;
   }
 
   .dialog-panel:focus {
@@ -565,25 +566,87 @@
     color: var(--color-clay-text);
   }
 
-  /* ---- 分段控件的滑块和内容。共用外观见 segmented.css ---- */
+  /* ---- 分段控件的滑块和内容。共用外观见 segmented.css ----
+     等宽项直接单层 transform 位移；变宽项由 segmented.ts 切为左右半圆帽 + 中段 scaleX
+     三片合成层，全程零布局重排、零圆角拉伸、100% 合成器线程运行。 */
 
   .segmented-thumb {
+    --thumb-bg: var(--color-surface-2);
+    --thumb-shadow: rgb(0 0 0 / 0.04);
     position: absolute;
     top: 0;
     left: 0;
     border-radius: 999px;
-    background-color: var(--color-surface-2);
+    background-color: var(--thumb-bg);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
     pointer-events: none;
+    will-change: transform;
     transition:
       transform var(--spring-snappy-duration) var(--ease-spring-snappy),
-      width var(--spring-snappy-duration) var(--ease-spring-snappy),
-      height var(--spring-snappy-duration) var(--ease-spring-snappy),
       opacity 150ms;
   }
 
   .dark .segmented-thumb {
-    background-color: var(--color-surface-3);
+    --thumb-bg: var(--color-surface-3);
+    --thumb-shadow: rgb(0 0 0 / 0.3);
+  }
+
+  .segmented-thumb[data-sliced="true"] {
+    width: 0;
+    height: 0;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+    will-change: opacity;
+    transition: opacity 150ms;
+  }
+
+  .segmented-thumb > .segmented-thumb-l,
+  .segmented-thumb > .segmented-thumb-m,
+  .segmented-thumb > .segmented-thumb-r {
+    position: absolute;
+    top: 0;
+    left: 0;
+    box-sizing: border-box;
+    background-color: var(--thumb-bg);
+    pointer-events: none;
+    will-change: transform;
+    transition: transform var(--spring-snappy-duration) var(--ease-spring-snappy);
+  }
+
+  .segmented-thumb > .segmented-thumb-l {
+    z-index: 1;
+    border: var(--hairline) solid var(--color-hairline);
+    border-right: 0;
+    box-shadow: var(--shadow-sm);
+    clip-path: inset(-4px 0 -4px -4px);
+  }
+
+  .segmented-thumb > .segmented-thumb-r {
+    z-index: 1;
+    border: var(--hairline) solid var(--color-hairline);
+    border-left: 0;
+    box-shadow: var(--shadow-sm);
+    clip-path: inset(-4px -4px -4px 0);
+  }
+
+  .segmented-thumb > .segmented-thumb-m {
+    z-index: 0;
+    width: 1px;
+    transform-origin: 0 0;
+    border-top: var(--hairline) solid var(--color-hairline);
+    border-bottom: var(--hairline) solid var(--color-hairline);
+  }
+
+  .segmented-thumb > .segmented-thumb-m::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 100%;
+    height: 2px;
+    background: linear-gradient(to bottom, var(--thumb-shadow), transparent);
+    pointer-events: none;
   }
 
   /* 已保存浅色或深色时，跟随系统图标仍沿用原页头的前景色。 */
@@ -789,8 +852,11 @@
     font-size: 0.875rem;
   }
 
-  /* ---- 骨架：柔和扫光，数据到达前占住真实布局 ---- */
+  /* ---- 骨架：柔和扫光，数据到达前占住真实布局 ----
+     扫光放在 ::after 上用 transform 位移，完全在 GPU 合成器运行，消灭每帧主线程重绘。 */
   .skeleton {
+    position: relative;
+    overflow: hidden;
     width: var(--skeleton-width, auto);
     height: var(--skeleton-height, auto);
     aspect-ratio: var(--skeleton-aspect-ratio, auto);
@@ -799,22 +865,37 @@
     margin-bottom: var(--skeleton-margin-bottom, 0);
     margin-left: var(--skeleton-margin-left, 0);
     border-radius: var(--skeleton-radius, 6px);
-    background: linear-gradient(90deg, var(--color-ink-1) 0%, var(--color-ink-2) 50%, var(--color-ink-1) 100%);
-    background-size: 200% 100%;
-    animation: skeleton-sweep 1.4s ease-in-out infinite;
+    background-color: var(--color-ink-1);
+    contain: layout style paint;
   }
 
-  .skeleton[data-static="true"] {
+  .skeleton::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      90deg,
+      transparent 0%,
+      color-mix(in srgb, var(--color-ink-2) 55%, transparent) 50%,
+      transparent 100%
+    );
+    transform: translateX(-100%);
+    animation: skeleton-sweep 1.4s ease-in-out infinite;
+    pointer-events: none;
+  }
+
+  .skeleton[data-static="true"]::after {
     animation: none;
+    display: none;
   }
 
   @keyframes skeleton-sweep {
     from {
-      background-position: 100% 0;
+      transform: translateX(-100%);
     }
 
     to {
-      background-position: -100% 0;
+      transform: translateX(100%);
     }
   }
 
@@ -941,6 +1022,7 @@
     color: var(--color-fg);
     box-shadow: var(--shadow-popover);
     font-size: 0.875rem;
+    contain: layout style;
     pointer-events: auto;
     animation: toast-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }

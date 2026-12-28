@@ -12,12 +12,22 @@
 @layer components {
   /* ======== 前台页头 ========
      56px；导航为 ghost 链接，当前项内含浮起的胶囊（.nav-indicator，转场时只有
-     胶囊在栏目间滑动）。滚动后才出现发丝底线与模糊背景。 */
+     胶囊在栏目间滑动）。滚动后才出现发丝底线与模糊背景。背景与模糊放在 ::before
+     独立伪元素上，滚动时间线只动画合成属性 opacity，彻底避免滚动期间主线程重绘。 */
   .site-header {
     position: sticky;
     top: 0;
     z-index: 40;
     width: 100%;
+    isolation: isolate;
+  }
+
+  .site-header::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background-color: color-mix(in srgb, var(--color-surface-0) 82%, transparent);
     backdrop-filter: blur(12px);
     box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
@@ -26,10 +36,9 @@
   /* 支持滚动时间线时，页面顶部透明无底线，滚出 24px 后渐显。基础样式取顶部态：
      路由替换正文或页面不可滚动时时间线会短暂失效，此时不能露出底线。 */
   @supports (animation-timeline: scroll()) {
-    .site-header {
-      background-color: transparent;
-      backdrop-filter: blur(0);
-      box-shadow: inset 0 -1px 0 transparent;
+    .site-header::before {
+      opacity: 0;
+      will-change: opacity;
       animation: site-header-scrolled linear both;
       animation-timeline: scroll(root block);
       animation-range: 0 24px;
@@ -38,9 +47,7 @@
 
   @keyframes site-header-scrolled {
     to {
-      background-color: color-mix(in srgb, var(--color-surface-0) 82%, transparent);
-      backdrop-filter: blur(12px);
-      box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+      opacity: 1;
     }
   }
 
@@ -261,6 +268,7 @@
     background-color: var(--color-popover);
     box-shadow: 0 calc(-1 * var(--hairline)) 0 var(--color-hairline), 0 -12px 40px rgb(0 0 0 / 0.1);
     color: var(--color-fg);
+    contain: style;
     touch-action: pan-y;
     transform: translateY(100%);
     transition:
@@ -286,27 +294,30 @@
   /* 拖动时跟手：位移由 yggdrasil-core 的 sheet.ts 写在行内样式上。 */
   .sheet[data-dragging="true"] {
     transition: none;
+    will-change: transform;
   }
 
+  /* 遮罩用合成属性 opacity 淡入淡出，避免开关抽屉时逐帧全屏重绘背景色。 */
   .sheet::backdrop {
-    background-color: transparent;
+    background-color: rgb(28 26 22 / 0.24);
+    opacity: 0;
     transition:
-      background-color 200ms var(--ease-out-expo),
+      opacity 200ms var(--ease-out-expo),
       display 200ms allow-discrete,
       overlay 200ms allow-discrete;
   }
 
-  .sheet:popover-open::backdrop {
-    background-color: rgb(28 26 22 / 0.24);
+  .dark .sheet::backdrop {
+    background-color: rgb(0 0 0 / 0.55);
   }
 
-  .dark .sheet:popover-open::backdrop {
-    background-color: rgb(0 0 0 / 0.55);
+  .sheet:popover-open::backdrop {
+    opacity: 1;
   }
 
   @starting-style {
     .sheet:popover-open::backdrop {
-      background-color: transparent;
+      opacity: 0;
     }
   }
 

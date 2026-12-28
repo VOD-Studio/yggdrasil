@@ -22,11 +22,23 @@
   font-size: 0.8125rem;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 150ms var(--ease-out-expo);
 }
 
 .segmented-item:hover {
   color: var(--color-fg);
+}
+
+/* 接管后改用合成属性 opacity 承载 150ms 文字强调过渡，消除点击切换期间逐帧主线程重绘。 */
+.segmented[data-ready] > .segmented-item {
+  color: var(--color-fg);
+  opacity: 0.68;
+  transition: opacity 150ms var(--ease-out-expo);
+}
+
+.segmented[data-ready] > .segmented-item:hover,
+.segmented[data-ready] > .segmented-item[data-active],
+.segmented[data-ready] > .segmented-item[data-theme-choice="system"] {
+  opacity: 1;
 }
 .segmented-sm .segmented-item {
   height: 1.75rem;

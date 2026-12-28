@@ -70,8 +70,8 @@ export function bindSystemBackup(panel: HTMLElement, signal: AbortSignal) {
   function showProgress(task: Progress) {
     progress.querySelector('.sys-progress-stage')!.textContent = task.stage;
     progress.querySelector('.sys-progress-pct')!.textContent = `${task.percent}%`;
-    progress.querySelector<HTMLElement>('.sys-progress-bar > div')!.style.width =
-      `${task.percent}%`;
+    progress.querySelector<HTMLElement>('.sys-progress-bar > div')!.style.transform =
+      `scaleX(${Math.max(0, Math.min(1, task.percent / 100))})`;
     const detail = progress.querySelector<HTMLElement>('[data-backup-detail]')!;
     const failure = progress.querySelector<HTMLElement>('[data-backup-task-error]')!;
     detail.textContent = task.detail;

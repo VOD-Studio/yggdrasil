@@ -3,7 +3,7 @@
 {% import "components/ui.html" as skeleton %}
 
 {% macro meter(m) %}
-<span class="sys-meter"{% if m.warning %} data-warn="true"{% endif %} aria-hidden="true"><span style="width: {{ m.width }}"></span></span>
+<span class="sys-meter"{% if m.warning %} data-warn="true"{% endif %} aria-hidden="true"><span style="--meter: {{ m.ratio }}"></span></span>
 {% endmacro %}
 
 {% macro refresh(interval, label, loading) %}

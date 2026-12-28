@@ -23,25 +23,39 @@
 }
 
 .logs-live-dot {
+  position: relative;
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background-color: var(--color-ink-3);
 }
 
-.logs-live[data-on] .logs-live-dot {
-  background-color: var(--color-clay);
+.logs-live-dot::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-color: var(--color-ink-3);
+  pointer-events: none;
+}
+
+.logs-live[data-on] .logs-live-dot::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background-color: var(--color-clay-soft);
+  pointer-events: none;
   animation: logs-live 2.4s ease-in-out infinite;
 }
 
-@keyframes logs-live {
-  0%,
-  100% {
-    box-shadow: 0 0 0 3px var(--color-clay-soft);
-  }
+.logs-live[data-on] .logs-live-dot::after {
+  background-color: var(--color-clay);
+}
 
+@keyframes logs-live {
   50% {
-    box-shadow: 0 0 0 6px transparent;
+    transform: scale(1.5);
+    opacity: 0;
   }
 }
 
@@ -189,12 +203,19 @@
   line-height: 1.6;
 }
 
+/* 按 50 行分块做视口裁剪：既跳过屏外数千行样式与布局，又避免逐行建层引起重绘风暴。 */
+.logs-chunk {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 1400px;
+}
+
 .logs-row {
   display: grid;
   grid-template-columns: 7.5rem 3.5rem minmax(0, 12rem) minmax(0, 1fr);
   gap: 0.75rem;
   align-items: baseline;
   padding: 0.3125rem 1rem;
+  contain: style;
   transition: background-color 120ms var(--ease-out-expo);
 }
 

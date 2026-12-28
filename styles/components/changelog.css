@@ -48,6 +48,7 @@
     border-radius: var(--radius-panel);
     background-color: var(--color-surface-1);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline);
+    contain: layout style;
   }
 
   .changelog-nav-head {
@@ -86,7 +87,8 @@
     padding: 0.5rem;
   }
 
-  /* 滑动胶囊：位置与宽度由脚本写入 --nav-active-*。 */
+  /* 滑动胶囊：位置由脚本直接写入元素自身，避免在父容器上修改继承变量导致全目录样式重算；
+     桌面竖排所有链接等宽，只过渡合成属性 transform。 */
   .changelog-nav-indicator {
     position: absolute;
     top: 0.5rem;
@@ -96,9 +98,10 @@
     border-radius: 7px;
     background-color: var(--color-surface-2);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
-    transform: translate(var(--nav-active-x, 0px), var(--nav-active-y, 0px));
+    transform: translate3d(var(--nav-active-x, 0px), var(--nav-active-y, 0px), 0);
     opacity: 0;
     pointer-events: none;
+    will-change: transform;
   }
 
   .dark .changelog-nav-indicator { background-color: var(--color-surface-3); }
@@ -168,6 +171,7 @@
     padding-bottom: 2.5rem;
     box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
     scroll-margin-top: 5.5rem;
+    contain: style;
   }
 
   .changelog-version:last-child {

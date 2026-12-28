@@ -28,8 +28,11 @@
   .animate-modal-overlay-enter,
   .animate-modal-panel-enter,
   .skeleton,
+  .skeleton::after,
   .home-enter,
-  .home-pulse { animation: none; }
+  .home-pulse,
+  .home-pulse::before { animation: none; }
+  .skeleton::after { display: none; }
   .menu,
   .toast { animation: fade-in 120ms linear both; }
   .modal-overlay,
@@ -37,6 +40,7 @@
   .modal-overlay.is-closing .modal-panel { transform: none; }
   .tooltip { transform: none; transition: opacity 120ms linear; }
   .segmented-thumb { transition: opacity 150ms; }
+  .segmented-thumb > span { transition: none; }
   .friend-go { transition: opacity 150ms linear; }
   .home-row-arrow,
   .home-latest-more > svg { transition: opacity 150ms; transform: none !important; }

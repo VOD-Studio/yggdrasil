@@ -19,16 +19,34 @@
   font-size: 0.8125rem;
 }
 .home-pulse {
+  position: relative;
   width: 6px;
   height: 6px;
   margin-right: 0.125rem;
   border-radius: 50%;
-  background-color: var(--color-clay);
-  box-shadow: 0 0 0 3px var(--color-clay-soft);
+}
+.home-pulse::before {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background-color: var(--color-clay-soft);
+  pointer-events: none;
   animation: home-pulse 2.4s ease-in-out infinite;
 }
+.home-pulse::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background-color: var(--color-clay);
+  pointer-events: none;
+}
 @keyframes home-pulse {
-  50% { box-shadow: 0 0 0 6px transparent; }
+  50% {
+    transform: scale(1.5);
+    opacity: 0;
+  }
 }
 .home-status-link {
   color: inherit;

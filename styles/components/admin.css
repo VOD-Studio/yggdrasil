@@ -32,15 +32,24 @@
     flex: none;
     width: var(--admin-sidebar-shown, var(--admin-sidebar-w, 232px));
     height: 100%;
-    transition: width var(--spring-heavy-duration) var(--ease-spring-heavy);
+  }
+
+  /* 折叠/展开过渡时的 GPU 合成背景层，替代逐帧 width 回流整张后台表格。
+     使用 fixed 定位避免给 .admin-shell 加 position: relative 而拆散表格绘制层。 */
+  .admin-side-veil {
+    position: fixed;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 29;
+    background-color: var(--color-surface-1);
+    box-shadow: inset calc(-1 * var(--hairline)) 0 0 var(--color-hairline);
+    pointer-events: none;
+    contain: strict;
   }
 
   html[data-admin-sidebar="collapsed"] .admin-shell:not([data-sidebar]) .admin-side-slot {
     width: var(--admin-rail);
-  }
-
-  .admin-shell[data-resizing] .admin-side-slot {
-    transition: none;
   }
 
   .admin-side {
@@ -51,6 +60,7 @@
     overflow: hidden;
     background-color: var(--color-surface-1);
     box-shadow: inset calc(-1 * var(--hairline)) 0 0 var(--color-hairline);
+    contain: layout style;
   }
 
   .admin-side-head {
@@ -473,7 +483,8 @@
   }
 
   /* 滚动后才出现发丝底线与模糊背景。内容不足一屏时滚动时间线无效，保持透明；
-     不支持滚动时间线的浏览器始终显示底线。 */
+     不支持滚动时间线的浏览器始终显示底线。背景与模糊移至 ::before 伪元素，
+     滚动时间线仅动画合成属性 opacity，彻底消除滚动期间主线程重绘。 */
   .admin-topbar {
     position: sticky;
     top: 0;
@@ -484,16 +495,24 @@
     gap: 1rem;
     height: var(--admin-topbar-h);
     padding: 0 2rem;
+    isolation: isolate;
+  }
+
+  .admin-topbar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     background-color: color-mix(in srgb, var(--color-surface-0) 82%, transparent);
     backdrop-filter: blur(12px);
     box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
   }
 
   @supports (animation-timeline: scroll()) {
-    .admin-topbar {
-      background-color: transparent;
-      backdrop-filter: none;
-      box-shadow: none;
+    .admin-topbar::before {
+      opacity: 0;
+      will-change: opacity;
       animation: admin-topbar-scrolled linear both;
       animation-timeline: scroll(nearest block);
       animation-range: 0 24px;
@@ -501,15 +520,8 @@
   }
 
   @keyframes admin-topbar-scrolled {
-    from {
-      backdrop-filter: blur(0);
-      box-shadow: inset 0 -1px 0 transparent;
-    }
-
     to {
-      background-color: color-mix(in srgb, var(--color-surface-0) 82%, transparent);
-      backdrop-filter: blur(12px);
-      box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+      opacity: 1;
     }
   }
 
@@ -587,6 +599,7 @@
     border-radius: var(--radius-panel);
     background-color: var(--color-surface-2);
     box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
+    contain: style;
   }
 
   /* 状态：圆点 + 文字。data-tone 取 clay / muted / success / warning / danger。 */
@@ -697,7 +710,7 @@
 
   .admin-table td {
     padding: 0.8125rem 1rem;
-    box-shadow: inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+    border-bottom: var(--hairline) solid var(--color-hairline);
     vertical-align: middle;
   }
 
@@ -899,6 +912,8 @@
     overflow-y: auto;
     background-color: var(--color-surface-1);
     box-shadow: var(--hairline) 0 0 var(--color-hairline), 12px 0 40px rgb(0 0 0 / 0.12);
+    contain: style;
+    will-change: transform;
     animation: side-sheet-in var(--spring-heavy-duration) var(--ease-spring-heavy) both;
     touch-action: pan-y;
   }

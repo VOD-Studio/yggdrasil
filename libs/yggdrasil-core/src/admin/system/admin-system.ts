@@ -74,9 +74,10 @@ function bindStatus(tab: string, signal: AbortSignal, initial: boolean) {
       if (!meter || !newMeter) continue;
       if (newMeter.dataset.warn) meter.dataset.warn = 'true';
       else delete meter.dataset.warn;
-      (meter.firstElementChild as HTMLElement).style.width = (
-        newMeter.firstElementChild as HTMLElement
-      ).style.width;
+      (meter.firstElementChild as HTMLElement).style.setProperty(
+        '--meter',
+        (newMeter.firstElementChild as HTMLElement).style.getPropertyValue('--meter'),
+      );
     }
     for (const section of [...previous.querySelectorAll<HTMLElement>('.sys-section')]) {
       const updated = [...next.querySelectorAll<HTMLElement>('.sys-section')].find(

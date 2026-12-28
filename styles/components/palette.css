@@ -8,6 +8,8 @@
     z-index: 70;
     background-color: rgb(28 26 22 / 0.28);
     backdrop-filter: blur(3px);
+    contain: strict;
+    will-change: opacity;
     animation: fade-in 150ms var(--ease-out-expo) both;
   }
 
@@ -28,6 +30,8 @@
     border-radius: var(--radius-dialog);
     background-color: var(--color-popover);
     box-shadow: var(--shadow-popover), 0 24px 64px rgb(0 0 0 / 0.12);
+    contain: layout style;
+    will-change: transform, opacity;
     translate: -50% 0;
     animation: modal-panel-enter var(--spring-snappy-duration) var(--ease-spring-snappy) both;
   }
@@ -175,20 +179,37 @@
   }
 
   .palette-option {
+    position: relative;
+    isolation: isolate;
     display: flex;
     align-items: center;
     gap: 0.75rem;
     padding: 0.5rem 0.625rem;
     border-radius: 10px;
     cursor: pointer;
-    transition: background-color 120ms var(--ease-out-expo);
+    contain: layout style paint;
   }
 
-  .palette-option[aria-selected="true"] {
+  /* 选中高亮与图标块浮起放到 ::before 上仅动画合成属性 opacity，消除悬停期间逐帧背景与阴影重绘。 */
+  .palette-option::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
     background-color: var(--color-ink-1);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms var(--ease-out-expo);
+  }
+
+  .palette-option[aria-selected="true"]::before {
+    opacity: 1;
   }
 
   .palette-option-tile {
+    position: relative;
+    isolation: isolate;
     display: grid;
     place-items: center;
     flex-shrink: 0;
@@ -197,17 +218,28 @@
     border-radius: 8px;
     background-color: var(--color-ink-1);
     color: var(--color-fg-3);
-    transition:
-      background-color 120ms var(--ease-out-expo),
-      box-shadow 120ms var(--ease-out-expo),
-      color 120ms var(--ease-out-expo);
+  }
+
+  .palette-option-tile::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background-color: var(--color-surface-2);
+    box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms var(--ease-out-expo);
   }
 
   /* 当前项的图标块浮起。 */
   .palette-option[aria-selected="true"] > .palette-option-tile {
-    background-color: var(--color-surface-2);
     color: var(--color-fg);
-    box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
+  }
+
+  .palette-option[aria-selected="true"] > .palette-option-tile::before {
+    opacity: 1;
   }
 
   .palette-option-text {
@@ -249,11 +281,29 @@
     background-color: rgb(217 119 87 / 0.28);
   }
 
+  /* 尾部的 meta 与回车键帽叠在同一网格单元内，选中切换仅改透明度/可见性，彻底消除悬停回流。 */
+  .palette-option-trail {
+    display: grid;
+    align-items: center;
+    justify-items: end;
+    flex-shrink: 0;
+  }
+
+  .palette-option-trail > .palette-option-meta,
+  .palette-option-trail > .palette-enter {
+    grid-area: 1 / 1;
+  }
+
   .palette-option-meta {
     flex-shrink: 0;
     font-size: 0.75rem;
     color: var(--color-fg-3);
     font-variant-numeric: tabular-nums;
+  }
+
+  .palette-option[aria-selected="true"] .palette-option-meta {
+    opacity: 0;
+    pointer-events: none;
   }
 
   .palette-enter {
@@ -269,6 +319,12 @@
     font-family: var(--font-mono);
     font-size: 0.75rem;
     color: var(--color-fg-2);
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .palette-option[aria-selected="true"] .palette-enter {
+    opacity: 1;
   }
 
   .palette-empty {
@@ -383,8 +439,8 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .palette-option,
-  .palette-option-tile { transition: none; }
+  .palette-option::before,
+  .palette-option-tile::before { transition: none; }
   .palette { animation: fade-in 120ms linear both; }
   .palette-progress > span { animation: none; opacity: 0.6; }
 }

@@ -29,6 +29,7 @@
   .asset-pick-progress,
   .asset-detail-slot,
   .logs-live[data-on] .logs-live-dot,
+  .logs-live[data-on] .logs-live-dot::before,
   .mcp-ok,
   .admin-notebook-rows li[data-moved],
   .sys-live[data-on],

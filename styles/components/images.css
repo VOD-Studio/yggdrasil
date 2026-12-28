@@ -28,7 +28,8 @@
     /* 20px 占位图放大后模糊，scale 遮边缘 */
     filter: blur(20px) saturate(1.2);
     transform: scale(1.1);
-    transition: opacity 0.4s ease;
+    visibility: visible;
+    transition: opacity 0.4s ease, visibility 0s linear 0s;
   }
   .blur-img-full {
     position: absolute;
@@ -48,9 +49,11 @@
   .blur-img.is-loaded .blur-img-full {
     opacity: 1;
   }
-  /* 容器标记 loaded 后：显式隐藏占位图 + 去掉灰底，避免重绘时机导致残留/灰边 */
+  /* 容器标记 loaded 后：显式隐藏占位图 + 去掉灰底，淡出结束后释放模糊滤镜图层。 */
   .blur-img.is-loaded .blur-img-placeholder {
     opacity: 0;
+    visibility: hidden;
+    transition: opacity 0.4s ease, visibility 0s linear 0.4s;
   }
   .blur-img.is-loaded {
     background: transparent;
