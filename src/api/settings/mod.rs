@@ -9,15 +9,11 @@ mod groups;
 mod runner;
 mod security;
 mod site;
-mod system;
-mod trash;
 
 pub(crate) use backup::*;
 pub(crate) use groups::*;
 pub(crate) use runner::*;
 pub(crate) use security::*;
-pub(crate) use system::*;
-pub(crate) use trash::*;
 
 use crate::api::error::AppError;
 use std::collections::HashMap;
@@ -51,21 +47,14 @@ pub(crate) async fn insert_env_seeds(
     Ok(())
 }
 
-/// 写入（或覆盖）单个 settings 键，同时刷新 `updated_at`。
+/// 写入（或覆盖）单个 settings 键（测试辅助）。
+#[cfg(test)]
 pub(crate) async fn upsert_setting(
     client: &(impl tokio_postgres::GenericClient + Sync),
     key: &str,
     value: &str,
 ) -> Result<(), AppError> {
-    client
-        .execute(
-            "INSERT INTO settings (key, value, updated_at) VALUES ($1, $2, NOW())
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-            &[&key, &value],
-        )
-        .await
-        .map_err(AppError::query)?;
-    Ok(())
+    upsert_settings(client, &[(key, value.to_owned())]).await
 }
 
 /// 一条 SQL 原子写入（或覆盖）多个 settings 键，同时刷新 `updated_at`。

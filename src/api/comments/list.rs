@@ -1,21 +1,10 @@
-//! 评论列表查询接口：后台管理用的评论列表与各状态条数（管理员身份）。
+//! 评论列表查询接口：后台管理用的评论列表与各状态条数。
 
 use crate::api::comments::types::*;
-use crate::api::error::ApiError;
 
 use crate::api::comments::helpers::row_to_admin_comment;
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
-
-/// 获取全部评论分页列表（支持按状态筛选；未指定状态时返回所有未删除评论）。
-pub(crate) async fn get_all_comments_request(
-    headers: Option<&http::HeaderMap>,
-    page: i32,
-    status: Option<String>,
-) -> Result<AllCommentsResponse, ApiError> {
-    let _admin = crate::api::auth::admin_user_request(headers).await?;
-    Ok(list_admin_comments_impl(page, status).await?)
-}
 
 /// 后台评论分页列表与各状态条数（不鉴权，供 web 与 MCP 工具共用）。
 pub(crate) async fn list_admin_comments_impl(

@@ -34,7 +34,7 @@ pub(crate) enum FieldChange<T> {
     Clear,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Deserialize)]
 pub(crate) struct PostDraft {
     pub title: String,
     pub slug: Option<String>,

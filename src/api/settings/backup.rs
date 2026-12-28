@@ -139,12 +139,15 @@ async fn load_backup_settings_view(
 /// 更新自动备份配置，写入后立即唤醒调度任务重排。
 pub(crate) async fn update_backup_settings_request(
     headers: Option<&http::HeaderMap>,
-    auto_enabled: bool,
-    time_utc: String,
-    retention_count: i32,
-    include_uploads: bool,
+    settings: BackupSettings,
 ) -> Result<BackupSettingsView, ApiError> {
     let _user = crate::api::auth::admin_user_request(headers).await?;
+    let BackupSettings {
+        auto_enabled,
+        time_utc,
+        retention_count,
+        include_uploads,
+    } = settings;
     let time_utc = BackupSettings::normalize_time_utc(&time_utc);
     let retention_count = BackupSettings::clamp_retention(retention_count);
 

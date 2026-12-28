@@ -27,7 +27,9 @@ pub(crate) use trash::{
     batch_purge_posts_request, batch_restore_posts_request, empty_trash_request,
     purge_post_request, restore_post_request,
 };
-pub(crate) use write::{create_post_request, delete_post_request, update_post_request};
+pub(crate) use write::{
+    create_post_request, delete_post_request, update_post_request, UpdatePostRequest,
+};
 
 pub use archive::{
     list_archive_posts, posts_per_year, ArchiveResponse, YearCount, ARCHIVE_PAGE_SIZE,

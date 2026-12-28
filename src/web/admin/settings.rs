@@ -149,7 +149,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
                 true,
             ),
         ],
-        system: system::rows(&settings::read_system_info()),
+        system: system::rows(),
     })
 }
 

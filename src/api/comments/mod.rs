@@ -11,7 +11,6 @@ mod read;
 mod types;
 mod update;
 
-pub(crate) use list::get_all_comments_request;
 pub(crate) use update::{batch_update_comment_status_request, restore_comments_request};
 
 /// 查询一组评论的当前审核状态。

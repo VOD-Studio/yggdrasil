@@ -14,21 +14,56 @@ use crate::api::auth::{self, AuthResponse};
 use crate::api::error::{ApiError, FrameworkError};
 
 // 传输参数在路由处定义，业务函数接收领域参数。
+macro_rules! post_endpoint_route {
+    ($router:expr, $endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => $handler:path $([ $headers:ident ])?) => {{
+        #[derive(serde::Deserialize)]
+        struct $args { $($field: $ty),* }
+        $router.route(concat!("/api/", $endpoint), post(|request| {
+            json_endpoint(concat!("/api/", $endpoint), request, |$args { $($field),* }, _headers| async move {
+                $(let $headers = Some(&_headers);)?
+                ($handler($($headers,)? $($field),*).await, HeaderMap::new())
+            })
+        }))
+    }};
+    ($router:expr, $endpoint:literal => $args:ty => $handler:path [ $headers:ident ]) => {{
+        $router.route(concat!("/api/", $endpoint), post(|request| {
+            json_endpoint(concat!("/api/", $endpoint), request, |args: $args, $headers| async move {
+                ($handler(Some(&$headers), args).await, HeaderMap::new())
+            })
+        }))
+    }};
+    ($router:expr, $endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => owner |$owner:ident| $call:expr) => {{
+        #[derive(serde::Deserialize)]
+        struct $args { $($field: $ty),* }
+        $router.route(concat!("/api/", $endpoint), post(|request| {
+            json_endpoint(concat!("/api/", $endpoint), request, |$args { $($field),* }, headers| async move {
+                let result = async {
+                    let $owner = crate::api::auth::admin_user_request(Some(&headers)).await?.id;
+                    Ok($call.await?)
+                }
+                .await;
+                (result, HeaderMap::new())
+            })
+        }))
+    }};
+}
+
 macro_rules! post_endpoints {
-    ($($endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => $handler:path $([ $headers:ident ])?),* $(,)?) => {{
-        $(
-            #[derive(serde::Deserialize)]
-            struct $args { $($field: $ty),* }
-        )*
-        Router::new()
-        $(
-            .route(concat!("/api/", $endpoint), post(|request| {
-                json_endpoint(concat!("/api/", $endpoint), request, |$args { $($field),* }, _headers| async move {
-                    $(let $headers = Some(&_headers);)?
-                    ($handler($($headers,)? $($field),*).await, HeaderMap::new())
-                })
-            }))
-        )*
+    (@step $router:expr,) => { $router };
+    (@step $router:expr, $endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => owner |$owner:ident| $call:expr $(, $($rest:tt)*)?) => {{
+        let router = post_endpoint_route!($router, $endpoint => $args { $($field: $ty),* } => owner |$owner| $call);
+        post_endpoints!(@step router, $($($rest)*)?)
+    }};
+    (@step $router:expr, $endpoint:literal => $args:ident { $($field:ident: $ty:ty),* } => $handler:path $([ $headers:ident ])? $(, $($rest:tt)*)?) => {{
+        let router = post_endpoint_route!($router, $endpoint => $args { $($field: $ty),* } => $handler $([ $headers ])?);
+        post_endpoints!(@step router, $($($rest)*)?)
+    }};
+    (@step $router:expr, $endpoint:literal => $args:ty => $handler:path [ $headers:ident ] $(, $($rest:tt)*)?) => {{
+        let router = post_endpoint_route!($router, $endpoint => $args => $handler [ $headers ]);
+        post_endpoints!(@step router, $($($rest)*)?)
+    }};
+    ($($body:tt)*) => {{
+        post_endpoints!(@step Router::new(), $($body)*)
     }};
 }
 
@@ -37,35 +72,31 @@ mod feedback;
 
 pub(crate) fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     use crate::api::code_runner::{execute as runner, ExecRequest};
-    use crate::api::notes::owner as owner_notes;
     use crate::api::{comments, posts};
     use crate::models::note::{NoteAction, NoteBatchTarget, NoteDraft, NotebookInput};
+    use crate::notes::store;
 
     post_endpoints! {
         "suggest_posts" => SuggestPosts { query: String } => posts::suggest_posts_request [headers],
         "list_tags" => ListTags {} => posts::list_tags,
-        "get_owned_note" => GetOwnedNote { id: i32, version: Option<i32> } => owner_notes::get_owned_note [headers],
-        "save_note" => SaveNote { draft: NoteDraft, before_notebooks: Option<Vec<i32>> } => owner_notes::save_note [headers],
-        "act_on_note" => ActOnNote { id: i32, expected_version: i32, action: NoteAction } => owner_notes::act_on_note [headers],
-        "batch_act_on_notes" => BatchActOnNotes { targets: Vec<NoteBatchTarget>, action: NoteAction } => owner_notes::batch_act_on_notes [headers],
-        "note_history" => NoteHistory { id: i32 } => owner_notes::note_history [headers],
-        "owned_notebooks" => OwnedNotebooks {} => owner_notes::owned_notebooks [headers],
-        "save_notebook" => SaveNotebook { input: NotebookInput } => owner_notes::save_notebook [headers],
-        "notebook_candidates" => NotebookCandidatesList { id: i32, query: String, page: i32, only_missing: bool } => owner_notes::notebook_candidates [headers],
-        "add_notebook_notes" => AddNotebookNotes { id: i32, note_ids: Vec<i32> } => owner_notes::add_notebook_notes [headers],
-        "reorder_notebook" => ReorderNotebook { id: i32, note_ids: Vec<i32> } => owner_notes::reorder_notebook [headers],
-        "archive_notebook" => ArchiveNotebook { id: i32, archived: bool } => owner_notes::archive_notebook [headers],
-        "notebook_order" => NotebookOrder { id: i32 } => owner_notes::notebook_order [headers],
+        "get_owned_note" => GetOwnedNote { id: i32, version: Option<i32> } => owner |owner| store::get(store::Access::Owner(owner), Some(id), None, version),
+        "save_note" => SaveNote { draft: NoteDraft, before_notebooks: Option<Vec<i32>> } => owner |owner| store::save_with_notebooks(owner, draft, None, before_notebooks),
+        "act_on_note" => ActOnNote { id: i32, expected_version: i32, action: NoteAction } => owner |owner| store::act(owner, id, expected_version, action, None),
+        "batch_act_on_notes" => BatchActOnNotes { targets: Vec<NoteBatchTarget>, action: NoteAction } => owner |owner| store::batch_act(owner, targets, action),
+        "note_history" => NoteHistory { id: i32 } => owner |owner| store::history(owner, id),
+        "owned_notebooks" => OwnedNotebooks {} => owner |owner| store::notebooks(store::Access::Owner(owner)),
+        "save_notebook" => SaveNotebook { input: NotebookInput } => owner |owner| store::save_notebook(owner, input),
+        "notebook_candidates" => NotebookCandidatesList { id: i32, query: String, page: i32, only_missing: bool } => owner |owner| store::notebook_candidates(owner, id, query, page, only_missing),
+        "add_notebook_notes" => AddNotebookNotes { id: i32, note_ids: Vec<i32> } => owner |owner| store::add_notebook_notes(owner, id, note_ids),
+        "reorder_notebook" => ReorderNotebook { id: i32, note_ids: Vec<i32> } => owner |owner| store::reorder(owner, id, note_ids),
+        "archive_notebook" => ArchiveNotebook { id: i32, archived: bool } => owner |owner| store::archive_notebook(owner, id, archived),
+        "notebook_order" => NotebookOrder { id: i32 } => owner |owner| store::notebook_order(owner, id),
         "check_pending_status" => CheckPendingStatus { ids: Vec<i64> } => comments::check_pending_status_request [headers],
+        "create_comment" => comments::CreateComment => comments::create_comment_request [headers],
         "start_exec" => StartExec { req: ExecRequest } => runner::start_exec_request [headers],
         "start_exec_stream" => StartExecStream { req: ExecRequest } => runner::start_exec_stream_request [headers],
         "get_exec_result" => GetExecResult { task_id: String } => runner::get_exec_result,
     }
-    .route("/api/create_comment", post(|request| {
-        json_endpoint("/api/create_comment", request, |args: comments::CreateComment, headers| async move {
-            (comments::create_comment_request(Some(&headers), args).await, HeaderMap::new())
-        })
-    }))
     .merge(auth_routes())
     .merge(admin::routes())
     .merge(feedback::routes())

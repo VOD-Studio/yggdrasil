@@ -416,48 +416,49 @@ fn row_to_token_summary(row: &tokio_postgres::Row) -> McpTokenSummary {
     }
 }
 
-/// 单个客户端配置片段：标题 + 原始文本（供复制）+ syntect 高亮 HTML（供展示）。
+/// 单个客户端配置片段：标题 + 原始文本（供复制）+ syntect 高亮 HTML + 单客户端接入指令。
 ///
 /// 高亮 HTML 由 `crate::highlight::highlight_code` 生成（spaced CSS class 风格，
 /// 配合 `public/highlight.css`）；前端需将其置于 `.md-content pre code` 作用域下，
 /// 对应文章高亮 CSS 对正文和组件图鉴的选择器作用域。
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct McpConfigSnippet {
     /// 显示标题（含客户端名与目标文件路径）。
     pub title: String,
     /// 原始配置文本（供「复制」按钮复制，未高亮）。
     pub content: String,
     /// syntect 高亮后的 HTML（`<span>` 序列，无 `<pre>/<code>` 外壳）。
-    pub content_html: String,
+    pub html: String,
+    /// 面向单个客户端的一句话 Agent 接入提示词。
+    pub prompt: String,
 }
 
 impl McpConfigSnippet {
     /// 将原始配置作为 JSON 字符串嵌入一句话，保留 TOML 换行及特殊字符。
-    pub fn agent_prompt(&self) -> String {
+    pub(crate) fn agent_prompt_for(title: &str, content: &str) -> String {
         format!(
-            "请帮我接入 Yggdrasil MCP，目标客户端及配置位置为 {}，\
+            "请帮我接入 Yggdrasil MCP，目标客户端及配置位置为 {title}，\
              配置内容为以下 JSON 字符串（请先解码字符串，再按原生格式合并）：{}；\
              请先读取实际生效的配置，保留其他服务和设置，已有同名服务则更新而不重复添加，\
              将令牌仅写入本地配置并避免提交到 Git 或在回复中展示，\
              完成后验证连接及工具列表，若需重启或当前会话无法加载请明确告知。",
-            self.title,
-            serde_json::json!(self.content),
+            serde_json::json!(content),
         )
     }
 }
 
-/// 各客户端 MCP 配置片段集合。
-///
-/// 令牌查看面板用同一份配置片段输出原文和高亮 HTML。
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+/// 各客户端 MCP 配置片段集合（直接作为 `/admin/mcp/tokens/{id}/configs` JSON 响应）。
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct McpClientConfigs {
+    /// 完整令牌明文。
+    pub plaintext: String,
     /// 携带端点与令牌、适配当前 Agent 所用客户端的一句话指令。
     pub agent_prompt: String,
-    /// 有序配置片段（标题、原始文本、高亮 HTML）。
+    /// 有序配置片段（标题、原始文本、高亮 HTML、单客户端提示词）。
     pub snippets: Vec<McpConfigSnippet>,
 }
 
-pub(crate) async fn render_client_configs(token: &str) -> McpClientConfigs {
+pub(crate) async fn render_client_configs(token: String) -> McpClientConfigs {
     let base_url = crate::api::settings::runtime_security_settings()
         .await
         .app_base_url;
@@ -466,7 +467,7 @@ pub(crate) async fn render_client_configs(token: &str) -> McpClientConfigs {
     } else {
         base_url
     };
-    let c = crate::mcp::config::generate_client_configs(&base_url, token);
+    let c = crate::mcp::config::generate_client_configs(&base_url, &token);
     let entries: [(&str, String, &str); 8] = [
         (
             "Oh-My-Pi（项目根 .mcp.json / ~/.omp/agent/mcp.json 或 ~/.mcp.json）",
@@ -496,12 +497,14 @@ pub(crate) async fn render_client_configs(token: &str) -> McpClientConfigs {
     let snippets = entries
         .into_iter()
         .map(|(title, content, lang)| McpConfigSnippet {
+            prompt: McpConfigSnippet::agent_prompt_for(title, &content),
             title: title.to_string(),
-            content_html: highlight_code(&content, Some(lang)),
+            html: highlight_code(&content, Some(lang)),
             content,
         })
         .collect();
     McpClientConfigs {
+        plaintext: token,
         agent_prompt: c.agent_prompt,
         snippets,
     }
@@ -521,12 +524,7 @@ mod tests {
             ("Codex（~/.codex/config.toml）", configs.codex_toml),
             ("Oh-My-Pi（~/.omp/agent/mcp.json）", configs.omp_json),
         ] {
-            let snippet = McpConfigSnippet {
-                title: title.into(),
-                content: content.clone(),
-                content_html: String::new(),
-            };
-            let prompt = snippet.agent_prompt();
+            let prompt = McpConfigSnippet::agent_prompt_for(title, &content);
             assert!(!prompt.contains(['\n', '\r']));
             assert!(prompt.contains(title));
             let encoded = prompt

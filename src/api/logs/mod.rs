@@ -228,25 +228,19 @@ pub(crate) async fn get_log_settings_request(
 ) -> Result<LogSettings, ApiError> {
     let _user = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
+    let values = crate::api::settings::load_setting_values(
+        &client,
+        &["logs_retention_days", "logs_max_rows"],
+    )
+    .await?;
 
-    let retention_days: i32 = client
-        .query_opt(
-            "SELECT value FROM settings WHERE key = 'logs_retention_days'",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?
-        .and_then(|r| r.get::<_, String>("value").parse().ok())
+    let retention_days = values
+        .get("logs_retention_days")
+        .and_then(|v| v.parse().ok())
         .unwrap_or(crate::models::log::DEFAULT_LOGS_RETENTION_DAYS);
-
-    let max_rows: i32 = client
-        .query_opt(
-            "SELECT value FROM settings WHERE key = 'logs_max_rows'",
-            &[],
-        )
-        .await
-        .map_err(AppError::query)?
-        .and_then(|r| r.get::<_, String>("value").parse().ok())
+    let max_rows = values
+        .get("logs_max_rows")
+        .and_then(|v| v.parse().ok())
         .unwrap_or(crate::models::log::DEFAULT_LOGS_MAX_ROWS);
 
     Ok(LogSettings {
@@ -255,25 +249,25 @@ pub(crate) async fn get_log_settings_request(
     })
 }
 
-/// 更新日志查看器配置（钳制到合法范围后写入）。
+/// 更新日志查看器配置（钳制到合法范围后原子写入）。
 pub(crate) async fn update_log_settings_request(
     headers: Option<&http::HeaderMap>,
-    retention_days: i32,
-    max_rows: i32,
+    settings: LogSettings,
 ) -> Result<LogSettings, ApiError> {
     let _user = crate::api::auth::admin_user_request(headers).await?;
 
-    let retention_days = LogSettings::clamp_retention(retention_days);
-    let max_rows = LogSettings::clamp_max_rows(max_rows);
+    let retention_days = LogSettings::clamp_retention(settings.retention_days);
+    let max_rows = LogSettings::clamp_max_rows(settings.max_rows);
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    crate::api::settings::upsert_setting(
+    crate::api::settings::upsert_settings(
         &**client,
-        "logs_retention_days",
-        &retention_days.to_string(),
+        &[
+            ("logs_retention_days", retention_days.to_string()),
+            ("logs_max_rows", max_rows.to_string()),
+        ],
     )
     .await?;
-    crate::api::settings::upsert_setting(&**client, "logs_max_rows", &max_rows.to_string()).await?;
 
     // target 在 capture 排除名单内：此日志只到控制台，不进查看器管道。
     tracing::info!(

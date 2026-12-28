@@ -100,12 +100,15 @@ pub(crate) async fn runtime_security_settings() -> SecuritySettings {
 /// 更新安全配置，写入后失效缓存并同步跨节点状态。
 pub(crate) async fn update_security_settings_request(
     headers: Option<&http::HeaderMap>,
-    app_base_url: String,
-    cookie_secure: bool,
-    trusted_proxy_count: u32,
-    max_sessions_per_user: u32,
+    settings: SecuritySettings,
 ) -> Result<SecuritySettings, ApiError> {
     let _user = crate::api::auth::admin_user_request(headers).await?;
+    let SecuritySettings {
+        app_base_url,
+        cookie_secure,
+        trusted_proxy_count,
+        max_sessions_per_user,
+    } = settings;
 
     let app_base_url = SecuritySettings::parse_app_base_url(&app_base_url).ok_or_else(|| {
         AppError::BadRequest(

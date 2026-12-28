@@ -204,7 +204,7 @@ fn is_complete_pg_dump(file: &mut File) -> std::io::Result<bool> {
         .any(|line| line.strip_suffix(b"\r").unwrap_or(line) == PG_DUMP_COMPLETE))
 }
 
-pub(super) fn list_backup_files() -> Vec<BackupInfo> {
+pub(crate) fn list_backup_files() -> Vec<BackupInfo> {
     let mut infos: Vec<BackupInfo> = Vec::new();
     // 先收集 uploads 包：文件名 → 大小，供配对查询。
     let mut tarballs: std::collections::HashMap<String, u64> = std::collections::HashMap::new();

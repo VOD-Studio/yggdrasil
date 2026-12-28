@@ -75,7 +75,14 @@ impl crate::mcp::server::YggMcpServer {
 
         let updated = async {
             let client = get_conn().await.map_err(AppError::db_conn)?;
-            save_trash_settings(&client, auto_purge_enabled, retention_days).await
+            save_trash_settings(
+                &client,
+                crate::models::settings::TrashSettings {
+                    auto_purge_enabled,
+                    retention_days,
+                },
+            )
+            .await
         }
         .await
         .map_err(|e| McpError::internal_error(ApiError::from(e).to_string(), None))?;

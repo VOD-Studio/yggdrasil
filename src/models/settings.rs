@@ -527,25 +527,6 @@ impl RunnerSettings {
     }
 }
 
-/// 系统启动配置的只读快照（面板展示用，密钥类仅展示是否已设置）。
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SystemInfo {
-    pub database_url_masked: String,
-    pub rust_log: String,
-    pub db_pool_size: u32,
-    pub statement_timeout_secs: u64,
-    pub ssr_cache_secs: u64,
-    pub compression_algorithms: String,
-    pub expose_version_headers: bool,
-    pub docker_socket_path: String,
-    pub mcp_token_enc_key_set: bool,
-    pub migrate_startup_timeout_secs: u64,
-    pub sysinfo_sample_secs: f64,
-    pub log_viewer_level: String,
-    pub backup_import_max_mb: u64,
-    pub previous_public_dir: String,
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

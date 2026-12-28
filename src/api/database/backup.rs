@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use crate::api::database::tasks::{self, TaskKind};
 use crate::api::error::AppError;
 pub(crate) use creation::run_auto_backup;
+pub(crate) use files::list_backup_files;
 use files::{backup_path, is_valid_backup_filename, read_backup_header};
 use std::{fs::File, io::Seek};
 pub(crate) use transfer::import_max_bytes;

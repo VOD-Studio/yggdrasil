@@ -2,7 +2,7 @@
 
 use askama::Template;
 use axum::extract::OriginalUri;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 
@@ -14,11 +14,7 @@ use crate::web::{render, Document};
 
 use super::{auth_error, AdminShell};
 
-pub(super) async fn page(
-    uri: OriginalUri,
-    user: Option<Extension<SessionUser>>,
-    headers: HeaderMap,
-) -> Response {
+pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>) -> Response {
     let Some(Extension(user)) = user else {
         return auth_error(uri, AdminPage::FriendsAdmin);
     };
@@ -26,10 +22,7 @@ pub(super) async fn page(
         .0
         .path_and_query()
         .map_or(uri.0.path(), |route| route.as_str());
-    let (links, counts) = tokio::join!(
-        FriendList::load(&headers),
-        admin_stats::load_admin_nav_counts(),
-    );
+    let (links, counts) = tokio::join!(FriendList::load(), admin_stats::load_admin_nav_counts());
     render(&FriendsPage {
         doc: Document::new("Yggdrasil Blog", route),
         shell: AdminShell::new(AdminPage::FriendsAdmin, Some(&user), counts.ok()),
@@ -38,11 +31,11 @@ pub(super) async fn page(
     })
 }
 
-pub(super) async fn fragment(user: Option<Extension<SessionUser>>, headers: HeaderMap) -> Response {
+pub(super) async fn fragment(user: Option<Extension<SessionUser>>) -> Response {
     if user.is_none() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
-    render(&FriendList::load(&headers).await)
+    render(&FriendList::load().await)
 }
 
 #[derive(Template)]
@@ -62,10 +55,8 @@ struct FriendList {
 }
 
 impl FriendList {
-    async fn load(headers: &HeaderMap) -> Self {
-        let rows = friends::list_all_friend_links_request(Some(headers))
-            .await
-            .ok();
+    async fn load() -> Self {
+        let rows = friends::load_all_friend_links().await.ok();
         let next_order = rows
             .as_ref()
             .and_then(|list| list.iter().map(|row| row.sort_order).max())

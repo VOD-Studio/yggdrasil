@@ -6,7 +6,6 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use chrono::{DateTime, Utc};
-use serde::Serialize;
 
 use crate::api::{admin_stats, mcp_tokens};
 use crate::components::admin_layout::AdminPage;
@@ -54,42 +53,10 @@ pub(super) async fn configs(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
     match mcp_tokens::load_token_secret(user.id, &id).await {
-        Ok(Some(token)) => {
-            let config = mcp_tokens::render_client_configs(&token).await;
-            Json(TokenConfigs {
-                snippets: config
-                    .snippets
-                    .into_iter()
-                    .map(|snippet| ConfigView {
-                        prompt: snippet.agent_prompt(),
-                        title: snippet.title,
-                        content: snippet.content,
-                        html: snippet.content_html,
-                    })
-                    .collect(),
-                plaintext: token,
-                agent_prompt: config.agent_prompt,
-            })
-            .into_response()
-        }
+        Ok(Some(token)) => Json(mcp_tokens::render_client_configs(token).await).into_response(),
         Ok(None) => StatusCode::NOT_FOUND.into_response(),
         Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
-}
-
-#[derive(Serialize)]
-struct TokenConfigs {
-    plaintext: String,
-    agent_prompt: String,
-    snippets: Vec<ConfigView>,
-}
-
-#[derive(Serialize)]
-struct ConfigView {
-    title: String,
-    content: String,
-    html: String,
-    prompt: String,
 }
 
 #[derive(Template)]

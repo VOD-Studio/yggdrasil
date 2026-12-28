@@ -4,7 +4,7 @@
 use crate::api::error::ApiError;
 use crate::models::settings::{
     AssetPurgeSettings, ImageCacheSettings, ImageLimitSettings, RateLimitSettings,
-    SsrCacheSettings, UploadSettings, WebpSettings,
+    SsrCacheSettings, TrashSettings, UploadSettings, WebpSettings,
 };
 
 use crate::api::error::AppError;
@@ -36,26 +36,10 @@ macro_rules! push_env_opt_clamped {
 }
 
 macro_rules! define_settings_group {
-    (
-        type: $ty:ident,
-        log: $log_label:literal,
-        seed: $seed_fn:ident,
-        load: $load_fn:ident,
-        update: $update_request:ident,
-        $( after_write: $after_write:path, )?
-        fields: [
-            $(
-                (
-                    $field:ident : $fty:ident,
-                    db: $db_key:literal,
-                    env: $env_key:literal,
-                    default: $default:expr,
-                    expected: $expected:literal
-                    $(, clamp: $clamp:path )?
-                )
-            ),+ $(,)?
-        ]
-    ) => {
+    (@seed ; $fields:tt) => {};
+    (@seed $seed_fn:ident ; [
+        $( ( $field:ident : $fty:ident, db: $db_key:literal, env: $env_key:literal, default: $default:expr, expected: $expected:literal $(, clamp: $clamp:path )? ) ),+ $(,)?
+    ]) => {
         pub(crate) async fn $seed_fn(
             client: &tokio_postgres::Client,
         ) -> Result<(), AppError> {
@@ -72,6 +56,49 @@ macro_rules! define_settings_group {
             )+
             super::insert_env_seeds(client, seeds).await
         }
+    };
+    (@save $ty:ident ; ; $fields:tt) => {};
+    (@save $ty:ident ; $save_fn:ident ; [
+        $( ( $field:ident : $fty:ident, db: $db_key:literal, $( env: $env_key:literal, )? default: $default:expr $(, expected: $expected:literal )? $(, clamp: $clamp:path )? ) ),+ $(,)?
+    ]) => {
+        pub(crate) async fn $save_fn(
+            client: &tokio_postgres::Client,
+            settings: $ty,
+        ) -> Result<$ty, AppError> {
+            let $ty { $( $field ),+ } = settings;
+            $( $( let $field = $clamp($field); )? )+
+            super::upsert_settings(client, &[$( ($db_key, $field.to_string()) ),+]).await?;
+            Ok($ty { $( $field ),+ })
+        }
+    };
+    (
+        type: $ty:ident,
+        log: $log_label:literal,
+        $( seed: $seed_fn:ident, )?
+        load: $load_fn:ident,
+        $( save: $save_fn:ident, )?
+        update: $update_request:ident,
+        $( after_write: $after_write:path, )?
+        fields: [
+            $(
+                (
+                    $field:ident : $fty:ident,
+                    db: $db_key:literal,
+                    $( env: $env_key:literal, )?
+                    default: $default:expr
+                    $(, expected: $expected:literal )?
+                    $(, clamp: $clamp:path )?
+                )
+            ),+ $(,)?
+        ]
+    ) => {
+        define_settings_group!(@seed $( $seed_fn )? ; [
+            $( ( $field : $fty, db: $db_key, $( env: $env_key, )? default: $default $(, expected: $expected )? $(, clamp: $clamp )? ) ),+
+        ]);
+
+        define_settings_group!(@save $ty ; $( $save_fn )? ; [
+            $( ( $field : $fty, db: $db_key, $( env: $env_key, )? default: $default $(, expected: $expected )? $(, clamp: $clamp )? ) ),+
+        ]);
 
         pub(crate) async fn $load_fn(
             client: &tokio_postgres::Client,
@@ -84,9 +111,12 @@ macro_rules! define_settings_group {
             })
         }
 
-        #[allow(clippy::too_many_arguments)]
-        pub(crate) async fn $update_request(headers: Option<&http::HeaderMap>, $( $field: $fty ),+) -> Result<$ty, ApiError> {
+        pub(crate) async fn $update_request(
+            headers: Option<&http::HeaderMap>,
+            settings: $ty,
+        ) -> Result<$ty, ApiError> {
             let _user = crate::api::auth::admin_user_request(headers).await?;
+            let $ty { $( $field ),+ } = settings;
             $(
                 $( let $field = $clamp($field); )?
             )+
@@ -102,6 +132,18 @@ macro_rules! define_settings_group {
             Ok(settings)
         }
     };
+}
+
+define_settings_group! {
+    type: TrashSettings,
+    log: "Trash settings updated",
+    load: load_trash_settings,
+    save: save_trash_settings,
+    update: update_trash_settings_request,
+    fields: [
+        (auto_purge_enabled: bool, db: "trash_auto_purge_enabled", default: m::DEFAULT_AUTO_PURGE_ENABLED),
+        (retention_days: i32, db: "trash_retention_days", default: m::DEFAULT_RETENTION_DAYS, clamp: TrashSettings::clamp_retention),
+    ]
 }
 
 define_settings_group! {
@@ -217,4 +259,113 @@ define_settings_group! {
         (mcp_upload_burst: u32, db: "ratelimit_mcp_upload_burst", env: "RATE_LIMIT_MCP_UPLOAD_BURST", default: m::DEFAULT_RATE_LIMIT_MCP_UPLOAD_BURST, expected: "正整数", clamp: RateLimitSettings::clamp_burst),
         (gc_interval_secs: u32, db: "ratelimit_gc_interval_secs", env: "RATE_LIMIT_GC_INTERVAL_SECS", default: m::DEFAULT_RATE_LIMIT_GC_INTERVAL_SECS, expected: "正整数", clamp: RateLimitSettings::clamp_gc_interval),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires DATABASE_URL; uses only a connection-local temporary table"]
+    async fn trash_settings_database_roundtrip() {
+        let url =
+            std::env::var("DATABASE_URL").expect("set DATABASE_URL to run this database test");
+        let (client, connection) = tokio_postgres::connect(&url, tokio_postgres::NoTls)
+            .await
+            .unwrap();
+        let connection = tokio::spawn(connection);
+        client
+            .batch_execute(
+                "CREATE TEMP TABLE settings (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )",
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(
+            load_trash_settings(&client).await.unwrap(),
+            TrashSettings::default()
+        );
+        client
+            .batch_execute(
+                "INSERT INTO settings (key, value) VALUES
+                    ('trash_auto_purge_enabled', 'invalid'),
+                    ('trash_retention_days', 'invalid')",
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            load_trash_settings(&client).await.unwrap(),
+            TrashSettings::default()
+        );
+
+        for (enabled, input_days, expected_days) in [(true, -5, 1), (false, 366, 365), (true, 7, 7)]
+        {
+            let expected = TrashSettings {
+                auto_purge_enabled: enabled,
+                retention_days: expected_days,
+            };
+            assert_eq!(
+                save_trash_settings(
+                    &client,
+                    TrashSettings {
+                        auto_purge_enabled: enabled,
+                        retention_days: input_days,
+                    }
+                )
+                .await
+                .unwrap(),
+                expected
+            );
+            assert_eq!(load_trash_settings(&client).await.unwrap(), expected);
+            let stored: String = client
+                .query_one(
+                    "SELECT value FROM settings WHERE key = 'trash_retention_days'",
+                    &[],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            assert_eq!(stored, expected_days.to_string());
+        }
+
+        for (stored, expected_days) in [("-5", 1), ("366", 365)] {
+            client
+                .execute(
+                    "UPDATE settings SET value = $1 WHERE key = 'trash_retention_days'",
+                    &[&stored],
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                load_trash_settings(&client).await.unwrap().retention_days,
+                expected_days
+            );
+        }
+
+        client
+            .batch_execute("ALTER TABLE pg_temp.settings RENAME COLUMN value TO invalid_value")
+            .await
+            .unwrap();
+        assert!(matches!(
+            load_trash_settings(&client).await,
+            Err(AppError::Query(_))
+        ));
+        assert!(matches!(
+            save_trash_settings(
+                &client,
+                TrashSettings {
+                    auto_purge_enabled: true,
+                    retention_days: 30,
+                }
+            )
+            .await,
+            Err(AppError::Query(_))
+        ));
+        drop(client);
+        connection.await.unwrap().unwrap();
+    }
 }

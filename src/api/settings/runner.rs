@@ -51,13 +51,15 @@ macro_rules! runner_numeric_ops {
             })
         }
 
-        #[allow(clippy::too_many_arguments)]
         async fn save_runner_settings(
             client: &tokio_postgres::Client,
-            allow_network: bool,
-            $( $field: $ty, )+
-            languages: Option<String>,
+            settings: RunnerSettings,
         ) -> Result<RunnerSettings, AppError> {
+            let RunnerSettings {
+                allow_network,
+                $( $field, )+
+                languages,
+            } = settings;
             $( let $field = $clamp($field); )+
             let languages = languages.and_then(|s| RunnerSettings::normalize_languages(&s));
             super::upsert_settings(
@@ -89,46 +91,14 @@ runner_numeric_ops! {
     (task_ttl_secs: u32, "runner_task_ttl_secs", "CODE_RUNNER_TASK_TTL_SECS", m::DEFAULT_RUNNER_TASK_TTL_SECS, RunnerSettings::clamp_task_ttl_secs, "正整数"),
 }
 
-/// 读取代码运行器配置（面板用）。
-pub(crate) async fn get_runner_settings_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<RunnerSettings, ApiError> {
-    let _user = crate::api::auth::admin_user_request(headers).await?;
-    let client = get_conn().await.map_err(AppError::db_conn)?;
-    Ok(load_runner_settings(&client).await?)
-}
-
 /// 更新代码运行器配置（修改后需重启进程生效）。
-#[allow(clippy::too_many_arguments)]
 pub(crate) async fn update_runner_settings_request(
     headers: Option<&http::HeaderMap>,
-    allow_network: bool,
-    max_concurrent: u32,
-    max_cpu_cores: f64,
-    max_memory_mb: u32,
-    max_timeout_secs: u32,
-    max_output_bytes: u64,
-    max_source_bytes: u64,
-    queue_timeout_secs: u32,
-    task_ttl_secs: u32,
-    languages: Option<String>,
+    settings: RunnerSettings,
 ) -> Result<RunnerSettings, ApiError> {
     let _user = crate::api::auth::admin_user_request(headers).await?;
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let settings = save_runner_settings(
-        &client,
-        allow_network,
-        max_concurrent,
-        max_cpu_cores,
-        max_memory_mb,
-        max_timeout_secs,
-        max_output_bytes,
-        max_source_bytes,
-        queue_timeout_secs,
-        task_ttl_secs,
-        languages,
-    )
-    .await?;
+    let settings = save_runner_settings(&client, settings).await?;
     tracing::info!("Runner settings updated (需重启生效): {:?}", settings);
     Ok(settings)
 }

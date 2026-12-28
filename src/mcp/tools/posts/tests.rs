@@ -82,15 +82,19 @@ async fn web_update_versioned(
 ) -> Result<crate::api::posts::CreatePostResponse, crate::api::error::ApiError> {
     crate::api::posts::update_post_request(
         Some(&web_context().headers),
-        post_id,
-        title.into(),
-        slug.map(str::to_string),
-        None,
-        content.into(),
-        status.into(),
-        tags.iter().map(|t| (*t).to_string()).collect(),
-        cover,
-        expected_updated_at,
+        crate::api::posts::UpdatePostRequest {
+            post_id,
+            draft: crate::api::posts::service::PostDraft {
+                title: title.into(),
+                slug: slug.map(str::to_string),
+                summary: None,
+                content_md: content.into(),
+                status: status.into(),
+                tags: tags.iter().map(|t| (*t).to_string()).collect(),
+                cover_image: cover,
+            },
+            expected_updated_at,
+        },
     )
     .await
 }
@@ -166,13 +170,15 @@ async fn post_write_service_database_impl() {
     // Web 与 MCP 写入产出完全一致的规范化字段。
     let web = crate::api::posts::create_post_request(
         Some(&web_context().headers),
-        "  共同标题  ".into(),
-        Some("web-shared".into()),
-        Some("  摘要  ".into()),
-        "# 正文\n\n共同内容".into(),
-        "draft".into(),
-        vec![" tag ".into(), "tag".into()],
-        Some(cover.clone()),
+        crate::api::posts::service::PostDraft {
+            title: "  共同标题  ".into(),
+            slug: Some("web-shared".into()),
+            summary: Some("  摘要  ".into()),
+            content_md: "# 正文\n\n共同内容".into(),
+            status: "draft".into(),
+            tags: vec![" tag ".into(), "tag".into()],
+            cover_image: Some(cover.clone()),
+        },
     )
     .await
     .unwrap();

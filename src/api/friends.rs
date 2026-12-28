@@ -38,11 +38,8 @@ pub async fn list_friend_links() -> Result<Vec<FriendLink>, ApiError> {
     Ok(links)
 }
 
-/// 后台友链列表（含停用项，按 sort_order 升序）。仅 admin。
-pub(crate) async fn list_all_friend_links_request(
-    headers: Option<&http::HeaderMap>,
-) -> Result<Vec<FriendLink>, ApiError> {
-    let _admin = crate::api::auth::admin_user_request(headers).await?;
+/// 后台友链列表（含停用项，按 sort_order 升序；由 `admin_guard` 保护的页面直接调用）。
+pub(crate) async fn load_all_friend_links() -> Result<Vec<FriendLink>, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let rows = client
         .query(

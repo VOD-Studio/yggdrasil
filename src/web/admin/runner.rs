@@ -2,7 +2,6 @@
 
 use askama::Template;
 use axum::extract::OriginalUri;
-use axum::http::HeaderMap;
 use axum::response::Response;
 use axum::Extension;
 
@@ -42,11 +41,7 @@ const LANGUAGES: [(&str, &str, &str); 5] = [
     ),
 ];
 
-pub(super) async fn page(
-    uri: OriginalUri,
-    user: Option<Extension<SessionUser>>,
-    headers: HeaderMap,
-) -> Response {
+pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>) -> Response {
     let Some(Extension(user)) = user else {
         return auth_error(uri, AdminPage::Runner);
     };
@@ -55,7 +50,10 @@ pub(super) async fn page(
         .path_and_query()
         .map_or(uri.0.path(), |route| route.as_str());
     let (limits, counts) = tokio::join!(
-        settings::get_runner_settings_request(Some(&headers)),
+        async {
+            let client = crate::db::pool::get_conn().await.ok()?;
+            settings::load_runner_settings(&client).await.ok()
+        },
         admin_stats::load_admin_nav_counts(),
     );
     render(&RunnerPage {
@@ -65,7 +63,7 @@ pub(super) async fn page(
         runner: Runnable::new(0, LANGUAGES[0].0, LANGUAGES[0].2, None, ""),
         runner_script: static_assets::url(static_assets::ARTICLE_RUNNER_JS),
         script: static_assets::url(static_assets::ADMIN_RUNNER_JS),
-        limits: limits.ok(),
+        limits,
     })
 }
 

@@ -2,7 +2,7 @@
 
 use askama::Template;
 use axum::extract::OriginalUri;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Extension;
 use chrono::{Datelike, Timelike};
@@ -18,11 +18,7 @@ use crate::utils::time::{hm, local_now, md, to_local};
 use super::{auth_error, AdminShell, Avatar};
 use crate::web::{render, Document};
 
-pub(super) async fn page(
-    uri: OriginalUri,
-    user: Option<Extension<SessionUser>>,
-    headers: HeaderMap,
-) -> Response {
+pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>) -> Response {
     let Some(Extension(user)) = user else {
         return auth_error(uri, AdminPage::Dashboard);
     };
@@ -30,7 +26,7 @@ pub(super) async fn page(
         .0
         .path_and_query()
         .map_or(uri.0.path(), |route| route.as_str());
-    let dashboard = Dashboard::load(&user, &headers).await;
+    let dashboard = Dashboard::load(&user).await;
     let shell = AdminShell::new(AdminPage::Dashboard, Some(&user), dashboard.counts);
     render(&DashboardPage {
         doc: Document::new("Yggdrasil Blog", route),
@@ -40,11 +36,11 @@ pub(super) async fn page(
     })
 }
 
-pub(super) async fn fragment(user: Option<Extension<SessionUser>>, headers: HeaderMap) -> Response {
+pub(super) async fn fragment(user: Option<Extension<SessionUser>>) -> Response {
     let Some(Extension(user)) = user else {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     };
-    render(&Dashboard::load(&user, &headers).await)
+    render(&Dashboard::load(&user).await)
 }
 
 #[derive(Template)]
@@ -72,16 +68,18 @@ struct Dashboard {
 }
 
 impl Dashboard {
-    async fn load(user: &SessionUser, headers: &HeaderMap) -> Self {
-        let headers = Some(headers);
-        let (stats, counts, recent, comments, tags, backups) = tokio::join!(
+    async fn load(user: &SessionUser) -> Self {
+        let (stats, recent, comments, tags) = tokio::join!(
             posts::load_post_stats(),
-            admin_stats::load_admin_nav_counts(),
-            posts::list_posts_request(headers, 1, 5, Default::default()),
-            comments::get_all_comments_request(headers, 1, None),
+            posts::load_admin_posts(1, 5, Default::default()),
+            comments::list_admin_comments_impl(1, None),
             posts::list_tags(),
-            database::backup::list_backups_request(headers),
         );
+        let counts = match &stats {
+            Ok(s) => admin_stats::load_admin_nav_counts_for(s.total).await.ok(),
+            Err(_) => admin_stats::load_admin_nav_counts().await.ok(),
+        };
+        let backups = database::backup::list_backup_files();
         let name = user.display_name.as_deref().unwrap_or(&user.username);
         let now = local_now();
         Self {
@@ -95,19 +93,20 @@ impl Dashboard {
                 weekday_label(now.weekday())
             ),
             stats: stats.ok(),
-            counts: counts.ok(),
+            counts,
             tags: tags.ok().map(|result| result.tags),
             posts: recent.ok().map(|result| result.posts),
             comments: comments
                 .ok()
                 .map(|result| result.comments.into_iter().take(4).collect()),
-            backup: backups.ok().map(|list| {
-                list.iter()
+            backup: Some(
+                backups
+                    .iter()
                     .filter_map(|backup| backup.created_at.as_deref())
                     .max()
                     .map(crate::utils::time::format_relative_time_iso)
-                    .unwrap_or_else(|| "还没有备份".to_owned())
-            }),
+                    .unwrap_or_else(|| "还没有备份".to_owned()),
+            ),
         }
     }
 
