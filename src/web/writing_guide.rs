@@ -85,12 +85,8 @@ pub(super) async fn page(
         shell,
         writing_css: static_assets::url(static_assets::WRITING_GUIDE_CSS),
         script: static_assets::url(static_assets::WRITING_JS),
-        highlight: styles
-            .highlight
-            .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
-        katex: styles
-            .katex
-            .then(|| static_assets::url(static_assets::KATEX_CSS)),
+        highlight: styles.highlight_css(),
+        katex: styles.katex_css(),
         install_prompt: &guide.install_prompt,
         configs: &guide.configs,
         initial: &clients[0],

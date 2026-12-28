@@ -132,12 +132,8 @@ impl PreviewAssets {
     fn new(view: &PreviewView<'_>) -> Self {
         let styles = MarkdownStyles::for_html(view.html);
         Self {
-            highlight: styles
-                .highlight
-                .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
-            katex: styles
-                .katex
-                .then(|| static_assets::url(static_assets::KATEX_CSS)),
+            highlight: styles.highlight_css(),
+            katex: styles.katex_css(),
             enhance: static_assets::url(static_assets::ENHANCE_JS),
             lightbox_css: static_assets::url(static_assets::LIGHTBOX_CSS),
             lightbox_js: static_assets::url(static_assets::LIGHTBOX_JS),

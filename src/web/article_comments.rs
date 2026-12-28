@@ -5,7 +5,6 @@ use askama::Template;
 use crate::api::comments::CommentTreeResponse;
 use crate::components::enhance_assets::MarkdownStyles;
 use crate::models::comment::PublicComment;
-use crate::static_assets;
 
 #[derive(Template)]
 #[template(path = "pages/article/article_comment_rows.html")]
@@ -32,12 +31,8 @@ impl CommentRows {
         Self {
             rows,
             count: response.count,
-            highlight: styles
-                .highlight
-                .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
-            katex: styles
-                .katex
-                .then(|| static_assets::url(static_assets::KATEX_CSS)),
+            highlight: styles.highlight_css(),
+            katex: styles.katex_css(),
         }
     }
 }

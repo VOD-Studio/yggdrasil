@@ -23,4 +23,14 @@ impl MarkdownStyles {
             katex: html.contains(r#"class="katex"#) || html.contains(KATEX_MARKER),
         }
     }
+
+    pub(crate) fn highlight_css(self) -> Option<String> {
+        self.highlight
+            .then(|| crate::static_assets::url(crate::static_assets::HIGHLIGHT_CSS))
+    }
+
+    pub(crate) fn katex_css(self) -> Option<String> {
+        self.katex
+            .then(|| crate::static_assets::url(crate::static_assets::KATEX_CSS))
+    }
 }

@@ -244,6 +244,25 @@ async fn list_rows(
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let offset = i64::from(filter.page.clamp(1, 100_000) - 1) * i64::from(NOTES_PER_PAGE);
 
+    let wrap_page = |matching_cte: &str, order_cols: &str, offset_param: &str| {
+        format!(
+            "WITH matching AS MATERIALIZED ({matching_cte}), result_page AS (
+                 SELECT * FROM matching ORDER BY {order_cols} LIMIT {NOTES_PER_PAGE} OFFSET {offset_param}
+             )
+             SELECT {columns}, {book_values}, totals.note_count
+             FROM (SELECT COUNT(*) AS note_count FROM matching) totals
+             LEFT JOIN result_page p ON true
+             LEFT JOIN notes n ON n.id=p.id
+             LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
+             ORDER BY {order_cols_p}"
+            , order_cols_p = order_cols
+                .split(", ")
+                .map(|c| format!("p.{c}"))
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    };
+
     // 公开无筛选笔记流高频入口（/notes 首屏与分页）：剥离未使用的 ILIKE/trgm/EXISTS 谓词并复用预编译语句。
     if matches!(access, Access::Public)
         && filter.query.trim().is_empty()
@@ -252,21 +271,13 @@ async fn list_rows(
         && filter.tag.is_empty()
         && exclude_book.is_none()
     {
-        let sql = format!(
-            "WITH matching AS MATERIALIZED (
-                 SELECT n.id, r.version, r.created_at
-                 FROM notes n
-                 JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
-                 WHERE n.deleted_at IS NULL
-             ), result_page AS (
-                 SELECT * FROM matching ORDER BY created_at DESC, id DESC LIMIT {NOTES_PER_PAGE} OFFSET $3::bigint
-             )
-             SELECT {columns}, {book_values}, totals.note_count
-             FROM (SELECT COUNT(*) AS note_count FROM matching) totals
-             LEFT JOIN result_page p ON true
-             LEFT JOIN notes n ON n.id=p.id
-             LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
-             ORDER BY p.created_at DESC, p.id DESC"
+        let sql = wrap_page(
+            "SELECT n.id, r.version, r.created_at
+             FROM notes n
+             JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
+             WHERE n.deleted_at IS NULL",
+            "created_at DESC, id DESC",
+            "$3::bigint",
         );
         let stmt = client.prepare_cached(&sql).await.map_err(AppError::query)?;
         let none_owner: Option<i32> = None;
@@ -316,20 +327,16 @@ async fn list_rows(
     ];
     // 计数和分页共用一次过滤，只保留键和排序字段，最后读取当前页的正文与目录。
     // 空页也保留计数行，给超出末页的请求返回准确总数。
-    let sql = format!("WITH matching AS MATERIALIZED (
-        SELECT n.id, r.version, r.created_at,
-            CASE WHEN $6::int IS NOT NULL THEN (SELECT position FROM notebook_notes WHERE notebook_id=$6 AND note_id=n.id) END AS position,
-            CASE WHEN $4<>'' THEN word_similarity($4, r.search_text) END AS similarity
-        {predicate}
-    ), result_page AS (
-        SELECT * FROM matching ORDER BY position, similarity DESC, created_at DESC, id DESC LIMIT {NOTES_PER_PAGE} OFFSET $10
-    )
-    SELECT {columns}, {book_values}, totals.note_count
-    FROM (SELECT COUNT(*) AS note_count FROM matching) totals
-    LEFT JOIN result_page p ON true
-    LEFT JOIN notes n ON n.id=p.id
-    LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
-    ORDER BY p.position, p.similarity DESC, p.created_at DESC, p.id DESC");
+    let sql = wrap_page(
+        &format!(
+            "SELECT n.id, r.version, r.created_at,
+                CASE WHEN $6::int IS NOT NULL THEN (SELECT position FROM notebook_notes WHERE notebook_id=$6 AND note_id=n.id) END AS position,
+                CASE WHEN $4<>'' THEN word_similarity($4, r.search_text) END AS similarity
+            {predicate}"
+        ),
+        "position, similarity DESC, created_at DESC, id DESC",
+        "$10",
+    );
     client.query(&sql, params).await.map_err(AppError::query)
 }
 
@@ -664,12 +671,7 @@ pub(crate) async fn save_with_notebooks(
                 "笔记已在别处修改，请重新加载后再保存；当前编辑内容仍保留在页面".into(),
             ));
         }
-        if let Some(allowed) = allowed_books {
-            let found: bool = tx.query_one("SELECT EXISTS(SELECT 1 FROM notebook_notes WHERE note_id=$1 AND notebook_id=ANY($2))", &[&id, &allowed]).await.map_err(AppError::query)?.get(0);
-            if !found {
-                return Err(AppError::Forbidden("笔记不在令牌授权范围内"));
-            }
-        }
+        assert_note_in_books(&tx, id, allowed_books).await?;
         (id, current + 1)
     } else {
         let slug = uuid::Uuid::new_v4().simple().to_string();
@@ -814,6 +816,28 @@ pub async fn batch_act(
     Ok(())
 }
 
+async fn assert_note_in_books(
+    tx: &deadpool_postgres::Transaction<'_>,
+    id: i32,
+    allowed_books: Option<&[i32]>,
+) -> Result<(), AppError> {
+    let Some(allowed) = allowed_books else {
+        return Ok(());
+    };
+    let found: bool = tx
+        .query_one(
+            "SELECT EXISTS(SELECT 1 FROM notebook_notes WHERE note_id=$1 AND notebook_id=ANY($2))",
+            &[&id, &allowed],
+        )
+        .await
+        .map_err(AppError::query)?
+        .get(0);
+    if !found {
+        return Err(AppError::Forbidden("笔记不在令牌授权范围内"));
+    }
+    Ok(())
+}
+
 async fn act_in_transaction(
     tx: &deadpool_postgres::Transaction<'_>,
     owner_id: i32,
@@ -824,19 +848,7 @@ async fn act_in_transaction(
 ) -> Result<(), AppError> {
     let row = tx.query_opt("SELECT n.version, n.deleted_at, r.kind, r.title, r.content_md FROM notes n JOIN note_revisions r ON r.note_id=n.id AND r.version=n.version WHERE n.id=$1 AND n.owner_id=$2 FOR UPDATE OF n", &[&id, &owner_id]).await.map_err(AppError::query)?.ok_or(AppError::NotFound("笔记不存在"))?;
     // 与保存入口一样，先锁住笔记再检查归属，避免并发移动笔记绕过令牌范围。
-    if let Some(allowed) = allowed_books {
-        let found: bool = tx
-            .query_one(
-                "SELECT EXISTS(SELECT 1 FROM notebook_notes WHERE note_id=$1 AND notebook_id=ANY($2))",
-                &[&id, &allowed],
-            )
-            .await
-            .map_err(AppError::query)?
-            .get(0);
-        if !found {
-            return Err(AppError::Forbidden("笔记不在令牌授权范围内"));
-        }
-    }
+    assert_note_in_books(tx, id, allowed_books).await?;
     if row.get::<_, i32>("version") != expected {
         return Err(AppError::BadRequest("笔记版本已变化，请重新加载".into()));
     }
@@ -849,7 +861,7 @@ async fn act_in_transaction(
     }
     if matches!(action, NoteAction::Publish | NoteAction::IncludeKnowledge)
         && (row.get::<_, String>("content_md").trim().is_empty()
-            || (row.get::<_, String>("kind") == "topic"
+            || (note_kind(&row) == NoteKind::Topic
                 && row.get::<_, String>("title").trim().is_empty()))
     {
         return Err(AppError::BadRequest(

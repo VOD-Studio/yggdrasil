@@ -9,8 +9,6 @@ use std::path::{Component, Path, PathBuf};
 
 /// 与 uploads/ 同级且被 Git 忽略的备份目录。
 pub(super) const BACKUP_DIR: &str = "backups";
-/// 文件名白名单禁止目录分隔符与 shell 元字符。
-const FILENAME_RE: &str = r"^[a-zA-Z0-9_.\-]+$";
 /// 导入与恢复共同要求的备份签名。
 pub(super) const BACKUP_SIGNATURE: &str = "-- YGGDRASIL BACKUP v1";
 const BACKUP_METADATA_WINDOW: usize = 4 * 1024;
@@ -115,10 +113,17 @@ pub(super) fn backup_path(filename: &str) -> PathBuf {
 /// 校验备份文件名是否符合白名单（仅字母数字下划线点连字符）。
 /// 返回 true 表示安全可用。提取为纯函数便于单测覆盖路径穿越边界。
 pub(super) fn is_valid_backup_filename(filename: &str) -> bool {
-    // regex::Regex::new 在 FILENAME_RE 是常量正则,编译期可验证不会 panic。
-    regex::Regex::new(FILENAME_RE)
-        .map(|re| re.is_match(filename))
-        .unwrap_or(false)
+    !filename.is_empty()
+        && filename
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+/// 原子入库临时文件且绝不覆盖已有目标，完成后总是清理临时路径。
+pub(super) fn publish_no_overwrite(tmp_path: &Path, final_path: &Path) -> std::io::Result<()> {
+    let result = std::fs::hard_link(tmp_path, final_path);
+    let _ = std::fs::remove_file(tmp_path);
+    result
 }
 /// 查询 backups/ 所在文件系统的可用空间（取最长挂载点前缀的磁盘）。
 /// 预检用途：探测失败返回 None，降级为跳过预检（写入失败仍会清理并报错）。
@@ -205,62 +210,56 @@ fn is_complete_pg_dump(file: &mut File) -> std::io::Result<bool> {
 }
 
 pub(crate) fn list_backup_files() -> Vec<BackupInfo> {
-    let mut infos: Vec<BackupInfo> = Vec::new();
-    // 先收集 uploads 包：文件名 → 大小，供配对查询。
+    let Ok(entries) = std::fs::read_dir(BACKUP_DIR) else {
+        return Vec::new();
+    };
     let mut tarballs: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
-    if let Ok(entries) = std::fs::read_dir(BACKUP_DIR) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if name.ends_with("_uploads.tar.gz") {
-                if let Ok(meta) = entry.metadata() {
-                    tarballs.insert(name, meta.len());
-                }
-            }
+    let mut sql_entries: Vec<(String, PathBuf, std::fs::Metadata)> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if name.ends_with("_uploads.tar.gz") {
+            tarballs.insert(name, meta.len());
+        } else if name.ends_with(".sql") {
+            sql_entries.push((name, entry.path(), meta));
         }
     }
-    if let Ok(entries) = std::fs::read_dir(BACKUP_DIR) {
-        for entry in entries.flatten() {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".sql") {
-                continue;
-            }
-            let meta = match entry.metadata() {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
-            let mode = File::open(entry.path())
-                .and_then(|mut file| read_backup_header(&mut file))
-                .map(|(_, mode)| mode)
-                .unwrap_or_else(|_| "unknown".to_string());
-            let created_at = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| {
-                    chrono::DateTime::<Utc>::from_timestamp(d.as_secs() as i64, 0)
-                        .map(|dt| dt.to_rfc3339())
-                        .unwrap_or_default()
-                });
-            let tar_name = uploads_archive_name(&name);
-            let (uploads_filename, uploads_size_bytes) = tarballs
-                .get_key_value(&tar_name)
-                .map(|(k, v)| (Some(k.clone()), Some(*v)))
-                .unwrap_or((None, None));
-            infos.push(BackupInfo {
-                origin: if name.starts_with("auto_") {
-                    "auto"
-                } else {
-                    "manual"
-                }
-                .to_string(),
-                filename: name,
-                size_bytes: meta.len(),
-                mode,
-                created_at,
-                uploads_filename,
-                uploads_size_bytes,
+    let mut infos: Vec<BackupInfo> = Vec::with_capacity(sql_entries.len());
+    for (name, path, meta) in sql_entries {
+        let mode = File::open(&path)
+            .and_then(|mut file| read_backup_header(&mut file))
+            .map(|(_, mode)| mode)
+            .unwrap_or_else(|_| "unknown".to_string());
+        let created_at = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| {
+                chrono::DateTime::<Utc>::from_timestamp(d.as_secs() as i64, 0)
+                    .map(|dt| dt.to_rfc3339())
+                    .unwrap_or_default()
             });
-        }
+        let tar_name = uploads_archive_name(&name);
+        let (uploads_filename, uploads_size_bytes) = tarballs
+            .get_key_value(&tar_name)
+            .map(|(k, v)| (Some(k.clone()), Some(*v)))
+            .unwrap_or((None, None));
+        infos.push(BackupInfo {
+            origin: if name.starts_with("auto_") {
+                "auto"
+            } else {
+                "manual"
+            }
+            .to_string(),
+            filename: name,
+            size_bytes: meta.len(),
+            mode,
+            created_at,
+            uploads_filename,
+            uploads_size_bytes,
+        });
     }
     // 按创建时间降序（新的在前）
     infos.sort_by(|a, b| b.created_at.cmp(&a.created_at));

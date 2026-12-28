@@ -92,12 +92,8 @@ pub(super) async fn page(
         shell,
         data,
         changelog_css: static_assets::url(static_assets::CHANGELOG_CSS),
-        highlight: styles
-            .highlight
-            .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
-        katex: styles
-            .katex
-            .then(|| static_assets::url(static_assets::KATEX_CSS)),
+        highlight: styles.highlight_css(),
+        katex: styles.katex_css(),
         script: data
             .filter(|data| data.has_index)
             .map(|_| static_assets::url(static_assets::CHANGELOG_JS)),

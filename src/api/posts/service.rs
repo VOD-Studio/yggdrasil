@@ -80,14 +80,16 @@ fn normalize_cover(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub(crate) async fn create(
-    author_id: i32,
-    draft: PostDraft,
-    explicit_published_at: Option<DateTime<Utc>>,
-) -> Result<WriteOutcome, WriteError> {
+fn validate_draft(draft: &PostDraft, check_generated_slug: bool) -> Result<String, WriteError> {
     validation::title(&draft.title)?;
     validation::content(&draft.content_md)?;
-    let base_slug = validation::base_slug(&draft.title, draft.slug.as_deref())?;
+    let slug = validation::base_slug(&draft.title, draft.slug.as_deref())?;
+    if check_generated_slug {
+        let trimmed = slug.trim();
+        if !trimmed.is_empty() {
+            validation::slug(trimmed)?;
+        }
+    }
     if let Some(s) = &draft.summary {
         validation::summary(s)?;
     }
@@ -96,6 +98,15 @@ pub(crate) async fn create(
     }
     validation::tags(&draft.tags)?;
     validation::status(&draft.status)?;
+    Ok(slug)
+}
+
+pub(crate) async fn create(
+    author_id: i32,
+    draft: PostDraft,
+    explicit_published_at: Option<DateTime<Utc>>,
+) -> Result<WriteOutcome, WriteError> {
+    let base_slug = validate_draft(&draft, false)?;
     let fields = helpers::render_post_fields(
         &draft.content_md,
         &draft.status,
@@ -173,22 +184,7 @@ async fn replacement(
     draft: PostDraft,
     expected_updated_at: Option<DateTime<Utc>>,
 ) -> Result<(PostPatch, helpers::RenderedFields), WriteError> {
-    validation::title(&draft.title)?;
-    validation::content(&draft.content_md)?;
-    let slug = validation::base_slug(&draft.title, draft.slug.as_deref())?;
-    // 与 PATCH 同规则（validate_patch）：由标题生成的 slug 同样须通过格式校验。
-    let trimmed_slug = slug.trim();
-    if !trimmed_slug.is_empty() {
-        validation::slug(trimmed_slug)?;
-    }
-    if let Some(s) = &draft.summary {
-        validation::summary(s)?;
-    }
-    if let Some(c) = &draft.cover_image {
-        validation::cover(c)?;
-    }
-    validation::tags(&draft.tags)?;
-    validation::status(&draft.status)?;
+    let slug = validate_draft(&draft, true)?;
     let cover = normalize_cover(draft.cover_image.as_deref());
     let fields =
         helpers::render_post_fields(&draft.content_md, &draft.status, cover.as_deref()).await?;

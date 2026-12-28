@@ -153,12 +153,8 @@ impl ReaderAssets {
             enhance: static_assets::url(static_assets::ENHANCE_JS),
             lightbox_js: static_assets::url(static_assets::LIGHTBOX_JS),
             lightbox_css: static_assets::url(static_assets::LIGHTBOX_CSS),
-            highlight: styles
-                .highlight
-                .then(|| static_assets::url(static_assets::HIGHLIGHT_CSS)),
-            katex: styles
-                .katex
-                .then(|| static_assets::url(static_assets::KATEX_CSS)),
+            highlight: styles.highlight_css(),
+            katex: styles.katex_css(),
             runner: runner.then(|| static_assets::url(static_assets::ARTICLE_RUNNER_JS)),
             runner_css: runner.then(|| static_assets::url(static_assets::RUNNER_CSS)),
             versions: (owner || runner).then(static_assets::versions_json),

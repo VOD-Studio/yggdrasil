@@ -2,7 +2,7 @@
 
 use super::files::{
     backup_partition_free_space, backup_path, has_valid_signature, is_valid_backup_filename,
-    read_first_line, BACKUP_DIR,
+    publish_no_overwrite, read_first_line, BACKUP_DIR,
 };
 use super::MULTIPART_FRAME_SLACK;
 
@@ -212,19 +212,6 @@ pub async fn import_backup(
     Ok(axum::Json(
         serde_json::json!({ "success": true, "filename": filename }),
     ))
-}
-
-/// 原子入库临时文件且绝不覆盖已有目标，完成后总是清理临时路径。
-///
-/// 同目录下 `hard_link` 对应 POSIX `link(2)`，目标已存在时由文件系统原子返回
-/// `AlreadyExists`，彻底消除 `exists()` + `rename()` 的覆盖竞态窗口。
-fn publish_no_overwrite(
-    tmp_path: &std::path::Path,
-    final_path: &std::path::Path,
-) -> std::io::Result<()> {
-    let result = std::fs::hard_link(tmp_path, final_path);
-    let _ = std::fs::remove_file(tmp_path);
-    result
 }
 
 /// Axum 处理器：下载备份文件（admin 鉴权 + 路径白名单）。

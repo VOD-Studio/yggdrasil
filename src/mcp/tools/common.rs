@@ -5,10 +5,16 @@
 //! 前缀字符串不同。集中到本模块，消除 ~10 份拷贝。
 
 use rmcp::model::{CallToolResult, ContentBlock, TextContent};
-use rmcp::ErrorData as McpError;
+use rmcp::{schemars, ErrorData as McpError};
+use serde::Deserialize;
 
 use crate::mcp::auth::McpPrincipal;
 use crate::models::mcp_token::TokenScope;
+
+/// 零字段 MCP 工具共享入参：显式声明 `properties: {}` 以兼容要求对象 schema 带 `properties` 键的上游。
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+#[schemars(extend("properties" = {}))]
+pub struct EmptyParams {}
 
 /// 从 request.extensions 读取 McpPrincipal 并校验作用域。
 ///

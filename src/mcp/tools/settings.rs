@@ -13,21 +13,12 @@ use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router, ErrorData as McpError};
 
-use super::common::{ok_json, require_admin};
+use super::common::{ok_json, require_admin, EmptyParams};
 use serde::Deserialize;
 
 use crate::api::error::{ApiError, AppError};
 use crate::api::settings::{load_trash_settings, save_trash_settings};
 use crate::db::pool::get_conn;
-
-/// `get_settings` 入参（无字段——预留扩展点，未来可按子域过滤）。
-///
-/// 显式补上 `properties: {}`：schemars 对零字段结构体只生成 `{"type":"object"}`，
-/// 而部分 OpenAI 兼容上游（如 MCA）要求对象 schema 必须带 `properties` 键，
-/// 否则整个请求会被判为非法工具 schema。
-#[derive(Debug, Deserialize, schemars::JsonSchema, Default)]
-#[schemars(extend("properties" = {}))]
-pub struct GetSettingsParams {}
 
 /// `update_settings` 入参：两项回收站配置。
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -44,7 +35,7 @@ impl crate::mcp::server::YggMcpServer {
     #[tool(description = "读取站点回收站配置（自动清理开关 + 保留天数）。需要 admin 作用域。")]
     async fn get_settings(
         &self,
-        Parameters(_p): Parameters<GetSettingsParams>,
+        Parameters(_p): Parameters<EmptyParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
         require_admin(&parts, "get_settings")?;

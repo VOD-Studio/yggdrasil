@@ -17,7 +17,7 @@ use rmcp::model::CallToolResult;
 use rmcp::{schemars, tool, tool_router, ErrorData as McpError};
 use serde::Deserialize;
 
-use super::common::{internal, ok_json, require_admin, require_scope};
+use super::common::{internal, ok_json, require_admin, require_scope, EmptyParams};
 use crate::models::asset::{AssetFilter, AssetSort};
 use crate::models::mcp_token::TokenScope;
 
@@ -145,7 +145,7 @@ impl crate::mcp::server::YggMcpServer {
     )]
     async fn purge_orphan_assets(
         &self,
-        Parameters(_p): Parameters<EmptyMediaParams>,
+        Parameters(_p): Parameters<EmptyParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
         require_admin(&parts, "purge_orphan_assets")?;
@@ -162,7 +162,7 @@ impl crate::mcp::server::YggMcpServer {
     )]
     async fn rebuild_assets_index(
         &self,
-        Parameters(_p): Parameters<EmptyMediaParams>,
+        Parameters(_p): Parameters<EmptyParams>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
         require_admin(&parts, "rebuild_assets_index")?;
@@ -230,15 +230,6 @@ pub struct AssetIdsParams {
     pub ids: Vec<String>,
 }
 
-/// `purge_orphan_assets` / `rebuild_assets_index` 的无参入参。
-///
-/// 显式补上 `properties: {}`：schemars 对零字段结构体只生成 `{"type":"object"}`，
-/// 而部分 OpenAI 兼容上游（如 MCA）要求对象 schema 必须带 `properties` 键，
-/// 否则整个请求会被判为非法工具 schema。
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-#[schemars(extend("properties" = {}))]
-pub struct EmptyMediaParams {}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -292,11 +283,11 @@ mod tests {
                 .await
                 .is_err());
             assert!(server
-                .purge_orphan_assets(Parameters(EmptyMediaParams {}), Extension(parts(scope)))
+                .purge_orphan_assets(Parameters(EmptyParams {}), Extension(parts(scope)))
                 .await
                 .is_err());
             assert!(server
-                .rebuild_assets_index(Parameters(EmptyMediaParams {}), Extension(parts(scope)))
+                .rebuild_assets_index(Parameters(EmptyParams {}), Extension(parts(scope)))
                 .await
                 .is_err());
         }

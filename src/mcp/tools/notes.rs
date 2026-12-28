@@ -110,6 +110,26 @@ pub struct ChangeNoteState {
     pub expected_version: i32,
 }
 
+async fn save_note_tool(
+    parts: &http::request::Parts,
+    draft: NoteDraft,
+    is_update: bool,
+) -> Result<CallToolResult, McpError> {
+    let (owner, grant) = authorization(parts, true).await?;
+    if !is_update && draft.id.is_some() {
+        return Err(McpError::invalid_params("新建笔记不能提供 id", None));
+    }
+    if is_update && draft.id.is_none() {
+        return Err(McpError::invalid_params("更新笔记需要 id", None));
+    }
+    let note = store::save(owner, draft, grant.notebook_ids.as_deref())
+        .await
+        .map_err(failure)?;
+    ok_json(
+        serde_json::json!({"note_id":note.id,"version":note.version,"status":"draft","url":source(&note,true)}),
+    )
+}
+
 async fn change_note_state(
     parts: &http::request::Parts,
     params: ChangeNoteState,
@@ -305,16 +325,7 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(draft): Parameters<NoteDraft>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        let (owner, grant) = authorization(&parts, true).await?;
-        if draft.id.is_some() {
-            return Err(McpError::invalid_params("新建笔记不能提供 id", None));
-        }
-        let note = store::save(owner, draft, grant.notebook_ids.as_deref())
-            .await
-            .map_err(failure)?;
-        ok_json(
-            serde_json::json!({"note_id":note.id,"version":note.version,"status":"draft","url":source(&note,true)}),
-        )
+        save_note_tool(&parts, draft, false).await
     }
 
     #[tool(
@@ -330,16 +341,7 @@ impl crate::mcp::server::YggMcpServer {
         Parameters(draft): Parameters<NoteDraft>,
         Extension(parts): Extension<http::request::Parts>,
     ) -> Result<CallToolResult, McpError> {
-        let (owner, grant) = authorization(&parts, true).await?;
-        if draft.id.is_none() {
-            return Err(McpError::invalid_params("更新笔记需要 id", None));
-        }
-        let note = store::save(owner, draft, grant.notebook_ids.as_deref())
-            .await
-            .map_err(failure)?;
-        ok_json(
-            serde_json::json!({"note_id":note.id,"version":note.version,"status":"draft","url":source(&note,true)}),
-        )
+        save_note_tool(&parts, draft, true).await
     }
 
     #[tool(

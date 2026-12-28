@@ -9,6 +9,11 @@
 
 use serde::Serialize;
 
+/// 客户端接入提示词共享的安全合并与校验约束。
+pub(crate) const AGENT_PROMPT_RULES: &str = "保留其他服务和设置，已有同名服务则更新而不重复添加，\
+将令牌仅写入本地配置并避免提交到 Git 或在回复中展示，\
+完成后验证连接及工具列表，若需重启或当前会话无法加载请明确告知。";
+
 /// 各客户端配置 + 一个 CLI 命令。
 ///
 /// 所有字段是可直接复制粘贴的最终字符串（JSON 已 pretty-print，CLI 是单行 shell）。
@@ -121,9 +126,7 @@ pub fn generate_client_configs(base_url: &str, token: &str) -> ClientConfigs {
             "请为你当前使用的客户端接入名为 {SERVER_NAME} 的 Yggdrasil MCP 服务，\
              使用 Streamable HTTP，端点为 {}，Authorization 请求头为 {}；\
              请先识别客户端并读取其实际生效的 MCP 配置，按该客户端的原生格式合并此服务，\
-             保留其他服务和设置，已有同名服务则更新而不重复添加，\
-             将令牌仅写入本地配置并避免提交到 Git 或在回复中展示，\
-             完成后验证连接及工具列表，若需重启或当前会话无法加载请明确告知。",
+             {AGENT_PROMPT_RULES}",
             serde_json::json!(mcp_url),
             serde_json::json!(auth_header),
         ),

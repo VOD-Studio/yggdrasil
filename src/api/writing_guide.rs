@@ -36,14 +36,7 @@ pub async fn get_writing_guide() -> Result<WritingGuideData, ApiError> {
                 .map_err(|_| ApiError::Internal("写作指南渲染失败".into()))
         })
         .await?;
-    let base_url = crate::api::settings::runtime_security_settings()
-        .await
-        .app_base_url;
-    let base_url = if base_url.trim().is_empty() {
-        crate::mcp::config::base_url_from_env()
-    } else {
-        base_url
-    };
+    let base_url = crate::api::settings::runtime_base_url_or_env().await;
     let configs = crate::mcp::config::generate_client_configs(&base_url, "YOUR_YGGDRASIL_TOKEN");
     Ok(WritingGuideData {
         source: SKILL_SOURCE,

@@ -439,10 +439,9 @@ impl McpConfigSnippet {
         format!(
             "请帮我接入 Yggdrasil MCP，目标客户端及配置位置为 {title}，\
              配置内容为以下 JSON 字符串（请先解码字符串，再按原生格式合并）：{}；\
-             请先读取实际生效的配置，保留其他服务和设置，已有同名服务则更新而不重复添加，\
-             将令牌仅写入本地配置并避免提交到 Git 或在回复中展示，\
-             完成后验证连接及工具列表，若需重启或当前会话无法加载请明确告知。",
+             请先读取实际生效的配置，{}",
             serde_json::json!(content),
+            crate::mcp::config::AGENT_PROMPT_RULES,
         )
     }
 }
@@ -459,14 +458,7 @@ pub struct McpClientConfigs {
 }
 
 pub(crate) async fn render_client_configs(token: String) -> McpClientConfigs {
-    let base_url = crate::api::settings::runtime_security_settings()
-        .await
-        .app_base_url;
-    let base_url = if base_url.trim().is_empty() {
-        crate::mcp::config::base_url_from_env()
-    } else {
-        base_url
-    };
+    let base_url = crate::api::settings::runtime_base_url_or_env().await;
     let c = crate::mcp::config::generate_client_configs(&base_url, &token);
     let entries: [(&str, String, &str); 8] = [
         (

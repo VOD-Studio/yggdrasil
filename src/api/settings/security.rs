@@ -97,6 +97,16 @@ pub(crate) async fn runtime_security_settings() -> SecuritySettings {
     .await
 }
 
+/// 运行时读取站点基址：优先安全面板中的 `app_base_url`，未配置时回退环境变量默认地址。
+pub(crate) async fn runtime_base_url_or_env() -> String {
+    let base_url = runtime_security_settings().await.app_base_url;
+    if base_url.trim().is_empty() {
+        crate::mcp::config::base_url_from_env()
+    } else {
+        base_url
+    }
+}
+
 /// 更新安全配置，写入后失效缓存并同步跨节点状态。
 pub(crate) async fn update_security_settings_request(
     headers: Option<&http::HeaderMap>,

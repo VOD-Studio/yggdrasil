@@ -496,11 +496,7 @@ pub(crate) async fn sync_admin_from_env(client: &tokio_postgres::Client) -> Resu
         return Ok(());
     }
 
-    let pw = cfg.password.clone();
-    let password_hash = tokio::task::spawn_blocking(move || password::hash_password(&pw))
-        .await
-        .map_err(|_| AppError::Internal("初始管理员密码哈希任务失败"))?
-        .map_err(|_| AppError::Internal("初始管理员密码哈希失败"))?;
+    let password_hash = hash_password_blocking(cfg.password.clone()).await?;
 
     let row = client
         .query_opt(
@@ -544,11 +540,9 @@ pub(crate) async fn sync_admin_from_env(client: &tokio_postgres::Client) -> Resu
     let role: String = row.get("role");
 
     // 密码与 env 一致时跳过重哈希；若存量哈希损坏则视为不匹配以覆盖修复。
-    let same_password =
-        tokio::task::spawn_blocking(move || password::verify_password(&cfg.password, &stored_hash))
-            .await
-            .map_err(|_| AppError::Internal("初始管理员密码校验任务失败"))?
-            .unwrap_or(false);
+    let same_password = verify_password_blocking(cfg.password.clone(), stored_hash)
+        .await
+        .unwrap_or(false);
     if !same_password {
         // 凭据变更 → bump session_generation；sessions.generation 快照不再匹配，
         // 旧会话（含缓存命中路径）立即失效，需用新密码重新登录。
