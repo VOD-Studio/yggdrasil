@@ -83,7 +83,9 @@ export const SlashCommand = Extension.create<SlashCommandOptions>({
           // 从光标往前在同一段落内找触发字符 '/'，删到光标。
           const { from } = editor.state.selection;
           const $from = editor.state.doc.resolve(from);
-          const text = $from.parent.textBetween(0, $from.parentOffset, '', '');
+          // leafText 传单字符 '\0' 与 ProseMirror 行内原子节点（nodeSize=1）一一对齐，
+          // 避免行内公式/脚注使 slashIdx 偏移左移而误删正文或原子节点。
+          const text = $from.parent.textBetween(0, $from.parentOffset, undefined, '\0');
           const slashIdx = text.lastIndexOf('/');
           const effectiveRange =
             slashIdx >= 0 ? { from: $from.start() + slashIdx, to: from } : range;

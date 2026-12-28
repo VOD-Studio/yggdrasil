@@ -213,25 +213,40 @@ export function openRunnableModal(editor: Editor, editPos?: number, currentInfo?
     preview.textContent = `\`\`\`${buildRunnableInfo(state)}`;
   }
 
-  /** 校验数字字段：全合法才启用「插入」。 */
+  /** 校验数字字段：必须为范围内的整数才启用「插入」（后端反序列化要求 u64 整数）。 */
   function updateInsertEnabled(): void {
     const t = Number(timeoutField.input.value);
     const m = Number(memField.input.value);
     insertBtn.disabled = !(
+      Number.isInteger(t) &&
       t >= TIMEOUT_RANGE.min &&
       t <= TIMEOUT_RANGE.max &&
+      Number.isInteger(m) &&
       m >= MEMORY_RANGE.min &&
       m <= MEMORY_RANGE.max
     );
   }
 
   function insert(): void {
+    if (editor.isDestroyed) {
+      close();
+      return;
+    }
     const language = buildRunnableInfo(state);
     if (isEdit && editPos !== undefined) {
-      // 编辑模式：原地更新块的 language 属性（保留块内代码内容）。
-      // Tiptap chain 无 setNodeMarkup，用原生 tr。
+      // 编辑模式：弹窗打开期间文档可能发生变化，先复核 editPos 仍指向 codeBlock。
+      const doc = editor.state.doc;
+      let existingAttrs: Record<string, unknown> | undefined;
+      if (doc) {
+        const targetNode = doc.nodeAt(editPos);
+        if (targetNode?.type.name !== 'codeBlock') {
+          close();
+          return;
+        }
+        existingAttrs = targetNode.attrs;
+      }
       const tr = editor.state.tr;
-      tr.setNodeMarkup(editPos, undefined, { language });
+      tr.setNodeMarkup(editPos, undefined, { ...existingAttrs, language });
       editor.view.dispatch(tr);
     } else {
       // 插入模式：新建 codeBlock

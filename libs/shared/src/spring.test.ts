@@ -30,6 +30,23 @@ describe('springPosition', () => {
     expect(x(0)).toBeCloseTo(0, 6);
     expect(x(2)).toBeCloseTo(1, 4);
   });
+
+  it('detects small underdamped overshoot below settle tolerance and rejects invalid params', () => {
+    // ζ = 0.87 时解析峰值过冲约 0.003913（低于 SETTLE_TOLERANCE=0.005），不得漏报为 0。
+    const peak = overshoot({ stiffness: 100, damping: 17.4, mass: 1 });
+    expect(peak).toBeCloseTo(0.003913, 4);
+
+    for (const bad of [
+      { stiffness: 0, damping: 10, mass: 1 },
+      { stiffness: -10, damping: 10, mass: 1 },
+      { stiffness: 100, damping: 10, mass: 0 },
+      { stiffness: 100, damping: -1, mass: 1 },
+      { stiffness: Number.NaN, damping: 10, mass: 1 },
+    ]) {
+      expect(() => dampingRatio(bad)).toThrow(RangeError);
+      expect(() => springPosition(bad)).toThrow(RangeError);
+    }
+  });
 });
 
 describe('presets', () => {

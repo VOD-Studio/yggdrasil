@@ -277,11 +277,19 @@ export function bindInteractions(s: LightboxState, actions: LightboxActions): ()
 function onPointerDown(s: LightboxState, ev: PointerEvent): void {
   if (!s?.target || s.closing || isErrorShown(s)) return;
   if (ev.pointerType === 'mouse' && ev.button !== 0) return; // 仅主键
-  s.media.setPointerCapture(ev.pointerId);
+  try {
+    s.media.setPointerCapture(ev.pointerId);
+  } catch {
+    // 合成事件或已释放的指针 ID 会抛 NotFoundError，忽略即可。
+  }
   s.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
   pokeToolbar(s);
 
   if (s.pointers.size === 2) {
+    // 若先前处于 dragclose，背景已被淡出；切入双指捏合前立即恢复不透明。
+    if (s.gesture?.mode === 'dragclose') {
+      setFade(s, 1, 'none');
+    }
     // 第二指落下 → 捏合：以当前 user/scale 为起点，单指手势无缝接管
     const [idA, idB] = [...s.pointers.keys()];
     const p1 = s.pointers.get(idA) ?? { x: ev.clientX, y: ev.clientY };
@@ -355,7 +363,7 @@ function onPointerMove(s: LightboxState, ev: PointerEvent): void {
   s.media.style.transition = 'none';
   s.media.style.transform = matToCss(matMultiply(matTranslate(0, dy), m0));
   const progress = Math.min(Math.abs(dy) / DRAG_CLOSE_PX, 1);
-  setFade(s, 1 - progress);
+  setFade(s, 1 - progress, 'none');
 }
 
 function onPointerUp(s: LightboxState, actions: LightboxActions, ev: PointerEvent): void {

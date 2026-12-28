@@ -73,6 +73,7 @@ class FootnoteRefNodeView {
   private editor: Editor;
   private container: HTMLSpanElement;
   private linkEl: HTMLAnchorElement;
+  private previewCleanup: (() => void) | null = null;
 
   constructor(opts: { node: PMNode; editor: Editor }) {
     this.node = opts.node;
@@ -121,6 +122,7 @@ class FootnoteRefNodeView {
   }
 
   destroy(): void {
+    this.previewCleanup?.();
     this.container.innerHTML = '';
   }
 
@@ -140,6 +142,7 @@ class FootnoteRefNodeView {
     this.container.addEventListener('dblclick', (e) => {
       e.preventDefault();
       e.stopPropagation();
+      this.previewCleanup?.();
       const label = (this.node.attrs.label as string) ?? '';
       const def = this.getStorage()?.definitions.get(label);
       // 简易浮层:聚焦后失焦消失。避免引入额外 UI 依赖。
@@ -148,14 +151,26 @@ class FootnoteRefNodeView {
       tip.textContent = def ?? '（未定义的脚注）';
       tip.setAttribute('contenteditable', 'false');
       this.container.appendChild(tip);
-      const dismiss = () => {
-        tip.remove();
-        document.removeEventListener('click', onOutside, true);
-      };
+      let listenerAttached = false;
       const onOutside = (ev: MouseEvent) => {
-        if (!tip.contains(ev.target as globalThis.Node)) dismiss();
+        if (!tip.contains(ev.target as globalThis.Node)) cleanup();
       };
-      setTimeout(() => document.addEventListener('click', onOutside, true), 0);
+      const timer = setTimeout(() => {
+        listenerAttached = true;
+        document.addEventListener('click', onOutside, true);
+      }, 0);
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (listenerAttached) {
+          document.removeEventListener('click', onOutside, true);
+          listenerAttached = false;
+        }
+        tip.remove();
+        if (this.previewCleanup === cleanup) {
+          this.previewCleanup = null;
+        }
+      };
+      this.previewCleanup = cleanup;
       tip.addEventListener('click', (ev) => ev.stopPropagation());
     });
   }

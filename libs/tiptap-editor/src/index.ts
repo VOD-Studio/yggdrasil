@@ -96,6 +96,14 @@ class TiptapEditorInstance extends EditorInstance<EditorOptions> {
         getCoordinator: this.getCoordinator,
       }),
     });
+    // 往返检查尚未返回前，一旦用户在富文本内产生真实编辑，立即放弃挂起的旧原文检查，
+    // 避免 getMarkdown 返回旧原文或迟到的有损判定覆盖用户新输入。
+    editor.on('update', () => {
+      if (this.pendingOriginal !== null) {
+        this.pendingOriginal = null;
+        this.loadSeq += 1;
+      }
+    });
     const storage = editor.storage as unknown as Record<string, unknown>;
     if (this.options.onRunCode) storage[ON_RUN_CODE_STORAGE_KEY] = this.options.onRunCode;
     if (this.options.onRenderMermaid) {

@@ -32,13 +32,28 @@ export const SPRING_PRESETS: readonly SpringPreset[] = [
 /** 与目标的偏差小于该值即视为静止。 */
 export const SETTLE_TOLERANCE = 0.005;
 
+function assertValidSpring({ stiffness, damping, mass }: SpringParams): void {
+  if (
+    !Number.isFinite(stiffness) ||
+    !Number.isFinite(damping) ||
+    !Number.isFinite(mass) ||
+    stiffness <= 0 ||
+    mass <= 0 ||
+    damping < 0
+  ) {
+    throw new RangeError('SpringParams 要求有限值且 stiffness > 0、mass > 0、damping >= 0');
+  }
+}
+
 /** 阻尼比 ζ = c / (2√(mk))。小于 1 为欠阻尼（会过冲）。 */
-export function dampingRatio({ stiffness, damping, mass }: SpringParams): number {
-  return damping / (2 * Math.sqrt(mass * stiffness));
+export function dampingRatio(params: SpringParams): number {
+  assertValidSpring(params);
+  return params.damping / (2 * Math.sqrt(params.mass * params.stiffness));
 }
 
 /** 返回位移函数 x(t)，t 以秒计，从 0 走向 1。 */
 export function springPosition(params: SpringParams): (t: number) => number {
+  assertValidSpring(params);
   const { stiffness, mass } = params;
   const w0 = Math.sqrt(stiffness / mass);
   const zeta = dampingRatio(params);
@@ -69,12 +84,12 @@ export function settleTime(params: SpringParams, tolerance = SETTLE_TOLERANCE): 
   return last;
 }
 
-/** 过冲量（超过目标的最大比例，0 表示不过冲）。 */
+/** 过冲量（超过目标的最大比例，0 表示不过冲）。扫描完整采样窗口避免小于容差的过冲被截断。 */
 export function overshoot(params: SpringParams): number {
+  if (dampingRatio(params) >= 1) return 0;
   const x = springPosition(params);
-  const end = settleTime(params);
   let peak = 0;
-  for (let t = 0; t <= end; t += STEP) peak = Math.max(peak, x(t));
+  for (let t = 0; t <= HORIZON; t += STEP) peak = Math.max(peak, x(t));
   return Math.max(0, peak - 1);
 }
 

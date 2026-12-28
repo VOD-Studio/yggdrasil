@@ -21,14 +21,18 @@ export function fitCentered(
   vh: number,
   inset?: Inset,
 ): Rect {
-  var maxW = Math.max(1, vw - 2 * (inset ? inset.x : vw * 0.04));
-  var maxH = Math.max(1, vh - 2 * (inset ? inset.y : vh * 0.06));
-  var scale = Math.min(maxW / naturalW, maxH / naturalH, 1);
-  var w = naturalW * scale;
-  var h = naturalH * scale;
+  var safeW = Number.isFinite(naturalW) && naturalW > 0 ? naturalW : 1;
+  var safeH = Number.isFinite(naturalH) && naturalH > 0 ? naturalH : 1;
+  var safeVw = Number.isFinite(vw) && vw > 0 ? vw : 1;
+  var safeVh = Number.isFinite(vh) && vh > 0 ? vh : 1;
+  var maxW = Math.max(1, safeVw - 2 * (inset ? inset.x : safeVw * 0.04));
+  var maxH = Math.max(1, safeVh - 2 * (inset ? inset.y : safeVh * 0.06));
+  var scale = Math.min(maxW / safeW, maxH / safeH, 1);
+  var w = safeW * scale;
+  var h = safeH * scale;
   return {
-    x: (vw - w) / 2,
-    y: (vh - h) / 2,
+    x: (safeVw - w) / 2,
+    y: (safeVh - h) / 2,
     w: w,
     h: h,
   };

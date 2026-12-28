@@ -75,10 +75,11 @@ export const TaskInputRule = Extension.create({
           const listParent = $from.node(listParentDepth);
           if (listParent.type !== bulletListType) return null;
 
-          // 读 listItem 第一个子节点(应为段落)的文本。
+          // 读 listItem 第一个子节点(应为段落)的文本；用 '\0' 占位行内原子节点，
+          // 防止段首公式/脚注被跳过导致错误匹配并误切原子节点。
           const firstChild = listItem.firstChild;
           if (!firstChild?.isTextblock) return null;
-          const text = firstChild.textContent;
+          const text = firstChild.textBetween(0, firstChild.content.size, undefined, '\0');
           const match = text.match(taskPrefixRegex);
           if (!match) return null;
 

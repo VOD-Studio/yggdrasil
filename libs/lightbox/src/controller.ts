@@ -109,6 +109,16 @@ export function openLightbox(
       s.naturalHeight = img.naturalHeight || img.clientHeight || 1;
       onReady();
     };
+    // error 监听绑定在单图 imageScope 上，切图时自动失效，防止旧图迟到的 error 覆盖新图。
+    request.listen(
+      img,
+      'error',
+      () => {
+        if (request.disposed || s.closing || s.scope.disposed) return;
+        showErrorState(errorTextOf(s.originNode));
+      },
+      { once: true },
+    );
     request.listen(img, 'load', ready, { once: true });
     img.src = src;
     if (img.complete && img.naturalWidth) {
@@ -127,11 +137,6 @@ export function openLightbox(
     setFade(s, 1, FADE_TRANSITION);
   });
 
-  if (media instanceof HTMLImageElement) {
-    s.scope.listen(media, 'error', () => {
-      if (!s.closing) showErrorState(errorTextOf(s.originNode));
-    });
-  }
   updateDownloadLink(s);
   syncZoomControls(s);
   syncThumbs();
@@ -156,8 +161,9 @@ export function openLightbox(
     // 这样无论 target 比 originRect 大或小，动画都是「从文章图原样连续缩放」，
     // 视觉上是原地展开，不会像「从外面飞来」。灯箱图尺寸恒为视口最大（fitCentered）。
     const target = fitCentered(naturalW, naturalH, window.innerWidth, window.innerHeight, s.inset);
-    const baseW = originRect.w;
-    const baseH = originRect.h;
+    // 原图已隐藏或脱离布局（0×0）时回退为 target 尺寸，防止布局盒为 0 导致缩放与关闭飞行失效。
+    const baseW = originRect.w > 0 ? originRect.w : target.w;
+    const baseH = originRect.h > 0 ? originRect.h : target.h;
     // 存基准与目标，供关闭/滚动关闭复用同一对（保证 scale 连续）。
     s.target = target;
     s.baseW = baseW;

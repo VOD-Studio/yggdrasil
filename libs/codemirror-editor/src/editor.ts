@@ -230,13 +230,16 @@ export class CodeMirrorInstance {
     });
   }
 
+  private vimModeCleanup?: () => void;
   private onVimModeChange?: (mode: string) => void;
 
   getValue(): string {
+    if (this.destroyed) return '';
     return this.view.state.doc.toString();
   }
 
   setValue(s: string): void {
+    if (this.destroyed) return;
     this.view.dispatch({
       changes: { from: 0, to: this.view.state.doc.length, insert: s },
       effects: this.indentCompartment.reconfigure(
@@ -247,6 +250,7 @@ export class CodeMirrorInstance {
 
   /** 热切换主题，不重建实例（Compartment.reconfigure）。 */
   setTheme(theme: ThemeName): void {
+    if (this.destroyed) return;
     this.view.dispatch({
       effects: this.themeCompartment.reconfigure(themeExtension(theme)),
     });
@@ -254,9 +258,11 @@ export class CodeMirrorInstance {
 
   /** 热切换 Vim 键位，跳过已经生效或正在加载的相同设置。 */
   async setVim(enabled: boolean): Promise<void> {
-    if (enabled === this.vimEnabled) return;
+    if (this.destroyed || enabled === this.vimEnabled) return;
     this.vimEnabled = enabled;
     const request = ++this.vimRequest;
+    this.vimModeCleanup?.();
+    this.vimModeCleanup = undefined;
     if (!enabled) {
       this.view.dispatch({ effects: this.vimCompartment.reconfigure([]) });
       return;
@@ -268,7 +274,12 @@ export class CodeMirrorInstance {
       this.view.dispatch({ effects: this.vimCompartment.reconfigure(vim()) });
       const notify = this.onVimModeChange;
       if (notify) {
-        getCM(this.view)?.on('vim-mode-change', (event: { mode: string }) => notify(event.mode));
+        const cm = getCM(this.view);
+        const handler = (event: { mode: string }) => {
+          if (!this.destroyed) notify(event.mode);
+        };
+        cm?.on('vim-mode-change', handler);
+        this.vimModeCleanup = () => cm?.off('vim-mode-change', handler);
         notify('normal');
       }
     } catch (error) {
@@ -280,6 +291,7 @@ export class CodeMirrorInstance {
 
   /** 保留最新一次语言选择，忽略因切换或卸载而过期的加载结果。 */
   async setLanguage(lang: string): Promise<void> {
+    if (this.destroyed) return;
     this.language = normalizeLanguage(lang);
     const language = this.language;
     const request = ++this.languageRequest;
@@ -302,6 +314,7 @@ export class CodeMirrorInstance {
 
   /** schema 可能早于 SQL 分包返回，语言加载时使用最新值。 */
   setSchema(schema: SqlSchema): void {
+    if (this.destroyed) return;
     this.schema = schema;
     if (this.language === 'sql' && this.sqlExtension) {
       this.view.dispatch({
@@ -311,12 +324,15 @@ export class CodeMirrorInstance {
   }
 
   focus(): void {
+    if (this.destroyed) return;
     this.view.focus();
   }
 
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
+    this.vimModeCleanup?.();
+    this.vimModeCleanup = undefined;
     this.view.destroy();
     this.onDestroy?.();
   }

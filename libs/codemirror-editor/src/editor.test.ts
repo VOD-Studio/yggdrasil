@@ -305,4 +305,17 @@ describe('CodeMirrorInstance', () => {
 
     inst.destroy();
   });
+
+  it('销毁后所有公开方法静默空转，不抛出异常', async () => {
+    const inst = new CodeMirrorInstance(container, { value: 'hello' });
+    await inst.ready;
+    inst.destroy();
+    expect(inst.getValue()).toBe('');
+    expect(() => inst.setValue('world')).not.toThrow();
+    expect(() => inst.setTheme('dark')).not.toThrow();
+    expect(() => inst.setSchema({ tables: [] })).not.toThrow();
+    expect(() => inst.focus()).not.toThrow();
+    await expect(inst.setLanguage('python')).resolves.toBeUndefined();
+    await expect(inst.setVim(true)).resolves.toBeUndefined();
+  });
 });

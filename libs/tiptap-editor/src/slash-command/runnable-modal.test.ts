@@ -278,6 +278,29 @@ describe('openRunnableModal 编辑模式', () => {
     document.querySelector<HTMLButtonElement>('.tiptap-runnable-actions .insert')!.click();
     expect(markupCalls[0].language).toBe('node runnable');
   });
+
+  it('超时输入小数时禁用插入按钮', () => {
+    const { editor } = mockEditor();
+    openRunnableModal(editor);
+    const timeoutInput = document.querySelector<HTMLInputElement>('#runnable-timeout')!;
+    const insertBtn = document.querySelector<HTMLButtonElement>(
+      '.tiptap-runnable-actions .insert',
+    )!;
+    timeoutInput.value = '10.5';
+    timeoutInput.dispatchEvent(new Event('input', { bubbles: true }));
+    expect(insertBtn.disabled).toBe(true);
+  });
+
+  it('编辑模式下目标位置已非 codeBlock 时安全关闭而不派发 setNodeMarkup', () => {
+    const { editor, markupCalls } = mockEditorWithView();
+    (editor.state as unknown as { doc: { nodeAt: (pos: number) => unknown } }).doc = {
+      nodeAt: () => ({ type: { name: 'paragraph' }, attrs: {} }),
+    };
+    openRunnableModal(editor, 5, 'python runnable');
+    document.querySelector<HTMLButtonElement>('.tiptap-runnable-actions .insert')!.click();
+    expect(markupCalls).toHaveLength(0);
+    expect(document.querySelector('.tiptap-runnable-modal')).toBeNull();
+  });
 });
 
 describe('modal lifetime', () => {

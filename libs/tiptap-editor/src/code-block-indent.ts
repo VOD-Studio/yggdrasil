@@ -308,10 +308,15 @@ function findExplodePair(
   return null;
 }
 
+/** 计算 `offset` 所在行的起始字符下标（守卫 `offset === 0`，避免 `lastIndexOf('\n', -1)` 误判首字符换行）。 */
+function lineStartOf(text: string, offset: number): number {
+  return offset > 0 ? text.lastIndexOf('\n', offset - 1) + 1 : 0;
+}
+
 /** 获取选区覆盖的所有行；非空选区若恰好止于某行第 0 列，则不包含该末尾行。 */
 function getCoveredLines(text: string, selFrom: number, selTo: number): LineSlice[] {
   const effectiveTo = selTo > selFrom && text[selTo - 1] === '\n' ? selTo - 1 : selTo;
-  const firstStart = text.lastIndexOf('\n', selFrom - 1) + 1;
+  const firstStart = lineStartOf(text, selFrom);
   const lines: LineSlice[] = [];
   let pos = firstStart;
 
@@ -433,7 +438,7 @@ export const CodeBlockIndent = Extension.create({
             const blockStart = $from.start();
             const text = $from.parent.textContent;
             const selOffset = from - blockStart;
-            const lineStart = text.lastIndexOf('\n', selOffset - 1) + 1;
+            const lineStart = lineStartOf(text, selOffset);
             const lineEndIdx = text.indexOf('\n', selOffset);
             const lineEnd = lineEndIdx === -1 ? text.length : lineEndIdx;
             const beforeCursor = text.slice(lineStart, selOffset);
@@ -484,7 +489,7 @@ export const CodeBlockIndent = Extension.create({
           return false;
         }
 
-        const lineStart = text.lastIndexOf('\n', selFrom - 1) + 1;
+        const lineStart = lineStartOf(text, selFrom);
         const firstLineEndIdx = text.indexOf('\n', selFrom);
         const firstLineEnd = firstLineEndIdx === -1 ? text.length : firstLineEndIdx;
         const firstLine = text.slice(lineStart, firstLineEnd);
@@ -554,7 +559,7 @@ export const CodeBlockIndent = Extension.create({
         if (sel.empty) {
           let insert = indentUnit;
           if (indentUnit !== '\t') {
-            const lineStart = text.lastIndexOf('\n', selFrom - 1) + 1;
+            const lineStart = lineStartOf(text, selFrom);
             const col = visualColumn(text.slice(lineStart, selFrom));
             const width = indentUnit.length;
             insert = ' '.repeat(width - (col % width));

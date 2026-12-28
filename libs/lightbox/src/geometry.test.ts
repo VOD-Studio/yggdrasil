@@ -54,6 +54,20 @@ describe('fitCentered', () => {
   it('小图保持原尺寸', () => {
     expect(fitCentered(300, 200, 1000, 800)).toEqual({ w: 300, h: 200, x: 350, y: 300 });
   });
+
+  it('非正或非有限尺寸守卫为正尺寸，不产生 0/负数/NaN', () => {
+    for (const [nw, nh] of [
+      [0, 100],
+      [-100, 100],
+      [Number.NaN, 100],
+      [100, 0],
+    ]) {
+      const r = fitCentered(nw, nh, 1000, 800);
+      expect(Number.isFinite(r.x) && Number.isFinite(r.y)).toBe(true);
+      expect(r.w).toBeGreaterThan(0);
+      expect(r.h).toBeGreaterThan(0);
+    }
+  });
 });
 
 describe('transformFor', () => {

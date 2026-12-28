@@ -92,6 +92,26 @@ describe('源码锁定守卫', () => {
     expect(editor.getMarkdown()).toBe(LOSSY);
   });
 
+  it('检查进行中用户开始编辑后，放弃旧检查并不覆盖用户输入', async () => {
+    let resolve!: (v: boolean) => void;
+    const editor = mount(() => new Promise<boolean>((r) => (resolve = r)));
+    const pending = editor.setMarkdown(LOSSY);
+    expect(editor.getMarkdown()).toBe(LOSSY);
+
+    // 模拟用户在异步 checkRoundtrip 期间直接编辑文档。
+    const internal = (
+      editor as unknown as { editor: { commands: { insertContent: (v: string) => void } } }
+    ).editor;
+    internal.commands.insertContent('新增内容');
+    expect(editor.getMarkdown()).toContain('新增内容');
+
+    resolve(false);
+    await pending;
+    expect(lock()?.hidden).toBe(true);
+    expect(textarea()?.hidden).toBe(true);
+    expect(editor.getMarkdown()).toContain('新增内容');
+  });
+
   it('未注入守卫时 setMarkdown 同步完成且不锁定', async () => {
     const editor = mount();
     await editor.setMarkdown(LOSSY);

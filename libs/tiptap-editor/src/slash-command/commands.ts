@@ -240,9 +240,8 @@ export function buildSlashCommands(options: SlashCommandOptions): CommandItem[] 
       command: ({ editor, range }) => {
         const url = window.prompt('输入链接 URL');
         if (!url || !isValidUrl(url)) return;
-        // deleteRange 后光标停在 range.to；先插入 URL 文本，再选中刚插入的范围设 link
-        // （setLink 需要非空选区才生效，原顺序 setLink 在空选区无效）。
-        const insertFrom = range.to;
+        // deleteRange(range) 删除后插入起点位于 range.from；选中刚插入的 URL 文本再设 link。
+        const insertFrom = range.from;
         editor
           .chain()
           .focus()

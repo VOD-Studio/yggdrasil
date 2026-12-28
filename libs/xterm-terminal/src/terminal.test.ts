@@ -82,11 +82,22 @@ describe('TerminalInstance', () => {
     fitSpy.mockRestore();
   });
 
-  it('destroy 时断开 ResizeObserver，避免销毁后继续 fit', () => {
+  it('destroy 时断开 ResizeObserver，销毁后所有方法与迟到回调均静默忽略', () => {
     const container = document.createElement('div');
+    const fitSpy = vi.spyOn(FitAddon.prototype, 'fit');
     const inst = new TerminalInstance(container, {});
 
     inst.destroy();
     expect(roDisconnect).toHaveBeenCalledTimes(1);
+    const callsAfterDestroy = fitSpy.mock.calls.length;
+    resizeCallback?.();
+    inst.fit();
+    inst.writeStdout('ignored');
+    inst.writeStderr('ignored');
+    inst.writeAll('ignored', 'ignored');
+    inst.setTheme('dark');
+    inst.clear();
+    expect(fitSpy).toHaveBeenCalledTimes(callsAfterDestroy);
+    fitSpy.mockRestore();
   });
 });

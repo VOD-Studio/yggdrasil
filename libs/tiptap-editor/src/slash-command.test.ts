@@ -281,4 +281,35 @@ describe('buildSlashCommands', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(onPickFromLibrary).toHaveBeenCalledTimes(1);
   });
+
+  it('「链接」命令：按 range.from（删除后起点）选中刚插入的 URL 再设链接', () => {
+    vi.stubGlobal(
+      'prompt',
+      vi.fn(() => 'https://example.com'),
+    );
+    try {
+      const cmd = buildSlashCommands({}).find((c) => c.title === '链接');
+      if (!cmd) throw new Error('链接命令不存在');
+      const run = vi.fn();
+      const setLink = vi.fn().mockReturnValue({ run });
+      const setTextSelection = vi.fn().mockReturnValue({ setLink });
+      const insertContent = vi.fn().mockReturnValue({ setTextSelection });
+      const deleteRange = vi.fn().mockReturnValue({ insertContent });
+      const focus = vi.fn().mockReturnValue({ deleteRange });
+      const chain = vi.fn().mockReturnValue({ focus });
+      const editor = { chain } as unknown as Editor;
+
+      cmd.command({ editor, range: { from: 3, to: 8 } });
+      expect(deleteRange).toHaveBeenCalledWith({ from: 3, to: 8 });
+      expect(insertContent).toHaveBeenCalledWith('https://example.com');
+      expect(setTextSelection).toHaveBeenCalledWith({
+        from: 3,
+        to: 3 + 'https://example.com'.length,
+      });
+      expect(setLink).toHaveBeenCalledWith({ href: 'https://example.com' });
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });
