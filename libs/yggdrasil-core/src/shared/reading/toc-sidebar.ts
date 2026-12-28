@@ -89,14 +89,16 @@ export function initTocSidebar(
   cleanups.push(autoScroll.dispose);
 
   let activeLink: HTMLAnchorElement | null = null;
+  const currentLabels = Array.from(root.querySelectorAll<HTMLElement>('[data-toc-current]'));
 
   const setActive = (link: HTMLAnchorElement | null): void => {
     if (link === activeLink) return;
     activeLink?.classList.remove('active');
     activeLink?.removeAttribute('aria-current');
     activeLink = link;
-    for (const label of root.querySelectorAll('[data-toc-current]')) {
-      label.textContent = link?.textContent?.trim() ?? '';
+    const text = link?.textContent?.trim() ?? '';
+    for (const label of currentLabels) {
+      if (label.textContent !== text) label.textContent = text;
     }
     if (link) {
       link.classList.add('active');
@@ -366,17 +368,43 @@ function trackProgress(
 ): () => void {
   const scrollRoot = explicitScrollRoot ?? findScrollParent(content);
   const target: EventTarget = scrollRoot ?? window;
+  const bars = Array.from(
+    root.querySelectorAll<HTMLElement>('.toc-sidebar-progress-bar, .toc-progress-line'),
+  );
+  const rings = Array.from(root.querySelectorAll<SVGCircleElement>('.toc-pill-ring-value'));
+  const percentLabels = Array.from(root.querySelectorAll<HTMLElement>('[data-toc-percent]'));
+  const desktopMq = window.matchMedia?.('(min-width: 1100px)');
   let frame = 0;
+  let lastFormatted = '';
+  let lastPercent = '';
+  let lastRingPct = -1;
   const update = (): void => {
     frame = 0;
     const viewportTop = scrollRoot ? scrollRoot.getBoundingClientRect().top : 0;
     const viewportHeight = scrollRoot ? scrollRoot.clientHeight : window.innerHeight;
     const rect = (content ?? document.documentElement).getBoundingClientRect();
     const value = readingProgress(rect.top - viewportTop, rect.height, viewportHeight);
-    root.style.setProperty('--toc-progress', value.toFixed(4));
-    const percent = `${Math.round(value * 100)}%`;
-    for (const label of root.querySelectorAll('[data-toc-percent]')) {
-      if (label.textContent !== percent) label.textContent = percent;
+    const formatted = value.toFixed(4);
+    if (formatted !== lastFormatted) {
+      lastFormatted = formatted;
+      root.style.setProperty('--toc-progress', formatted);
+      const scale = `scaleX(${formatted})`;
+      for (const bar of bars) bar.style.transform = scale;
+    }
+    const pctNum = Math.round(value * 100);
+    // 22px 进度环周长约 53px，按整数百分比（0.53px 步长）更新视觉完全连续，
+    // 同时大幅削减非合成 SVG stroke-dasharray 重绘；桌面吸顶模式隐藏悬浮条时直接跳过。
+    if (rings.length && !desktopMq?.matches && pctNum !== lastRingPct) {
+      lastRingPct = pctNum;
+      const dash = `${pctNum} 100`;
+      for (const ring of rings) ring.style.strokeDasharray = dash;
+    }
+    const percent = `${pctNum}%`;
+    if (percent !== lastPercent) {
+      lastPercent = percent;
+      for (const label of percentLabels) {
+        if (label.textContent !== percent) label.textContent = percent;
+      }
     }
   };
   const schedule = (): void => {
@@ -385,9 +413,11 @@ function trackProgress(
   update();
   target.addEventListener('scroll', schedule, { passive: true });
   window.addEventListener('resize', schedule, { passive: true });
+  desktopMq?.addEventListener?.('change', schedule);
   return () => {
     if (frame) cancelAnimationFrame(frame);
     target.removeEventListener('scroll', schedule);
     window.removeEventListener('resize', schedule);
+    desktopMq?.removeEventListener?.('change', schedule);
   };
 }

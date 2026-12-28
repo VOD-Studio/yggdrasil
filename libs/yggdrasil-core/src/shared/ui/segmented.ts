@@ -36,36 +36,159 @@ export function bindSegmented(
   const thumb = group.querySelector<HTMLElement>('.segmented-thumb')!;
   const aria = group.getAttribute('role') === 'tablist' ? 'aria-selected' : 'aria-checked';
   const listenerOptions = signal ? { signal } : undefined;
+  const square = group.closest('.settings-segmented-square') !== null;
 
   let current = Math.max(
     0,
     options.findIndex((option) => option.hasAttribute('data-active')),
   );
+  let initialized = false;
+  let slices: { l: HTMLElement; m: HTMLElement; r: HTMLElement } | undefined;
+  let lastHeight = -1;
+  let lastRadius = -1;
+  let lastWidth = -1;
+  let lastX = Number.NaN;
+  let lastY = Number.NaN;
+  let lastMidW = -1;
+  let cachedMinW = 0;
+  let cachedVariableWidth: boolean | undefined;
 
-  function measure() {
+  function ensureSlices(): { l: HTMLElement; m: HTMLElement; r: HTMLElement } {
+    if (slices) return slices;
+    const l = document.createElement('span');
+    l.className = 'segmented-thumb-l';
+    const m = document.createElement('span');
+    m.className = 'segmented-thumb-m';
+    const r = document.createElement('span');
+    r.className = 'segmented-thumb-r';
+    thumb.replaceChildren(l, m, r);
+    thumb.dataset.sliced = 'true';
+    slices = { l, m, r };
+    lastWidth = -1;
+    lastX = Number.NaN;
+    lastY = Number.NaN;
+    lastMidW = -1;
+    return slices;
+  }
+
+  function clearSlices() {
+    if (!slices) return;
+    slices = undefined;
+    lastHeight = -1;
+    lastRadius = -1;
+    lastWidth = -1;
+    lastX = Number.NaN;
+    lastY = Number.NaN;
+    lastMidW = -1;
+    delete thumb.dataset.sliced;
+    thumb.replaceChildren();
+  }
+
+  function measure(rescanWidths = true) {
     const option = options[current];
     if (!option) return;
-    if (optionsConfig.hideWhenHidden && !option.offsetWidth) {
-      thumb.style.opacity = '0';
-      delete group.dataset.ready;
+    const w = option.offsetWidth;
+    const h = option.offsetHeight;
+    const x = option.offsetLeft;
+    const y = option.offsetTop;
+    if (optionsConfig.hideWhenHidden && !w) {
+      if (thumb.style.opacity !== '0') thumb.style.opacity = '0';
+      if (group.dataset.ready !== undefined) delete group.dataset.ready;
+      cachedVariableWidth = undefined;
+      lastX = Number.NaN;
       return;
     }
-    thumb.style.width = `${option.offsetWidth}px`;
-    thumb.style.height = `${option.offsetHeight}px`;
-    thumb.style.transform = `translate(${option.offsetLeft}px, ${option.offsetTop}px)`;
-    thumb.style.opacity = '1';
-    group.dataset.ready = 'true';
+
+    // 探测所有选项是否等宽：仅在初次测量或容器尺寸变化时遍历全部选项，点击切换时复用缓存结果。
+    if (rescanWidths || cachedVariableWidth === undefined) {
+      let minW = w;
+      let variableWidth = false;
+      for (const item of options) {
+        const iw = item.offsetWidth;
+        if (iw > 0) {
+          if (iw < minW) minW = iw;
+          if (Math.abs(iw - w) > 1) variableWidth = true;
+        }
+      }
+      cachedMinW = minW;
+      cachedVariableWidth = variableWidth;
+    }
+
+    const radius = square ? Math.min(6, Math.floor(h / 2)) : Math.floor(h / 2);
+
+    if (cachedVariableWidth && cachedMinW >= radius * 2 && h > 0) {
+      const s = ensureSlices();
+      const midW = Math.max(0, w - radius * 2 + 1);
+      if (h !== lastHeight || radius !== lastRadius) {
+        lastHeight = h;
+        lastRadius = radius;
+        const rPx = `${radius}px`;
+        const hPx = `${h}px`;
+        s.l.style.width = rPx;
+        s.l.style.height = hPx;
+        s.l.style.borderRadius = `${rPx} 0 0 ${rPx}`;
+        s.r.style.width = rPx;
+        s.r.style.height = hPx;
+        s.r.style.borderRadius = `0 ${rPx} ${rPx} 0`;
+        s.m.style.height = hPx;
+        thumb.style.removeProperty('width');
+        thumb.style.removeProperty('height');
+        thumb.style.removeProperty('transform');
+      }
+      if (x !== lastX || y !== lastY || midW !== lastMidW || w !== lastWidth) {
+        lastX = x;
+        lastY = y;
+        lastWidth = w;
+        lastMidW = midW;
+        s.l.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+        s.m.style.transform = `translate3d(${x + radius - 0.5}px, ${y}px, 0) scaleX(${midW})`;
+        s.r.style.transform = `translate3d(${x + w - radius}px, ${y}px, 0)`;
+      }
+    } else {
+      clearSlices();
+      if (w !== lastWidth) {
+        lastWidth = w;
+        thumb.style.width = `${w}px`;
+      }
+      if (h !== lastHeight) {
+        lastHeight = h;
+        thumb.style.height = `${h}px`;
+      }
+      if (x !== lastX || y !== lastY) {
+        lastX = x;
+        lastY = y;
+        thumb.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+      }
+    }
+    if (thumb.style.opacity !== '1') thumb.style.opacity = '1';
+    if (group.dataset.ready !== 'true') group.dataset.ready = 'true';
   }
 
   function applyState(next: number) {
+    const prev = current;
     current = next;
-    for (const [index, option] of options.entries()) {
-      option.tabIndex = index === next ? 0 : -1;
-      option.setAttribute(aria, String(index === next));
-      if (index === next) option.dataset.active = 'true';
-      else delete option.dataset.active;
+    if (!initialized) {
+      initialized = true;
+      for (const [index, option] of options.entries()) {
+        option.tabIndex = index === next ? 0 : -1;
+        option.setAttribute(aria, String(index === next));
+        if (index === next) option.dataset.active = 'true';
+        else delete option.dataset.active;
+      }
+      measure(true);
+      return;
     }
-    measure();
+    if (prev !== next && options[prev]) {
+      options[prev].tabIndex = -1;
+      options[prev].setAttribute(aria, 'false');
+      delete options[prev].dataset.active;
+    }
+    if (options[next]) {
+      options[next].tabIndex = 0;
+      options[next].setAttribute(aria, 'true');
+      options[next].dataset.active = 'true';
+    }
+    measure(false);
   }
 
   function select(next: number, report = true) {
@@ -128,7 +251,7 @@ export function bindSegmented(
     listenerOptions,
   );
 
-  const resize = new ResizeObserver(measure);
+  const resize = new ResizeObserver(() => measure(true));
   resize.observe(group);
   signal?.addEventListener('abort', () => resize.disconnect(), { once: true });
 

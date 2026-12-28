@@ -25,6 +25,7 @@ const cleanup = field('.logs-cleanup');
 const banner = field('.logs-banner');
 const query = root.querySelector<HTMLInputElement>('[data-logs-search]')!;
 const badge = field('.logs-live');
+const bottomButton = action('bottom');
 const skeleton = root.querySelector<HTMLTemplateElement>('[data-logs-skeleton]')!;
 const rowTemplate = root.querySelector<HTMLTemplateElement>('[data-logs-row]')!;
 const levels = Array.from(root.querySelectorAll<HTMLButtonElement>('.logs-level-toggle'));
@@ -43,6 +44,19 @@ let olderRequest: AbortController | undefined;
 let savedPolicy: Policy | undefined;
 let savingPolicy = false;
 let exporting = false;
+type PendingEntry = { kind: 'log'; record: LogEntry } | { kind: 'gap'; text: string };
+const MAX_ROWS_PER_FRAME = 10;
+const MAX_FRAME_BUDGET_MS = 1.2;
+const CHUNK_SIZE = 50;
+const MAX_LOG_ROWS = 2000;
+const TRIM_TARGET_ROWS = 1500;
+const appendQueue: PendingEntry[] = [];
+let appendHead = 0;
+let appendFrame = 0;
+let scrollFrame = 0;
+let rowCount = 0;
+let cachedTzOffset = Number.NaN;
+let cachedTzSuffix = '+00:00';
 
 const targetSelect = bindSelect(field('[data-native-select]'), (next) => {
   if (next !== target) {
@@ -65,17 +79,34 @@ function filters() {
 
 const pad = (value: number, digits = 2) => String(value).padStart(digits, '0');
 
-function localize(time: HTMLTimeElement) {
-  const iso = time.dateTime;
+function tzSuffix(zoneMinutes: number): string {
+  if (zoneMinutes !== cachedTzOffset) {
+    cachedTzOffset = zoneMinutes;
+    const abs = Math.abs(zoneMinutes);
+    cachedTzSuffix = `${zoneMinutes < 0 ? '-' : '+'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+  }
+  return cachedTzSuffix;
+}
+
+function isoFraction(iso: string): string {
+  const dot = iso.indexOf('.');
+  if (dot < 0) return '';
+  let end = dot + 1;
+  while (end < iso.length) {
+    const code = iso.charCodeAt(end);
+    if (code < 48 || code > 57) break;
+    end++;
+  }
+  return end > dot + 1 ? iso.slice(dot, end) : '';
+}
+
+function localize(time: HTMLTimeElement, iso = time.dateTime) {
   const date = new Date(iso);
   if (!Number.isFinite(date.getTime())) return;
   const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   time.textContent = `${clock}.${pad(date.getMilliseconds(), 3)}`;
-  const zone = -date.getTimezoneOffset();
-  const year = date.getFullYear();
-  const day = `${year}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  const fraction = iso.match(/\.\d+(?=Z|[+-]\d\d:\d\d$)/)?.[0] ?? '';
-  time.title = `${day}T${clock}${fraction}${zone < 0 ? '-' : '+'}${pad(Math.floor(Math.abs(zone) / 60))}:${pad(Math.abs(zone) % 60)}`;
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  time.title = `${day}T${clock}${isoFraction(iso)}${tzSuffix(-date.getTimezoneOffset())}`;
 }
 
 function localizeRows(container: HTMLElement) {
@@ -99,17 +130,134 @@ function updateMeta() {
   field('[data-logs-all]').hidden = selectedLevels().length > 0;
 }
 
-function append(element: HTMLElement) {
-  rows.querySelector('.logs-empty')?.remove();
-  rows.append(element);
-  if (rows.childElementCount > 2000) {
-    const discard = Array.from(rows.children).slice(0, 500);
-    for (const old of discard) old.remove();
+function clearAppendQueue() {
+  if (appendFrame) {
+    cancelAnimationFrame(appendFrame);
+    appendFrame = 0;
   }
+  appendQueue.length = 0;
+  appendHead = 0;
+}
+
+function buildRow(entry: PendingEntry): HTMLElement {
+  if (entry.kind === 'gap') {
+    const text = document.createElement('div');
+    text.className = 'logs-gap';
+    text.textContent = entry.text;
+    return text;
+  }
+  const { record } = entry;
+  const row = rowTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
+  row.dataset.level = record.level;
+  const time = row.children[0] as HTMLTimeElement;
+  time.dateTime = record.ts;
+  localize(time, record.ts);
+  row.children[1].textContent = record.level;
+  row.children[2].textContent = record.target;
+  row.children[3].textContent = record.message;
+  return row;
+}
+
+/** 将零散的历史行按 CHUNK_SIZE 分块包进 .logs-chunk，配合 content-visibility: auto 跳过屏外行。 */
+function chunkifyContainer(container: HTMLElement): number {
+  const items = Array.from(container.children).filter(
+    (child) => child.classList.contains('logs-row') || child.classList.contains('logs-gap'),
+  );
+  if (!items.length) return 0;
+  const fragment = document.createDocumentFragment();
+  for (let i = 0; i < items.length; i += CHUNK_SIZE) {
+    const chunk = document.createElement('div');
+    chunk.className = 'logs-chunk';
+    for (let j = i; j < Math.min(i + CHUNK_SIZE, items.length); j++) {
+      chunk.append(items[j]);
+    }
+    fragment.append(chunk);
+  }
+  container.replaceChildren(fragment);
+  return items.length;
+}
+
+function activeTailChunk(): HTMLElement {
+  const last = rows.lastElementChild as HTMLElement | null;
+  if (last?.classList.contains('logs-chunk') && last.childElementCount < CHUNK_SIZE) {
+    return last;
+  }
+  const chunk = document.createElement('div');
+  chunk.className = 'logs-chunk';
+  rows.append(chunk);
+  return chunk;
+}
+
+function trimExcessChunks() {
+  if (rowCount <= MAX_LOG_ROWS) return;
+  while (rowCount > TRIM_TARGET_ROWS) {
+    const first = rows.firstElementChild as HTMLElement | null;
+    if (!first) break;
+    if (first.classList.contains('logs-chunk')) {
+      rowCount -= first.childElementCount;
+      first.remove();
+    } else {
+      rowCount = Math.max(0, rowCount - 1);
+      first.remove();
+    }
+  }
+}
+
+/**
+ * 按帧时间预算分片消化 SSE 突发日志：每帧最多写入 MAX_ROWS_PER_FRAME 条或 1.8ms，
+ * 按 50 行装入 .logs-chunk 尾块并单次滚底，防止高突发日志流阻塞主线程掉帧。
+ */
+function flushAppendQueue() {
+  appendFrame = 0;
+  const total = appendQueue.length;
+  if (appendHead >= total) {
+    appendQueue.length = 0;
+    appendHead = 0;
+    return;
+  }
+  rows.querySelector('.logs-empty')?.remove();
+  let tail = activeTailChunk();
+  let tailSpace = CHUNK_SIZE - tail.childElementCount;
+  let fragment = document.createDocumentFragment();
+  const start = performance.now();
+  let count = 0;
+  while (appendHead < total && count < MAX_ROWS_PER_FRAME) {
+    if (tailSpace === 0) {
+      tail.append(fragment);
+      fragment = document.createDocumentFragment();
+      tail = document.createElement('div');
+      tail.className = 'logs-chunk';
+      rows.append(tail);
+      tailSpace = CHUNK_SIZE;
+    }
+    fragment.append(buildRow(appendQueue[appendHead++]));
+    tailSpace--;
+    count++;
+    rowCount++;
+    if (count >= 6 && performance.now() - start >= MAX_FRAME_BUDGET_MS) break;
+  }
+  if (fragment.childElementCount) tail.append(fragment);
+  if (appendHead >= total) {
+    appendQueue.length = 0;
+    appendHead = 0;
+  } else if (appendHead > 256) {
+    appendQueue.splice(0, appendHead);
+    appendHead = 0;
+  }
+  trimExcessChunks();
   if (following && stuck) bottom();
+  if (appendHead < appendQueue.length) {
+    appendFrame = requestAnimationFrame(flushAppendQueue);
+  }
+}
+
+function enqueue(entry: PendingEntry) {
+  appendQueue.push(entry);
+  if (!appendFrame) appendFrame = requestAnimationFrame(flushAppendQueue);
 }
 
 function disconnect() {
+  clearAppendQueue();
   listeners?.abort();
   connection?.close();
   listeners = undefined;
@@ -139,15 +287,7 @@ function connect() {
             typeof record.message !== 'string'
           )
             return;
-          const row = rowTemplate.content.firstElementChild!.cloneNode(true) as HTMLElement;
-          row.dataset.level = record.level;
-          const time = row.querySelector('time')!;
-          time.dateTime = record.ts;
-          localize(time);
-          row.querySelector('.logs-level')!.textContent = record.level;
-          row.querySelector('.logs-target')!.textContent = record.target;
-          row.querySelector('.logs-message')!.textContent = record.message;
-          append(row);
+          enqueue({ kind: 'log', record });
         } catch {
           // 丢弃服务端损坏的一条增量，下一条正常追加。
         }
@@ -157,11 +297,11 @@ function connect() {
     stream.addEventListener(
       'gap',
       (event) => {
-        const text = document.createElement('div');
         const missed = /^missed (\d+)/.exec(event.data)?.[1];
-        text.className = 'logs-gap';
-        text.textContent = missed ? `…部分日志已跳过（${missed} 条）…` : '…部分日志已跳过…';
-        append(text);
+        enqueue({
+          kind: 'gap',
+          text: missed ? `…部分日志已跳过（${missed} 条）…` : '…部分日志已跳过…',
+        });
       },
       { signal: events.signal },
     );
@@ -196,6 +336,7 @@ async function load() {
     rows.replaceWith(page);
     rows = page;
     localizeRows(rows);
+    rowCount = chunkifyContainer(rows);
   } catch {
     if (request.signal.aborted) return;
     const message = document.createElement('p');
@@ -232,11 +373,22 @@ async function loadOlder() {
     const ids = new Set(
       Array.from(rows.querySelectorAll<HTMLElement>('[data-id]'), (entry) => entry.dataset.id),
     );
-    rows.prepend(
-      ...Array.from(page.querySelectorAll<HTMLElement>('[data-id]')).filter(
-        (entry) => !ids.has(entry.dataset.id),
-      ),
+    const fresh = Array.from(page.querySelectorAll<HTMLElement>('[data-id]')).filter(
+      (entry) => !ids.has(entry.dataset.id),
     );
+    if (fresh.length) {
+      const fragment = document.createDocumentFragment();
+      for (let i = 0; i < fresh.length; i += CHUNK_SIZE) {
+        const chunk = document.createElement('div');
+        chunk.className = 'logs-chunk';
+        for (let j = i; j < Math.min(i + CHUNK_SIZE, fresh.length); j++) {
+          chunk.append(fresh[j]);
+        }
+        fragment.append(chunk);
+      }
+      rows.prepend(fragment);
+      rowCount += fresh.length;
+    }
     if (page.dataset.cursor) rows.dataset.cursor = page.dataset.cursor;
     else delete rows.dataset.cursor;
     updateMeta();
@@ -385,8 +537,15 @@ query.addEventListener(
 scroll.addEventListener(
   'scroll',
   () => {
-    stuck = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
-    action('bottom').hidden = stuck;
+    if (scrollFrame) return;
+    scrollFrame = requestAnimationFrame(() => {
+      scrollFrame = 0;
+      const nextStuck = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 48;
+      if (nextStuck !== stuck) {
+        stuck = nextStuck;
+        bottomButton.hidden = stuck;
+      }
+    });
   },
   { passive: true, signal },
 );
@@ -438,6 +597,10 @@ window.addEventListener(
   'pagehide',
   (event) => {
     disconnect();
+    if (scrollFrame) {
+      cancelAnimationFrame(scrollFrame);
+      scrollFrame = 0;
+    }
     pending?.abort();
     olderRequest?.abort();
     cleanupRequest?.abort();
@@ -454,6 +617,7 @@ window.addEventListener(
 );
 
 localizeRows(rows);
+rowCount = chunkifyContainer(rows);
 updateMeta();
 bottom();
 connect();

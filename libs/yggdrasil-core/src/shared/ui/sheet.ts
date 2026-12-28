@@ -58,10 +58,13 @@ export function bindHorizontalSwipeDismiss(
       const dy = event.clientY - start.y;
       if (dx < -DRAG_DEAD_ZONE && -dx > Math.abs(dy)) {
         if (!panel.hasPointerCapture(event.pointerId)) panel.setPointerCapture(event.pointerId);
-        panel.dataset.dragging = 'true';
-        start.offset = dx + DRAG_DEAD_ZONE;
-        panel.style.transform = `translateX(${start.offset}px)`;
-      } else if (panel.dataset.dragging) {
+        if (panel.dataset.dragging !== 'true') panel.dataset.dragging = 'true';
+        const nextOffset = dx + DRAG_DEAD_ZONE;
+        if (nextOffset !== start.offset) {
+          start.offset = nextOffset;
+          panel.style.transform = `translateX(${nextOffset}px)`;
+        }
+      } else if (panel.dataset.dragging && start.offset !== 0) {
         start.offset = 0;
         panel.style.transform = 'translateX(0px)';
       }
@@ -153,10 +156,12 @@ export function initSheets(): void {
   });
   document.addEventListener('pointermove', (event) => {
     if (drag?.pointerId !== event.pointerId) return;
-    drag.offset = dragOffset(drag.startY, event.clientY);
-    if (drag.offset > 0) {
-      drag.sheet.dataset.dragging = 'true';
-      drag.sheet.style.transform = `translateY(${drag.offset}px)`;
+    const nextOffset = dragOffset(drag.startY, event.clientY);
+    if (nextOffset === drag.offset) return;
+    drag.offset = nextOffset;
+    if (nextOffset > 0) {
+      if (drag.sheet.dataset.dragging !== 'true') drag.sheet.dataset.dragging = 'true';
+      drag.sheet.style.transform = `translateY(${nextOffset}px)`;
     }
   });
   document.addEventListener('pointerup', (event) => {

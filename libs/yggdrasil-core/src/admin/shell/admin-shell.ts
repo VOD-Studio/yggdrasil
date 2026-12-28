@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from '@yggdrasil/shared';
 import { resumeFriendWrite } from '../../shared/friends/friend-write-recovery';
 import { skipActiveAnimation } from '../../shared/navigation/view-transition-lifecycle';
 import { bindThemeChoices } from '../../shared/theme/theme-choices';
@@ -6,8 +7,13 @@ import { bindHorizontalSwipeDismiss } from '../../shared/ui/sheet';
 import type { openAdminPalette } from './admin-palette';
 
 const shell = document.querySelector<HTMLElement>('.admin-shell')!;
+const sideSlot = shell.querySelector<HTMLElement>('.admin-side-slot')!;
+const side = sideSlot.querySelector<HTMLElement>('.admin-side')!;
+const canvas = shell.querySelector<HTMLElement>('.admin-canvas')!;
+const topbarActions = shell.querySelector<HTMLElement>('.admin-topbar-actions');
 const resize = document.querySelector<HTMLElement>('#admin-resize')!;
 const toggle = shell.querySelector<HTMLButtonElement>('[data-admin-action="toggle-sidebar"]')!;
+const toggleTooltip = toggle.nextElementSibling as HTMLElement;
 const drawer = document.querySelector<HTMLElement>('#admin-nav-drawer')!;
 const scrim = document.querySelector<HTMLElement>('[data-admin-drawer-scrim]')!;
 const trigger = document.querySelector<HTMLElement>('#admin-nav-drawer-trigger')!;
@@ -23,10 +29,17 @@ const collapseAt = 152;
 const restrict = (width: number, min: number) => Math.max(min, Math.min(maxWidth, width));
 let width = initialWidth;
 let collapsed = false;
+let lastCollapsed: boolean | undefined;
+let lastShown = -1;
+let dragFrame = 0;
 let dragging: { x: number; shown: number; current: number } | undefined;
 let drawerCloseTimer = 0;
 let palette: Promise<typeof openAdminPalette> | undefined;
 let logoutPending = false;
+let sideVeil: HTMLElement | undefined;
+let activeSidebarAnims: Animation[] = [];
+let sidebarAnimGen = 0;
+let cachedSpring: { duration: number; easing: string } | undefined;
 
 try {
   const saved = Number(localStorage.getItem(widthKey));
@@ -36,21 +49,131 @@ try {
   // 存储不可用时按默认状态绘制。
 }
 
+/** 仅向 .admin-side-slot 写入宽度，避免在 .admin-shell 根上修改继承变量导致全后台样式重算。 */
+function applySidebarWidth(shown: number) {
+  const rounded = Math.round(shown);
+  if (rounded === lastShown) return;
+  lastShown = rounded;
+  sideSlot.style.width = `${rounded}px`;
+  resize.setAttribute('aria-valuenow', String(rounded));
+}
+
 function renderSidebar(shown = collapsed ? rail : width) {
+  applySidebarWidth(shown);
+  if (collapsed === lastCollapsed) return;
+  lastCollapsed = collapsed;
   shell.dataset.sidebar = collapsed ? 'collapsed' : 'expanded';
-  shell.style.setProperty('--admin-sidebar-w', `${width}px`);
-  shell.style.setProperty('--admin-sidebar-shown', `${shown}px`);
-  resize.setAttribute('aria-valuenow', String(Math.round(shown)));
   const label = collapsed ? '展开侧栏' : '收起侧栏';
   toggle.setAttribute('aria-label', label);
   toggle.setAttribute('aria-pressed', String(collapsed));
-  const tooltip = toggle.nextElementSibling as HTMLElement;
-  tooltip.textContent = label;
-  tooltip.dataset.align = collapsed ? 'start' : 'end';
+  toggleTooltip.textContent = label;
+  toggleTooltip.dataset.align = collapsed ? 'start' : 'end';
 }
 
-function commitSidebar() {
-  renderSidebar();
+function readHeavySpring(): { duration: number; easing: string } {
+  if (cachedSpring) return cachedSpring;
+  const style = getComputedStyle(document.documentElement);
+  const rawDuration = style.getPropertyValue('--spring-heavy-duration').trim();
+  const duration = Number.parseFloat(rawDuration) || 350;
+  const easing = style.getPropertyValue('--ease-spring-heavy').trim() || 'ease-out';
+  cachedSpring = { duration, easing };
+  return cachedSpring;
+}
+
+function cancelSidebarAnimation() {
+  sidebarAnimGen++;
+  for (const anim of activeSidebarAnims) anim.cancel();
+  activeSidebarAnims = [];
+  if (sideVeil) sideVeil.hidden = true;
+}
+
+/**
+ * 折叠/展开与吸附回弹用 GPU 合成位移替代逐帧 width 过渡：布局只在起点执行一次，
+ * 350ms 弹簧全程在合成器线程运行，避免反复重排重绘整张后台表格。
+ */
+function animateSidebarTransition(fromW: number, toW: number) {
+  cancelSidebarAnimation();
+  if (fromW <= 0 || fromW === toW || prefersReducedMotion()) return;
+  if (typeof canvas.animate !== 'function') return;
+  const delta = fromW - toW;
+  const maxW = Math.max(fromW, toW);
+  if (!sideVeil) {
+    sideVeil = document.createElement('div');
+    sideVeil.className = 'admin-side-veil';
+    sideVeil.setAttribute('aria-hidden', 'true');
+    sideVeil.hidden = true;
+    sideSlot.after(sideVeil);
+  }
+  sideVeil.style.width = `${maxW}px`;
+  sideVeil.hidden = false;
+
+  const { duration, easing } = readHeavySpring();
+  const timing: KeyframeAnimationOptions = { duration, easing };
+  const gen = ++sidebarAnimGen;
+  const anims: Animation[] = [];
+
+  if (delta > 0) {
+    // 收起：背板右缘从 fromW 滑回 toW，画布左缘同步跟进，顶栏右侧操作反向抵消保持贴边不动。
+    anims.push(
+      sideVeil.animate(
+        [{ transform: 'translateX(0px)' }, { transform: `translateX(${-delta}px)` }],
+        timing,
+      ),
+    );
+    anims.push(
+      canvas.animate(
+        [{ transform: `translateX(${delta}px)` }, { transform: 'translateX(0px)' }],
+        timing,
+      ),
+    );
+    if (topbarActions) {
+      anims.push(
+        topbarActions.animate(
+          [{ transform: `translateX(${-delta}px)` }, { transform: 'translateX(0px)' }],
+          timing,
+        ),
+      );
+    }
+  } else {
+    // 展开：背板与侧栏裁切从 fromW 展开到 toW，画布同步右移。
+    anims.push(
+      sideVeil.animate(
+        [{ transform: `translateX(${delta}px)` }, { transform: 'translateX(0px)' }],
+        timing,
+      ),
+    );
+    anims.push(
+      side.animate(
+        [{ clipPath: `inset(0 ${-delta}px 0 0)` }, { clipPath: 'inset(0 0 0 0)' }],
+        timing,
+      ),
+    );
+    anims.push(
+      canvas.animate(
+        [{ transform: `translateX(${delta}px)` }, { transform: 'translateX(0px)' }],
+        timing,
+      ),
+    );
+  }
+
+  activeSidebarAnims = anims;
+  const cleanup = () => {
+    if (sidebarAnimGen !== gen) return;
+    activeSidebarAnims = [];
+    if (sideVeil) sideVeil.hidden = true;
+  };
+  const primary = anims[0];
+  if (primary) {
+    primary.onfinish = cleanup;
+    primary.oncancel = cleanup;
+  }
+}
+
+function commitSidebar(animate = true) {
+  const prevShown = lastShown;
+  const nextShown = collapsed ? rail : width;
+  renderSidebar(nextShown);
+  if (animate) animateSidebarTransition(prevShown, nextShown);
   try {
     localStorage.setItem(widthKey, String(Math.round(width)));
     localStorage.setItem(collapseKey, String(collapsed));
@@ -59,9 +182,16 @@ function commitSidebar() {
   }
 }
 
+function flushDragWidth() {
+  dragFrame = 0;
+  if (!dragging) return;
+  applySidebarWidth(restrict(dragging.shown + dragging.current - dragging.x, rail));
+}
+
 resize.addEventListener('pointerdown', (event) => {
   if (event.button !== 0) return;
   event.preventDefault();
+  cancelSidebarAnimation();
   dragging = { x: event.clientX, current: event.clientX, shown: collapsed ? rail : width };
   shell.dataset.resizing = 'true';
   resize.setPointerCapture(event.pointerId);
@@ -69,10 +199,14 @@ resize.addEventListener('pointerdown', (event) => {
 resize.addEventListener('pointermove', (event) => {
   if (!dragging) return;
   dragging.current = event.clientX;
-  renderSidebar(restrict(dragging.shown + dragging.current - dragging.x, rail));
+  if (!dragFrame) dragFrame = requestAnimationFrame(flushDragWidth);
 });
 resize.addEventListener('pointerup', () => {
   if (!dragging) return;
+  if (dragFrame) {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+  }
   const { x, current, shown } = dragging;
   dragging = undefined;
   delete shell.dataset.resizing;
@@ -87,6 +221,10 @@ resize.addEventListener('pointerup', () => {
   commitSidebar();
 });
 resize.addEventListener('pointercancel', () => {
+  if (dragFrame) {
+    cancelAnimationFrame(dragFrame);
+    dragFrame = 0;
+  }
   dragging = undefined;
   delete shell.dataset.resizing;
   renderSidebar();

@@ -63,11 +63,15 @@ export function bindShowcasePreview(
     else {
       const suffix = detail ? 'detail' : 'card';
       const nav = `#showcase-post-toc-nav-${suffix}`;
-      initTocSidebar(
-        nav,
-        `#showcase-post-toc-content-${suffix}`,
-        `#showcase-post-toc-scroll-${suffix}`,
-      );
+      const mount = () => {
+        initTocSidebar(
+          nav,
+          `#showcase-post-toc-content-${suffix}`,
+          `#showcase-post-toc-scroll-${suffix}`,
+        );
+      };
+      if (detail) mount();
+      else onVisible(content, signal, mount);
       signal.addEventListener('abort', () => disposeTocSidebar(nav), { once: true });
     }
   } else if (slug === 'post-footer') {

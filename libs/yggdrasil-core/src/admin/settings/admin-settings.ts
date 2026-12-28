@@ -228,6 +228,7 @@ function mark(index: number) {
 }
 
 function spy() {
+  frame = 0;
   const top = page.getBoundingClientRect().top + 64;
   let next = 0;
   if (page.scrollTop + page.clientHeight >= page.scrollHeight - 4) {
@@ -264,8 +265,7 @@ for (const [index, link] of links.entries()) {
 page.addEventListener(
   'scroll',
   () => {
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(spy);
+    if (!frame) frame = requestAnimationFrame(spy);
   },
   { passive: true, signal },
 );

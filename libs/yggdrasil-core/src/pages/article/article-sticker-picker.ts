@@ -101,16 +101,23 @@ export function mountStickerPicker(
   function position() {
     positionFrame = 0;
     if (mobile.matches || !isOpen()) return;
+    // 先集中读取布局几何，再写入自定义属性，消除滚动期间读写交错引发的强制回流。
     const anchor = trigger.getBoundingClientRect();
+    const viewportHeight = document.documentElement.clientHeight;
+    const viewportWidth = innerWidth;
+    const panelWidth = panel.offsetWidth;
+    const panelHeight = panel.offsetHeight;
     const edge = 12;
     const gap = 8;
-    const below = document.documentElement.clientHeight - anchor.bottom - gap - edge;
+    const below = viewportHeight - anchor.bottom - gap - edge;
     const above = anchor.top - gap - edge;
     const placeAbove = below < 296 && above > below;
     const room = placeAbove ? above : below;
-    panel.style.setProperty('--sticker-grid-limit', `${Math.max(48, room - 68)}px`);
-    const left = Math.max(edge, Math.min(anchor.left, innerWidth - panel.offsetWidth - edge));
-    const top = placeAbove ? anchor.top - gap - panel.offsetHeight : anchor.bottom + gap;
+    const gridLimit = Math.max(48, room - 68);
+    const estimatedHeight = Math.min(panelHeight, gridLimit + 68);
+    const left = Math.max(edge, Math.min(anchor.left, viewportWidth - panelWidth - edge));
+    const top = placeAbove ? anchor.top - gap - estimatedHeight : anchor.bottom + gap;
+    panel.style.setProperty('--sticker-grid-limit', `${gridLimit}px`);
     panel.style.setProperty('--sticker-left', `${left}px`);
     panel.style.setProperty('--sticker-top', `${Math.max(edge, top)}px`);
     panel.dataset.side = placeAbove ? 'above' : 'below';
