@@ -245,7 +245,24 @@ impl CommentRow {
     }
 }
 
-/// 保留历史评论的纯文字布局，图片在文字之后作为缩略图展示。
+/// 仅接受站内 `/uploads/` 素材图片作为后台评论缩略图，剥离已有查询串与片段，
+/// 防止匿名评论中的 `javascript:`/`data:` 或外链追踪地址进入后台 `<a href>` / `<img src>`。
+fn safe_comment_preview_image(raw: &str) -> Option<String> {
+    let url = raw.split_whitespace().next().unwrap_or(raw);
+    let clean = url.split(['?', '#']).next().unwrap_or(url);
+    if !clean.starts_with("/uploads/")
+        || clean.len() <= "/uploads/".len()
+        || clean.contains("..")
+        || clean
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '\'' | '<' | '>' | '\\'))
+    {
+        return None;
+    }
+    Some(clean.to_owned())
+}
+
+/// 保留历史评论的纯文字布局，仅将安全的站内上传图片提取为缩略图展示。
 fn split_images(md: &str) -> (String, Vec<String>) {
     let mut text = String::new();
     let mut images = Vec::new();
@@ -258,12 +275,16 @@ fn split_images(md: &str) -> (String, Vec<String>) {
                 .map(|end| (mid + 2 + end + 1, tail[..end].trim()))
         });
         match parsed {
-            Some((len, url)) if !url.is_empty() => {
-                text.push_str(&rest[..start]);
-                images.push(url.split_whitespace().next().unwrap_or(url).to_owned());
+            Some((len, url)) => {
+                if let Some(safe) = safe_comment_preview_image(url) {
+                    text.push_str(&rest[..start]);
+                    images.push(safe);
+                } else {
+                    text.push_str(&rest[..start + len]);
+                }
                 rest = &rest[start + len..];
             }
-            _ => {
+            None => {
                 text.push_str(&rest[..start + 2]);
                 rest = &rest[start + 2..];
             }
@@ -288,5 +309,20 @@ mod tests {
         let (text, images) = split_images("不是图片 ![没有地址]");
         assert_eq!(text, "不是图片 ![没有地址]");
         assert!(images.is_empty());
+
+        // 带 query 的站内上传图应剥离 query，防止拼接 `?thumb=240x240` 时生成双问号 URL。
+        let (_, images) = split_images("![图](/uploads/c.webp?w=800)");
+        assert_eq!(images, ["/uploads/c.webp"]);
+
+        // 危险协议与外链不得提取为后台 `<a href>` / `<img src>` 预览图。
+        for unsafe_md in [
+            "![xss](javascript:alert(1))",
+            "![data](data:text/html,<script>alert(1)</script>)",
+            "![ext](https://evil.example/track.png)",
+            "![trav](/uploads/../etc/passwd)",
+        ] {
+            let (_, images) = split_images(unsafe_md);
+            assert!(images.is_empty(), "不得提取危险图片链接: {unsafe_md}");
+        }
     }
 }

@@ -132,17 +132,22 @@ pub(crate) async fn update_profile_request(
             AvatarLock::Ready(id) => id,
             AvatarLock::Missing => return Ok(fail(refs::MISSING_AVATAR_ASSET.to_string())),
         };
-    tx.execute(
-        "UPDATE users SET email = $2, display_name = $3, avatar_url = $4 WHERE id = $1",
-        &[&user.id, &email, &display_name, &avatar_url],
-    )
-    .await
-    .map_err(AppError::tx)?;
+    if let Err(err) = tx
+        .execute(
+            "UPDATE users SET email = $2, display_name = $3, avatar_url = $4 WHERE id = $1",
+            &[&user.id, &email, &display_name, &avatar_url],
+        )
+        .await
+    {
+        if err.code() == Some(&tokio_postgres::error::SqlState::UNIQUE_VIOLATION) {
+            return Ok(fail("邮箱已被占用".to_string()));
+        }
+        return Err(AppError::tx(err).into());
+    }
     refs::sync_avatar_ref(&tx, AvatarOwner::User, user.id, asset_id).await?;
     tx.commit().await.map_err(AppError::tx)?;
 
-    // 失效全部会话缓存，确保同一账号其他已登录会话同步看到新资料，
-    // 并失效评论缓存（评论经 LEFT JOIN users 读取头像/显示名）。
+    // 失效全部会话缓存、评论缓存与公开页 SSR 缓存（评论区经 LEFT JOIN users 渲染头像与显示名）。
     let updated = SessionUser {
         email,
         display_name,
@@ -151,6 +156,7 @@ pub(crate) async fn update_profile_request(
     };
     crate::cache::invalidate_all_sessions();
     crate::cache::invalidate_all_comments();
+    crate::ssr_cache::invalidate_ssr_all_public();
 
     Ok(UpdateProfileResponse {
         success: true,

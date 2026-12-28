@@ -246,13 +246,21 @@ impl HtmlCache {
     }
 }
 
+/// SSR 预压缩阻塞任务并发上限：防止匿名缓存未命中洪泛占满 Tokio blocking 线程池
+/// 并饿死数据库/Markdown/Argon2 等正常任务。超出上限的页面跳过预压缩、命中时按需现压。
+static PRECOMPRESS_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 /// 在阻塞线程池按已启用的全部算法压缩一次再写回缓存。brotli 11 每 100 KB 约 0.1 s，
 /// 不占请求路径；补齐前的命中照旧由外层压缩层现压。
 fn precompress(path: String, etag: HeaderValue, generation: u64, body: Bytes) {
     let Some(algorithms) = compression::algorithms() else {
         return;
     };
+    let Ok(permit) = PRECOMPRESS_SLOTS.try_acquire() else {
+        return;
+    };
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let mut encoded = Vec::new();
         for encoding in algorithms.encodings() {
             match compression::encode(encoding, Effort::Cached, &body) {

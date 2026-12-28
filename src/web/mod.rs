@@ -87,13 +87,29 @@ fn render(template: &impl Template) -> Response {
     }
 }
 
+/// 渲染页面模板；若本次请求因数据库/依赖故障进入降级展示，显式附加
+/// `Cache-Control: no-store`，避免 SSR 与边缘缓存把故障降级页长期固化。
+fn render_with_degraded(template: &impl Template, degraded: bool) -> Response {
+    let mut response = render(template);
+    if degraded {
+        response
+            .headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    }
+    response
+}
+
 /// 从完整 HTML 文档的 `<head>` 提取阻塞渲染的同源样式表，拼出 `Link` 预加载响应头。
 ///
 /// 局部 HTML 片段不以 `<!doctype html>` 开头，直接跳过；带 `media="print"` 的非阻塞样式
 /// 与 `<noscript>` 中的兜底样式不预加载。
 fn stylesheet_preload_header(html: &str) -> Option<HeaderValue> {
     let trimmed = html.trim_start();
-    if trimmed.len() < 15 || !trimmed[..15].eq_ignore_ascii_case("<!doctype html>") {
+    if !trimmed
+        .as_bytes()
+        .get(..15)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"<!doctype html>"))
+    {
         return None;
     }
     let head_end = trimmed.find("</head>")?;
@@ -157,6 +173,11 @@ mod tests {
     fn stylesheet_preload_extracts_blocking_styles_from_full_documents_only() {
         assert_eq!(
             stylesheet_preload_header(r#"<div><link rel="stylesheet" href="/a.css"></div>"#),
+            None
+        );
+        // 多字节 UTF-8 前缀不得在字节下标 15 处切片 panic。
+        assert_eq!(
+            stylesheet_preload_header("中文内容超过十五个字节的纯文本片段"),
             None
         );
         let doc = concat!(

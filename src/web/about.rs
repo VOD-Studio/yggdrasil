@@ -12,7 +12,7 @@ use crate::models::share::ShareContext;
 use crate::routes::Route;
 
 use super::public::PublicShell;
-use super::{render, Document};
+use super::{render_with_degraded, Document};
 
 const TOP_TAGS: usize = 8;
 const MAX_YEARS: usize = 8;
@@ -32,6 +32,7 @@ pub(super) async fn page(
         changelog::latest_release(),
         settings::get_site_settings(),
     );
+    let degraded = years.is_err() || tags.is_err() || settings.is_err();
     let github_url = settings.map(|value| value.github_url).unwrap_or_default();
     let years = years.unwrap_or_default();
     let total = years.iter().map(|year| year.count).sum();
@@ -46,19 +47,22 @@ pub(super) async fn page(
     let (years, year_label) = year_bars(&years);
     let doc = Document::new("关于 · Yggdrasil", route);
     let shell = PublicShell::new(&doc, share, github_url);
-    render(&AboutPage {
-        doc,
-        shell,
-        total,
-        first,
-        tags,
-        years,
-        year_label,
-        version,
-        release_label,
-        arrow_icon: IconName::ArrowRight,
-        rss_icon: IconName::Rss,
-    })
+    render_with_degraded(
+        &AboutPage {
+            doc,
+            shell,
+            total,
+            first,
+            tags,
+            years,
+            year_label,
+            version,
+            release_label,
+            arrow_icon: IconName::ArrowRight,
+            rss_icon: IconName::Rss,
+        },
+        degraded,
+    )
 }
 
 #[derive(Template)]

@@ -15,9 +15,23 @@ pub(crate) async fn batch_update_comment_status_request(
     let _admin = crate::api::auth::admin_user_request(headers).await?;
 
     let sql = match status.as_str() {
-        "trash" => "UPDATE comments SET status = $1, deleted_at = NOW() WHERE id = ANY($2)",
-        "approved" => "UPDATE comments SET status = $1, approved_at = NOW() WHERE id = ANY($2)",
-        "spam" => "UPDATE comments SET status = $1 WHERE id = ANY($2)",
+        "trash" => {
+            "UPDATE comments SET status = $1, deleted_at = NOW() \
+             WHERE id = ANY($2) AND deleted_at IS NULL"
+        }
+        "approved" => {
+            "WITH RECURSIVE ancestors AS ( \
+                 SELECT parent_id FROM comments WHERE id = ANY($2) AND deleted_at IS NULL \
+                 UNION ALL \
+                 SELECT c.parent_id FROM comments c \
+                 JOIN ancestors a ON c.id = a.parent_id \
+                 WHERE c.deleted_at IS NULL \
+             ) \
+             UPDATE comments SET status = $1, approved_at = NOW() \
+             WHERE deleted_at IS NULL \
+               AND (id = ANY($2) OR (id IN (SELECT parent_id FROM ancestors) AND status = 'pending'))"
+        }
+        "spam" => "UPDATE comments SET status = $1 WHERE id = ANY($2) AND deleted_at IS NULL",
         _ => {
             return Ok(BatchStatusResponse {
                 success: false,
@@ -71,19 +85,21 @@ async fn exec_comment_update(id: i64, sql: &str) -> Result<bool, AppError> {
     Ok(changed != 0)
 }
 
-/// 通过评论并递归通过其 pending 祖先；评论不存在返回 `Ok(false)`（不鉴权，供 web/MCP 共用）。
+/// 通过评论并递归通过其未删除的 pending 祖先；评论不存在返回 `Ok(false)`（不鉴权，供 web/MCP 共用）。
 pub(crate) async fn approve_comment_impl(id: i64) -> Result<bool, AppError> {
-    // 同一语句通过目标与待审核祖先，保证整个操作只提交一次。
+    // 同一语句通过目标与未删除的待审核祖先，避免改写已在回收站中的祖先评论。
     exec_comment_update(
         id,
         "WITH RECURSIVE ancestors AS ( \
              SELECT parent_id FROM comments WHERE id = $1 AND deleted_at IS NULL \
              UNION ALL \
-             SELECT c.parent_id FROM comments c JOIN ancestors a ON c.id = a.parent_id \
+             SELECT c.parent_id FROM comments c \
+             JOIN ancestors a ON c.id = a.parent_id \
+             WHERE c.deleted_at IS NULL \
          ) \
          UPDATE comments SET status = 'approved', approved_at = NOW() \
-         WHERE (id = $1 AND deleted_at IS NULL) \
-            OR (id IN (SELECT parent_id FROM ancestors) AND status = 'pending')",
+         WHERE deleted_at IS NULL \
+           AND (id = $1 OR (id IN (SELECT parent_id FROM ancestors) AND status = 'pending'))",
     )
     .await
 }

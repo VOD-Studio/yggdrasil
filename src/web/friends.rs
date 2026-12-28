@@ -14,7 +14,7 @@ use crate::models::share::ShareContext;
 use crate::static_assets;
 
 use super::public::PublicShell;
-use super::{render, Document};
+use super::{render, render_with_degraded, Document};
 
 const RETRY_PATH: &str = "/api/friends/list-html";
 
@@ -36,6 +36,7 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
         settings::get_site_settings(),
         settings::runtime_security_settings(),
     );
+    let degraded = links.is_err() || settings.is_err();
     let card = settings
         .as_ref()
         .ok()
@@ -55,13 +56,16 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
     }
     let doc = Document::new("友链 · Yggdrasil", route);
     let shell = PublicShell::new(&doc, share, github_url);
-    render(&FriendsPage {
-        doc,
-        shell,
-        rows,
-        listing: FriendsListing::new(links.as_deref().ok()),
-        script: static_assets::url(static_assets::FRIENDS_JS),
-    })
+    render_with_degraded(
+        &FriendsPage {
+            doc,
+            shell,
+            rows,
+            listing: FriendsListing::new(links.as_deref().ok()),
+            script: static_assets::url(static_assets::FRIENDS_JS),
+        },
+        degraded,
+    )
 }
 
 async fn listing() -> Response {

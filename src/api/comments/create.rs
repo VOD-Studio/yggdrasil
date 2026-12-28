@@ -51,6 +51,44 @@ pub(crate) struct CreateComment {
     honeypot: String,
 }
 
+/// 将文本做 HTML 转义并保证结果字符数不超过 `max_chars`（按字符前缀截断，绝不切碎 HTML 实体）。
+fn escape_within_char_limit(raw: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut len = 0usize;
+    for ch in raw.chars() {
+        let escaped = match ch {
+            '&' => "&amp;",
+            '<' => "&lt;",
+            '>' => "&gt;",
+            '"' => "&quot;",
+            '\'' => "&#39;",
+            _ => {
+                if len + 1 > max_chars {
+                    break;
+                }
+                out.push(ch);
+                len += 1;
+                continue;
+            }
+        };
+        if len + escaped.len() > max_chars {
+            break;
+        }
+        out.push_str(escaped);
+        len += escaped.len();
+    }
+    out
+}
+
+/// 从 SHA-256 十六进制前 16 位解析事务级 advisory lock 键（按无符号 u64 解析再按位转 i64，
+/// 覆盖全部 64 位哈希空间，避免最高位 >= 8 时 `i64::from_str_radix` 溢出回退为 0）。
+fn advisory_lock_key(content_hash: &str) -> i64 {
+    content_hash
+        .get(..16)
+        .and_then(|prefix| u64::from_str_radix(prefix, 16).ok())
+        .unwrap_or(0) as i64
+}
+
 pub(crate) async fn create_comment_request(
     headers: Option<&http::HeaderMap>,
     CreateComment {
@@ -189,20 +227,21 @@ pub(crate) async fn create_comment_request(
     .await
     .map_err(|_| AppError::Internal("Markdown 渲染任务失败"))?;
     let asset_paths = crate::api::posts::helpers::extract_asset_paths(&content_html, None);
-    let author_name_safe = crate::utils::html::escape_html(final_name.trim());
+    let author_name_safe = escape_within_char_limit(final_name.trim(), 50);
     let author_url_safe = final_url
         .as_ref()
-        .map(|u| crate::utils::html::escape_html(u.trim()))
+        .map(|u| escape_within_char_limit(u.trim(), 500))
         .filter(|u| !u.is_empty());
+    let final_email_trimmed: String = final_email.trim().chars().take(255).collect();
     let user_agent = headers.and_then(|headers| {
         headers
             .get("user-agent")
             .and_then(|v| v.to_str().ok())
-            .map(|s| s.to_string())
+            .map(|s| s.chars().take(500).collect::<String>())
     });
 
     // 事务级 advisory lock 串行化相同内容的并发提交，防止 Read Committed 下重复写入。
-    let lock_key: i64 = i64::from_str_radix(&content_hash[..16], 16).unwrap_or(0);
+    let lock_key = advisory_lock_key(&content_hash);
 
     let tx = client.transaction().await.map_err(AppError::query)?;
     tx.execute("SELECT pg_advisory_xact_lock($1)", &[&lock_key])
@@ -257,7 +296,7 @@ pub(crate) async fn create_comment_request(
                 &parent_id,
                 &depth,
                 &author_name_safe,
-                &final_email.trim(),
+                &final_email_trimmed,
                 &author_url_safe,
                 &content_md,
                 &content_html,
@@ -298,4 +337,27 @@ pub(crate) async fn create_comment_request(
         avatar_url,
         depth,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn advisory_lock_key_handles_high_bit_sha256_prefixes() {
+        let high = "ffffffffffffffff000000000000000000000000000000000000000000000000";
+        assert_eq!(advisory_lock_key(high), -1i64);
+        let mid = "8000000000000000000000000000000000000000000000000000000000000000";
+        assert_eq!(advisory_lock_key(mid), i64::MIN);
+        assert_ne!(advisory_lock_key(high), 0);
+        assert_ne!(advisory_lock_key(mid), 0);
+    }
+
+    #[test]
+    fn escape_within_char_limit_never_exceeds_limit_or_splits_entities() {
+        // 20 个 `<` 转义为 `&lt;` 本应 80 字符；限制 50 字符时最多 12 个 `&lt;`（48 字符），不截断半个实体。
+        let escaped = escape_within_char_limit(&"<".repeat(20), 50);
+        assert_eq!(escaped.chars().count(), 48);
+        assert_eq!(escaped, "&lt;".repeat(12));
+    }
 }

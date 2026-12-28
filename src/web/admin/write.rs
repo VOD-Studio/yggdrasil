@@ -281,8 +281,24 @@ impl WriteInitial {
             return url.clone();
         }
         match url.split_once('?') {
-            Some((path, _)) => format!("{path}&w=600"),
+            Some((path, _)) => format!("{path}?w=600"),
             None => format!("{url}?w=600"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cover_src_replaces_existing_query_with_valid_question_mark() {
+        let mut init = WriteInitial::default();
+        init.draft.cover_image = "/uploads/2026/08/a.webp?w=1200".into();
+        assert_eq!(init.cover_src(), "/uploads/2026/08/a.webp?w=600");
+        init.draft.cover_image = "/uploads/2026/08/a.webp".into();
+        assert_eq!(init.cover_src(), "/uploads/2026/08/a.webp?w=600");
+        init.draft.cover_image = "https://cdn.example/a.webp?x=1".into();
+        assert_eq!(init.cover_src(), "https://cdn.example/a.webp?x=1");
     }
 }

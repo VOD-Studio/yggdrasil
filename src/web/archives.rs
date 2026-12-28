@@ -14,7 +14,7 @@ use crate::models::{archive::ArchivePost, post::PostListItem, post::Tag, share::
 use crate::routes::{match_route, Route, RouteTarget};
 use crate::{static_assets, utils::time};
 
-use super::{public::PublicShell, render, Document};
+use super::{public::PublicShell, render, render_with_degraded, Document};
 
 const TAG_PREVIEW: usize = 16;
 const ARCHIVE_FRAGMENT: &str = "/api/archives/list-html";
@@ -56,6 +56,7 @@ async fn page(
         posts::list_public_tags(),
         settings::get_site_settings(),
     );
+    let degraded = posts.is_err() || tags.is_err() || settings.is_err();
     let title = index.document_title();
     let doc = Document::new(&title, route);
     let github_url = settings
@@ -68,18 +69,21 @@ async fn page(
         || ARCHIVE_FRAGMENT.to_owned(),
         |segment| format!("{TAG_FRAGMENT_PREFIX}/{segment}"),
     );
-    render(&IndexPage {
-        doc,
-        shell,
-        tag: index.tag(),
-        expandable: tags.len() > TAG_PREVIEW,
-        tags,
-        listing: posts.as_ref().ok().map(Listing::from_posts),
-        fragment_url,
-        labels: IndexLabels::new(index),
-        back: IconName::ArrowLeft,
-        script: static_assets::url(static_assets::ARCHIVES_JS),
-    })
+    render_with_degraded(
+        &IndexPage {
+            doc,
+            shell,
+            tag: index.tag(),
+            expandable: tags.len() > TAG_PREVIEW,
+            tags,
+            listing: posts.as_ref().ok().map(Listing::from_posts),
+            fragment_url,
+            labels: IndexLabels::new(index),
+            back: IconName::ArrowLeft,
+            script: static_assets::url(static_assets::ARCHIVES_JS),
+        },
+        degraded,
+    )
 }
 
 #[derive(Deserialize)]

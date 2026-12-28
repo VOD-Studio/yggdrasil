@@ -1,3 +1,23 @@
+/// 脱敏数据库连接串中的用户名和密码：在 authority 段内取最后一个 `@`，
+/// 避免密码中包含 `@` 时把后半段密码泄露到后台配置页。
+fn mask_database_url(db_url: &str) -> String {
+    let Some(scheme_end) = db_url.find("://") else {
+        return db_url.to_string();
+    };
+    let after_scheme = &db_url[scheme_end + 3..];
+    let authority_len = after_scheme
+        .find(['/', '?', '#'])
+        .unwrap_or(after_scheme.len());
+    let authority = &after_scheme[..authority_len];
+    match authority.rfind('@') {
+        Some(at_rel) => {
+            let host_and_rest = &after_scheme[at_rel + 1..];
+            format!("{}://{host_and_rest}", &db_url[..scheme_end])
+        }
+        None => db_url.to_string(),
+    }
+}
+
 /// 读取启动期环境变量并生成「启动配置」只读表格行：名称、环境变量、当前值与说明。
 pub(super) fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> {
     fn env_str(key: &str, default: &str) -> String {
@@ -11,13 +31,7 @@ pub(super) fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> 
     }
 
     let db_url = std::env::var("DATABASE_URL").unwrap_or_default();
-    let database_url_masked = match db_url.find('@') {
-        Some(at_pos) => {
-            let scheme_end = db_url.find("://").unwrap_or(0);
-            format!("{}://{}", &db_url[..scheme_end], &db_url[at_pos + 1..])
-        }
-        None => db_url,
-    };
+    let database_url_masked = mask_database_url(&db_url);
     let compression = std::env::var("COMPRESSION_ALGORITHMS").unwrap_or_default();
     let expose_version = crate::utils::server::parse_env_bool("EXPOSE_VERSION_HEADERS", true);
     let enc_key_set = std::env::var("MCP_TOKEN_ENC_KEY").is_ok_and(|v| !v.is_empty());
@@ -127,4 +141,21 @@ pub(super) fn rows() -> Vec<(&'static str, &'static str, String, &'static str)> 
             "滚动发布时保留旧 hash 资源",
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mask_database_url;
+
+    #[test]
+    fn mask_database_url_hides_passwords_containing_at_sign() {
+        assert_eq!(
+            mask_database_url("postgres://user:p@ss@word@db.internal:5432/ygg?opt=a@b"),
+            "postgres://db.internal:5432/ygg?opt=a@b"
+        );
+        assert_eq!(
+            mask_database_url("postgres://db.internal:5432/ygg?opt=a@b"),
+            "postgres://db.internal:5432/ygg?opt=a@b"
+        );
+    }
 }

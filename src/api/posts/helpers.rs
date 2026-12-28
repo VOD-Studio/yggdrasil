@@ -279,17 +279,31 @@ pub(crate) async fn sync_asset_refs(
 
     let paths = extract_asset_paths(content_html, cover_image);
     if !paths.is_empty() {
-        let ins_stmt = tx
-            .prepare_cached(
-                "INSERT INTO asset_refs (asset_id, post_id) \
-                 SELECT id, $1 FROM assets WHERE path = ANY($2) \
-                 ON CONFLICT DO NOTHING",
-            )
+        // 先按主键升序以 FOR KEY SHARE 锁定素材行，消除与并发保存或孤儿清理的锁序死锁。
+        let lock_stmt = tx
+            .prepare_cached("SELECT id FROM assets WHERE path = ANY($1) ORDER BY id FOR KEY SHARE")
             .await
             .map_err(AppError::tx)?;
-        tx.execute(&ins_stmt, &[&post_id, &paths])
+        let asset_ids: Vec<uuid::Uuid> = tx
+            .query(&lock_stmt, &[&paths])
             .await
-            .map_err(AppError::tx)?;
+            .map_err(AppError::tx)?
+            .into_iter()
+            .map(|row| row.get(0))
+            .collect();
+        if !asset_ids.is_empty() {
+            let ins_stmt = tx
+                .prepare_cached(
+                    "INSERT INTO asset_refs (asset_id, post_id) \
+                     SELECT id, $1 FROM unnest($2::uuid[]) AS id \
+                     ON CONFLICT DO NOTHING",
+                )
+                .await
+                .map_err(AppError::tx)?;
+            tx.execute(&ins_stmt, &[&post_id, &asset_ids])
+                .await
+                .map_err(AppError::tx)?;
+        }
     }
     Ok(())
 }

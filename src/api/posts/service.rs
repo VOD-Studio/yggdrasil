@@ -327,7 +327,7 @@ pub(crate) async fn update(
         FieldChange::Clear => Some(None),
         FieldChange::Keep => status.as_ref().map(|s| {
             if *s == PostStatus::Published && old_status != "published" {
-                Some(Utc::now())
+                old_published_at.or_else(|| Some(Utc::now()))
             } else {
                 old_published_at
             }

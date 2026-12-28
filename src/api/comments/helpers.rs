@@ -112,21 +112,23 @@ pub fn format_relative_time(dt: chrono::DateTime<chrono::Utc>) -> String {
     crate::utils::time::relative_label_from_millis(delta_millis, &iso).0
 }
 
-/// 校验评论作者昵称：非空且不超过 50 字符。
+/// 校验评论作者昵称：非空且转义后不超过 50 字符（对齐 `comments.author_name VARCHAR(50)`）。
 pub fn validate_comment_name(name: &str) -> Result<(), String> {
     let trimmed = name.trim();
     if trimmed.is_empty() {
         return Err("请输入昵称".to_string());
     }
-    if trimmed.chars().count() > 50 {
+    if trimmed.chars().count() > 50 || crate::utils::html::escape_html(trimmed).chars().count() > 50
+    {
         return Err("昵称长度不能超过 50 个字符".to_string());
     }
     Ok(())
 }
 
-/// 校验评论作者邮箱格式。
+/// 校验评论作者邮箱格式及长度（对齐 `comments.author_email VARCHAR(255)`）。
 pub fn validate_comment_email(email: &str) -> Result<(), String> {
-    if !crate::utils::server::EMAIL_REGEX.is_match(email.trim()) {
+    let trimmed = email.trim();
+    if trimmed.chars().count() > 255 || !crate::utils::server::EMAIL_REGEX.is_match(trimmed) {
         return Err("邮箱格式不正确".to_string());
     }
     Ok(())
@@ -268,16 +270,19 @@ mod tests {
             ("   ".to_string(), false),
             ("a".repeat(51), false),
             ("昵".repeat(51), false),
+            ("<".repeat(13), false),
         ] {
             assert_eq!(validate_comment_name(&input).is_ok(), ok, "name={input:?}");
         }
 
+        let overlong_email = format!("{}@example.com", "a".repeat(250));
         for (input, ok) in [
             ("user@example.com", true),
             ("a.b+c@domain.co", true),
             ("notanemail", false),
             ("@domain.com", false),
             ("user@", false),
+            (overlong_email.as_str(), false),
         ] {
             assert_eq!(validate_comment_email(input).is_ok(), ok, "email={input:?}");
         }

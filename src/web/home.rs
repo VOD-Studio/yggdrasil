@@ -22,7 +22,7 @@ use crate::models::{
 use crate::routes::{match_route, Route, RouteTarget};
 use crate::{static_assets, utils::time};
 
-use super::{not_found, public::PublicShell, render, Document};
+use super::{not_found, public::PublicShell, render, render_with_degraded, Document};
 
 const POSTS_PER_PAGE: i32 = 10;
 const RETRY_URL: &str = "/api/home/list-html";
@@ -41,8 +41,8 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
     let current = match match_route(path) {
         Some(RouteTarget::Home { page: None }) => 1,
         Some(RouteTarget::Home { page: Some(raw) }) => match raw.parse::<i32>() {
-            Ok(page) => page.max(1),
-            Err(_) => return not_found::page(route, Some(share)).await,
+            Ok(page) if page >= 1 && raw == page.to_string() => page,
+            _ => return not_found::page(route, Some(share)).await,
         },
         _ => return StatusCode::NOT_FOUND.into_response(),
     };
@@ -57,16 +57,25 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
                     posts::latest_post_outline(),
                     crate::cache::recent_public_notes(),
                 );
-                Some(DeskData {
-                    tags: tags.map(|response| response.tags).unwrap_or_default(),
-                    outline: outline.ok().flatten(),
-                    notes: notes.unwrap_or_default(),
-                })
+                let degraded = tags.is_err() || outline.is_err() || notes.is_err();
+                Some((
+                    DeskData {
+                        tags: tags.map(|response| response.tags).unwrap_or_default(),
+                        outline: outline.ok().flatten(),
+                        notes: notes.unwrap_or_default(),
+                    },
+                    degraded,
+                ))
             } else {
                 None
             }
         },
     );
+    let degraded = posts.is_err()
+        || settings.is_err()
+        || desk
+            .as_ref()
+            .is_some_and(|(_, desk_degraded)| *desk_degraded);
     let settings = settings.unwrap_or_default();
     let title = if first {
         std::borrow::Cow::Borrowed("Yggdrasil Blog")
@@ -74,7 +83,7 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
         format!("第 {current} 页 · Yggdrasil").into()
     };
     let doc = Document::new(&title, route);
-    let desk = desk.as_ref().map(|data| Desk {
+    let desk = desk.as_ref().map(|(data, _)| Desk {
         tagline: settings.home_tagline(),
         tags: &data.tags,
         notes: &data.notes,
@@ -83,20 +92,23 @@ async fn page(OriginalUri(uri): OriginalUri, share: Option<Extension<ShareContex
     });
     let shell = PublicShell::new(&doc, share, settings.github_url.clone());
     let outline = desk.as_ref().and_then(|desk| desk.outline);
-    render(&HomePage {
-        doc,
-        shell,
-        desk,
-        listing: posts
-            .as_ref()
-            .ok()
-            .map(|posts| Listing::new(current, posts, outline)),
-        retry_outline: outline.map(|outline| outline.slug.as_str()),
-        current,
-        ui: HomeUi::new(),
-        script: static_assets::url(static_assets::HOME_JS),
-        retry_url: RETRY_URL,
-    })
+    render_with_degraded(
+        &HomePage {
+            doc,
+            shell,
+            desk,
+            listing: posts
+                .as_ref()
+                .ok()
+                .map(|posts| Listing::new(current, posts, outline)),
+            retry_outline: outline.map(|outline| outline.slug.as_str()),
+            current,
+            ui: HomeUi::new(),
+            script: static_assets::url(static_assets::HOME_JS),
+            retry_url: RETRY_URL,
+        },
+        degraded,
+    )
 }
 
 #[derive(Deserialize)]

@@ -37,21 +37,30 @@ fn app_base_url_is_set() -> bool {
         .unwrap_or(false)
 }
 
-/// 从 `scheme://host[:port][/path][?query]` 提取标准化 origin，省略默认端口（80/443）。
+/// 从 `scheme://host[:port][/path][?query]` 提取标准化 origin：
+/// 协议与主机统一小写，仅按协议匹配剥离默认端口（`http` 剥 `:80`，`https` 剥 `:443`）。
 fn normalize_origin(input: &str) -> String {
     let (scheme, rest) = match input.split_once("://") {
         Some(pair) => pair,
         None => return input.to_string(),
     };
-    format!("{}://{}", scheme, normalize_authority(rest))
+    let scheme_lower = scheme.to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    let stripped = match authority.rsplit_once(':') {
+        Some((host, port))
+            if (scheme_lower == "http" && port == "80")
+                || (scheme_lower == "https" && port == "443") =>
+        {
+            host
+        }
+        _ => authority,
+    };
+    format!("{}://{}", scheme_lower, stripped.to_ascii_lowercase())
 }
 
-/// 从 `host[:port][/path]` 取出 `host[:port]`，省略默认端口（80/443）。
+/// 从 `Host` 请求头取出 `host[:port]`，省略常见默认端口（80/443）。
 fn normalize_authority(input: &str) -> &str {
-    let authority = match input.split_once('/') {
-        Some((auth, _)) => auth,
-        None => input,
-    };
+    let authority = input.split(['/', '?', '#']).next().unwrap_or(input);
     match authority.rsplit_once(':') {
         Some((host, port)) if port == "80" || port == "443" => host,
         _ => authority,
@@ -197,6 +206,11 @@ mod tests {
             ("http://example.com:80/path", "http://example.com"),
             ("https://example.com:8443", "https://example.com:8443"),
             ("https://example.com", "https://example.com"),
+            // 跨协议非默认端口不得误剥离。
+            ("http://example.com:443/path", "http://example.com:443"),
+            ("https://example.com:80/path", "https://example.com:80"),
+            // 协议与主机大小写归一化。
+            ("HTTPS://Example.COM:443?a=1", "https://example.com"),
         ] {
             assert_eq!(normalize_origin(input), expected, "{input}");
         }

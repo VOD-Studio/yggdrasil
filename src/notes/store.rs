@@ -709,21 +709,48 @@ pub(crate) async fn save_with_notebooks(
         }
         draft.notebook_ids = current;
     }
-    // 先锁笔记，再锁笔记本，和批量加入共用目录末尾的位置分配顺序。
-    let books = tx
-        .query(
+    if let Some(allowed) = allowed_books {
+        // 令牌只能增删授权范围内的笔记本；未被授权的已有归属会保留，合并总数不得超过上限。
+        let retained_outside = existing.iter().filter(|id| !allowed.contains(id)).count();
+        if retained_outside + draft.notebook_ids.len() > MAX_NOTEBOOKS_PER_NOTE {
+            return Err(AppError::BadRequest("最多收录到 30 个笔记本".into()));
+        }
+    }
+    // 先锁笔记，再按升序统一锁定所有新增、保留与将被移出的笔记本，消除并发编排锁序冲突。
+    let mut lock_book_ids = draft.notebook_ids.clone();
+    for &book_id in &existing {
+        if allowed_books.is_none_or(|allowed| allowed.contains(&book_id)) {
+            lock_book_ids.push(book_id);
+        }
+    }
+    lock_book_ids.sort_unstable();
+    lock_book_ids.dedup();
+    let books = if lock_book_ids.is_empty() {
+        Vec::new()
+    } else {
+        tx.query(
             "SELECT id, archived_at IS NOT NULL AS archived FROM notebooks \
              WHERE owner_id=$1 AND id=ANY($2) ORDER BY id FOR NO KEY UPDATE",
-            &[&owner_id, &draft.notebook_ids],
+            &[&owner_id, &lock_book_ids],
         )
         .await
-        .map_err(AppError::query)?;
-    if books.len() != draft.notebook_ids.len() {
+        .map_err(AppError::query)?
+    };
+    let mut owned_books = std::collections::HashMap::with_capacity(books.len());
+    for row in &books {
+        owned_books.insert(row.get::<_, i32>("id"), row.get::<_, bool>("archived"));
+    }
+    if draft
+        .notebook_ids
+        .iter()
+        .any(|book_id| !owned_books.contains_key(book_id))
+    {
         return Err(AppError::Forbidden("笔记本不存在或无权访问"));
     }
-    if books
+    if draft
+        .notebook_ids
         .iter()
-        .any(|row| row.get::<_, bool>("archived") && !existing.contains(&row.get::<_, i32>("id")))
+        .any(|book_id| owned_books.get(book_id) == Some(&true) && !existing.contains(book_id))
     {
         return Err(AppError::BadRequest("已归档的笔记本不能加入新笔记".into()));
     }
@@ -742,6 +769,8 @@ pub(crate) async fn save_with_notebooks(
     }
     super::attachments::sync_refs(&tx, owner_id, id, version, &fields.content_html).await?;
     tx.commit().await.map_err(AppError::tx)?;
+    // 笔记本归属变更可能立即影响已发布笔记在公开笔记本页的展示，同步失效缓存。
+    crate::tasks::cache_sync::sync_after_write(&client).await;
     query_note(
         &client,
         Access::Owner(owner_id),

@@ -85,8 +85,9 @@ pub(crate) async fn list_posts_filtered(
              WHERE fpt.post_id = p.id AND ft.name = $4))"
     );
 
-    let offset = i64::from((page - 1).max(0)) * i64::from(per_page);
-    let limit = i64::from(per_page);
+    let safe_per_page = per_page.max(1);
+    let offset = i64::from(page.max(1) - 1) * i64::from(safe_per_page);
+    let limit = i64::from(safe_per_page);
     let rows = client
         .query(
             &format!(

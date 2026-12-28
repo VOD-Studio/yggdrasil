@@ -107,11 +107,16 @@ pub(crate) async fn batch_restore_posts_request(
         return Ok(CreatePostResponse::ok_msg("无操作".to_string()));
     }
 
+    let mut ids = post_ids;
+    // 按主键升序去重后逐条 FOR UPDATE，避免并发批量恢复以相反顺序加锁引发 AB-BA 死锁。
+    ids.sort_unstable();
+    ids.dedup();
+
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let mut tx = client.transaction().await.map_err(AppError::tx)?;
 
     let mut restored = 0u64;
-    for &id in &post_ids {
+    for &id in &ids {
         if restore_one_in_tx(&mut tx, id, None).await?.is_some() {
             restored += 1;
         }
