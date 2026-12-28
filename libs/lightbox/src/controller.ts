@@ -30,7 +30,6 @@ import {
   syncZoomControls,
   updateDownloadLink,
   writeScrollFlight,
-  zoomBy,
 } from './view';
 
 export interface LightboxController {
@@ -60,7 +59,6 @@ export function openLightbox(
   if (media instanceof HTMLImageElement) media.alt = altText;
   const isSingle = originNode.classList.contains('lightbox-single') || gallery.length === 0;
   const actions: LightboxActions = {
-    zoomBy: (factor, x, y, animate) => zoomBy(s, factor, x, y, animate),
     stepZoom: (dir) => stepZoom(s, dir),
     rotate: (dir) => rotate(s, dir),
     resetView: (animate) => resetView(s, animate),

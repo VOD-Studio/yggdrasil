@@ -246,17 +246,6 @@ export function bindInteractions(s: LightboxState, actions: LightboxActions): ()
     pokeToolbar(s);
   });
 
-  // 图集导航箭头点击（stopPropagation 防止冒泡到 overlay 触发关闭）
-  if (s.prevBtn)
-    scope.listen(s.prevBtn, 'click', (ev: MouseEvent): void => {
-      ev.stopPropagation();
-      actions.stepIndex(-1);
-    });
-  if (s.nextBtn)
-    scope.listen(s.nextBtn, 'click', (ev: MouseEvent): void => {
-      ev.stopPropagation();
-      actions.stepIndex(1);
-    });
   // 指针停在栏上时不淡出。顶栏、底栏本身不接收指针，只看可交互的子元素。
   for (const el of [
     s.toolbar,

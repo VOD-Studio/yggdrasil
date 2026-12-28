@@ -195,13 +195,24 @@ export function createLightboxElements(
   );
   topbar.append(counter, toolbar, closeBtn);
 
-  // 图集模式（>1 张）才加左右导航箭头；单张不显示。点击按当前序号切换，
-  // 在 interactions.ts 绑定。
+  // 图集模式（>1 张）才加左右导航箭头；单张不显示。
   let prevBtn: HTMLButtonElement | null = null;
   let nextBtn: HTMLButtonElement | null = null;
   if (isGallery) {
-    prevBtn = makeButton('lightbox-nav lightbox-prev', '上一张', PREV_ICON_SVG, null, '←');
-    nextBtn = makeButton('lightbox-nav lightbox-next', '下一张', NEXT_ICON_SVG, null, '→');
+    prevBtn = makeButton(
+      'lightbox-nav lightbox-prev',
+      '上一张',
+      PREV_ICON_SVG,
+      () => actions.stepIndex(-1),
+      '←',
+    );
+    nextBtn = makeButton(
+      'lightbox-nav lightbox-next',
+      '下一张',
+      NEXT_ICON_SVG,
+      () => actions.stepIndex(1),
+      '→',
+    );
   }
 
   // ---- 底栏：图注 / 缩略条 / 键盘提示 ----

@@ -121,6 +121,23 @@ describe('lightbox 黑盒行为', () => {
     article.remove();
   });
 
+  it('__closeLightboxFor 同样支持按容器 CSS 选择器关闭后台与笔记预览灯箱', () => {
+    const assetImg = makeGalleryImage('/asset.webp', '素材');
+    const panel = document.createElement('div');
+    panel.className = 'assets-lightbox';
+    panel.appendChild(assetImg);
+    document.body.appendChild(panel);
+    window.__initLightbox('.assets-lightbox');
+
+    clickEl(assetImg);
+    expect(getOverlay()).not.toBeNull();
+    window.__closeLightboxFor('#other-container');
+    expect(getOverlay()).not.toBeNull();
+    window.__closeLightboxFor('.assets-lightbox');
+    expect(getOverlay()).toBeNull();
+    panel.remove();
+  });
+
   describe('循环闭包捕获 idx（gallery 绑定）', () => {
     it('点击第 1/2/3 张图，counter 分别显示 1/3、2/3、3/3', () => {
       const imgs = [

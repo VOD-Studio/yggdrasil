@@ -1,9 +1,10 @@
-import { Extension } from '@tiptap/core';
+import { type Editor, Extension } from '@tiptap/core';
 import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state';
 import type { EditorView } from '@tiptap/pm/view';
+import { detectIndentUnit as sharedDetectIndentUnit } from '@yggdrasil/shared';
 import { extractLang } from './highlight';
 
-const CODE_BLOCK_NODE_NAME = 'codeBlock';
+export const CODE_BLOCK_NODE_NAME = 'codeBlock';
 const TAB_WIDTH = 4;
 const autoDedentPluginKey = new PluginKey('codeBlockAutoDedent');
 
@@ -115,7 +116,7 @@ interface LineSlice {
  * 读取当前有效选区，兼容 Chromium 点击代码块后 selectionchange 尚未落账的窗口。
  * 若 DOM 选区因高亮装饰重建漂移到非 textblock，则回退到 ProseMirror state.selection。
  */
-function resolveSelection(view: EditorView): SelectionPositions {
+export function resolveSelection(view: EditorView): SelectionPositions {
   const { selection, doc } = view.state;
   const fallback: SelectionPositions = {
     anchor: selection.anchor,
@@ -175,74 +176,30 @@ export function visualColumn(text: string, tabSize = TAB_WIDTH): number {
  */
 export function detectIndentUnit(text: string, language?: string | null): string {
   const lang = extractLang(language ?? '');
-  const lines = text.split('\n');
-  let tabLines = 0;
-  let spaceLines = 0;
-  let twoSteps = 0;
-  let fourSteps = 0;
-  let minEvenIndent = Number.POSITIVE_INFINITY;
-  let prevIndent: number | null = null;
-
-  for (const line of lines) {
-    if (!/\S/.test(line)) continue;
-    if (line.startsWith('\t')) {
-      tabLines++;
-      prevIndent = null;
-      continue;
-    }
-    const leadingSpaces = /^ +/.exec(line)?.[0].length ?? 0;
-    // 跳过 JSDoc / 块注释对齐行（如 ` * foo`），避免把 1 空格偏移误判为缩进。
-    if (leadingSpaces > 0 && line[leadingSpaces] === '*') continue;
-    if (leadingSpaces >= 2) {
-      spaceLines++;
-      if (leadingSpaces % 2 === 0 && leadingSpaces < minEvenIndent) {
-        minEvenIndent = leadingSpaces;
-      }
-    }
-    if (prevIndent !== null && leadingSpaces > prevIndent) {
-      const diff = leadingSpaces - prevIndent;
-      if (diff === 2) twoSteps++;
-      else if (diff === 4) fourSteps++;
-    }
-    prevIndent = leadingSpaces;
-  }
-
-  if (tabLines > 0 && tabLines >= spaceLines) return '\t';
-  if (twoSteps > 0 || fourSteps > 0) return twoSteps >= fourSteps ? '  ' : '    ';
-  // 无层级增量时，仅当出现 4 的非整倍偶数缩进（2、6、10…）才能无歧义确认是 2 空格；
-  // 4、8 等同时是 2 与 4 的倍数，交由语言惯例决定。
-  if (minEvenIndent < Number.POSITIVE_INFINITY && minEvenIndent % 4 === 2) return '  ';
-  return FOUR_SPACE_LANGS.has(lang) ? '    ' : '  ';
+  return sharedDetectIndentUnit(text, FOUR_SPACE_LANGS.has(lang) ? '    ' : '  ');
 }
 
-/**
- * 剥离行尾单行注释（尊重字符串字面量与 Rust 生命周期 `'a`），
- * 避免注释末尾的 `:` 或 `{` 误触发下一行加缩进。
- */
-export function stripTrailingComment(line: string, lang: string): string {
+/** 按单行代码词法扫描非字符串字符（跳过转义字符串与 Rust 字符字面量，不误吞 Rust `'a` 生命周期）。 */
+function scanLineCode(
+  line: string,
+  lang: string,
+  visit: (ch: string, index: number) => boolean | undefined,
+): void {
   const isRust = lang === 'rust' || lang === 'rs';
-  const hashComment = HASH_COMMENT_LANGS.has(lang);
-  const dashComment = DASH_COMMENT_LANGS.has(lang);
   let quote: '"' | "'" | '`' | null = null;
-
   for (let i = 0; i < line.length; i++) {
     const ch = line[i];
     if (quote) {
-      if (ch === '\\' && quote !== '`') {
-        i++;
-      } else if (ch === quote) {
-        quote = null;
-      }
+      if (ch === '\\' && quote !== '`') i++;
+      else if (ch === quote) quote = null;
       continue;
     }
-
     if (ch === '"' || ch === '`') {
       quote = ch;
       continue;
     }
     if (ch === "'") {
       if (isRust) {
-        // Rust 中 `'a` / `'static` 是生命周期而非字符字面量，仅跳过完整字符字面量。
         const charLit = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^'\\])'/.exec(
           line.slice(i),
         );
@@ -252,28 +209,46 @@ export function stripTrailingComment(line: string, lang: string): string {
       quote = "'";
       continue;
     }
+    if (visit(ch, i)) return;
+  }
+}
 
+/**
+ * 剥离行尾单行注释（尊重字符串字面量与 Rust 生命周期 `'a`），
+ * 避免注释末尾的 `:` 或 `{` 误触发下一行加缩进。
+ */
+export function stripTrailingComment(line: string, lang: string): string {
+  const hashComment = HASH_COMMENT_LANGS.has(lang);
+  const dashComment = DASH_COMMENT_LANGS.has(lang);
+  let cut = line.length;
+  scanLineCode(line, lang, (ch, i) => {
     if (ch === '/' && line[i + 1] === '/' && (i === 0 || line[i - 1] !== ':')) {
-      return line.slice(0, i);
+      cut = i;
+      return true;
     }
     if (ch === '#') {
-      if (hashComment) return line.slice(0, i);
       if (
-        lang === '' &&
-        !/\S/.test(line.slice(0, i)) &&
-        (i + 1 === line.length || /\s/.test(line[i + 1]))
+        hashComment ||
+        (lang === '' &&
+          !/\S/.test(line.slice(0, i)) &&
+          (i + 1 === line.length || /\s/.test(line[i + 1])))
       ) {
-        return line.slice(0, i);
+        cut = i;
+        return true;
       }
     }
     if (ch === '-' && line[i + 1] === '-') {
       const next = line[i + 2];
       const beforeWs = i === 0 || /\s/.test(line[i - 1]);
       const afterWs = next === undefined || /\s/.test(next);
-      if (dashComment || (beforeWs && afterWs)) return line.slice(0, i);
+      if (dashComment || (beforeWs && afterWs)) {
+        cut = i;
+        return true;
+      }
     }
-  }
-  return line;
+    return false;
+  });
+  return cut === line.length ? line : line.slice(0, cut);
 }
 
 /** 判断回车前光标左侧代码是否开启新的缩进层级。 */
@@ -390,41 +365,10 @@ export function findMatchingOpenerIndent(
   const expectedOpen = CLOSING_TO_OPENING[closing];
   if (!expectedOpen) return null;
 
-  const isRust = lang === 'rust' || lang === 'rs';
   const stack: Array<{ ch: string; indent: string }> = [];
-  const lines = codeBeforeLine.split('\n');
-
-  for (const rawLine of lines) {
+  for (const rawLine of codeBeforeLine.split('\n')) {
     const indent = /^[ \t]*/.exec(rawLine)?.[0] ?? '';
-    const line = stripTrailingComment(rawLine, lang);
-    let quote: '"' | "'" | '`' | null = null;
-
-    for (let i = 0; i < line.length; i++) {
-      const ch = line[i];
-      if (quote) {
-        if (ch === '\\' && quote !== '`') {
-          i++;
-        } else if (ch === quote) {
-          quote = null;
-        }
-        continue;
-      }
-      if (ch === '"' || ch === '`') {
-        quote = ch;
-        continue;
-      }
-      if (ch === "'") {
-        if (isRust) {
-          const charLit = /^'(?:\\(?:x[0-9a-fA-F]{2}|u\{[0-9a-fA-F_]+\}|.)|[^'\\])'/.exec(
-            line.slice(i),
-          );
-          if (charLit) i += charLit[0].length - 1;
-          continue;
-        }
-        quote = "'";
-        continue;
-      }
-
+    scanLineCode(stripTrailingComment(rawLine, lang), lang, (ch) => {
       if (ch === '{' || ch === '[' || ch === '(') {
         stack.push({ ch, indent });
       } else if (ch === '}' || ch === ']' || ch === ')') {
@@ -433,11 +377,32 @@ export function findMatchingOpenerIndent(
           stack.pop();
         }
       }
-    }
+      return false;
+    });
   }
 
   const top = stack[stack.length - 1];
   return top && top.ch === expectedOpen ? top.indent : null;
+}
+
+function getCodeBlockContext(editor: Editor) {
+  const { doc } = editor.state;
+  const sel = resolveSelection(editor.view);
+  const $from = doc.resolve(sel.from);
+  const $to = doc.resolve(sel.to);
+  if (!$from.sameParent($to) || $from.parent.type.name !== CODE_BLOCK_NODE_NAME) return null;
+  const blockStart = $from.start();
+  const text = $from.parent.textContent;
+  const lang = extractLang(($from.parent.attrs.language as string | null) ?? '');
+  return {
+    sel,
+    blockStart,
+    text,
+    selFrom: sel.from - blockStart,
+    selTo: sel.to - blockStart,
+    lang,
+    indentUnit: detectIndentUnit(text, lang),
+  };
 }
 
 /**
@@ -510,26 +475,14 @@ export const CodeBlockIndent = Extension.create({
   addKeyboardShortcuts() {
     return {
       Enter: ({ editor }) => {
-        const { doc } = editor.state;
-        const sel = resolveSelection(editor.view);
-        const $from = doc.resolve(sel.from);
-        const $to = doc.resolve(sel.to);
-        if (!$from.sameParent($to) || $from.parent.type.name !== CODE_BLOCK_NODE_NAME) {
-          return false;
-        }
-
-        const blockStart = $from.start();
-        const text = $from.parent.textContent;
-        const selFrom = sel.from - blockStart;
-        const selTo = sel.to - blockStart;
+        const ctx = getCodeBlockContext(editor);
+        if (!ctx) return false;
+        const { sel, blockStart, text, selFrom, selTo, lang, indentUnit } = ctx;
 
         // 保留 Tiptap CodeBlock 默认的“块尾连按三次回车退出代码块”。
         if (sel.empty && selFrom === text.length && text.endsWith('\n\n')) {
           return false;
         }
-
-        const lang = extractLang(($from.parent.attrs.language as string | null) ?? '');
-        const indentUnit = detectIndentUnit(text, lang);
 
         const lineStart = text.lastIndexOf('\n', selFrom - 1) + 1;
         const firstLineEndIdx = text.indexOf('\n', selFrom);
@@ -594,22 +547,9 @@ export const CodeBlockIndent = Extension.create({
       },
 
       Tab: ({ editor }) => {
-        const { doc } = editor.state;
-        const sel = resolveSelection(editor.view);
-        const $from = doc.resolve(sel.from);
-        const $to = doc.resolve(sel.to);
-        if (!$from.sameParent($to) || $from.parent.type.name !== CODE_BLOCK_NODE_NAME) {
-          return false;
-        }
-
-        const blockStart = $from.start();
-        const text = $from.parent.textContent;
-        const selFrom = sel.from - blockStart;
-        const selTo = sel.to - blockStart;
-        const indentUnit = detectIndentUnit(
-          text,
-          ($from.parent.attrs.language as string | null) ?? '',
-        );
+        const ctx = getCodeBlockContext(editor);
+        if (!ctx) return false;
+        const { sel, blockStart, text, selFrom, selTo, indentUnit } = ctx;
 
         if (sel.empty) {
           let insert = indentUnit;
@@ -658,22 +598,9 @@ export const CodeBlockIndent = Extension.create({
       },
 
       'Shift-Tab': ({ editor }) => {
-        const { doc } = editor.state;
-        const sel = resolveSelection(editor.view);
-        const $from = doc.resolve(sel.from);
-        const $to = doc.resolve(sel.to);
-        if (!$from.sameParent($to) || $from.parent.type.name !== CODE_BLOCK_NODE_NAME) {
-          return false;
-        }
-
-        const blockStart = $from.start();
-        const text = $from.parent.textContent;
-        const selFrom = sel.from - blockStart;
-        const selTo = sel.to - blockStart;
-        const indentUnit = detectIndentUnit(
-          text,
-          ($from.parent.attrs.language as string | null) ?? '',
-        );
+        const ctx = getCodeBlockContext(editor);
+        if (!ctx) return false;
+        const { sel, blockStart, text, selFrom, selTo, indentUnit } = ctx;
         const stepWidth = indentUnit === '\t' ? TAB_WIDTH : indentUnit.length;
 
         const lines = getCoveredLines(text, selFrom, selTo);

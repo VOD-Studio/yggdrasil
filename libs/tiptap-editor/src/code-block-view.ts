@@ -336,7 +336,6 @@ export class CodeBlockNodeView {
     return btn;
   }
 
-  /** 点击运行：调 editor.storage.__onRunCode，结果填入结果区。 */
   /** 点击语言标签：打开编辑模态框，修改当前 runnable 块的语言/overrides。 */
   private openEditModal(): void {
     if (!isRunnable(this.node)) return;
@@ -368,9 +367,9 @@ export class CodeBlockNodeView {
         source: this.node.textContent,
         overridesJson: extractOverridesJson(info),
       });
-      this.renderResult(result);
+      this.ensureResultArea(result);
     } catch (e) {
-      this.renderResult(`运行失败：${e instanceof Error ? e.message : String(e)}`);
+      this.ensureResultArea(`运行失败：${e instanceof Error ? e.message : String(e)}`);
     } finally {
       btn.disabled = false;
       setRunLabel(btn, false);
@@ -401,11 +400,6 @@ export class CodeBlockNodeView {
         this.resultArea.appendChild(document.createTextNode(preserved));
       }
     }
-  }
-
-  /** 渲染运行结果字符串到结果区。 */
-  private renderResult(result: string): void {
-    this.ensureResultArea(result);
   }
 
   destroy(): void {

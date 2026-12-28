@@ -94,33 +94,27 @@ export class UploadCoordinator {
 
   /** 按 uploadId 删除节点（revoke blob、清 pending）。NodeView 移除按钮 / Rust ×关闭 共用。 */
   removeUpload(uploadId: string): boolean {
-    const entry = this.pending.get(uploadId);
-    if (!entry) return false;
-    this.removeNodeByUploadId(uploadId);
-    URL.revokeObjectURL(entry.blobUrl);
-    // 按当前态减对应计数
-    if (entry.state === 'uploading') this.uploadingCount--;
-    else this.errorCount--;
-    this.pending.delete(uploadId);
-    this.notifyRust({ kind: 'removed', uploadId, fileName: entry.fileName });
+    if (!this.pending.has(uploadId)) return false;
+    const found = this.findImageNodeByUploadId(uploadId);
+    if (found) {
+      this.editor.view.dispatch(this.editor.state.tr.delete(found.pos, found.pos + found.nodeSize));
+    }
+    this.teardownPending(uploadId);
     return true;
   }
 
-  /**
-   * NodeView.destroy 兜底：节点被 ProseMirror 删除（如退格）时调用。
-   * 与 removeUpload 区别：节点已被 PM 删，这里只清 pending + revoke + 减计数，
-   * 不再调 removeNodeByUploadId，也不 emit 'removed'（节点已不在文档，counts 即时反映）。
-   *
-   * 成功态的 entry 不在 pending 里（已 delete），此方法对它们是 no-op。
-   */
+  /** NodeView.destroy 兜底：节点已被 ProseMirror 删除，仅清理 pending + revoke + 计数。 */
   handleNodeDestroyed(uploadId: string): void {
+    this.teardownPending(uploadId);
+  }
+
+  private teardownPending(uploadId: string): void {
     const entry = this.pending.get(uploadId);
     if (!entry) return;
     URL.revokeObjectURL(entry.blobUrl);
     if (entry.state === 'uploading') this.uploadingCount--;
     else this.errorCount--;
     this.pending.delete(uploadId);
-    // emit removed 让宿主顶部提示同步移除该 id
     this.notifyRust({ kind: 'removed', uploadId, fileName: entry.fileName });
   }
 
@@ -177,24 +171,6 @@ export class UploadCoordinator {
     this.runUpload(uploadId);
   }
 
-  /** 按 uploadId 在文档中定位节点并删除。 */
-  private removeNodeByUploadId(uploadId: string): void {
-    let targetPos: number | null = null;
-    let nodeSize = 0;
-    this.editor.state.doc.descendants((node, pos) => {
-      if (node.type.name === 'image' && node.attrs['data-upload-id'] === uploadId) {
-        targetPos = pos;
-        nodeSize = node.nodeSize;
-        return false;
-      }
-      return true;
-    });
-    if (targetPos !== null) {
-      const tr = this.editor.state.tr.delete(targetPos, targetPos + nodeSize);
-      this.editor.view.dispatch(tr);
-    }
-  }
-
   /** 按 uploadId 定位节点并合并更新属性。 */
   private updateNodeAttrs(uploadId: string, attrs: UploadNodeAttrs): void {
     const found = this.findImageNodeByUploadId(uploadId);
@@ -207,15 +183,18 @@ export class UploadCoordinator {
     this.editor.view.dispatch(tr);
   }
 
-  /** 按 uploadId 查找 image 节点，返回其位置与属性快照（已断言为可 spread 的 plain object）。 */
+  /** 按 uploadId 查找 image 节点，返回其位置、大小与属性快照。 */
   private findImageNodeByUploadId(
     uploadId: string,
-  ): { pos: number; attrs: Record<string, unknown> } | null {
-    let result: { pos: number; attrs: Record<string, unknown> } | null = null;
+  ): { pos: number; nodeSize: number; attrs: Record<string, unknown> } | null {
+    let result: { pos: number; nodeSize: number; attrs: Record<string, unknown> } | null = null;
     this.editor.state.doc.descendants((node, pos) => {
       if (node.type.name === 'image' && node.attrs['data-upload-id'] === uploadId) {
-        // 就地 spread：node.attrs 在此作用域内，TS 接受；产出 plain object 供后续合并。
-        result = { pos, attrs: { ...(node.attrs as Record<string, unknown>) } };
+        result = {
+          pos,
+          nodeSize: node.nodeSize,
+          attrs: { ...(node.attrs as Record<string, unknown>) },
+        };
         return false;
       }
       return true;

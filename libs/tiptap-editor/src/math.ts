@@ -1,6 +1,7 @@
 import type { Editor } from '@tiptap/core';
 import { mergeAttributes, Node, nodeInputRule } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
+import { openInlineTextareaEditor } from './inline-node-editor';
 import { mathRenderer } from './render-assets';
 
 /**
@@ -265,60 +266,25 @@ class MathNodeView {
 
   private enterEdit(): void {
     if (this.editEl) return;
-    const ta = document.createElement('textarea');
-    ta.className = 'math-node-edit field field-mono';
-    ta.value = (this.node.attrs.latex as string) ?? '';
-    ta.rows = this.displayMode ? 4 : 1;
-    ta.spellcheck = false;
-    ta.placeholder = 'LaTeX 源码';
-
-    // 隐藏预览,挂上编辑框。
-    this.renderEl.classList.add('math-node-render-hidden');
-    this.container.appendChild(ta);
-    this.editEl = ta;
-    ta.focus();
-    // 光标置尾。
-    ta.setSelectionRange(ta.value.length, ta.value.length);
-
-    const commit = () => {
-      if (!this.editEl) return;
-      const next = this.editEl.value;
-      this.editEl = null;
-      ta.remove();
-      this.renderEl.classList.remove('math-node-render-hidden');
-      // 回写 attrs;getPos 可能 undefined(只读模式/异常),此时仅本地刷新预览。
-      const pos = this.getPos?.();
-      if (pos !== undefined) {
-        this.editor
-          .chain()
-          .focus()
-          .command(({ tr, state }) => {
-            const target = state.doc.nodeAt(pos);
-            if (!target || target.type !== this.node.type) return false;
-            tr.setNodeMarkup(pos, undefined, { ...target.attrs, latex: next });
-            return true;
-          })
-          .run();
-      } else {
-        // 只读回退:直接改本地 node 引用的 attrs 影响后续 update 比较。
+    this.editEl = openInlineTextareaEditor({
+      container: this.container,
+      previewEl: this.renderEl,
+      hiddenClass: 'math-node-render-hidden',
+      textareaClass: 'math-node-edit field field-mono',
+      placeholder: 'LaTeX 源码',
+      rows: this.displayMode ? 4 : 1,
+      attrName: 'latex',
+      getNode: () => this.node,
+      editor: this.editor,
+      getPos: this.getPos,
+      onFallbackCommit: (next) => {
         (this.node.attrs as { latex: string }).latex = next;
         this.render();
-      }
-    };
-
-    // Ctrl/Cmd+Enter 或失焦提交;Esc 放弃。
-    ta.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) {
-        ev.preventDefault();
-        commit();
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault();
+      },
+      onClose: () => {
         this.editEl = null;
-        ta.remove();
-        this.renderEl.classList.remove('math-node-render-hidden');
-      }
+      },
     });
-    ta.addEventListener('blur', commit);
   }
 }
 

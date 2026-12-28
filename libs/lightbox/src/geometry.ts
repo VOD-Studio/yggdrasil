@@ -131,10 +131,11 @@ export function matApply(m: Mat, x: number, y: number): { x: number; y: number }
   return { x: m.a * x + m.c * y + m.e, y: m.b * x + m.d * y + m.f };
 }
 
+const round4 = (v: number): number => Math.round(v * 1e4) / 1e4;
+
 // 输出 CSS matrix()。坐标保留 4 位小数（约 0.0001px 精度），避免浮点尾数噪声。
 export function matToCss(m: Mat): string {
-  const r = (v: number): number => Math.round(v * 1e4) / 1e4;
-  return `matrix(${r(m.a)}, ${r(m.b)}, ${r(m.c)}, ${r(m.d)}, ${r(m.e)}, ${r(m.f)})`;
+  return `matrix(${round4(m.a)}, ${round4(m.b)}, ${round4(m.c)}, ${round4(m.d)}, ${round4(m.e)}, ${round4(m.f)})`;
 }
 
 // 以视口点 p 为锚点缩放：p 下的图像素在缩放前后保持不动。
@@ -230,9 +231,9 @@ export function baseViewGeometry(
 ): BaseViewGeometry {
   const rot = normDeg(deg);
   const layout = fitCentered(naturalW, naturalH, vw, vh, inset);
-  const eff = effectiveDims(naturalW, naturalH, rot);
-  const fit = fitCentered(eff.w, eff.h, vw, vh, inset);
-  const k = rotationFitScale(naturalW, naturalH, rot, vw, vh, inset);
+  const rotated = rot % 180 !== 0;
+  const fit = rotated ? fitCentered(naturalH, naturalW, vw, vh, inset) : layout;
+  const k = rotated ? Math.min(fit.w / layout.h, fit.h / layout.w) : 1;
   const m0 = matMultiply(
     matTranslate(vw / 2, vh / 2),
     matMultiply(
@@ -255,11 +256,10 @@ export function viewTransformCss(
   vw: number,
   vh: number,
 ): string {
-  const r = (v: number): number => Math.round(v * 1e4) / 1e4;
   return (
-    `translate(${r(user.e)}px, ${r(user.f)}px) scale(${r(user.a)}) ` +
-    `translate(${r(vw / 2)}px, ${r(vh / 2)}px) rotate(${r(deg)}deg) scale(${r(k)}) ` +
-    `translate(${r(-layoutW / 2)}px, ${r(-layoutH / 2)}px)`
+    `translate(${round4(user.e)}px, ${round4(user.f)}px) scale(${round4(user.a)}) ` +
+    `translate(${round4(vw / 2)}px, ${round4(vh / 2)}px) rotate(${round4(deg)}deg) scale(${round4(k)}) ` +
+    `translate(${round4(-layoutW / 2)}px, ${round4(-layoutH / 2)}px)`
   );
 }
 
@@ -320,16 +320,15 @@ export function flightPoseFromMatrix(
 // 旋转回最近整圈（180° 平局遵循 Math.round），同时把中心和两个缩放值收回原图。
 export function closeFlightTransform(from: FlightPose, to: Rect, progress: number): string {
   const t = Math.min(1, Math.max(0, progress));
-  const r = (v: number): number => Math.round(v * 1e4) / 1e4;
   const cx = from.centerX + (to.x + to.w / 2 - from.centerX) * t;
   const cy = from.centerY + (to.y + to.h / 2 - from.centerY) * t;
   const sx = from.scaleX + (to.w / from.layoutW - from.scaleX) * t;
   const sy = from.scaleY + (to.h / from.layoutH - from.scaleY) * t;
   const deg = from.deg + (Math.round(from.deg / 360) * 360 - from.deg) * t;
   return (
-    `translate(0px, 0px) scale(1) translate(${r(cx)}px, ${r(cy)}px) ` +
-    `rotate(${r(deg)}deg) scale(${r(sx)}, ${r(sy)}) ` +
-    `translate(${r(-from.layoutW / 2)}px, ${r(-from.layoutH / 2)}px)`
+    `translate(0px, 0px) scale(1) translate(${round4(cx)}px, ${round4(cy)}px) ` +
+    `rotate(${round4(deg)}deg) scale(${round4(sx)}, ${round4(sy)}) ` +
+    `translate(${round4(-from.layoutW / 2)}px, ${round4(-from.layoutH / 2)}px)`
   );
 }
 

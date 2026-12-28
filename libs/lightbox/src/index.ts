@@ -73,12 +73,24 @@ if (!window.__initLightbox) {
     '[data-note-reader-page] article.note-document .post-content',
   ]);
 
-  // 图鉴预览卸载时只关闭自己打开的灯箱，不影响文章或素材页的浮层。
+  // 预览或局部视图卸载时只关闭自己打开的灯箱（兼容图鉴 owner id 与容器 CSS 选择器）。
   window.__closeLightboxFor = (owner: string): void => {
-    const activeOwner = active?.originNode
+    const origin = active?.originNode;
+    if (!origin) return;
+    const activeOwner = origin
       .closest('[data-showcase-lightbox-owner]')
       ?.getAttribute('data-showcase-lightbox-owner');
-    if (activeOwner === owner) active?.close(true);
+    if (activeOwner === owner) {
+      active?.close(true);
+      return;
+    }
+    if (/[.#[:\s>+~*]/.test(owner)) {
+      try {
+        if (origin.closest(owner)) active?.close(true);
+      } catch {
+        // 非法选择器忽略。
+      }
+    }
   };
 }
 

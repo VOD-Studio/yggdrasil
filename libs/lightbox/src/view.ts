@@ -259,14 +259,10 @@ export function resetView(s: LightboxState, animate: boolean): void {
 // 外链 download 跨域无效，改新标签页打开。
 export function updateDownloadLink(s: LightboxState): void {
   s.downloadLink.setAttribute('href', s.origSrc);
-  if (s.downloadName !== null) {
-    s.downloadLink.setAttribute('download', s.downloadName);
-    s.downloadLink.removeAttribute('target');
-    s.downloadLink.removeAttribute('rel');
-    return;
-  }
-  if (s.origSrc.startsWith('/')) {
-    s.downloadLink.setAttribute('download', s.origSrc.split('/').pop() ?? '');
+  const download =
+    s.downloadName ?? (s.origSrc.startsWith('/') ? (s.origSrc.split('/').pop() ?? '') : null);
+  if (download !== null) {
+    s.downloadLink.setAttribute('download', download);
     s.downloadLink.removeAttribute('target');
     s.downloadLink.removeAttribute('rel');
   } else {

@@ -4,6 +4,7 @@ import { buildCommentExtensions, commentEditorProps } from './comment-extensions
 import { CommentSticker } from './comment-sticker';
 import { type CommonEditorOptions, EditorInstance } from './editor-instance';
 import './style.css';
+import './comment-style.css';
 import './code-highlight.css';
 
 class CommentEditor extends EditorInstance {

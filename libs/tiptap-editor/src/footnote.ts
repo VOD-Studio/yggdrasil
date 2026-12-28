@@ -2,6 +2,7 @@ import type { Editor } from '@tiptap/core';
 import { Extension, mergeAttributes, Node, nodeInputRule } from '@tiptap/core';
 import type { Node as PMNode } from '@tiptap/pm/model';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
+import { openInlineTextareaEditor } from './inline-node-editor';
 
 /**
  * 脚注节点(footnoteRef 引用 + footnoteDef 定义)与实时编号扩展。
@@ -256,55 +257,25 @@ class FootnoteDefNodeView {
 
   private enterEdit(): void {
     if (this.editEl) return;
-    const ta = document.createElement('textarea');
-    ta.className = 'footnote-definition-edit field field-mono';
-    ta.value = (this.node.attrs.content as string) ?? '';
-    ta.rows = 3;
-    ta.spellcheck = false;
-    ta.placeholder = '脚注内容(Markdown)';
-
-    this.contentEl.classList.add('footnote-definition-content-hidden');
-    this.container.appendChild(ta);
-    this.editEl = ta;
-    ta.focus();
-    ta.setSelectionRange(ta.value.length, ta.value.length);
-
-    const commit = () => {
-      if (!this.editEl) return;
-      const next = this.editEl.value;
-      this.editEl = null;
-      ta.remove();
-      this.contentEl.classList.remove('footnote-definition-content-hidden');
-      const pos = this.getPos?.();
-      if (pos !== undefined) {
-        this.editor
-          .chain()
-          .focus()
-          .command(({ tr, state }) => {
-            const target = state.doc.nodeAt(pos);
-            if (!target || target.type !== this.node.type) return false;
-            tr.setNodeMarkup(pos, undefined, { ...target.attrs, content: next });
-            return true;
-          })
-          .run();
-      } else {
+    this.editEl = openInlineTextareaEditor({
+      container: this.container,
+      previewEl: this.contentEl,
+      hiddenClass: 'footnote-definition-content-hidden',
+      textareaClass: 'footnote-definition-edit field field-mono',
+      placeholder: '脚注内容(Markdown)',
+      rows: 3,
+      attrName: 'content',
+      getNode: () => this.node,
+      editor: this.editor,
+      getPos: this.getPos,
+      onFallbackCommit: (next) => {
         (this.node.attrs as { content: string }).content = next;
         this.applyAttrs();
-      }
-    };
-
-    ta.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Enter' && (ev.metaKey || ev.ctrlKey)) {
-        ev.preventDefault();
-        commit();
-      } else if (ev.key === 'Escape') {
-        ev.preventDefault();
+      },
+      onClose: () => {
         this.editEl = null;
-        ta.remove();
-        this.contentEl.classList.remove('footnote-definition-content-hidden');
-      }
+      },
     });
-    ta.addEventListener('blur', commit);
   }
 }
 
@@ -473,16 +444,11 @@ export const FootnoteNumbering = Extension.create({
               const numbering = new Map<string, number>();
               const definitions = new Map<string, string>();
               let order = 0;
-              // 先扫定义(label → content),供引用节点双击预览。
+              // 单次遍历同时收集定义表和按文档顺序递增的引用编号表。
               view.state.doc.descendants((node) => {
                 if (node.type.name === 'footnoteDef') {
                   definitions.set(node.attrs.label as string, node.attrs.content as string);
-                }
-                return true;
-              });
-              // 再按文档顺序扫引用,首次出现的 label 分配递增编号。
-              view.state.doc.descendants((node) => {
-                if (node.type.name === 'footnoteRef') {
+                } else if (node.type.name === 'footnoteRef') {
                   const label = node.attrs.label as string;
                   if (!numbering.has(label)) {
                     order += 1;

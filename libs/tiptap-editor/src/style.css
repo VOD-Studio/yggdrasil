@@ -296,8 +296,10 @@
   color: var(--color-danger);
 }
 
-/* 公式与脚注的编辑框：复用 field field-mono（ui.css） */
-.tiptap-editor :is(.math-node-edit, .footnote-definition-edit) {
+/* 公式的编辑框：复用 field field-mono（ui.css） */
+.tiptap-editor .math-node-edit {
+  width: 100%;
+  min-width: 200px;
   height: auto;
   padding: 0.5em 0.75em;
   font-size: 0.85em;
@@ -305,128 +307,7 @@
   text-align: left;
 }
 
-.tiptap-editor .math-node-edit {
-  width: 100%;
-  min-width: 200px;
-}
-
 .tiptap-editor .ProseMirror-selectednode .math-node {
   background-color: var(--color-clay-soft);
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-clay) 45%, transparent);
-}
-
-/* ---- 评论精简版 ----
-   高度随内容生长，超过 max-height 内部滚动，避免长评论撑爆页面。 */
-.tiptap-editor--comment {
-  height: auto;
-  font-size: 14px;
-  line-height: 1.7;
-}
-
-.tiptap-editor--comment .ProseMirror {
-  min-height: 96px;
-  max-height: 320px;
-  padding: 12px 16px;
-  overflow-y: auto;
-}
-
-/* Placeholder 扩展输出（data-placeholder + is-editor-empty）；完整版走上面的 br 占位。 */
-.tiptap-editor--comment .ProseMirror p.is-editor-empty:first-child::before {
-  content: attr(data-placeholder);
-  float: left;
-  height: 0;
-  color: var(--color-fg-3);
-  pointer-events: none;
-}
-
-.tiptap-editor--comment pre {
-  margin: 0.6em 0;
-}
-
-.tiptap-editor--comment pre code {
-  padding: 0.75em 0.9em;
-}
-
-.tiptap-editor--comment .ProseMirror img[data-comment-sticker] {
-  display: inline-block;
-  width: 3rem;
-  height: 3rem;
-  margin: 0 0.15em;
-  vertical-align: middle;
-  object-fit: contain;
-}
-
-/* ---- 选中浮出的格式条：与悬浮提示同色的反色小条 ---- */
-.comment-bubble-menu {
-  z-index: 60;
-  padding: 3px;
-  border-radius: 9px;
-  background-color: var(--color-fg);
-  box-shadow: var(--shadow-lg);
-  color: var(--color-surface-0);
-}
-
-.comment-bubble-menu-row {
-  display: flex;
-  align-items: center;
-  gap: 1px;
-}
-
-.comment-bubble-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: color-mix(in srgb, var(--color-surface-0) 78%, transparent);
-  cursor: pointer;
-  transition:
-    background-color 150ms var(--ease-out-expo),
-    color 150ms var(--ease-out-expo);
-}
-
-.comment-bubble-btn:hover {
-  background-color: color-mix(in srgb, var(--color-surface-0) 14%, transparent);
-  color: var(--color-surface-0);
-}
-
-.comment-bubble-btn.is-active {
-  background-color: color-mix(in srgb, var(--color-clay) 32%, transparent);
-  color: var(--color-surface-0);
-}
-
-.comment-bubble-btn:focus-visible {
-  outline: none;
-  box-shadow: 0 0 0 1.5px var(--color-clay);
-}
-
-.comment-bubble-menu-linkrow {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px;
-}
-
-.comment-bubble-link-input {
-  width: 220px;
-  padding: 5px 8px;
-  border: 0;
-  border-radius: 6px;
-  background-color: color-mix(in srgb, var(--color-surface-0) 12%, transparent);
-  color: var(--color-surface-0);
-  font: inherit;
-  font-size: 13px;
-  outline: none;
-}
-
-.comment-bubble-link-input::placeholder {
-  color: color-mix(in srgb, var(--color-surface-0) 55%, transparent);
-}
-
-.comment-bubble-link-input:focus {
-  background-color: color-mix(in srgb, var(--color-surface-0) 18%, transparent);
 }

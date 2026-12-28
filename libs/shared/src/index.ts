@@ -41,5 +41,5 @@ export function assetUrl(path: string): string {
 export const COMMENT_STICKER_PATH = /^\/images\/stickers\/[a-z0-9-]+\/\d{3}\.webp$/;
 
 export * from './code-palette';
-
+export { detectIndentUnit } from './indent';
 export { createInstanceRegistry, syncInstanceTheme, THEME_CHANGE_EVENT } from './instances';

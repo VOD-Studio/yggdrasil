@@ -15,7 +15,6 @@ import {
   indentUnit,
   syntaxHighlighting,
 } from '@codemirror/language';
-import { lintKeymap } from '@codemirror/lint';
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, type Extension, Prec } from '@codemirror/state';
 import {
@@ -30,6 +29,7 @@ import {
   lineNumbers,
   rectangularSelection,
 } from '@codemirror/view';
+import { detectIndentUnit as sharedDetectIndentUnit } from '@yggdrasil/shared';
 import { type ThemeName, themeExtension } from './themes';
 
 /**
@@ -74,7 +74,6 @@ const basicSetup: Extension[] = [
     ...historyKeymap,
     ...foldKeymap,
     ...completionKeymap,
-    ...lintKeymap,
     indentWithTab,
   ]),
   codeFolding(),
@@ -110,42 +109,10 @@ const TWO_SPACE_LANGS = new Set<Language>(['javascript', 'typescript']);
  * 优先尊重已有代码风格，空白或无层级增量时按语言惯例回退（JS/TS 为 2 空格，其余为 4 空格）。
  */
 export function detectIndentUnit(text: string, language: string): string {
-  const normalized = normalizeLanguage(language);
-  const lines = text.split('\n');
-  let tabLines = 0;
-  let spaceLines = 0;
-  let twoSteps = 0;
-  let fourSteps = 0;
-  let minEvenIndent = Number.POSITIVE_INFINITY;
-  let prevIndent: number | null = null;
-
-  for (const line of lines) {
-    if (!/\S/.test(line)) continue;
-    if (line.startsWith('\t')) {
-      tabLines++;
-      prevIndent = null;
-      continue;
-    }
-    const leadingSpaces = /^ +/.exec(line)?.[0].length ?? 0;
-    if (leadingSpaces > 0 && line[leadingSpaces] === '*') continue;
-    if (leadingSpaces >= 2) {
-      spaceLines++;
-      if (leadingSpaces % 2 === 0 && leadingSpaces < minEvenIndent) {
-        minEvenIndent = leadingSpaces;
-      }
-    }
-    if (prevIndent !== null && leadingSpaces > prevIndent) {
-      const diff = leadingSpaces - prevIndent;
-      if (diff === 2) twoSteps++;
-      else if (diff === 4) fourSteps++;
-    }
-    prevIndent = leadingSpaces;
-  }
-
-  if (tabLines > 0 && tabLines >= spaceLines) return '\t';
-  if (twoSteps > 0 || fourSteps > 0) return twoSteps >= fourSteps ? '  ' : '    ';
-  if (minEvenIndent < Number.POSITIVE_INFINITY && minEvenIndent % 4 === 2) return '  ';
-  return TWO_SPACE_LANGS.has(normalized) ? '  ' : '    ';
+  return sharedDetectIndentUnit(
+    text,
+    TWO_SPACE_LANGS.has(normalizeLanguage(language)) ? '  ' : '    ',
+  );
 }
 
 function normalizeLanguage(lang: string): Language {

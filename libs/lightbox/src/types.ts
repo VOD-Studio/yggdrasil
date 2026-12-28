@@ -90,7 +90,6 @@ export interface LightboxState extends LightboxElements {
 }
 
 export interface LightboxActions {
-  zoomBy: (factor: number, x: number, y: number, animate: boolean) => void;
   stepZoom: (dir: 1 | -1) => void;
   rotate: (dir: 1 | -1) => void;
   resetView: (animate: boolean) => void;
