@@ -1,5 +1,11 @@
 import { THEME_CHANGE_EVENT } from '@yggdrasil/shared';
 import type { ThemeMode } from '../shared/theme/theme-choices';
+import {
+  makeTextMatch,
+  type PaletteRenderedRow,
+  renderPaletteGroups,
+  selectPaletteRow,
+} from '../shared/ui/palette-core';
 
 declare const __SEARCH_PALETTE_HTML__: string;
 
@@ -66,17 +72,8 @@ function encode(value: string, segment: boolean) {
     .join('');
 }
 
-function makeMatch(text: string, query: string) {
-  const chars = [...text];
-  const lower = chars.map((char) => [...char.toLowerCase()][0]);
-  const needle = [...query.toLowerCase()];
-  const matchAt = (index: number) =>
-    needle.length > 0 && needle.every((char, offset) => lower[index + offset] === char);
-  return { chars, matchAt, length: needle.length };
-}
-
 function snippet(text: string, query: string) {
-  const { chars, matchAt, length } = makeMatch(text, query);
+  const { chars, matchAt, length } = makeTextMatch(text, query);
   const hit = Math.max(
     0,
     chars.findIndex((_, index) => matchAt(index)),
@@ -84,28 +81,6 @@ function snippet(text: string, query: string) {
   const start = Math.max(0, hit - 18);
   const end = hit + length + 18;
   return `${start ? '…' : ''}${chars.slice(start, end).join('')}${end < chars.length ? '…' : ''}`;
-}
-
-function highlight(element: HTMLElement, text: string, query: string) {
-  if (!query) {
-    element.textContent = text;
-    return;
-  }
-  const { chars, matchAt, length } = makeMatch(text, query);
-  let start = 0;
-  for (let index = 0; index < chars.length; ) {
-    if (!matchAt(index)) {
-      index++;
-      continue;
-    }
-    element.append(chars.slice(start, index).join(''));
-    const mark = document.createElement('mark');
-    mark.textContent = chars.slice(index, index + length).join('');
-    element.append(mark);
-    index += length;
-    start = index;
-  }
-  element.append(chars.slice(start).join(''));
 }
 
 async function post<T>(endpoint: string, body: object, signal?: AbortSignal): Promise<T> {
@@ -153,8 +128,7 @@ export function createPalette(
   let currentPostsQuery = '';
   let scope = 0;
   let active = 0;
-  let items: Item[] = [];
-  let rows: HTMLElement[] = [];
+  let rows: PaletteRenderedRow<Item>[] = [];
   let priorFocus: HTMLElement | undefined;
   let opened = false;
   let composing = false;
@@ -211,57 +185,7 @@ export function createPalette(
   }
 
   function select(index: number) {
-    active = index;
-    for (const [i, row] of rows.entries()) {
-      const selected = i === index;
-      row.setAttribute('aria-selected', String(selected));
-      row.querySelector<HTMLElement>('kbd')!.hidden = !selected;
-      const meta = row.querySelector<HTMLElement>('.palette-option-meta');
-      if (meta) meta.hidden = selected;
-    }
-    if (rows.length) input.setAttribute('aria-activedescendant', rows[index].id);
-    else input.removeAttribute('aria-activedescendant');
-  }
-
-  function makeRow(item: Item, index: number, query: string) {
-    const row = document.createElement('div');
-    row.id = `palette-opt-${index}`;
-    row.className = 'palette-option';
-    row.role = 'option';
-    const tile = document.createElement('span');
-    tile.className = 'palette-option-tile';
-    tile.append(icons.get(item.kind)!.content.cloneNode(true));
-    const text = document.createElement('span');
-    text.className = 'palette-option-text';
-    const title = document.createElement('span');
-    title.className = 'palette-option-title';
-    highlight(title, item.title, item.kind === 'recent' || item.kind === 'theme' ? '' : query);
-    text.append(title);
-    if (item.summary) {
-      const summary = document.createElement('span');
-      summary.className = 'palette-option-summary';
-      highlight(summary, item.summary, query);
-      text.append(summary);
-    }
-    const enter = document.createElement('kbd');
-    enter.className = 'palette-enter';
-    enter.textContent = '↵';
-    row.append(tile, text, enter);
-    if (item.meta) {
-      const meta = document.createElement('span');
-      meta.className =
-        item.kind === 'post' || item.kind === 'page'
-          ? 'palette-option-meta palette-option-key'
-          : 'palette-option-meta';
-      meta.textContent = item.meta;
-      row.append(meta);
-    }
-    row.addEventListener('mousemove', () => {
-      if (active !== index) select(index);
-    });
-    row.addEventListener('mousedown', (event) => event.preventDefault());
-    row.addEventListener('click', (event) => activate(item, event.metaKey || event.ctrlKey));
-    return row;
+    active = selectPaletteRow(rows, input, index);
   }
 
   function render() {
@@ -332,32 +256,39 @@ export function createPalette(
         groups.push(['跳转', jump.slice(0, scope ? 8 : 3)]);
     }
 
-    items = [];
-    rows = [];
-    list.replaceChildren();
-    for (const [label, entries] of groups) {
-      const group = document.createElement('div');
-      group.role = 'group';
-      group.setAttribute('aria-label', label);
-      const heading = document.createElement('p');
-      heading.className = 'palette-group-label';
-      heading.textContent = label;
-      group.append(heading);
-      for (const item of entries) {
-        const row = makeRow(item, items.length, query);
-        items.push(item);
-        rows.push(row);
-        group.append(row);
-      }
-      list.append(group);
-    }
-    if (query && !items.length && !(waiting && currentPostsQuery !== query)) {
+    rows = renderPaletteGroups(
+      list,
+      groups.map(([label, entries]) => [
+        label,
+        entries.map((item) => ({
+          item,
+          title: item.title,
+          query: item.kind === 'recent' || item.kind === 'theme' ? '' : query,
+          icon: icons.get(item.kind)!.content,
+          summary: item.summary,
+          summaryQuery: query,
+          meta: item.meta || undefined,
+          metaClass:
+            item.kind === 'post' || item.kind === 'page'
+              ? 'palette-option-meta palette-option-key'
+              : 'palette-option-meta',
+        })),
+      ]),
+      {
+        idPrefix: 'palette-opt-',
+        onHover: (index) => {
+          if (active !== index) select(index);
+        },
+        onActivate: (item, event) => activate(item, event.metaKey || event.ctrlKey),
+      },
+    );
+    if (query && !rows.length && !(waiting && currentPostsQuery !== query)) {
       const empty = emptyTemplate.content.cloneNode(true) as DocumentFragment;
       empty.querySelector('.palette-empty-title')!.textContent = `没有找到「${query}」`;
       empty.querySelector('button')!.addEventListener('click', searchPage);
       list.append(empty);
     }
-    select(Math.max(0, Math.min(active, items.length - 1)));
+    select(Math.max(0, Math.min(active, rows.length - 1)));
   }
 
   function stopSearch() {
@@ -444,14 +375,14 @@ export function createPalette(
       case 'ArrowDown':
       case 'ArrowUp':
         event.preventDefault();
-        if (items.length) {
+        if (rows.length) {
           const delta = event.key === 'ArrowDown' ? 1 : -1;
-          select((active + delta + items.length) % items.length);
+          select((active + delta + rows.length) % rows.length);
         }
         break;
       case 'Enter':
         event.preventDefault();
-        if (items[active]) activate(items[active], event.metaKey || event.ctrlKey);
+        if (rows[active]) activate(rows[active].item, event.metaKey || event.ctrlKey);
         break;
       case 'Escape':
         event.preventDefault();

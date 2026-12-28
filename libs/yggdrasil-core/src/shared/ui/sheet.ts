@@ -28,6 +28,50 @@ export function dragOffset(startY: number, currentY: number): number {
   return dy <= DRAG_DEAD_ZONE ? 0 : dy - DRAG_DEAD_ZONE;
 }
 
+/** 左侧抽屉向右贴边、向左拖动超过阈值时收起。 */
+export function bindHorizontalSwipeDismiss(
+  panel: HTMLElement,
+  onDismiss: () => void,
+  signal?: AbortSignal,
+): void {
+  let start: { x: number; y: number; offset: number } | undefined;
+  const finish = (allowDismiss: boolean) => {
+    const close = allowDismiss && (start?.offset ?? 0) < -DRAG_CLOSE_DISTANCE;
+    start = undefined;
+    delete panel.dataset.dragging;
+    if (close) onDismiss();
+    else panel.style.removeProperty('transform');
+  };
+  const opts = signal ? { signal } : undefined;
+  panel.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.button === 0) start = { x: event.clientX, y: event.clientY, offset: 0 };
+    },
+    opts,
+  );
+  panel.addEventListener(
+    'pointermove',
+    (event) => {
+      if (!start) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (dx < -DRAG_DEAD_ZONE && -dx > Math.abs(dy)) {
+        if (!panel.hasPointerCapture(event.pointerId)) panel.setPointerCapture(event.pointerId);
+        panel.dataset.dragging = 'true';
+        start.offset = dx + DRAG_DEAD_ZONE;
+        panel.style.transform = `translateX(${start.offset}px)`;
+      } else if (panel.dataset.dragging) {
+        start.offset = 0;
+        panel.style.transform = 'translateX(0px)';
+      }
+    },
+    opts,
+  );
+  panel.addEventListener('pointerup', () => finish(true), opts);
+  panel.addEventListener('pointercancel', () => finish(false), opts);
+}
+
 interface Drag {
   sheet: HTMLElement;
   handle: HTMLElement;

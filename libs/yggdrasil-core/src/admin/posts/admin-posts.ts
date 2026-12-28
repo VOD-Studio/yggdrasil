@@ -2,11 +2,12 @@ import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { copyText } from '../../shared/ui/clipboard';
-import { mountModal } from '../../shared/ui/modal';
+import { openFloatingMenu } from '../../shared/ui/floating-menu';
+import { mountConfirmModal } from '../../shared/ui/modal';
+import { bindDebouncedSearch } from '../../shared/ui/search-input';
 import { bindSegmented } from '../../shared/ui/segmented';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
-import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { updateNavCount } from '../shared/admin-nav-count';
 
 interface Filters {
@@ -50,7 +51,6 @@ let dismiss: (() => void) | undefined;
 let menuClose: ((focus?: boolean) => void) | undefined;
 let batchBusy = false;
 let rebuilding = false;
-let debounce = 0;
 
 if (!trash) {
   try {
@@ -206,41 +206,23 @@ if (tabs) {
 }
 
 function submitSearch() {
-  clearTimeout(debounce);
   const query = filters.search_input.trim();
   if (query === filters.search_query) return;
   filters.search_query = query;
   resetFilter();
 }
 
-if (search) {
-  search.value = filters.search_input;
-  search.addEventListener(
-    'input',
-    () => {
-      filters.search_input = search.value;
-      saveState();
-      clearTimeout(debounce);
-      debounce = window.setTimeout(submitSearch, 300);
-    },
-    { signal },
-  );
-  search.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Enter') submitSearch();
-      if (event.key === 'Escape' && search.value) {
-        event.preventDefault();
-        search.value = '';
-        filters.search_input = '';
-        saveState();
-        submitSearch();
-      }
-    },
-    { signal },
-  );
-}
+const searchBox = search
+  ? (() => {
+      search.value = filters.search_input;
+      return bindDebouncedSearch(search, signal, submitSearch, {
+        onInput() {
+          filters.search_input = search.value;
+          saveState();
+        },
+      });
+    })()
+  : undefined;
 
 function openMenu(trigger: HTMLButtonElement, last = false) {
   if (trigger.getAttribute('aria-expanded') === 'true') {
@@ -322,16 +304,20 @@ function confirmPurge(row: HTMLElement | null, ids: number[], all: boolean) {
   overlay.querySelector('p')!.textContent = row
     ? `《${row.dataset.postTitle}》会被彻底删除，无法恢复。它引用的素材会变为未引用。`
     : `${all ? Number(table.dataset.total) : `选中的 ${ids.length}`} 篇文章会被彻底删除，无法恢复。被这些文章引用的素材会变为未引用。`;
-  const close = mountModal(overlay, root, signal, () => {
-    dismiss = undefined;
-  });
-  dismiss = close;
-  overlay.querySelector('[data-post-confirm-action="cancel"]')!.addEventListener('click', close);
-  overlay.querySelector('[data-post-confirm-action="delete"]')!.addEventListener('click', () => {
-    close();
-    const action = all ? 'empty_trash' : row ? 'purge_post' : 'batch_purge_posts';
-    const message = all ? '回收站已清空' : row ? `已彻底删除《${row.dataset.postTitle}》` : '';
-    void writeTrash(action, ids, message, '彻底删除失败');
+  dismiss = mountConfirmModal({
+    overlay,
+    parent: root,
+    signal,
+    cancelSelector: '[data-post-confirm-action="cancel"]',
+    confirmSelector: '[data-post-confirm-action="delete"]',
+    onConfirm() {
+      const action = all ? 'empty_trash' : row ? 'purge_post' : 'batch_purge_posts';
+      const message = all ? '回收站已清空' : row ? `已彻底删除《${row.dataset.postTitle}》` : '';
+      void writeTrash(action, ids, message, '彻底删除失败');
+    },
+    onClose: () => {
+      dismiss = undefined;
+    },
   });
 }
 
@@ -599,7 +585,7 @@ root.addEventListener(
 window.addEventListener(
   'pagehide',
   (event) => {
-    clearTimeout(debounce);
+    searchBox?.cancel();
     pending?.abort();
     menuClose?.();
     dismiss?.();

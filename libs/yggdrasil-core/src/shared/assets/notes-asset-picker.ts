@@ -2,6 +2,7 @@ import { notesRpc } from '../editor/notes-editor-state';
 import { editorFailure, uploadNoteEditorImage } from '../editor/notes-editor-transport';
 import { validateImageFile } from '../net/fragment';
 import { mountModal } from '../ui/modal';
+import { bindDebouncedSearch } from '../ui/search-input';
 
 export interface AssetSelection {
   src: string;
@@ -50,7 +51,6 @@ export function pickAssets(
   const lifetime = new AbortController();
   let loading = false;
   let pending: AbortController | undefined;
-  let debounce = 0;
   let error = '';
   let assets: Asset[] = [];
   let page = 1;
@@ -202,10 +202,10 @@ export function pickAssets(
     }
   }
 
-  query.addEventListener('input', () => {
-    pending?.abort();
-    clearTimeout(debounce);
-    debounce = window.setTimeout(() => void load(1), 300);
+  bindDebouncedSearch(query, lifetime.signal, () => void load(1), {
+    commitOnEnter: false,
+    clearOnEscape: false,
+    onInput: () => pending?.abort(),
   });
   file.addEventListener('change', async () => {
     const upload = file.files?.[0];
@@ -240,7 +240,6 @@ export function pickAssets(
     const finish = () => {
       lifetime.abort();
       pending?.abort();
-      clearTimeout(debounce);
       signal.removeEventListener('abort', finish);
       complete(result);
     };

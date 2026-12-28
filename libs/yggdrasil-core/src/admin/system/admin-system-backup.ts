@@ -1,6 +1,6 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
-import { mountModal } from '../../shared/ui/modal';
+import { mountConfirmModal } from '../../shared/ui/modal';
 import { formatAssetBytes } from '../assets/admin-asset-upload';
 import { encodePathComponent } from '../shared/admin-controls';
 
@@ -261,15 +261,19 @@ export function bindSystemBackup(panel: HTMLElement, signal: AbortSignal) {
       action === 'restore'
         ? `现有数据会被「${filename}」覆盖。只恢复数据库，素材不随之还原，需要从配对的压缩包手动恢复。`
         : `「${filename}」会从磁盘上删除，无法恢复。`;
-    const close = mountModal(overlay, panel, signal, () => {
-      closeConfirm = undefined;
-    });
-    closeConfirm = close;
-    overlay.querySelector('[data-backup-cancel]')!.addEventListener('click', close);
-    overlay.querySelector('[data-backup-confirmed]')!.addEventListener('click', () => {
-      close();
-      if (action === 'restore') void start(filename);
-      else void remove(filename);
+    closeConfirm = mountConfirmModal({
+      overlay,
+      parent: panel,
+      signal,
+      cancelSelector: '[data-backup-cancel]',
+      confirmSelector: '[data-backup-confirmed]',
+      onConfirm() {
+        if (action === 'restore') void start(filename);
+        else void remove(filename);
+      },
+      onClose: () => {
+        closeConfirm = undefined;
+      },
     });
   }
 

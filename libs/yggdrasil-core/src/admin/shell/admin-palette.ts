@@ -1,4 +1,9 @@
 import type { ThemeMode } from '../../shared/theme/theme-choices';
+import {
+  type PaletteRenderedRow,
+  renderPaletteGroups,
+  selectPaletteRow,
+} from '../../shared/ui/palette-core';
 
 type Post = { id: number; title: string; status: string; published_at: string | null };
 interface Item {
@@ -40,7 +45,7 @@ export function openAdminPalette(
   let progressTimer = 0;
   let active = 0;
   let posts: Post[] = [];
-  let rows: { item: Item; row: HTMLElement; enter: HTMLElement; meta: HTMLElement }[] = [];
+  let rows: PaletteRenderedRow<Item>[] = [];
 
   const jumps: Item[] = Array.from(
     document.querySelectorAll<HTMLAnchorElement>('.admin-side-slot .admin-nav-item'),
@@ -94,17 +99,7 @@ export function openAdminPalette(
   }
 
   function select(index: number, scroll = false) {
-    active = index;
-    rows.forEach(({ row, enter, meta }, index) => {
-      const current = index === active;
-      row.setAttribute('aria-selected', String(current));
-      enter.hidden = !current;
-      meta.hidden = current;
-    });
-    if (rows[index]) {
-      input.setAttribute('aria-activedescendant', rows[index].row.id);
-      if (scroll) rows[index].row.scrollIntoView({ block: 'nearest' });
-    } else input.removeAttribute('aria-activedescendant');
+    active = selectPaletteRow(rows, input, index, scroll);
   }
 
   function render() {
@@ -132,62 +127,30 @@ export function openAdminPalette(
       ],
       ['跳转', jumps.filter(fit)],
     ] as const;
-    const fragment = document.createDocumentFragment();
-    rows = [];
-    for (const [label, items] of groups) {
-      if (!items.length) continue;
-      const group = document.createElement('div');
-      group.role = 'group';
-      group.setAttribute('aria-label', label);
-      const heading = document.createElement('p');
-      heading.className = 'palette-group-label';
-      heading.textContent = label;
-      group.append(heading);
-      for (const item of items) {
-        const index = rows.length;
-        const row = document.createElement('div');
-        row.id = `admin-palette-opt-${index}`;
-        row.className = 'palette-option';
-        row.role = 'option';
-        const icon = document.createElement('span');
-        icon.className = 'palette-option-tile';
-        icon.append(item.icon.cloneNode(true));
-        const text = document.createElement('span');
-        text.className = 'palette-option-text';
-        const title = document.createElement('span');
-        title.className = 'palette-option-title';
-        let remaining = item.title;
-        while (query && remaining.toLowerCase().includes(query)) {
-          const at = remaining.toLowerCase().indexOf(query);
-          const mark = document.createElement('mark');
-          mark.textContent = remaining.slice(at, at + query.length);
-          title.append(remaining.slice(0, at), mark);
-          remaining = remaining.slice(at + query.length);
-        }
-        title.append(remaining);
-        text.append(title);
-        const enter = document.createElement('kbd');
-        enter.className = 'palette-enter';
-        enter.textContent = '↵';
-        const meta = document.createElement('span');
-        meta.className = 'palette-option-meta';
-        meta.textContent = item.meta ?? '';
-        row.append(icon, text, enter, meta);
-        row.addEventListener('mousemove', () => select(index));
-        row.addEventListener('mousedown', (event) => event.preventDefault());
-        row.addEventListener('click', () => activate(item));
-        group.append(row);
-        rows.push({ item, row, enter, meta });
-      }
-      fragment.append(group);
-    }
+    rows = renderPaletteGroups(
+      list,
+      groups.map(([label, items]) => [
+        label,
+        items.map((item) => ({
+          item,
+          title: item.title,
+          query,
+          icon: item.icon,
+          meta: item.meta ?? '',
+        })),
+      ]),
+      {
+        idPrefix: 'admin-palette-opt-',
+        onHover: (index) => select(index),
+        onActivate: (item) => activate(item),
+      },
+    );
     if (!rows.length && input.value.trim() === completedQuery) {
       const placeholder = empty.content.cloneNode(true) as DocumentFragment;
       placeholder.querySelector('.palette-empty-title')!.textContent =
         `没有找到「${input.value.trim()}」`;
-      fragment.append(placeholder);
+      list.append(placeholder);
     }
-    list.replaceChildren(fragment);
     select(Math.max(0, Math.min(active, rows.length - 1)));
   }
 

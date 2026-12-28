@@ -1,6 +1,7 @@
 import { assetUrl } from '@yggdrasil/shared';
 import { type NoteDraft, notesRpc, type SavedNote } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { createQuickNoteDraft } from '../../shared/editor/quick-note-draft';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import type { mountInlineNoteEditor } from './notes-inline-editor';
@@ -20,37 +21,29 @@ const host = page.querySelector<HTMLElement>('[data-quick-editor]')!;
 const lifetime = new AbortController();
 const { signal } = lifetime;
 const stream = window.__notesStream;
-const key = `ygg.note-draft.${owner}.front-quick`;
 let pending: SavedNote | null = null;
-let recovery = '';
 let busy = false;
 let opening: number | null = null;
-let composing = false;
 let fresh: HTMLElement | undefined;
 let freshTimer = 0;
 let active: { id: number; dispose: () => void } | undefined;
 let editorModule: Promise<{ mountInlineNoteEditor: typeof mountInlineNoteEditor }> | undefined;
 
-const parsedTags = () =>
-  tags.value
-    .split(/[,，]/)
-    .map((tag) => tag.trim())
-    .filter(Boolean);
-
-function flush() {
-  if (recovery) return;
-  try {
-    if (text.value || busy) sessionStorage.setItem(key, JSON.stringify(text.value));
-    else sessionStorage.removeItem(key);
-    storageWarning.hidden = true;
-  } catch {
-    storageWarning.hidden = false;
-  }
-}
+const quickDraft = createQuickNoteDraft({
+  key: `ygg.note-draft.${owner}.front-quick`,
+  text,
+  tags,
+  cacheError: storageWarning,
+  signal,
+  isBusy: () => busy,
+  persistWhileBusy: true,
+  onChange: () => render(),
+  onSubmit: () => void quickPublish(),
+});
 
 function render() {
-  const lock = busy || Boolean(recovery);
-  banner.hidden = !recovery;
+  const lock = busy || Boolean(quickDraft.recovery);
+  banner.hidden = !quickDraft.recovery;
   text.disabled = lock;
   tags.disabled = lock;
   expand.disabled = lock || opening === 0;
@@ -59,7 +52,7 @@ function render() {
   hint.textContent = pending ? '已存为私密草稿，还没发布' : '发布后所有人可见';
   if (text.value.trim() || tags.value.trim() || pending) form.dataset.filled = 'true';
   else delete form.dataset.filled;
-  flush();
+  quickDraft.flush();
 }
 
 function openEditorModule() {
@@ -154,7 +147,7 @@ async function expandEditor() {
       kind: 'moment',
       title: '',
       content_md: text.value,
-      tags: parsedTags(),
+      tags: quickDraft.tags(),
     };
     active = {
       id: 0,
@@ -224,9 +217,9 @@ async function editMoment(button: HTMLButtonElement) {
 }
 
 async function quickPublish() {
-  if (busy || recovery || !text.value.trim()) return;
+  if (busy || quickDraft.recovery || !text.value.trim()) return;
   const submitted = text.value;
-  const selectedTags = parsedTags();
+  const selectedTags = quickDraft.tags();
   busy = true;
   render();
   try {
@@ -270,48 +263,12 @@ async function quickPublish() {
   }
 }
 
-try {
-  const stored = JSON.parse(sessionStorage.getItem(key) || 'null');
-  if (typeof stored === 'string') recovery = stored;
-} catch {
-  storageWarning.hidden = false;
-}
 render();
 
 form.addEventListener('input', render, { signal });
 form.addEventListener(
   'submit',
   (event) => {
-    event.preventDefault();
-    void quickPublish();
-  },
-  { signal },
-);
-text.addEventListener(
-  'compositionstart',
-  () => {
-    composing = true;
-  },
-  { signal },
-);
-text.addEventListener(
-  'compositionend',
-  () => {
-    composing = false;
-  },
-  { signal },
-);
-text.addEventListener(
-  'keydown',
-  (event) => {
-    if (
-      event.key !== 'Enter' ||
-      (!event.metaKey && !event.ctrlKey) ||
-      composing ||
-      event.isComposing ||
-      event.keyCode === 229
-    )
-      return;
     event.preventDefault();
     void quickPublish();
   },
@@ -326,9 +283,7 @@ page.addEventListener(
     if (button.dataset.notesEdit) void editMoment(button);
     else if (button.dataset.quickAction === 'expand') void expandEditor();
     else if (button.dataset.quickAction === 'recover' || button.dataset.quickAction === 'discard') {
-      if (button.dataset.quickAction === 'recover') text.value = recovery;
-      recovery = '';
-      render();
+      quickDraft.resolveRecovery(button.dataset.quickAction === 'recover');
     }
   },
   { signal },
@@ -339,17 +294,6 @@ page.addEventListener(
     if (active?.id) {
       active.dispose();
       active = undefined;
-    }
-  },
-  { signal },
-);
-window.addEventListener(
-  'beforeunload',
-  (event) => {
-    flush();
-    if (text.value || busy) {
-      event.preventDefault();
-      event.returnValue = '';
     }
   },
   { signal },

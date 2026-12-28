@@ -1,8 +1,10 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { createQuickNoteDraft } from '../../shared/editor/quick-note-draft';
 import { bindLeaveGuard } from '../../shared/navigation/leave-guard';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
-import { mountModal } from '../../shared/ui/modal';
+import { mountConfirmModal } from '../../shared/ui/modal';
+import { bindDebouncedSearch } from '../../shared/ui/search-input';
 import { bindSegmented } from '../../shared/ui/segmented';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
@@ -63,7 +65,6 @@ const batch = data('batch');
 const selected = new Set<number>();
 let rows = data('rows');
 let pending: AbortController | undefined;
-let delayedSearch = 0;
 let batchBusy = false;
 let closeConfirm: (() => void) | undefined;
 const restoreBusy = new Set<number>();
@@ -212,36 +213,18 @@ for (const [key, suffix] of [
 }
 
 function commitSearch() {
-  clearTimeout(delayedSearch);
   const value = filters.input.trim();
   if (filters.q === value) return;
   filters.q = value;
   resetPage();
 }
 search.value = filters.input;
-search.addEventListener(
-  'input',
-  () => {
+bindDebouncedSearch(search, signal, commitSearch, {
+  onInput() {
     filters.input = search.value;
     saveHistory();
-    clearTimeout(delayedSearch);
-    delayedSearch = window.setTimeout(commitSearch, 300);
   },
-  { signal },
-);
-search.addEventListener(
-  'keydown',
-  (event) => {
-    if (event.isComposing || event.keyCode === 229) return;
-    if (event.key === 'Enter') commitSearch();
-    if (event.key === 'Escape' && search.value) {
-      event.preventDefault();
-      search.value = filters.input = '';
-      commitSearch();
-    }
-  },
-  { signal },
-);
+});
 
 function rowTarget(row: HTMLElement): Target {
   return { id: Number(row.dataset.adminNote), expected_version: Number(row.dataset.version) };
@@ -298,14 +281,16 @@ function confirmBatch(action: 'publish' | 'include_knowledge') {
       ? `将公开所选 ${selected.size} 条笔记的当前工作稿，包括尚未发布的修改。AI 知识库收录状态不变。`
       : `将所选 ${selected.size} 条笔记的当前工作稿收录到 AI 知识库，包括尚未发布的修改。公开状态不变；私密笔记仍需知识库授权才能读取。`;
   overlay.querySelector('[data-confirm-desc]')!.textContent = message;
-  const close = mountModal(overlay, root, signal, () => {
-    closeConfirm = undefined;
-  });
-  closeConfirm = close;
-  overlay.querySelector('[data-confirm-cancel]')!.addEventListener('click', close);
-  overlay.querySelector('[data-confirm-apply]')!.addEventListener('click', () => {
-    close();
-    void applyBatch(action);
+  closeConfirm = mountConfirmModal({
+    overlay,
+    parent: root,
+    signal,
+    cancelSelector: '[data-confirm-cancel]',
+    confirmSelector: '[data-confirm-apply]',
+    onConfirm: () => void applyBatch(action),
+    onClose: () => {
+      closeConfirm = undefined;
+    },
   });
 }
 
@@ -388,47 +373,34 @@ function bindQuickNote() {
   const tags = composer.querySelector('input')!;
   const submit = composer.querySelector('button')!;
   const banner = field('[data-quick-recovery]');
-  const key = `ygg.note-draft.${root.dataset.adminNotes}.quick`;
-  const cacheError = field('[data-quick-cache-error]');
   let busy = false;
-  let recovery: string | undefined;
   let leaving = false;
-  let composing = false;
 
-  try {
-    const value: unknown = JSON.parse(sessionStorage.getItem(key) ?? 'null');
-    if (typeof value === 'string' && value !== '') recovery = value;
-  } catch {
-    // 无法读取副本时仍可记笔记。
-  }
-
-  function flush() {
-    if (recovery !== undefined) return;
-    try {
-      if (body.value) sessionStorage.setItem(key, JSON.stringify(body.value));
-      else sessionStorage.removeItem(key);
-      cacheError.hidden = true;
-    } catch {
-      cacheError.hidden = false;
-    }
-  }
+  const draft = createQuickNoteDraft({
+    key: `ygg.note-draft.${root.dataset.adminNotes}.quick`,
+    text: body,
+    tags,
+    cacheError: field('[data-quick-cache-error]'),
+    signal,
+    isBusy: () => busy,
+    allowUnload: () => leaving,
+    onChange: () => render(),
+    onSubmit: () => void save(),
+  });
 
   function render() {
-    const recovering = recovery !== undefined;
+    const recovering = Boolean(draft.recovery);
     banner.hidden = !recovering;
     tags.disabled = body.disabled = recovering;
     submit.disabled = recovering || busy || !body.value.trim();
     submit.textContent = busy ? '保存中…' : '记下';
-    flush();
+    draft.flush();
   }
 
   async function save() {
     if (submit.disabled) return;
     const content = body.value;
-    const tagValues = tags.value
-      .split(/[,，]/)
-      .map((tag) => tag.trim())
-      .filter(Boolean);
+    const tagValues = draft.tags();
     busy = true;
     render();
     try {
@@ -453,7 +425,7 @@ function bindQuickNote() {
       tags.value = '';
       if (body.value === content) {
         body.value = '';
-        flush();
+        draft.flush();
         leaving = true;
         location.assign(href);
       } else {
@@ -470,28 +442,6 @@ function bindQuickNote() {
   }
 
   body.addEventListener('input', render, { signal });
-  for (const [name, active] of [
-    ['compositionstart', true],
-    ['compositionend', false],
-  ] as const)
-    body.addEventListener(
-      name,
-      () => {
-        composing = active;
-      },
-      { signal },
-    );
-  body.addEventListener(
-    'keydown',
-    (event) => {
-      if (composing || event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        void save();
-      }
-    },
-    { signal },
-  );
   composer.addEventListener(
     'submit',
     (event) => {
@@ -504,10 +454,7 @@ function bindQuickNote() {
     'click',
     (event) => {
       const button = (event.target as Element).closest<HTMLButtonElement>('[data-quick-action]');
-      if (!button) return;
-      if (button.dataset.quickAction === 'restore') body.value = recovery ?? '';
-      recovery = undefined;
-      render();
+      if (button) draft.resolveRecovery(button.dataset.quickAction === 'restore');
     },
     { signal },
   );
@@ -515,7 +462,7 @@ function bindQuickNote() {
     signal,
     () => {
       if (!body.value && !busy) return true;
-      flush();
+      draft.flush();
       return confirm(
         '还有未保存内容，或保存 / 上传尚未完成。确定离开？本地恢复副本不等于保存成功。',
       );
@@ -530,16 +477,6 @@ function bindQuickNote() {
         }, 1000);
       },
     },
-  );
-  window.addEventListener(
-    'beforeunload',
-    (event) => {
-      flush();
-      if (leaving || (!body.value && !busy)) return;
-      event.preventDefault();
-      event.returnValue = '';
-    },
-    { signal },
   );
   render();
 }
@@ -565,7 +502,6 @@ window.addEventListener(
   (event) => {
     saveHistory();
     if (event.persisted) return;
-    clearTimeout(delayedSearch);
     pending?.abort();
     lifetime.abort();
   },

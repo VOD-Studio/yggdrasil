@@ -1,6 +1,7 @@
 import { resumeFriendWrite } from '../../shared/friends/friend-write-recovery';
 import { skipActiveAnimation } from '../../shared/navigation/view-transition-lifecycle';
 import { bindThemeChoices } from '../../shared/theme/theme-choices';
+import { bindHorizontalSwipeDismiss } from '../../shared/ui/sheet';
 import type { openAdminPalette } from './admin-palette';
 
 const shell = document.querySelector<HTMLElement>('.admin-shell')!;
@@ -22,7 +23,6 @@ const restrict = (width: number, min: number) => Math.max(min, Math.min(maxWidth
 let width = initialWidth;
 let collapsed = false;
 let dragging: { x: number; shown: number; current: number } | undefined;
-let drawerStart: { x: number; y: number; offset: number } | undefined;
 let drawerCloseTimer = 0;
 let palette: Promise<typeof openAdminPalette> | undefined;
 let logoutPending = false;
@@ -148,35 +148,7 @@ function closeDrawer(restoreFocus = true) {
   }, 200);
 }
 
-drawer.addEventListener('pointerdown', (event) => {
-  if (event.button === 0) drawerStart = { x: event.clientX, y: event.clientY, offset: 0 };
-});
-drawer.addEventListener('pointermove', (event) => {
-  if (!drawerStart) return;
-  const dx = event.clientX - drawerStart.x;
-  const dy = event.clientY - drawerStart.y;
-  if (dx < -4 && -dx > Math.abs(dy)) {
-    if (!drawer.hasPointerCapture(event.pointerId)) drawer.setPointerCapture(event.pointerId);
-    drawer.dataset.dragging = 'true';
-    drawerStart.offset = dx + 4;
-    drawer.style.transform = `translateX(${drawerStart.offset}px)`;
-  } else if (drawer.dataset.dragging) {
-    drawerStart.offset = 0;
-    drawer.style.transform = 'translateX(0px)';
-  }
-});
-drawer.addEventListener('pointerup', () => {
-  const close = (drawerStart?.offset ?? 0) < -80;
-  drawerStart = undefined;
-  delete drawer.dataset.dragging;
-  if (close) closeDrawer();
-  else drawer.style.removeProperty('transform');
-});
-drawer.addEventListener('pointercancel', () => {
-  drawerStart = undefined;
-  delete drawer.dataset.dragging;
-  drawer.style.removeProperty('transform');
-});
+bindHorizontalSwipeDismiss(drawer, () => closeDrawer());
 scrim.addEventListener('click', () => closeDrawer());
 
 async function logout() {

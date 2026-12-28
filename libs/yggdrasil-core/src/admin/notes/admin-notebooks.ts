@@ -1,7 +1,7 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
-import { mountModal } from '../../shared/ui/modal';
+import { mountConfirmModal } from '../../shared/ui/modal';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { type NotebookEntry, openNotebookPicker } from './admin-notebook-picker';
 
@@ -363,23 +363,17 @@ function bindEditor(section: HTMLElement, lifetime: AbortSignal) {
           break;
         case 'confirm-archive':
           if (!confirmClose) {
-            const overlay = clone('archive-confirm');
-            const close = mountModal(
-              overlay,
-              section.parentElement!,
-              lifetime,
-              () => {
+            confirmClose = mountConfirmModal({
+              overlay: clone('archive-confirm'),
+              parent: section.parentElement!,
+              signal: lifetime,
+              before: section.nextSibling,
+              cancelSelector: '[data-book-action="cancel-archive"]',
+              confirmSelector: '[data-book-action="archive"]',
+              onConfirm: () => void setArchived(true),
+              onClose: () => {
                 confirmClose = undefined;
               },
-              section.nextSibling,
-            );
-            confirmClose = close;
-            overlay
-              .querySelector('[data-book-action="cancel-archive"]')!
-              .addEventListener('click', close);
-            overlay.querySelector('[data-book-action="archive"]')!.addEventListener('click', () => {
-              close();
-              void setArchived(true);
             });
           }
           break;

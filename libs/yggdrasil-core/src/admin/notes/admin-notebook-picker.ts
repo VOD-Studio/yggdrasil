@@ -1,6 +1,7 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { mountModal } from '../../shared/ui/modal';
+import { bindDebouncedSearch } from '../../shared/ui/search-input';
 import { bindSegmented } from '../../shared/ui/segmented';
 
 interface Candidate {
@@ -55,7 +56,6 @@ export function openNotebookPicker(
   let total = 0;
   let notes: Candidate[] = [];
   let chosenQuery = '';
-  let debounce = 0;
   let pending: AbortController | undefined;
   let fetching = true;
   let applying = false;
@@ -65,7 +65,6 @@ export function openNotebookPicker(
   function dispose() {
     life.abort();
     pending?.abort();
-    clearTimeout(debounce);
     outside.removeEventListener('abort', dispose);
     onClose();
   }
@@ -259,31 +258,16 @@ export function openNotebookPicker(
     }
   }
 
-  query.addEventListener(
-    'input',
+  bindDebouncedSearch(
+    query,
+    signal,
     () => {
-      clearTimeout(debounce);
-      render();
-      debounce = window.setTimeout(() => {
-        if (query.value.trim() === chosenQuery) return;
-        chosenQuery = query.value.trim();
-        page = 1;
-        void load();
-      }, 300);
-    },
-    { signal },
-  );
-  query.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.isComposing || event.keyCode === 229 || event.key !== 'Enter') return;
-      clearTimeout(debounce);
       if (query.value.trim() === chosenQuery) return;
       chosenQuery = query.value.trim();
       page = 1;
       void load();
     },
-    { signal },
+    { clearOnEscape: false, onInput: () => render() },
   );
   overlay.addEventListener(
     'change',

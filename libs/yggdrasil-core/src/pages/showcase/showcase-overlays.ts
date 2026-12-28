@@ -1,5 +1,6 @@
-import { openFloatingMenu } from '../../admin/shared/admin-floating-menu';
+import { openFloatingMenu } from '../../shared/ui/floating-menu';
 import { mountModal } from '../../shared/ui/modal';
+import { bindHorizontalSwipeDismiss } from '../../shared/ui/sheet';
 import { type Fixture, readout } from './showcase-controls';
 
 const mockPosts = ['让想法生根', 'Dioxus 服务端渲染的水合细节', '用 Rust 写一个 6502 模拟器'];
@@ -131,46 +132,13 @@ export function bindShowcaseOverlay(
       }
       const modalSignal = modalEvents.signal;
       if (slug === 'side-sheet') {
-        let start: { x: number; y: number; offset: number } | undefined;
-        const stopDrag = () => {
-          const pastEdge = (start?.offset ?? 0) < -80;
-          start = undefined;
-          delete part.dataset.dragging;
-          part.style.removeProperty('transform');
-          if (pastEdge) {
+        bindHorizontalSwipeDismiss(
+          part,
+          () => {
             finish();
             trigger!.focus();
-          }
-        };
-        part.addEventListener(
-          'pointerdown',
-          (event) => {
-            if (event.button === 0) start = { x: event.clientX, y: event.clientY, offset: 0 };
           },
-          { signal: modalSignal },
-        );
-        part.addEventListener(
-          'pointermove',
-          (event) => {
-            if (!start) return;
-            const distance = event.clientX - start.x;
-            if (distance < -4 && -distance > Math.abs(event.clientY - start.y)) {
-              if (!part.hasPointerCapture(event.pointerId)) part.setPointerCapture(event.pointerId);
-              part.dataset.dragging = 'true';
-              start.offset = distance + 4;
-            } else start.offset = 0;
-            if (part.dataset.dragging) part.style.transform = `translateX(${start.offset}px)`;
-          },
-          { signal: modalSignal },
-        );
-        part.addEventListener('pointerup', stopDrag, { signal: modalSignal });
-        part.addEventListener(
-          'pointercancel',
-          () => {
-            start = undefined;
-            stopDrag();
-          },
-          { signal: modalSignal },
+          modalSignal,
         );
       }
       backdrop.addEventListener('click', finish, { signal: modalSignal });

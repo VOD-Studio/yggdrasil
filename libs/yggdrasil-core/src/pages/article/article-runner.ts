@@ -1,6 +1,7 @@
 import type { ThemeName } from '@yggdrasil/shared';
 import { loadBrowserLibrary } from '../../shared/browser-library';
 import { execute, type Phase, type RunOutcome } from '../../shared/reading/runner-transport';
+import { bindStaticFloatingMenu } from '../../shared/ui/floating-menu';
 import { onVisible } from '../../shared/ui/runtime-assets';
 
 interface Editor {
@@ -380,73 +381,10 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
     for (const text of root.querySelectorAll('[data-runner-copy-label]')) text.textContent = label;
   }
 
-  function closeMenu(focus: boolean) {
-    menu.hidden = true;
-    scrim.hidden = true;
-    menuButton.setAttribute('aria-expanded', 'false');
-    menuButton.removeAttribute('aria-controls');
-    if (focus) menuButton.focus();
-  }
-
   const menuButton = root.querySelector<HTMLButtonElement>('[data-runner-menu]')!;
   const menu = root.querySelector<HTMLElement>('.menu')!;
   const scrim = root.querySelector<HTMLElement>('[data-runner-menu-scrim]')!;
-  const items = () => [...menu.querySelectorAll<HTMLButtonElement>('button:not([hidden])')];
-  function openMenu(first: boolean) {
-    const rect = menuButton.getBoundingClientRect();
-    const above =
-      document.documentElement.clientHeight - rect.bottom < items().length * 38 + 18 &&
-      rect.top > document.documentElement.clientHeight - rect.bottom;
-    menu.dataset.placement = above ? 'top' : 'bottom';
-    menu.style.top = above ? '' : `${rect.bottom + 6}px`;
-    menu.style.bottom = above ? `${document.documentElement.clientHeight - rect.top + 6}px` : '';
-    menu.style.right = `${document.documentElement.clientWidth - rect.right}px`;
-    menu.hidden = false;
-    scrim.hidden = false;
-    menuButton.setAttribute('aria-expanded', 'true');
-    menuButton.setAttribute('aria-controls', menu.id);
-    const options = items();
-    (first ? options[0] : options[options.length - 1])?.focus();
-  }
-
-  menuButton.addEventListener('click', () => (menu.hidden ? openMenu(true) : closeMenu(false)), {
-    signal,
-  });
-  menuButton.addEventListener(
-    'keydown',
-    (event) => {
-      if (menu.hidden && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
-        event.preventDefault();
-        openMenu(event.key === 'ArrowDown');
-      }
-    },
-    { signal },
-  );
-  menu.addEventListener(
-    'keydown',
-    (event) => {
-      if (event.key === 'Escape' || event.key === 'Tab') {
-        if (event.key === 'Escape') event.preventDefault();
-        closeMenu(event.key === 'Escape');
-        return;
-      }
-      const options = items();
-      const index = options.indexOf(document.activeElement as HTMLButtonElement);
-      const targets: Record<string, number> = {
-        ArrowDown: (index + 1) % options.length,
-        ArrowUp: (index + options.length - 1) % options.length,
-        Home: 0,
-        End: options.length - 1,
-      };
-      const next = targets[event.key];
-      if (next === undefined) return;
-      event.preventDefault();
-      options[next]?.focus();
-    },
-    { signal },
-  );
-  scrim.addEventListener('click', () => closeMenu(false), { signal });
-  scrim.addEventListener('wheel', () => closeMenu(false), { signal });
+  const closeMenu = bindStaticFloatingMenu(menuButton, menu, scrim, signal);
 
   root.addEventListener(
     'click',

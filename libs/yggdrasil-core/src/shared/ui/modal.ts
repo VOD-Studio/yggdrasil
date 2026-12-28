@@ -71,3 +71,33 @@ export function mountModal(
   panel.focus({ preventScroll: true });
   return close;
 }
+
+export interface ConfirmModalOptions {
+  overlay: HTMLElement;
+  parent: HTMLElement;
+  signal: AbortSignal;
+  before?: Node | null;
+  cancelSelector: string;
+  confirmSelector: string;
+  onConfirm: () => void;
+  onClose: () => void;
+}
+
+export function mountConfirmModal({
+  overlay,
+  parent,
+  signal,
+  before = null,
+  cancelSelector,
+  confirmSelector,
+  onConfirm,
+  onClose,
+}: ConfirmModalOptions) {
+  const close = mountModal(overlay, parent, signal, onClose, before);
+  overlay.querySelector(cancelSelector)!.addEventListener('click', close);
+  overlay.querySelector(confirmSelector)!.addEventListener('click', () => {
+    close();
+    onConfirm();
+  });
+  return close;
+}

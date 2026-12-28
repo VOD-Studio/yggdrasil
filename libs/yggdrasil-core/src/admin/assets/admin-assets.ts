@@ -2,12 +2,13 @@ import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { copyText } from '../../shared/ui/clipboard';
-import { mountModal } from '../../shared/ui/modal';
+import { openFloatingMenu } from '../../shared/ui/floating-menu';
+import { mountConfirmModal } from '../../shared/ui/modal';
 import { initLightboxFor } from '../../shared/ui/runtime-assets';
+import { bindDebouncedSearch } from '../../shared/ui/search-input';
 import { bindSegmented } from '../../shared/ui/segmented';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
-import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { updateNavCount } from '../shared/admin-nav-count';
 import { assetUploader, formatAssetBytes } from './admin-asset-upload';
 
@@ -43,7 +44,6 @@ let page = 1;
 let filter = 'all';
 let order = 'created';
 let query = '';
-let debounce = 0;
 let busy = false;
 let listRequest: AbortController | undefined;
 let detailRequest: AbortController | undefined;
@@ -366,19 +366,20 @@ function confirmMutation(kind: 'purge' | 'batch-delete' | 'delete') {
   const apply = overlay.querySelector('[data-asset-confirm-apply]')!;
   apply.textContent = verb;
   const target = active;
-  const close = mountModal(overlay, root, signal, () => {
-    closeConfirm = undefined;
-  });
-  closeConfirm = close;
-  overlay.querySelector('[data-asset-confirm-cancel]')!.addEventListener('click', close);
-  apply.addEventListener('click', () => {
-    close();
-    void mutate(kind, target);
+  closeConfirm = mountConfirmModal({
+    overlay,
+    parent: root,
+    signal,
+    cancelSelector: '[data-asset-confirm-cancel]',
+    confirmSelector: '[data-asset-confirm-apply]',
+    onConfirm: () => void mutate(kind, target),
+    onClose: () => {
+      closeConfirm = undefined;
+    },
   });
 }
 
 function commitSearch() {
-  clearTimeout(debounce);
   const next = search.value;
   if (query === next) return;
   query = next;
@@ -386,26 +387,10 @@ function commitSearch() {
   void load();
 }
 
-search.addEventListener(
-  'input',
-  () => {
-    clearTimeout(debounce);
-    debounce = window.setTimeout(commitSearch, 300);
-  },
-  { signal },
-);
-search.addEventListener(
-  'keydown',
-  (event) => {
-    if (event.key === 'Escape' && search.value) {
-      event.preventDefault();
-      search.value = '';
-      clearTimeout(debounce);
-      debounce = window.setTimeout(commitSearch, 300);
-    }
-  },
-  { signal },
-);
+const searchBox = bindDebouncedSearch(search, signal, commitSearch, {
+  commitOnEnter: false,
+  escapeImmediate: false,
+});
 action('more').addEventListener(
   'keydown',
   (event) => {
@@ -477,7 +462,7 @@ root.addEventListener(
         break;
       case 'reset':
         search.value = '';
-        commitSearch();
+        searchBox.commit();
         break;
       case 'more':
         menu();
@@ -512,7 +497,6 @@ window.addEventListener(
   'pagehide',
   (event) => {
     if (event.persisted) return;
-    clearTimeout(debounce);
     listRequest?.abort();
     detailRequest?.abort();
     alive.abort();

@@ -6,9 +6,9 @@ import {
   uploadNoteEditorImage,
 } from '../../shared/editor/notes-editor-transport';
 import { bindLeaveGuard } from '../../shared/navigation/leave-guard';
+import { openFloatingMenu } from '../../shared/ui/floating-menu';
 import { loadAssetPicker } from '../../shared/ui/runtime-assets';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
-import { openFloatingMenu } from '../shared/admin-floating-menu';
 import { bindWriteCover } from './admin-write-cover';
 
 type Status = 'draft' | 'published';

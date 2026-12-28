@@ -2,12 +2,12 @@ import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { copyText } from '../../shared/ui/clipboard';
+import { openFloatingMenu } from '../../shared/ui/floating-menu';
 import { mountModal } from '../../shared/ui/modal';
 import { ensureStyle } from '../../shared/ui/runtime-assets';
 import { bindSegmented } from '../../shared/ui/segmented';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 import { bindSelect } from '../shared/admin-controls';
-import { openFloatingMenu } from '../shared/admin-floating-menu';
 
 interface NoteGrant {
   read: boolean;
