@@ -276,12 +276,18 @@ pub(crate) async fn update(
     };
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let mut tx = client.transaction().await.map_err(AppError::tx)?;
+    let need_old_html = prepared.is_none() && !matches!(p.cover_image, FieldChange::Keep);
+    // 仅在只改封面未重渲染正文时读取可能达 MB 级的 content_html TOAST 列。
+    let lock_sql = if need_old_html {
+        "SELECT slug, status, published_at, cover_image, updated_at, content_html FROM posts
+         WHERE id=$1 AND author_id=$2 AND deleted_at IS NULL FOR UPDATE"
+    } else {
+        "SELECT slug, status, published_at, cover_image, updated_at, NULL::text AS content_html FROM posts
+         WHERE id=$1 AND author_id=$2 AND deleted_at IS NULL FOR UPDATE"
+    };
+    let lock_stmt = tx.prepare_cached(lock_sql).await.map_err(AppError::query)?;
     let old = tx
-        .query_opt(
-            "SELECT slug, status, published_at, cover_image, updated_at, content_html FROM posts
-         WHERE id=$1 AND author_id=$2 AND deleted_at IS NULL FOR UPDATE",
-            &[&post_id, &author_id],
-        )
+        .query_opt(&lock_stmt, &[&post_id, &author_id])
         .await
         .map_err(AppError::query)?
         .ok_or_else(|| WriteError::Invalid("文章不存在或无权限".into()))?;

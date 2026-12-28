@@ -15,30 +15,55 @@ use crate::db::pool::get_conn;
 /// 查询长度上限：超出时视为无效查询，直接返回空。
 const MAX_QUERY_CHARS: usize = 100;
 
-/// 分别从文章和标签找到候选，再只为最终入选的文章加载完整标签。
+/// 按「标题 > 摘要 > 标签」三级分层短路查询，已凑满 `$2` 条时跳过低优先级层，
+/// 配合 `idx_posts_suggest_order` 避免常见词全量扫描与排序；最后仅为入选文章加载完整标签。
 /// `$1` 是已转义 LIKE 通配符并包裹 `%` 的查询模式。
-const SUGGEST_SQL: &str = "WITH matches AS (
-        SELECT id, CASE WHEN title ILIKE $1 ESCAPE '\\' THEN 0 ELSE 1 END AS rank
+const SUGGEST_SQL: &str = "WITH r0 AS (
+        SELECT id, slug, title, summary, published_at, 0 AS rank
         FROM posts
         WHERE status = 'published' AND deleted_at IS NULL
-          AND (title ILIKE $1 ESCAPE '\\' OR summary ILIKE $1 ESCAPE '\\')
-        UNION ALL
-        SELECT pt.post_id, 2
-        FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
-        WHERE t.name ILIKE $1 ESCAPE '\\'
-     ), picks AS (
-        SELECT p.id, MIN(m.rank) AS rank
-        FROM matches m JOIN posts p ON p.id = m.id
-        WHERE p.status = 'published' AND p.deleted_at IS NULL
+          AND title ILIKE $1 ESCAPE '\\'
+        ORDER BY published_at DESC NULLS LAST, id ASC
+        LIMIT $2
+     ), r1 AS (
+        SELECT p.id, p.slug, p.title, p.summary, p.published_at, 1 AS rank
+        FROM posts p
+        WHERE (SELECT COUNT(*) FROM r0) < $2
+          AND p.status = 'published' AND p.deleted_at IS NULL
+          AND p.summary ILIKE $1 ESCAPE '\\'
+          AND NOT EXISTS (SELECT 1 FROM r0 WHERE r0.id = p.id)
+        ORDER BY p.published_at DESC NULLS LAST, p.id ASC
+        LIMIT $2
+     ), r2 AS (
+        SELECT p.id, p.slug, p.title, p.summary, p.published_at, 2 AS rank
+        FROM tags t
+        JOIN post_tags pt ON pt.tag_id = t.id
+        JOIN posts p ON p.id = pt.post_id
+        WHERE (SELECT COUNT(*) FROM r0) + (SELECT COUNT(*) FROM r1) < $2
+          AND t.name ILIKE $1 ESCAPE '\\'
+          AND p.status = 'published' AND p.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM r0 WHERE r0.id = p.id)
+          AND NOT EXISTS (SELECT 1 FROM r1 WHERE r1.id = p.id)
         GROUP BY p.id
-        ORDER BY rank, p.published_at DESC NULLS LAST, p.id
+        ORDER BY p.published_at DESC NULLS LAST, p.id ASC
+        LIMIT $2
+     ), picks AS (
+        SELECT id, slug, title, summary, published_at, rank FROM r0
+        UNION ALL
+        SELECT id, slug, title, summary, published_at, rank FROM r1
+        UNION ALL
+        SELECT id, slug, title, summary, published_at, rank FROM r2
+     ), top_picks AS (
+        SELECT id, slug, title, summary, published_at, rank
+        FROM picks
+        ORDER BY rank, published_at DESC NULLS LAST, id ASC
         LIMIT $2
      )
      SELECT p.slug, p.title, p.summary, p.published_at,
         ARRAY(SELECT t.name FROM tags t JOIN post_tags pt ON pt.tag_id = t.id
               WHERE pt.post_id = p.id ORDER BY t.name) AS tags
-     FROM picks JOIN posts p ON p.id = picks.id
-     ORDER BY picks.rank, p.published_at DESC NULLS LAST, p.id";
+     FROM top_picks p
+     ORDER BY p.rank, p.published_at DESC NULLS LAST, p.id ASC";
 
 /// 执行建议查询（不经缓存与限流），供接口与数据库回归测试共用。
 pub(crate) async fn query_suggestions(

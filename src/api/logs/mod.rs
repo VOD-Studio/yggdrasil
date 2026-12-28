@@ -111,17 +111,22 @@ pub(crate) async fn load_history(
     params.push(&limit);
     let limit_idx = params.len();
 
-    let rows = client
-        .query(
-            &format!(
-                "SELECT id, ts, level, target, message FROM logs {} \
-                 ORDER BY id DESC LIMIT ${limit_idx}",
-                where_clause(&conditions)
-            ),
-            &params,
-        )
-        .await
-        .map_err(AppError::query)?;
+    let sql = format!(
+        "SELECT id, ts, level, target, message FROM logs {} \
+         ORDER BY id DESC LIMIT ${limit_idx}",
+        where_clause(&conditions)
+    );
+    // 无 ILIKE 搜索词时计划与参数值无关，复用预编译语句省去重复规划开销；
+    // 含 ILIKE 时交由 PostgreSQL 按具体关键词选择主键倒序扫或 GIN 三元组索引。
+    let rows = if filter.query.is_none() {
+        let stmt = client.prepare_cached(&sql).await.map_err(AppError::query)?;
+        client
+            .query(&stmt, &params)
+            .await
+            .map_err(AppError::query)?
+    } else {
+        client.query(&sql, &params).await.map_err(AppError::query)?
+    };
 
     let entries: Vec<LogEntry> = rows
         .iter()
@@ -196,8 +201,8 @@ pub(crate) async fn load_targets() -> Result<Vec<String>, ApiError> {
         return Ok(cached);
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let rows = client
-        .query(
+    let stmt = client
+        .prepare_cached(
             // tracing 的模块名种类远少于日志行数。每次沿 target 索引找下一种，跳过重复项。
             "WITH RECURSIVE targets(target) AS (
                  (SELECT target FROM logs ORDER BY target LIMIT 1)
@@ -208,10 +213,10 @@ pub(crate) async fn load_targets() -> Result<Vec<String>, ApiError> {
                  ) next
              )
              SELECT target FROM targets ORDER BY target",
-            &[],
         )
         .await
         .map_err(AppError::query)?;
+    let rows = client.query(&stmt, &[]).await.map_err(AppError::query)?;
     let targets: Vec<String> = rows.iter().map(|r| r.get(0)).collect();
     crate::cache::set_log_targets(cache_gen, targets.clone()).await;
     Ok(targets)

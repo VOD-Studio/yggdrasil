@@ -1,6 +1,5 @@
 //! 各入口共用的笔记规则；所有读取在 SQL 层选择已授权的版本。
 use chrono::{DateTime, Utc};
-use tokio_postgres::types::Type;
 
 use crate::api::error::AppError;
 use crate::db::pool::get_conn;
@@ -243,6 +242,41 @@ async fn list_rows(
         return Err(AppError::BadRequest("搜索内容不能超过 200 字".into()));
     }
     let client = get_conn().await.map_err(AppError::db_conn)?;
+    let offset = i64::from(filter.page.clamp(1, 100_000) - 1) * i64::from(NOTES_PER_PAGE);
+
+    // 公开无筛选笔记流高频入口（/notes 首屏与分页）：剥离未使用的 ILIKE/trgm/EXISTS 谓词并复用预编译语句。
+    if matches!(access, Access::Public)
+        && filter.query.trim().is_empty()
+        && filter.kind.is_none()
+        && filter.notebook_id.is_none()
+        && filter.tag.is_empty()
+        && exclude_book.is_none()
+    {
+        let sql = format!(
+            "WITH matching AS MATERIALIZED (
+                 SELECT n.id, r.version, r.created_at
+                 FROM notes n
+                 JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
+                 WHERE n.deleted_at IS NULL
+             ), result_page AS (
+                 SELECT * FROM matching ORDER BY created_at DESC, id DESC LIMIT {NOTES_PER_PAGE} OFFSET $3::bigint
+             )
+             SELECT {columns}, {book_values}, totals.note_count
+             FROM (SELECT COUNT(*) AS note_count FROM matching) totals
+             LEFT JOIN result_page p ON true
+             LEFT JOIN notes n ON n.id=p.id
+             LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
+             ORDER BY p.created_at DESC, p.id DESC"
+        );
+        let stmt = client.prepare_cached(&sql).await.map_err(AppError::query)?;
+        let none_owner: Option<i32> = None;
+        let none_books: Option<Vec<i32>> = None;
+        return client
+            .query(&stmt, &[&none_owner, &none_books, &offset])
+            .await
+            .map_err(AppError::query);
+    }
+
     let owner = access.owner();
     let books = access.books();
     let trash = matches!(access, Access::Owner(_)) && filter.trash;
@@ -267,7 +301,6 @@ async fn list_rows(
         AND ($8::bool IS NULL OR (n.published_version IS NOT NULL)=$8)
         AND ($9::bool IS NULL OR (n.knowledge_version IS NOT NULL)=$9)
         AND ($11::int IS NULL OR NOT EXISTS (SELECT 1 FROM notebook_notes bn WHERE bn.note_id=n.id AND bn.notebook_id=$11))", access.revision());
-    let offset = i64::from(filter.page.clamp(1, 100_000) - 1) * i64::from(NOTES_PER_PAGE);
     let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[
         &owner,
         &books,
@@ -310,30 +343,31 @@ pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEnt
     let client = get_conn().await.map_err(AppError::db_conn)?;
     let offset = notebook_entries_offset(page);
     // 总数和当前页共用一次筛选与同一份快照；空页仍返回总数。
+    let stmt = client
+        .prepare_cached(&format!(
+            "WITH matching AS MATERIALIZED (
+                 SELECT n.id, r.version, r.created_at, bn.position
+                 FROM notebook_notes bn
+                 JOIN notebooks b ON b.id=bn.notebook_id
+                 JOIN notes n ON n.id=bn.note_id
+                 JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
+                 WHERE b.id=$1::int AND b.is_public AND b.archived_at IS NULL AND n.deleted_at IS NULL
+             ), result_page AS (
+                 SELECT * FROM matching ORDER BY position, created_at DESC, id DESC
+                 LIMIT {NOTEBOOK_PAGE_SIZE} OFFSET $2::bigint
+             )
+             SELECT p.id, n.slug, r.kind, r.title, r.summary, p.created_at, totals.total,
+                    CASE WHEN r.kind='topic' THEN r.toc_html ELSE '' END AS toc_html
+             FROM (SELECT COUNT(*) AS total FROM matching) totals
+             LEFT JOIN result_page p ON true
+             LEFT JOIN notes n ON n.id=p.id
+             LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
+             ORDER BY p.position, p.created_at DESC, p.id DESC"
+        ))
+        .await
+        .map_err(AppError::query)?;
     let rows = client
-        .query_typed(
-            &format!(
-                "WITH matching AS MATERIALIZED (
-                     SELECT n.id, r.version, r.created_at, bn.position
-                     FROM notebook_notes bn
-                     JOIN notebooks b ON b.id=bn.notebook_id
-                     JOIN notes n ON n.id=bn.note_id
-                     JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
-                     WHERE b.id=$1 AND b.is_public AND b.archived_at IS NULL AND n.deleted_at IS NULL
-                 ), result_page AS (
-                     SELECT * FROM matching ORDER BY position, created_at DESC, id DESC
-                     LIMIT {NOTEBOOK_PAGE_SIZE} OFFSET $2
-                 )
-                 SELECT p.id, n.slug, r.kind, r.title, r.summary, p.created_at, totals.total,
-                        CASE WHEN r.kind='topic' THEN r.toc_html ELSE '' END AS toc_html
-                 FROM (SELECT COUNT(*) AS total FROM matching) totals
-                 LEFT JOIN result_page p ON true
-                 LEFT JOIN notes n ON n.id=p.id
-                 LEFT JOIN note_revisions r ON r.note_id=p.id AND r.version=p.version
-                 ORDER BY p.position, p.created_at DESC, p.id DESC"
-            ),
-            &[(&id, Type::INT4), (&offset, Type::INT8)],
-        )
+        .query(&stmt, &[&id, &offset])
         .await
         .map_err(AppError::query)?;
     let (notes, total) = crate::api::posts::queries::split_page_rows(&rows, |row| NotebookNote {
@@ -351,17 +385,17 @@ pub async fn list_notebook_entries(id: i32, page: i32) -> Result<NotebookPageEnt
 /// 首页沿用公开列表的版本和排序，只读取前四条所需的字段。
 pub async fn recent_public() -> Result<Vec<RecentNote>, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let rows = client
-        .query(
+    let stmt = client
+        .prepare_cached(
             "SELECT n.slug, r.kind, r.title, r.summary,
                     COALESCE(n.published_at, r.created_at) AS date
              FROM notes n JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
              WHERE n.deleted_at IS NULL
              ORDER BY r.created_at DESC, n.id DESC LIMIT 4",
-            &[],
         )
         .await
         .map_err(AppError::query)?;
+    let rows = client.query(&stmt, &[]).await.map_err(AppError::query)?;
     Ok(rows
         .iter()
         .map(|row| RecentNote {
@@ -375,8 +409,8 @@ pub async fn recent_public() -> Result<Vec<RecentNote>, AppError> {
 /// 公开笔记的类型计数与常用标签（只看已发布的版本）。
 pub async fn stats(tag_limit: i64) -> Result<NoteStats, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let rows = client
-        .query(
+    let stmt = client
+        .prepare_cached(
             "WITH published AS MATERIALIZED (
                  SELECT r.kind, r.tags FROM notes n
                  JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
@@ -392,8 +426,11 @@ pub async fn stats(tag_limit: i64) -> Result<NoteStats, AppError> {
              SELECT kinds.moments, kinds.topics, popular.tag, popular.note_count
              FROM kinds LEFT JOIN popular ON TRUE
              ORDER BY popular.note_count DESC, popular.tag",
-            &[&tag_limit],
         )
+        .await
+        .map_err(AppError::query)?;
+    let rows = client
+        .query(&stmt, &[&tag_limit])
         .await
         .map_err(AppError::query)?;
     Ok(NoteStats {
@@ -536,16 +573,19 @@ async fn query_note(
 /// `get(Access::Public, ..)` 保持一致（调整时须同步两侧并重跑 `notes_database_workflow`）。
 pub async fn get_public(slug: &str) -> Result<PublicNote, AppError> {
     let client = get_conn().await.map_err(AppError::db_conn)?;
-    let row = client
-        .query_opt(
+    let stmt = client
+        .prepare_cached(
             "SELECT n.id, n.slug, r.version AS revision, r.kind, r.title, r.summary,
                 r.tags, r.content_html, r.toc_html,
                 r.created_at AS revision_at, n.created_at
             FROM notes n
             JOIN note_revisions r ON r.note_id=n.id AND r.version=n.published_version
             WHERE n.slug=$1 AND n.deleted_at IS NULL",
-            &[&slug],
         )
+        .await
+        .map_err(AppError::query)?;
+    let row = client
+        .query_opt(&stmt, &[&slug])
         .await
         .map_err(AppError::query)?
         .ok_or(AppError::NotFound("笔记不存在或未公开"))?;
@@ -1060,14 +1100,22 @@ async fn reorder_in_tx(
     book: i32,
     ids: &[i32],
 ) -> Result<(), AppError> {
-    let matches: bool = tx
-        .query_one(
+    // 在 Rust 侧排序并判重，避免 SQL 层对大数组（4096/8192）重复执行排序。
+    let mut sorted_ids = ids.to_vec();
+    sorted_ids.sort_unstable();
+    if sorted_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(AppError::BadRequest(
+            "笔记本内容已变化，请刷新后排序".into(),
+        ));
+    }
+    let stmt = tx
+        .prepare_cached(
             "WITH requested AS (
                  SELECT note_id, (ord - 1)::int AS position
                  FROM unnest($2::int[]) WITH ORDINALITY AS input(note_id, ord)
              ), membership AS (
                  SELECT ARRAY(SELECT note_id FROM notebook_notes WHERE notebook_id=$1 ORDER BY note_id)
-                      = ARRAY(SELECT note_id FROM requested ORDER BY note_id) AS matches
+                      = $3::int[] AS matches
              ), changed AS (
                  UPDATE notebook_notes bn SET position=r.position
                  FROM requested r
@@ -1075,8 +1123,11 @@ async fn reorder_in_tx(
                    AND bn.notebook_id=$1 AND bn.note_id=r.note_id AND bn.position<>r.position
              )
              SELECT matches FROM membership",
-            &[&book, &ids],
         )
+        .await
+        .map_err(AppError::tx)?;
+    let matches: bool = tx
+        .query_one(&stmt, &[&book, &ids, &sorted_ids])
         .await
         .map_err(AppError::tx)?
         .get(0);
@@ -1091,13 +1142,14 @@ async fn reorder_in_tx(
 pub async fn reorder(owner_id: i32, book: i32, ids: Vec<i32>) -> Result<(), AppError> {
     let mut client = get_conn().await.map_err(AppError::db_conn)?;
     let tx = client.transaction().await.map_err(AppError::tx)?;
-    tx.query_opt(
-        "SELECT id FROM notebooks WHERE id=$1 AND owner_id=$2 FOR NO KEY UPDATE",
-        &[&book, &owner_id],
-    )
-    .await
-    .map_err(AppError::query)?
-    .ok_or(AppError::NotFound("笔记本不存在"))?;
+    let lock_stmt = tx
+        .prepare_cached("SELECT id FROM notebooks WHERE id=$1 AND owner_id=$2 FOR NO KEY UPDATE")
+        .await
+        .map_err(AppError::query)?;
+    tx.query_opt(&lock_stmt, &[&book, &owner_id])
+        .await
+        .map_err(AppError::query)?
+        .ok_or(AppError::NotFound("笔记本不存在"))?;
     reorder_in_tx(&tx, book, &ids).await?;
     tx.commit().await.map_err(AppError::tx)?;
     Ok(())

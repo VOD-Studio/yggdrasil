@@ -289,7 +289,7 @@ pub(super) async fn search_published_rows(
                      SELECT id, author_id, title, slug, summary, status, published_at, created_at,
                             updated_at, deleted_at, cover_image, word_count, reading_time,
                             CASE WHEN $4::int IS NOT NULL THEN content_md END AS content_md,
-                            word_similarity(search_text, $2) AS sml
+                            word_similarity(search_vocab, $2) AS sml
                      FROM posts
                      WHERE status = 'published' AND deleted_at IS NULL
                        AND search_text ILIKE $1 ESCAPE '\'

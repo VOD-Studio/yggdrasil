@@ -1,0 +1,34 @@
+-- 全文检索词表去重列、搜索建议排序部分索引与笔记本排序热更新填充因子。
+--
+-- 1. `word_similarity(search_text, q)` 在 6,000 篇重复正文上会逐词重复扫描；
+--    保留原有 `idx_posts_search_trgm` 索引不变，新增去重词表生成列 `search_vocab`
+--    供 `word_similarity(search_vocab, q)` 精确打分（三元组集合完全一致，分值零偏差）。
+-- 2. 搜索面板建议查询（`SUGGEST_SQL`）常见词按发布时间取前 8 条：
+--    建立匹配过滤条件的部分有序索引，使标题/摘要分层短路查询可在数十个缓冲页内提前结束。
+-- 3. `notebook_notes` 的 `position` 无索引，设置 `fillfactor = 50` 预留页内空位，
+--    让大批量目录重排（如 4096 篇反转）触发 PostgreSQL HOT 更新，大幅减少索引写放大与缓冲访问。
+
+CREATE OR REPLACE FUNCTION dedup_search_words(input TEXT) RETURNS TEXT
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE AS $$
+    SELECT COALESCE(string_agg(w, ' '), '')
+    FROM (
+        SELECT DISTINCT m[1] AS w
+        FROM regexp_matches(lower(input), '[[:alnum:]]+', 'g') AS m
+    ) words
+$$;
+
+ALTER TABLE posts
+    ADD COLUMN IF NOT EXISTS search_vocab TEXT
+    GENERATED ALWAYS AS (
+        dedup_search_words(
+            COALESCE(title, '') || ' ' ||
+            COALESCE(summary, '') || ' ' ||
+            COALESCE(content_md, '')
+        )
+    ) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_posts_suggest_order
+    ON posts (published_at DESC NULLS LAST, id ASC)
+    WHERE status = 'published' AND deleted_at IS NULL;
+
+ALTER TABLE notebook_notes SET (fillfactor = 50);

@@ -141,12 +141,13 @@ pub(crate) async fn sync_tags(
         .filter_map(|(id, name)| (!tags.contains(name)).then_some(*id))
         .collect();
     if !removed.is_empty() {
-        tx.execute(
-            "DELETE FROM post_tags WHERE post_id = $1 AND tag_id = ANY($2)",
-            &[&post_id, &removed],
-        )
-        .await
-        .map_err(AppError::tx)?;
+        let stmt = tx
+            .prepare_cached("DELETE FROM post_tags WHERE post_id = $1 AND tag_id = ANY($2)")
+            .await
+            .map_err(AppError::tx)?;
+        tx.execute(&stmt, &[&post_id, &removed])
+            .await
+            .map_err(AppError::tx)?;
     }
 
     let added: Vec<_> = tags
@@ -154,22 +155,28 @@ pub(crate) async fn sync_tags(
         .filter(|name| !previous.iter().any(|(_, old)| old == *name))
         .collect();
     if !added.is_empty() {
-        tx.execute(
-            "INSERT INTO tags (name)
-             SELECT name FROM unnest($1::text[]) WITH ORDINALITY AS names(name, position)
-             ORDER BY position
-             ON CONFLICT (name) DO NOTHING",
-            &[&added],
-        )
-        .await
-        .map_err(AppError::tx)?;
+        let insert_tags = tx
+            .prepare_cached(
+                "INSERT INTO tags (name)
+                 SELECT name FROM unnest($1::text[]) WITH ORDINALITY AS names(name, position)
+                 ORDER BY position
+                 ON CONFLICT (name) DO NOTHING",
+            )
+            .await
+            .map_err(AppError::tx)?;
+        tx.execute(&insert_tags, &[&added])
+            .await
+            .map_err(AppError::tx)?;
         // 单独一条语句读取已存在的标签，包括并发事务刚提交的同名标签。
-        let inserted = tx
-            .execute(
+        let insert_post_tags = tx
+            .prepare_cached(
                 "INSERT INTO post_tags (post_id, tag_id)
                  SELECT $1, id FROM tags WHERE name::text = ANY($2::text[])",
-                &[&post_id, &added],
             )
+            .await
+            .map_err(AppError::tx)?;
+        let inserted = tx
+            .execute(&insert_post_tags, &[&post_id, &added])
             .await
             .map_err(AppError::tx)?;
         if inserted != added.len() as u64 {
@@ -230,11 +237,15 @@ static ASSET_PATH_RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::n
 /// pub(crate)：重建素材索引（api::assets::rebuild）复用同一提取逻辑。
 pub(crate) fn extract_asset_paths(content_html: &str, cover_image: Option<&str>) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    let mut paths: Vec<String> = ASSET_PATH_RE
-        .captures_iter(content_html)
-        .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
-        .filter(|p| seen.insert(p.clone()))
-        .collect();
+    let mut paths: Vec<String> = if content_html.contains("/uploads/") {
+        ASSET_PATH_RE
+            .captures_iter(content_html)
+            .filter_map(|c| c.get(1).map(|m| m.as_str().to_string()))
+            .filter(|p| seen.insert(p.clone()))
+            .collect()
+    } else {
+        Vec::new()
+    };
     if let Some(cover) = cover_image {
         if let Some(rel) = cover
             .strip_prefix("/uploads/")
@@ -258,20 +269,27 @@ pub(crate) async fn sync_asset_refs(
     content_html: &str,
     cover_image: Option<&str>,
 ) -> Result<(), AppError> {
-    tx.execute("DELETE FROM asset_refs WHERE post_id = $1", &[&post_id])
+    let del_stmt = tx
+        .prepare_cached("DELETE FROM asset_refs WHERE post_id = $1")
+        .await
+        .map_err(AppError::tx)?;
+    tx.execute(&del_stmt, &[&post_id])
         .await
         .map_err(AppError::tx)?;
 
     let paths = extract_asset_paths(content_html, cover_image);
     if !paths.is_empty() {
-        tx.execute(
-            "INSERT INTO asset_refs (asset_id, post_id) \
-             SELECT id, $1 FROM assets WHERE path = ANY($2) \
-             ON CONFLICT DO NOTHING",
-            &[&post_id, &paths],
-        )
-        .await
-        .map_err(AppError::tx)?;
+        let ins_stmt = tx
+            .prepare_cached(
+                "INSERT INTO asset_refs (asset_id, post_id) \
+                 SELECT id, $1 FROM assets WHERE path = ANY($2) \
+                 ON CONFLICT DO NOTHING",
+            )
+            .await
+            .map_err(AppError::tx)?;
+        tx.execute(&ins_stmt, &[&post_id, &paths])
+            .await
+            .map_err(AppError::tx)?;
     }
     Ok(())
 }

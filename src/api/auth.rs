@@ -300,17 +300,19 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
     if let Some(mut cached) = cached {
         // 缓存命中后在同一条查询中校验会话有效性、角色、世代号，并同步最新个人资料，
         // 确保多端或多节点修改资料后所有已登录会话立即可见。
-        let session_state = get_conn()
-            .await
-            .map_err(AppError::db_conn)?
-            .query_opt(
+        let client = get_conn().await.map_err(AppError::db_conn)?;
+        let stmt = client
+            .prepare_cached(
                 "SELECT u.session_generation, u.role, u.email, u.display_name, u.avatar_url
                  FROM sessions s
                  JOIN users u ON s.user_id = u.id
                  WHERE s.token_hash = $1 AND s.expires_at > NOW()
                    AND s.generation = u.session_generation",
-                &[&token_hash],
             )
+            .await
+            .map_err(AppError::query)?;
+        let session_state = client
+            .query_opt(&stmt, &[&token_hash])
             .await
             .map_err(AppError::query)?;
 
@@ -343,16 +345,19 @@ pub async fn get_user_by_token(token: &str) -> Result<Option<SessionUser>, ApiEr
     }
 
     let client = get_conn().await.map_err(AppError::db_conn)?;
-
-    let row = client
-        .query_opt(
+    let stmt = client
+        .prepare_cached(
             "SELECT u.id, u.username, u.email, u.display_name, u.avatar_url, u.role, u.created_at, u.session_generation
              FROM sessions s
              JOIN users u ON s.user_id = u.id
              WHERE s.token_hash = $1 AND s.expires_at > NOW()
                AND s.generation = u.session_generation",
-            &[&token_hash],
         )
+        .await
+        .map_err(AppError::query)?;
+
+    let row = client
+        .query_opt(&stmt, &[&token_hash])
         .await
         .map_err(AppError::query)?;
 
