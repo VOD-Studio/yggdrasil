@@ -75,8 +75,12 @@ pub(crate) async fn query_suggestions(
         return Ok(Vec::new());
     }
     let pattern = format!("%{}%", crate::utils::server::escape_like_pattern(q));
+    let stmt = client
+        .prepare_cached(SUGGEST_SQL)
+        .await
+        .map_err(AppError::query)?;
     let rows = client
-        .query(SUGGEST_SQL, &[&pattern, &SUGGESTION_LIMIT])
+        .query(&stmt, &[&pattern, &SUGGESTION_LIMIT])
         .await
         .map_err(AppError::query)?;
     Ok(rows

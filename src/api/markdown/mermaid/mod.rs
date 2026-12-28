@@ -6,7 +6,7 @@
 //! 渲染失败时降级为 `<pre class="mermaid-error">` 显示源码，文章照常保存。
 //!
 //! SVG 含 `<style>`、`foreignObject` 等 sanitizer 不放行的内容，所以 Markdown 管线先输出
-//! 占位符、sanitize 之后再换成 SVG（[`Diagrams`]）；SVG 由 merman 生成，作者文本已被其转义。
+//! 占位符、sanitize 之后再换成 SVG（`Diagrams`）；SVG 由 merman 生成，作者文本已被其转义。
 
 mod config;
 mod metrics;

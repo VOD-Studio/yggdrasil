@@ -4,7 +4,7 @@
 //! - 第一遍收集标题、脚注引用、检测原始 HTML，并批量并行预渲染未缓存的 KaTeX 公式与 Mermaid 图表；
 //! - 第二遍按两条安全等价路径输出：
 //!   - **无原始 HTML 路径**：所有链接/图片/代码块/公式/表格均在渲染时执行与 `sanitizer` 等价的白名单校验与转义，免除全量 `lol_html` 重解析及后处理正则回扫；
-//!   - **含原始 HTML 路径**：可信的代码高亮、KaTeX 公式与 Mermaid SVG 先存入随机 nonce 占位表（[`OpaqueBlocks`]），仅对轻量的文本与原始 HTML 外壳运行 `clean_html`，再单遍上下文安全替换回正文。
+//!   - **含原始 HTML 路径**：可信的代码高亮、KaTeX 公式与 Mermaid SVG 先存入随机 nonce 占位表（`OpaqueBlocks`），仅对轻量的文本与原始 HTML 外壳运行 `clean_html`，再单遍上下文安全替换回正文。
 
 mod code_block;
 mod footnote;

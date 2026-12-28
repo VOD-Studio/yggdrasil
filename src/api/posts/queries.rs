@@ -253,7 +253,7 @@ async fn fetch_post_by_slug_with_markdown(
 ///
 /// 调用方负责先对 `q` 做 trim 与空/超长拦截。
 pub(crate) async fn search_published_posts(
-    client: &Client,
+    client: &deadpool_postgres::Client,
     q: &str,
     limit: i64,
 ) -> Result<Vec<PostListItem>, AppError> {
@@ -264,50 +264,56 @@ pub(crate) async fn search_published_posts(
         .collect())
 }
 
+/// 静态全文搜索 SQL：配合 `prepare_cached` 避免每次请求重新构造 SQL 与规划。
+/// q 标志按字面定位，i 标志忽略大小写；OFFSET 0 让截取起点和长度共用一次定位。
+static SEARCH_PUBLISHED_SQL: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        r"SELECT {POST_LIST_COLS},
+                ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON pt.tag_id = t.id
+                      WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags,
+                CASE WHEN hit.pos > 0 THEN
+                    substr(p.content_md, greatest(1, hit.pos - $4::int),
+                           char_length($2) + least(hit.pos - 1, $4::int) + $4::int)
+                END AS body_excerpt
+         FROM (
+             SELECT id, author_id, title, slug, summary, status, published_at, created_at,
+                    updated_at, deleted_at, cover_image, word_count, reading_time,
+                    CASE WHEN $4::int IS NOT NULL THEN content_md END AS content_md,
+                    word_similarity(search_vocab, $2) AS sml
+             FROM posts
+             WHERE status = 'published' AND deleted_at IS NULL
+               AND search_text ILIKE $1 ESCAPE '\'
+             ORDER BY sml DESC, published_at DESC
+             LIMIT $3
+         ) p
+         LEFT JOIN LATERAL (
+             SELECT CASE WHEN $4::int IS NOT NULL
+                            AND p.title NOT ILIKE $1 ESCAPE '\'
+                            AND coalesce(p.summary, '') NOT ILIKE $1 ESCAPE '\'
+                         THEN regexp_instr(p.content_md, $2, 1, 1, 0, 'iq')
+                    END AS pos
+             OFFSET 0
+         ) hit ON true
+         ORDER BY p.sml DESC, p.published_at DESC"
+    )
+});
+
 /// 先选出当前页，再为仅命中正文的结果截取有限的 Markdown 上下文。
 pub(super) async fn search_published_rows(
-    client: &Client,
+    client: &deadpool_postgres::Client,
     q: &str,
     limit: i64,
     body_context: Option<i32>,
 ) -> Result<Vec<Row>, AppError> {
     // 转义 SQL LIKE 通配符，避免用户输入 % / _ / \ 扩大匹配或触发全表扫。
     let pattern = format!("%{}%", crate::utils::server::escape_like_pattern(q));
+    let stmt = client
+        .prepare_cached(&SEARCH_PUBLISHED_SQL)
+        .await
+        .map_err(AppError::query)?;
 
-    // q 标志按字面定位，i 标志忽略大小写。OFFSET 0 让截取起点和长度共用一次定位。
     client
-        .query(
-            &format!(
-                r"SELECT {POST_LIST_COLS},
-                        ARRAY(SELECT t.name FROM post_tags pt JOIN tags t ON pt.tag_id = t.id
-                              WHERE pt.post_id = p.id ORDER BY pt.tag_id) AS tags,
-                        CASE WHEN hit.pos > 0 THEN
-                            substr(p.content_md, greatest(1, hit.pos - $4),
-                                   char_length($2) + least(hit.pos - 1, $4) + $4)
-                        END AS body_excerpt
-                 FROM (
-                     SELECT id, author_id, title, slug, summary, status, published_at, created_at,
-                            updated_at, deleted_at, cover_image, word_count, reading_time,
-                            CASE WHEN $4::int IS NOT NULL THEN content_md END AS content_md,
-                            word_similarity(search_vocab, $2) AS sml
-                     FROM posts
-                     WHERE status = 'published' AND deleted_at IS NULL
-                       AND search_text ILIKE $1 ESCAPE '\'
-                     ORDER BY sml DESC, published_at DESC
-                     LIMIT $3
-                 ) p
-                 LEFT JOIN LATERAL (
-                     SELECT CASE WHEN $4 IS NOT NULL
-                                    AND p.title NOT ILIKE $1 ESCAPE '\'
-                                    AND coalesce(p.summary, '') NOT ILIKE $1 ESCAPE '\'
-                                 THEN regexp_instr(p.content_md, $2, 1, 1, 0, 'iq')
-                            END AS pos
-                     OFFSET 0
-                 ) hit ON true
-                 ORDER BY p.sml DESC, p.published_at DESC"
-            ),
-            &[&pattern, &q, &limit, &body_context],
-        )
+        .query(&stmt, &[&pattern, &q, &limit, &body_context])
         .await
         .map_err(AppError::query)
 }
