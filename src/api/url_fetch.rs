@@ -100,8 +100,10 @@ pub(crate) async fn fetch_and_ingest(
     // 钉死首个通过校验的 IP，杜绝 reqwest 二次 DNS（rebinding）。
     let locked_ip = addrs[0].ip();
 
-    // 3. 构建 reqwest 客户端：禁重定向 + 锁 IP + 超时 + UA。
+    // 3. 构建 reqwest 客户端：禁用环境代理 + 禁重定向 + 锁 IP + 超时 + UA。
+    //    `no_proxy()` 防止 HTTP(S)_PROXY/ALL_PROXY 环境变量绕过 `.resolve()` 的 IP 锁定。
     let client = reqwest::Client::builder()
+        .no_proxy()
         .redirect(reqwest::redirect::Policy::none())
         .resolve(&host_owned, SocketAddr::from((locked_ip, port)))
         .timeout(Duration::from_secs(30))
@@ -167,21 +169,24 @@ pub(crate) async fn fetch_and_ingest(
         })
 }
 
-/// SSRF 拒绝：私网 / 回环 / 链路本地 / 保留 / CGNAT 等非公网单播段。
+/// SSRF 拒绝：私网 / 回环 / 链路本地 / 多播 / 保留 / 基准测试 / CGNAT 等非公网单播段。
 fn is_forbidden_ip(ip: &IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            v4.is_private()        // 10/8, 172.16/12, 192.168/16
-            || v4.is_loopback()    // 127/8
-            || v4.is_link_local()  // 169.254/16
-            || v4.is_unspecified() // 0.0.0.0
-            || v4.is_broadcast()   // 255.255.255.255
-            || v4.is_documentation() // 192.0.2/24, 198.51.100/24, 203.0.113/24
-            // CGNAT 100.64.0.0/10（std 未覆盖，手动判）
-            || {
-                let o = v4.octets();
-                o[0] == 100 && o[1] >= 64 && o[1] <= 127
-            }
+            let o = v4.octets();
+            v4.is_private()           // 10/8, 172.16/12, 192.168/16
+            || v4.is_loopback()       // 127/8
+            || v4.is_link_local()     // 169.254/16
+            || v4.is_unspecified()    // 0.0.0.0
+            || v4.is_broadcast()      // 255.255.255.255
+            || v4.is_documentation()  // 192.0.2/24, 198.51.100/24, 203.0.113/24
+            || v4.is_multicast()      // 224.0.0.0/4
+            || o[0] == 0              // 0.0.0.0/8 ("this network")
+            || o[0] >= 240            // 240.0.0.0/4 (future use / reserved)
+            || (o[0] == 100 && (64..=127).contains(&o[1])) // 100.64.0.0/10 CGNAT
+            || (o[0] == 192 && o[1] == 0 && o[2] == 0)     // 192.0.0.0/24 IETF protocol assignments
+            || (o[0] == 192 && o[1] == 88 && o[2] == 99)   // 192.88.99.0/24 6to4 relay anycast
+            || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) // 198.18.0.0/15 benchmarking
         }
         IpAddr::V6(v6) => {
             if v6.is_loopback() || v6.is_unspecified() {
@@ -201,9 +206,14 @@ fn is_forbidden_ip(ip: &IpAddr) -> bool {
             if s[0] == 0x2001 && s[1] == 0 {
                 return true;
             }
-            v6.is_multicast()   // ff00::/8
-            || (s[0] & 0xfe00) == 0xfc00 // ULA fc00::/7
-            || (s[0] & 0xffc0) == 0xfe80 // 链路本地 fe80::/10
+            v6.is_multicast()                                         // ff00::/8
+            || (s[0] & 0xfe00) == 0xfc00                              // ULA fc00::/7
+            || (s[0] & 0xffc0) == 0xfe80                              // 链路本地 fe80::/10
+            || (s[0] & 0xffc0) == 0xfec0                              // 已弃用站点本地 fec0::/10
+            || (s[0] == 0x0100 && s[1] == 0 && s[2] == 0 && s[3] == 0) // 100::/64 discard-only
+            || (s[0] == 0x2001 && s[1] == 0x0db8)                     // 2001:db8::/32 文档段
+            || (s[0] == 0x2001 && s[1] == 0x0002 && s[2] == 0)        // 2001:2::/48 benchmarking
+            || (s[0] == 0x2001 && (s[1] & 0xfff0) == 0x0020) // 2001:20::/28 ORCHIDv2
         }
     }
 }
@@ -211,12 +221,13 @@ fn is_forbidden_ip(ip: &IpAddr) -> bool {
 /// 提取 IPv6 过渡前缀内嵌的 IPv4 地址。
 ///
 /// - NAT64 `64:ff9b::/96`（RFC 6052）与本地 NAT64 `64:ff9b:1::/48`（RFC 8215）：低 32 位；
+/// - IPv4-translated `::ffff:0:0:0/96`（RFC 2765）：低 32 位；
 /// - 6to4 `2002::/16`（RFC 3056）：第 16-48 位。
 fn transition_embedded_ipv4(v6: &Ipv6Addr) -> Option<Ipv4Addr> {
     let (hi, lo) = match v6.segments() {
-        [0x0064, 0xff9b, 0, 0, 0, 0, hi, lo] | [0x0064, 0xff9b, 0x0001, _, _, _, hi, lo] => {
-            (hi, lo)
-        }
+        [0x0064, 0xff9b, 0, 0, 0, 0, hi, lo]
+        | [0x0064, 0xff9b, 0x0001, _, _, _, hi, lo]
+        | [0, 0, 0, 0, 0xffff, 0, hi, lo] => (hi, lo),
         [0x2002, hi, lo, ..] => (hi, lo),
         _ => return None,
     };
@@ -241,6 +252,12 @@ mod tests {
             100, 127, 255, 255
         )))); // CGNAT 末
         assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1)))); // 文档段
+        assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(0, 1, 2, 3)))); // 0.0.0.0/8
+        assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(224, 0, 0, 1)))); // 多播
+        assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(240, 0, 0, 1)))); // 保留
+        assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(198, 18, 0, 1)))); // 基准测试
+        assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(192, 0, 0, 1)))); // IETF 协议分配
+        assert!(is_forbidden_ip(&IpAddr::V4(Ipv4Addr::new(192, 88, 99, 1)))); // 6to4 中继
     }
 
     #[test]
@@ -266,6 +283,14 @@ mod tests {
         assert!(is_forbidden_ip(&IpAddr::V6("fc00::1".parse().unwrap()))); // ULA
         assert!(is_forbidden_ip(&IpAddr::V6("fd12::1".parse().unwrap()))); // ULA
         assert!(is_forbidden_ip(&IpAddr::V6("fe80::1".parse().unwrap()))); // 链路本地
+        assert!(is_forbidden_ip(&IpAddr::V6("fec0::1".parse().unwrap()))); // 站点本地
+        assert!(is_forbidden_ip(&IpAddr::V6("100::1".parse().unwrap()))); // Discard-Only
+        assert!(is_forbidden_ip(&IpAddr::V6("2001:db8::1".parse().unwrap()))); // 文档段
+        assert!(is_forbidden_ip(&IpAddr::V6("2001:2::1".parse().unwrap()))); // 基准测试
+        assert!(is_forbidden_ip(&IpAddr::V6("2001:20::1".parse().unwrap()))); // ORCHIDv2
+        assert!(is_forbidden_ip(&IpAddr::V6(
+            "::ffff:0:127.0.0.1".parse().unwrap()
+        ))); // IPv4-translated loopback
     }
 
     #[test]

@@ -37,8 +37,13 @@ const BROADCAST_CAP: usize = 1024;
 /// 单条消息上限（字节）：防止异常大日志撑爆内存与表行。
 const MAX_MESSAGE_BYTES: usize = 4 * 1024;
 
-/// 防递归 target 前缀：日志管道自身的日志不再进管道。
-const EXCLUDED_TARGETS: [&str; 2] = ["yggdrasil::api::logs", "yggdrasil::tasks::log_writer"];
+/// 防递归 target 前缀：日志管道及底层连接池自身日志不再进管道，避免 DB 故障时递归放大。
+const EXCLUDED_TARGETS: [&str; 4] = [
+    "yggdrasil::api::logs",
+    "yggdrasil::tasks::log_writer",
+    "yggdrasil::tasks::log_purge",
+    "yggdrasil::db::pool",
+];
 
 /// 内部捕获记录（writer 落库与 SSE 实时流共用的最小表示，非 serde DTO）。
 #[derive(Debug, Clone)]

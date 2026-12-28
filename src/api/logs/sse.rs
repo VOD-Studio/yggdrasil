@@ -41,15 +41,9 @@ pub async fn log_stream(
         .await
         .map_err(|(status, msg)| (status, msg.to_string()))?;
 
-    // levels：逗号分隔、trim 大写、白名单过滤（非法级别静默忽略——EventSource
-    // 读不到 400 响应体，容错优于报错）；空 vec = 全部级别。
-    let levels: Vec<String> = q
-        .levels
-        .unwrap_or_default()
-        .split(',')
-        .map(|l| l.trim().to_uppercase())
-        .filter(|l| super::VALID_LEVELS.contains(&l.as_str()))
-        .collect();
+    // levels：未传或为空串 → None（全部级别）；显式传入但全部非法 → Some(vec![])（不匹配任何日志，
+    // 避免非法过滤条件静默退化为全量推送）。
+    let levels = parse_level_filter(q.levels.as_deref());
     let target = q
         .target
         .map(|t| t.trim().to_string())
@@ -63,7 +57,7 @@ pub async fn log_stream(
         std::future::ready(
             match item {
                 Ok(record) => {
-                    if !matches_filters(&record, &levels, &target, &needle) {
+                    if !matches_filters(&record, levels.as_deref(), &target, &needle) {
                         None
                     } else {
                         let entry = LogEntry {
@@ -102,15 +96,32 @@ pub async fn log_stream(
     ))
 }
 
+/// 解析 `levels` 查询参数：`None` 表示不过滤，`Some(list)` 表示仅放行列表内级别
+/// （若显式传入了非空参数但全部非法，返回 `Some(vec![])` 以拦截全部事件而非放宽到全量）。
+fn parse_level_filter(raw: Option<&str>) -> Option<Vec<String>> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let parsed: Vec<String> = raw
+        .split(',')
+        .map(|l| l.trim().to_uppercase())
+        .filter(|l| super::VALID_LEVELS.contains(&l.as_str()))
+        .collect();
+    Some(parsed)
+}
+
 /// 按连接参数过滤单条记录。
 fn matches_filters(
     record: &LogRecord,
-    levels: &[String],
+    levels: Option<&[String]>,
     target: &Option<String>,
     needle: &Option<String>,
 ) -> bool {
-    if !levels.is_empty() && !levels.iter().any(|l| l == &record.level) {
-        return false;
+    if let Some(allowed) = levels {
+        if !allowed.iter().any(|l| l == &record.level) {
+            return false;
+        }
     }
     if let Some(t) = target {
         if &record.target != t {
@@ -141,16 +152,26 @@ mod tests {
     #[test]
     fn empty_filters_match_everything() {
         let r = record("INFO", "yggdrasil::api::posts", "hello");
-        assert!(matches_filters(&r, &[], &None, &None));
+        assert!(matches_filters(&r, None, &None, &None));
+        assert!(parse_level_filter(None).is_none());
+        assert!(parse_level_filter(Some("  ")).is_none());
+    }
+
+    #[test]
+    fn invalid_levels_filter_matches_nothing() {
+        let r = record("ERROR", "t", "m");
+        let parsed = parse_level_filter(Some("INVALID,BOGUS"));
+        assert_eq!(parsed.as_deref(), Some(&[][..]));
+        assert!(!matches_filters(&r, parsed.as_deref(), &None, &None));
     }
 
     #[test]
     fn level_filter_matches_whitelist() {
         let r = record("WARN", "t", "m");
         let levels = vec!["ERROR".to_string(), "WARN".to_string()];
-        assert!(matches_filters(&r, &levels, &None, &None));
+        assert!(matches_filters(&r, Some(&levels), &None, &None));
         let levels = vec!["ERROR".to_string()];
-        assert!(!matches_filters(&r, &levels, &None, &None));
+        assert!(!matches_filters(&r, Some(&levels), &None, &None));
     }
 
     #[test]
@@ -158,13 +179,13 @@ mod tests {
         let r = record("INFO", "yggdrasil::api::posts", "m");
         assert!(matches_filters(
             &r,
-            &[],
+            None,
             &Some("yggdrasil::api::posts".to_string()),
             &None
         ));
         assert!(!matches_filters(
             &r,
-            &[],
+            None,
             &Some("yggdrasil::api".to_string()),
             &None
         ));
@@ -175,13 +196,13 @@ mod tests {
         let r = record("INFO", "t", "Database Migration Failed");
         assert!(matches_filters(
             &r,
-            &[],
+            None,
             &None,
             &Some("migration failed".to_string())
         ));
         assert!(!matches_filters(
             &r,
-            &[],
+            None,
             &None,
             &Some("backup".to_string())
         ));

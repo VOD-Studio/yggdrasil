@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use tokio::sync::{mpsc, oneshot, OnceCell};
-use tokio::time::timeout;
+use tokio::time::{timeout, timeout_at, Instant};
 
 use crate::infra::runner_config::{ResourceLimits, RUNNER_CONFIG};
 use bollard::container::LogOutput;
@@ -20,6 +20,9 @@ type ContainerResult = Result<ContainerOutput, bollard::errors::Error>;
 
 /// 容器退出或被 kill 后读取 attach 剩余日志的上限，兜底 kill 失败等异常。
 const LOG_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+/// SSE 流式通道单次背压等待上限：防止客户端申请 stream 后从不连接 `/api/exec/stream`
+/// 导致有界通道满后永久阻塞，进而锁死容器清理与并发信号量。
+const STREAM_SEND_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// 取 `wait_container` 退出码（bollard 将非零退出码包在 `DockerContainerWaitError` 中）。
 fn wait_exit_code(item: Result<ContainerWaitResponse, bollard::errors::Error>) -> Option<i64> {
@@ -93,10 +96,20 @@ pub fn build_host_config(
     tmpfs.insert("/tmp".to_string(), "size=64m,mode=1777,exec".to_string());
     tmpfs.insert("/run".to_string(), "size=16m,mode=1777".to_string());
 
-    let memory = (limits.memory_mb * 1024 * 1024) as i64;
+    let memory_mb = limits.memory_mb.clamp(16, 65_536);
+    let memory = memory_mb
+        .checked_mul(1024 * 1024)
+        .and_then(|bytes| i64::try_from(bytes).ok())
+        .unwrap_or(65_536 * 1024 * 1024);
+    let cpu_cores = if limits.cpu_cores.is_finite() {
+        limits.cpu_cores.clamp(0.01, 64.0)
+    } else {
+        1.0
+    };
+    let cpu_quota = ((cpu_cores * 100_000.0).round() as i64).max(1_000);
 
     HostConfig {
-        cpu_quota: Some((limits.cpu_cores * 100_000.0) as i64),
+        cpu_quota: Some(cpu_quota),
         cpu_period: Some(100_000),
         memory: Some(memory),
         memory_swap: Some(memory), // = memory, disable swap
@@ -236,7 +249,7 @@ async fn append_log_chunk(
                 } else {
                     OutputChunk::Stderr(text)
                 };
-                if tx.send(out).await.is_err() {
+                if !matches!(timeout(STREAM_SEND_TIMEOUT, tx.send(out)).await, Ok(Ok(()))) {
                     *client_disconnected = true;
                 }
             }
@@ -388,11 +401,13 @@ async fn run_in_container_core(
         .await?;
     let tx_ref = stream_tx.as_ref();
     if let Some(tx) = tx_ref {
-        let _ = tx.send(OutputChunk::Stage("running")).await;
+        let _ = tx.try_send(OutputChunk::Stage("running"));
     }
 
     // 容器开始执行的时刻，用于计算 duration_ms（start_container 返回即视为起点）。
     let start_time = std::time::Instant::now();
+    // 整个执行共享唯一截止时刻，避免日志流先结束后再完整重计一次 timeout_secs。
+    let deadline = Instant::now() + Duration::from_secs(limits.timeout_secs);
 
     // 写入源码到 stdin 后关闭 writer。
     use tokio::io::AsyncWriteExt;
@@ -422,7 +437,7 @@ async fn run_in_container_core(
         wait_res = async {
             let mut wait_stream =
                 docker.wait_container(&container_id, None::<WaitContainerOptions>);
-            timeout(Duration::from_secs(limits.timeout_secs), wait_stream.next()).await
+            timeout_at(deadline, wait_stream.next()).await
         } => {
             let (status, did_timeout) = match wait_res {
                 Ok(item) => {
@@ -463,7 +478,7 @@ async fn run_in_container_core(
             &mut client_disconnected,
         ) => {
             let mut wait_stream = docker.wait_container(&container_id, None::<WaitContainerOptions>);
-            match timeout(Duration::from_secs(limits.timeout_secs), wait_stream.next()).await {
+            match timeout_at(deadline, wait_stream.next()).await {
                 Ok(item) => (item.and_then(wait_exit_code), false),
                 Err(_) => {
                     let _ = docker.kill_container(&container_id, None).await;
@@ -487,19 +502,21 @@ async fn run_in_container_core(
         .and_then(|info| info.state.and_then(|s| s.oom_killed))
         .unwrap_or(false);
 
-    // 推送终态 chunk（仅流式模式且客户端未断开；Err/超时由调用方补推，保证唯一 Done）。
+    // 推送终态 chunk（仅流式模式且客户端未断开；有界等待防未读通道死锁）。
     if let Some(tx) = tx_ref {
         if !client_disconnected {
             let duration_ms = start_time.elapsed().as_millis() as u64;
-            let _ = tx
-                .send(OutputChunk::Done {
+            let _ = timeout(
+                STREAM_SEND_TIMEOUT,
+                tx.send(OutputChunk::Done {
                     exit_code,
                     oom_killed,
                     timed_out: false,
                     duration_ms,
                     error: None,
-                })
-                .await;
+                }),
+            )
+            .await;
         }
     }
 
@@ -581,6 +598,25 @@ mod tests {
             build_host_config(&net, None).network_mode.as_deref(),
             Some("bridge")
         );
+
+        // 极端/异常资源限制不得发生整数回绕或退化为 0（Docker 语义为不限制）。
+        let extreme_zero = ResourceLimits {
+            cpu_cores: 0.0,
+            memory_mb: 0,
+            ..base_limits()
+        };
+        let cfg_zero = build_host_config(&extreme_zero, None);
+        assert!(cfg_zero.memory.unwrap() >= 16 * 1024 * 1024);
+        assert!(cfg_zero.cpu_quota.unwrap() >= 1_000);
+
+        let extreme_huge = ResourceLimits {
+            cpu_cores: f64::NAN,
+            memory_mb: u64::MAX,
+            ..base_limits()
+        };
+        let cfg_huge = build_host_config(&extreme_huge, None);
+        assert!(cfg_huge.memory.unwrap() > 0);
+        assert!(cfg_huge.cpu_quota.unwrap() >= 1_000);
     }
 
     /// 探测本地 Docker daemon 与镜像是否就绪；缺失时返回 None 供集成测试显式跳过。

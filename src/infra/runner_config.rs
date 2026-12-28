@@ -3,12 +3,25 @@ use std::env;
 use std::sync::LazyLock;
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
 pub struct ResourceLimits {
     pub cpu_cores: f64,
     pub memory_mb: u64,
     pub timeout_secs: u64,
     pub output_bytes: u64,
     pub allow_network: bool,
+}
+
+impl Default for ResourceLimits {
+    fn default() -> Self {
+        Self {
+            cpu_cores: 1.0,
+            memory_mb: 256,
+            timeout_secs: 5,
+            output_bytes: 1_048_576,
+            allow_network: false,
+        }
+    }
 }
 
 pub struct RunnerConfig {
@@ -41,10 +54,10 @@ pub static RUNNER_CONFIG: LazyLock<RunnerConfig> = LazyLock::new(|| {
         task_ttl_secs: cfg.task_ttl_secs as u64,
         docker_socket_path: env::var("DOCKER_SOCKET_PATH")
             .unwrap_or_else(|_| "/var/run/docker.sock".to_string()),
-        // languages 是逗号分隔字符串，拆成 Vec<String>。
+        // languages 是逗号分隔字符串，按别名归一化为 canonical key（如 js→node）。
         languages: cfg.languages.map(|s| {
             s.split(',')
-                .map(|t| t.trim().to_lowercase())
+                .map(crate::api::code_runner::languages::normalize_lang)
                 .filter(|t| !t.is_empty())
                 .collect()
         }),
@@ -108,6 +121,15 @@ mod tests {
         assert!(clamped.timeout_secs <= 30);
         assert!(clamped.output_bytes <= 1048576);
         assert!(!clamped.allow_network);
+    }
+
+    #[test]
+    fn resource_limits_deserializes_partial_json_with_defaults() {
+        let parsed: ResourceLimits = serde_json::from_str(r#"{"timeout_secs":10}"#).unwrap();
+        assert_eq!(parsed.timeout_secs, 10);
+        assert_eq!(parsed.memory_mb, 256);
+        assert_eq!(parsed.cpu_cores, 1.0);
+        assert!(!parsed.allow_network);
     }
 
     #[test]

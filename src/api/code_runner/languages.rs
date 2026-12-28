@@ -79,16 +79,14 @@ pub static LANGUAGES: LazyLock<HashMap<String, LanguageDef>> = LazyLock::new(|| 
         },
     );
 
-    // 编译型语言：go run 是单条命令（内部编译 + 运行），可直接作为 run_cmd。
-    // 只读根文件系统下 $HOME/.cache 不可写。GOCACHE 指向共享卷 /go-cache
-    // （cache_volume 由 docker.rs 挂载，跨运行持久化 + 镜像构建期预热，见
-    // docker/runner-go/Dockerfile）；GOTMPDIR/GOPATH 仍指向 /tmp tmpfs。
-    // Go ≥1.20 不分发预编译 stdlib，无缓存时每次冷编译，timeout 提到 10s。
+    // 编译型语言：go run 是单条命令（内部编译 + 运行），使用容器私有 tmpfs
+    // `/tmp/go-cache` 作为 GOCACHE，杜绝跨次运行的共享可写缓存卷投毒与磁盘耗尽。
+    // Go ≥1.20 不分发预编译 stdlib，无跨次缓存时每次在容器内编译，timeout 保持 10s。
     m.insert(
         "go".to_string(),
         LanguageDef {
             image: "yggdrasil-runner-go:latest".to_string(),
-            run_cmd: "go run /code/main.go".to_string(),
+            run_cmd: "env GOCACHE=/tmp/go-cache go run /code/main.go".to_string(),
             extension: "go".to_string(),
             default_limits: ResourceLimits {
                 cpu_cores: 1.0,
@@ -98,10 +96,7 @@ pub static LANGUAGES: LazyLock<HashMap<String, LanguageDef>> = LazyLock::new(|| 
                 allow_network: false,
             },
             allow_network: false,
-            cache_volume: Some(CacheVolume {
-                name: "yggdrasil-gocache".to_string(),
-                mount_path: "/go-cache".to_string(),
-            }),
+            cache_volume: None,
         },
     );
 
@@ -193,30 +188,77 @@ pub fn is_supported_lang(lang: &str) -> bool {
             .is_none_or(|list| list.iter().any(|l| l == &canonical))
 }
 
+/// 解析部分覆盖 JSON，并以目标语言默认限制补齐未提供的字段。
+fn parse_partial_limits(lang: &str, json: &str) -> Option<ResourceLimits> {
+    #[derive(serde::Deserialize)]
+    struct PartialLimits {
+        cpu_cores: Option<f64>,
+        memory_mb: Option<u64>,
+        timeout_secs: Option<u64>,
+        output_bytes: Option<u64>,
+        allow_network: Option<bool>,
+    }
+
+    let partial: PartialLimits = serde_json::from_str(json).ok()?;
+    let mut base = LANGUAGES
+        .get(lang)
+        .map(|def| def.default_limits.clone())
+        .unwrap_or_default();
+    if let Some(v) = partial.cpu_cores {
+        base.cpu_cores = v;
+    }
+    if let Some(v) = partial.memory_mb {
+        base.memory_mb = v;
+    }
+    if let Some(v) = partial.timeout_secs {
+        base.timeout_secs = v;
+    }
+    if let Some(v) = partial.output_bytes {
+        base.output_bytes = v;
+    }
+    if let Some(v) = partial.allow_network {
+        base.allow_network = v;
+    }
+    Some(base)
+}
+
 /// 解析围栏代码块的 info string。
 ///
 /// 格式：`<lang> [runnable|run] [ {<ResourceLimits JSON>} ]`
 ///
 /// 返回 `(lang, runnable, overrides)`。`lang` 已经过 [`normalize_lang`] 归一化
 /// （`js`→`node`、`ts`→`bun` 等），下游 markdown 渲染 / ExecRequest.language /
-/// `LANGUAGES.get` 都拿到 canonical key。未知 token 静默忽略；JSON 解析失败时
-/// overrides 为 None。
+/// `LANGUAGES.get` 都拿到 canonical key。支持 JSON 内含空白及部分字段覆盖；
+/// 未知 token 静默忽略；JSON 解析失败时 overrides 为 None。
 pub fn parse_fence_info(info: &str) -> (String, bool, Option<ResourceLimits>) {
-    let tokens: Vec<&str> = info.split_whitespace().collect();
-    if tokens.is_empty() {
-        return ("".to_string(), false, None);
+    let trimmed = info.trim();
+    if trimmed.is_empty() {
+        return (String::new(), false, None);
     }
-    let lang = normalize_lang(tokens[0]);
+    let (raw_lang, rest) = match trimmed.find(char::is_whitespace) {
+        Some(idx) => (&trimmed[..idx], trimmed[idx..].trim()),
+        None => (trimmed, ""),
+    };
+    let lang = normalize_lang(raw_lang);
     let mut runnable = false;
     let mut overrides = None;
 
-    if tokens.len() > 1 {
-        for &tok in &tokens[1..] {
-            if tok == "runnable" || tok == "run" {
-                runnable = true;
-            } else if tok.starts_with('{') {
-                if let Ok(limits) = serde_json::from_str::<ResourceLimits>(tok) {
-                    overrides = Some(limits);
+    let (before_json, json_and_after) = match rest.find('{') {
+        Some(idx) => (&rest[..idx], Some(&rest[idx..])),
+        None => (rest, None),
+    };
+    for tok in before_json.split_whitespace() {
+        if tok == "runnable" || tok == "run" {
+            runnable = true;
+        }
+    }
+    if let Some(tail) = json_and_after {
+        if let Some(end_rel) = tail.rfind('}') {
+            let json_slice = &tail[..=end_rel];
+            overrides = parse_partial_limits(&lang, json_slice);
+            for tok in tail[end_rel + 1..].split_whitespace() {
+                if tok == "runnable" || tok == "run" {
+                    runnable = true;
                 }
             }
         }
@@ -255,6 +297,25 @@ mod tests {
         assert_eq!(limits.timeout_secs, 10);
         assert_eq!(limits.memory_mb, 512);
         assert!(limits.allow_network);
+
+        // 支持含空白的部分 JSON 覆盖，并保留目标语言的默认限制（如 rust 默认 512MB）。
+        let (lang, runnable, partial) = parse_fence_info(r#"rust runnable { "timeout_secs": 20 }"#);
+        assert_eq!(lang, "rust");
+        assert!(runnable);
+        let partial = partial.expect("带空格的部分 JSON 覆盖应解析成功");
+        assert_eq!(partial.timeout_secs, 20);
+        assert_eq!(partial.memory_mb, 512);
+    }
+
+    #[test]
+    fn go_runner_does_not_mount_shared_writable_cache_volume() {
+        let go = LANGUAGES.get("go").expect("go must be registered");
+        assert!(go.cache_volume.is_none(), "Go 运行器不得挂载共享可写缓存卷");
+        assert!(
+            go.run_cmd.contains("GOCACHE=/tmp/go-cache"),
+            "Go 运行器应使用容器私有 tmpfs 缓存: {}",
+            go.run_cmd
+        );
     }
 
     #[test]

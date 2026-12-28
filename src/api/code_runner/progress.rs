@@ -58,16 +58,16 @@ pub fn update_task_result(id: &str, status: ExecStatus, result: ExecResult) {
     }
 }
 
-/// 回收超过 `RUNNER_CONFIG.task_ttl_secs` 的历史任务。
+/// 回收超过 `RUNNER_CONFIG.task_ttl_secs` 的已结束历史任务。
 ///
-/// 同时清理 EXEC_TASKS（轮询兜底）与 EXEC_STREAMS（SSE 流式）里的过期条目，
-/// 避免 receiver 泄漏（前端连了 start_exec_stream 但从不连 SSE 的情况）。
+/// 仅回收终态任务，绝不驱逐仍在排队或运行中的 `EXEC_TASKS` 条目；
+/// `EXEC_STREAMS` 仍按创建 TTL 回收，避免前端申请 stream 但从不连接 SSE 造成 receiver 泄漏。
 pub fn gc_old_tasks() {
     let ttl_secs = RUNNER_CONFIG.task_ttl_secs as i64;
     let now = Utc::now();
     EXEC_TASKS.retain(|_, task| {
-        let age = now - task.created_at;
-        age < Duration::seconds(ttl_secs)
+        matches!(task.status, ExecStatus::Queued | ExecStatus::Running)
+            || (now - task.created_at) < Duration::seconds(ttl_secs)
     });
     EXEC_STREAMS.retain(|_, entry| {
         let age = now - entry.created_at;
@@ -91,6 +91,15 @@ mod tests {
         assert_eq!(
             EXEC_TASKS.get(&task_id).unwrap().status,
             ExecStatus::Running
+        );
+        // 运行中的任务即使超过 TTL 也不应被 GC 驱逐。
+        if let Some(mut task) = EXEC_TASKS.get_mut(&task_id) {
+            task.created_at = Utc::now() - Duration::seconds(1000);
+        }
+        gc_old_tasks();
+        assert!(
+            EXEC_TASKS.contains_key(&task_id),
+            "运行中任务不应被 GC 驱逐"
         );
 
         let res = ExecResult {

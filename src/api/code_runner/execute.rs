@@ -188,18 +188,20 @@ pub(crate) async fn execute_once(
             let (status, stderr_msg) = classify_runner_error(&e, &lang_def.image);
 
             // 流式路径：run_in_container_stream 返回 Err 时（执行超时、镜像缺失、
-            // daemon 不可达等）从不推 Done chunk，这里补推唯一一个带 error 的 Done，
-            // 否则 SSE 流静默关闭，前端只能显示笼统的「连接异常」。
+            // daemon 不可达等）从不推 Done chunk，这里补推唯一一个带 error 的 Done。
+            // 使用有界等待，避免客户端从未连接 SSE 消费通道满时永久卡住后台任务。
             if let Some(tx) = &stream_tx {
-                let _ = tx
-                    .send(OutputChunk::Done {
+                let _ = tokio::time::timeout(
+                    Duration::from_secs(1),
+                    tx.send(OutputChunk::Done {
                         exit_code: None,
                         oom_killed: false,
                         timed_out: status == ExecStatus::Timeout,
                         duration_ms,
                         error: Some(stderr_msg.clone()),
-                    })
-                    .await;
+                    }),
+                )
+                .await;
             }
 
             ExecResult {
