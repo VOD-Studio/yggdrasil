@@ -5,8 +5,8 @@
 
 
 {% block head %}
-{# expect 在起始标签处就可能解除阻塞。以紧随页头的抽屉为界，分块到达时也能捕获完整页头。 #}
-<link rel="expect" href="#mobile-nav-menu" blocking="render">
+{# expect 在起始标签处就可能解除阻塞。以紧随页脚的模板占位为界，分块到达时确保页头、正文与页脚均已入树，避免转场首帧捕获空白正文。 #}
+<link rel="expect" href="#site-search-palette" blocking="render">
 <style>{{ shell.theme_style|safe }}</style>
 {% block share_meta %}
 <meta name="description" content="{{ shell.share.description }}">

@@ -92,4 +92,66 @@ describe('page entry snapshot handling', () => {
     reveal(nativeTransition());
     expect(mark).toHaveBeenCalledOnce();
   });
+
+  it('仅在存在滚动位移时给正文挂裁剪标记，转场结束后清理', async () => {
+    doc.body.innerHTML =
+      '<div data-vt-route="/archives"><header data-vt-shell="frontend-header"></header><main></main></div>';
+    const main = doc.querySelector<HTMLElement>('main')!;
+    let scrollY = 0;
+    Object.defineProperty(win, 'scrollY', { configurable: true, get: () => scrollY });
+    Object.defineProperty(win, 'navigation', {
+      configurable: true,
+      value: {
+        activation: {
+          from: { url: 'https://example.test/notes' },
+          entry: { url: 'https://example.test/archives' },
+        },
+      },
+    });
+    let resolveFinished!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
+    });
+    reveal({ ...nativeTransition(), finished });
+    expect(doc.documentElement.dataset.vtSection).toBe('forward');
+    expect(doc.documentElement.dataset.vtDocumentSection).toBe('incoming');
+    expect(main.hasAttribute('data-vt-clipped')).toBe(false);
+    expect(main.style.getPropertyValue('--vt-section-scroll')).toBe('');
+
+    scrollY = 240;
+    win.dispatchEvent(new Event('scroll'));
+    expect(main.hasAttribute('data-vt-clipped')).toBe(true);
+    expect(main.style.getPropertyValue('--vt-section-scroll')).toBe('240px');
+
+    resolveFinished();
+    await finished;
+    expect(main.hasAttribute('data-vt-clipped')).toBe(false);
+    expect(main.style.getPropertyValue('--vt-section-scroll')).toBe('');
+    expect(doc.documentElement.hasAttribute('data-vt-section')).toBe(false);
+  });
+
+  it('转场期间按下同源导航链接会先结束当前入站转场，避免与下一次 pageswap 冲突', () => {
+    doc.body.innerHTML =
+      '<div data-vt-route="/notes"><a id="nav" href="/archives">归档</a><a id="ext" href="/feed.xml" target="_blank">RSS</a><a id="hash" href="#top">顶部</a></div>';
+    let resolveFinished!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      resolveFinished = resolve;
+    });
+    const transition = { ...nativeTransition(), finished };
+    reveal(transition);
+
+    const dispatchDown = (el: Element, init: MouseEventInit = { button: 0 }) => {
+      const event = new MouseEvent('pointerdown', { bubbles: true, ...init });
+      el.dispatchEvent(event);
+    };
+    dispatchDown(doc.getElementById('ext')!);
+    dispatchDown(doc.getElementById('hash')!);
+    dispatchDown(doc.getElementById('nav')!, { button: 2 });
+    dispatchDown(doc.getElementById('nav')!, { button: 0, metaKey: true });
+    expect(transition.skipTransition).not.toHaveBeenCalled();
+
+    dispatchDown(doc.getElementById('nav')!);
+    expect(transition.skipTransition).toHaveBeenCalledOnce();
+    resolveFinished();
+  });
 });

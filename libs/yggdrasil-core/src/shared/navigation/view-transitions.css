@@ -14,16 +14,31 @@ html:not(.is-theme-transitioning)::view-transition-new(root) {
   mix-blend-mode: normal;
 }
 
-/* 普通前台导航单独捕获正文，页头保持可点击，允许中途切换栏目或主题。
-   栏目之间按方向（forward/backward）横向滑动，其余（fade）原地淡入淡出。 */
+/* 普通前台导航在出站捕获期保留 root 快照承载底色、页头和页脚，避免 view-transition-name: none
+   在旧文档捕获期把导航与正文挖空闪烁；入站文档取消 root 快照并隐藏旧 root、穿透点击，
+   页头保持实时可点击，允许中途切换栏目或主题。栏目之间按方向横向滑动，其余原地淡入淡出。 */
 html[data-vt-section] {
   --vt-section-offset: 16px;
+}
+
+html[data-vt-document-section='incoming']:not(.is-theme-transitioning) {
   view-transition-name: none;
 }
 
-/* 同名快照会共用新页面的坐标。分组保留各自的滚动位置和栏宽，捕获前让出吸顶页头。 */
+html[data-vt-section]:not(.is-theme-transitioning)::view-transition-group(root) {
+  animation: none;
+}
+
+html[data-vt-section]:not(.is-theme-transitioning)::view-transition-old(root) {
+  display: none;
+}
+
+/* 同名快照会共用新页面的坐标。分组保留各自的滚动位置和栏宽，滚动后捕获前让出吸顶页头。 */
 html[data-vt-section] main:not(main main) {
   view-transition-name: vt-section-content;
+}
+
+html[data-vt-section] main[data-vt-clipped]:not(main main) {
   clip-path: inset(var(--vt-section-scroll, 0px) -100vw -100vh);
 }
 
@@ -57,7 +72,7 @@ html[data-vt-section] [data-vt-shell='frontend-header'] a {
 
 html[data-vt-document-section]::view-transition-group(.vt-section-nav) {
   animation: none;
-  z-index: 1;
+  z-index: 2;
 }
 
 html[data-vt-document-section]::view-transition-old(.vt-section-nav) {
@@ -70,6 +85,7 @@ html[data-vt-document-section]::view-transition-new(.vt-section-nav) {
 }
 
 html[data-vt-document-section]::view-transition-group(vt-section-pill) {
+  z-index: 1;
   animation-duration: var(--spring-snappy-duration);
   animation-timing-function: var(--ease-spring-snappy);
 }

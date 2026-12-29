@@ -22,17 +22,24 @@
     path === '/search' ||
     /^\/(?:tags\/[^/]+|page\/[+-]?\d+)$/.test(path);
   const isPost = (path) => /^\/post\/[^/]+$/.test(path);
-  // main 从页头下沿开始，滚出多少就裁掉多少。新快照在转场期间仍会跟随滚动。
+  // main 从页头下沿开始，滚出多少就裁掉多少；未滚动时不加 clip-path，避免额外遮罩层。
   const clipSection = (incoming) => {
     const main = document.querySelector('main');
     if (!main) return;
     const update = () => {
-      main.style.setProperty('--vt-section-scroll', `${window.scrollY}px`);
+      if (window.scrollY > 0) {
+        main.dataset.vtClipped = '';
+        main.style.setProperty('--vt-section-scroll', `${window.scrollY}px`);
+      } else {
+        delete main.dataset.vtClipped;
+        main.style.removeProperty('--vt-section-scroll');
+      }
     };
     update();
     if (incoming) window.addEventListener('scroll', update);
     return () => {
       if (incoming) window.removeEventListener('scroll', update);
+      delete main.dataset.vtClipped;
       main.style.removeProperty('--vt-section-scroll');
     };
   };
@@ -103,6 +110,56 @@
     clearTransition = clear;
     void transition.finished.then(clear, clear);
   };
+  let activeTransition;
+  const trackIncoming = (transition) => {
+    activeTransition = transition;
+    const done = () => {
+      if (activeTransition === transition) activeTransition = undefined;
+    };
+    void transition.finished.then(done, done);
+  };
+  const skipForLink = (target) => {
+    if (!activeTransition || typeof target?.closest !== 'function') return;
+    const link = target.closest('a[href]');
+    if (!link || link.target === '_blank' || link.hasAttribute('download')) return;
+    const href = link.getAttribute('href');
+    if (!href || href.startsWith('#')) return;
+    try {
+      activeTransition.skipTransition();
+    } catch {
+      // 已结束的原生转场不影响后续导航。
+    }
+  };
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (
+        event.button === 0 &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey
+      ) {
+        skipForLink(event.target);
+      }
+    },
+    true,
+  );
+  document.addEventListener(
+    'keydown',
+    (event) => {
+      if (
+        event.key === 'Enter' &&
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.shiftKey &&
+        !event.altKey
+      ) {
+        skipForLink(event.target);
+      }
+    },
+    true,
+  );
   window.addEventListener('pageswap', (event) => {
     observeTransition(event);
     applyTransition(event.viewTransition, event.activation, false);
@@ -111,6 +168,7 @@
     observeTransition(event);
     if (!event.viewTransition || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)
       return;
+    trackIncoming(event.viewTransition);
     const wrapper = document.querySelector('[data-vt-route]') ?? document.documentElement;
     wrapper.setAttribute('data-vt-enter-handled', 'true');
     applyTransition(event.viewTransition, window.navigation?.activation, true);

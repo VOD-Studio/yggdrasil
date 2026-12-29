@@ -106,6 +106,7 @@ declare global {
   var __vtDocumentSection: {
     from: string;
     to: string;
+    rootCaptured: boolean;
     pillAnimating: boolean;
     labelsAbovePill: boolean;
     linksClickable: boolean;
@@ -195,12 +196,15 @@ async function instrument(page: Page, { unsupported = false }: InstrumentOptions
           () => {
             const root = document.documentElement;
             if (root.hasAttribute('data-vt-document-section')) {
+              const rootGroup = getComputedStyle(root, '::view-transition-group(root)');
+              const rootOld = getComputedStyle(root, '::view-transition-old(root)');
               const pill = getComputedStyle(root, '::view-transition-group(vt-section-pill)');
               const labels = [...document.querySelectorAll('.site-nav .nav-label')];
               const links = [...document.querySelectorAll('.site-nav a')];
               window.__vtDocumentSection = {
                 from,
                 to,
+                rootCaptured: parseFloat(rootGroup.width) > 0 && rootOld.display === 'none',
                 pillAnimating: parseFloat(pill.width) > 0 && parseFloat(pill.animationDuration) > 0,
                 labelsAbovePill:
                   labels.length === links.length &&
@@ -615,6 +619,7 @@ async function runPublic(state: BrowserState) {
       assert.deepEqual(await page.evaluate(() => __vtDocumentSection), {
         from,
         to,
+        rootCaptured: true,
         pillAnimating: true,
         labelsAbovePill: true,
         linksClickable: true,

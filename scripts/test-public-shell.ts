@@ -520,10 +520,17 @@ try {
           const root = document.documentElement;
           root.dataset.observedSection = root.dataset.vtSection ?? '';
         });
-        if (location.pathname !== '/about/components') return;
-        // 转场结束后只剩新文档，必须在首帧读取淡出正文的实际位置。
         void event.viewTransition?.ready.then(() => {
           const root = document.documentElement;
+          if (root.hasAttribute('data-vt-document-section')) {
+            const rootGroup = getComputedStyle(root, '::view-transition-group(root)');
+            const rootOld = getComputedStyle(root, '::view-transition-old(root)');
+            performance.mark('section-root', {
+              detail: { width: parseFloat(rootGroup.width), oldDisplay: rootOld.display },
+            });
+          }
+          if (location.pathname !== '/about/components') return;
+          // 转场结束后只剩新文档，必须在首帧读取淡出正文的实际位置。
           const group = getComputedStyle(root, '::view-transition-group(vt-section-previous)');
           const old = getComputedStyle(root, '::view-transition-old(vt-section-previous)');
           const matrix = new DOMMatrixReadOnly(group.transform);
@@ -539,6 +546,16 @@ try {
       await page.reload();
       await waitForDocumentNavigation(page, `${base}/`);
       await checkThemeHandoff(page);
+      const expectAfterFooter = await page.evaluate(() => {
+        const link = document.head.querySelector<HTMLLinkElement>('link[rel="expect"][blocking="render"]');
+        const id = link?.getAttribute('href')?.replace(/^#/, '');
+        const target = id ? document.getElementById(id) : null;
+        const footer = document.querySelector('footer');
+        return Boolean(
+          target && footer && (footer.compareDocumentPosition(target) & Node.DOCUMENT_POSITION_FOLLOWING),
+        );
+      });
+      assert(expectAfterFooter, 'render-blocking expect 目标必须位于正文与页脚之后');
     }
     await page.locator('.site-nav a[href="/about"]').click();
     await page.waitForURL(`${base}/about`);
@@ -546,6 +563,13 @@ try {
     if (native) {
       await page.locator('html[data-observed-section="forward"]').waitFor({ state: 'attached' });
       await page.locator('html[data-vt-document-section]').waitFor({ state: 'detached' });
+      const sectionRoot = await page.evaluate(
+        () => (performance.getEntriesByName('section-root')[0] as PerformanceMark)?.detail,
+      );
+      assert(
+        sectionRoot && sectionRoot.width > 0 && sectionRoot.oldDisplay === 'none',
+        '栏目转场应保留 root 快照承载底色与页头',
+      );
       await checkThemeHandoff(page);
     }
     const gallery = page.getByRole('link', { name: '组件图鉴', exact: false });
