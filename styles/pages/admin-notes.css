@@ -277,8 +277,19 @@ a.admin-notes-row:focus-visible .admin-notes-edit {
 }
 
 @media (max-width: 767px) {
+  .admin-notes-toolbar .admin-toolbar-filters {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .admin-notes-toolbar .admin-filter-search {
+    grid-column: 1 / -1;
+    min-width: 0;
     width: 100%;
+  }
+
+  .admin-notes-toolbar .listbox {
+    max-width: 100%;
   }
 
   .admin-notes-select-page > span {

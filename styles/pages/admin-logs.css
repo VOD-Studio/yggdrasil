@@ -349,6 +349,18 @@
     padding: 0.5rem 1rem 1rem;
   }
 
+  .logs-levels {
+    flex-wrap: wrap;
+  }
+
+  .logs-filters .form-select {
+    width: 100%;
+  }
+
+  .logs-search {
+    min-width: 0;
+  }
+
   .logs-follow {
     margin-left: 0;
   }

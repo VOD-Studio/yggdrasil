@@ -652,6 +652,17 @@
     flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+    max-width: 100%;
+  }
+
+  /* 紧凑下拉按按钮的实际宽度参与折行，长选项在按钮内截断。 */
+  :is(.admin-toolbar-filters, .logs-filters) .form-select {
+    flex: none;
+    max-width: 100%;
+  }
+
+  :is(.admin-toolbar-filters, .logs-filters) .select-trigger {
+    width: 100%;
   }
 
   /* 带图标的搜索框：外层 label 用 .field 的外观，内层输入框无边框。 */

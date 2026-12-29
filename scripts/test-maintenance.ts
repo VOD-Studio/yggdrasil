@@ -24,6 +24,7 @@ const ROUTES = [
   '/about/writing',
   '/notes',
   '/admin/notes',
+  '/admin/logs',
   '/admin/notebooks',
   '/admin/system',
   '/admin/runner',
@@ -75,6 +76,7 @@ async function verifyAssetRebuild() {
 
 async function main() {
   await verifyAssetRebuild();
+  runPsqlSync('ygg_browser_test', "INSERT INTO notebooks(owner_id,title) VALUES(1,'读书笔记')");
   const browser = await launchBrowser();
   const report = {
     pages: [] as { name: string; route: string }[],
@@ -86,6 +88,7 @@ async function main() {
     {
       name: 'mobile-dark',
       viewport: { width: 390, height: 844 },
+      hasTouch: true,
       colorScheme: 'dark',
       reducedMotion: 'reduce',
     },
@@ -118,6 +121,27 @@ async function main() {
               fullPage: true,
             });
             report.pages.push({ name, route });
+            if (options.hasTouch && route === '/admin/notes') {
+              for (const label of ['按公开状态筛选', '按知识库收录筛选', '按笔记本筛选']) {
+                const button = page.getByRole('button', { name: label });
+                await button.tap();
+                const menu = page.getByRole('listbox', { name: label });
+                await menu.waitFor();
+                await page.keyboard.press('Escape');
+                await menu.waitFor({ state: 'hidden' });
+              }
+            }
+            if (options.hasTouch && route === '/admin/logs') {
+              const target = page.getByRole('button', { name: '按 target 筛选' });
+              await target.tap();
+              const menu = page.getByRole('listbox', { name: '按 target 筛选' });
+              await menu.getByRole('option', { name: /^yggdrasil::/ }).first().tap();
+              await menu.waitFor({ state: 'hidden' });
+              assert.match(await target.innerText(), /^yggdrasil::/);
+              assert.equal(await page.locator('.admin-scroll').evaluate((el) => el.scrollLeft), 0);
+              const nav = page.getByRole('button', { name: '打开后台导航' });
+              assert((await nav.boundingBox())!.x >= 0, '选择日志来源后导航按钮不应移出屏幕');
+            }
             if (route === '/admin/system') {
               const refresh = page.getByRole('button', { name: '自动刷新', exact: true });
               await refresh.click();
