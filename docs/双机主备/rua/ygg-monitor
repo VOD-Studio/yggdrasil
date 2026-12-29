@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""rua 的只读探针与工作站限权出口。容器仅能修改告警记录，不能修改备份。"""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import time
+
+
+ROOT = Path('/var/lib/ygg-observer')
+BACKUPS = ROOT / 'backups'
+STATE = ROOT / 'monitor/status.json'
+SSH_CONFIG = '/etc/yggdrasil/observer/ssh.conf'
+
+
+def latest():
+    return max((p for p in BACKUPS.glob('auto_*.cms') if re.fullmatch(r'auto_[A-Za-z0-9_-]+\.cms', p.name)
+                and not p.is_symlink() and p.is_file()), key=lambda p: p.stat().st_mtime, default=None)
+
+
+def request(args, timeout):
+    try:
+        result = subprocess.run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, check=True, timeout=timeout)
+        data = json.loads(result.stdout)
+        if isinstance(data, dict):
+            return data
+    except (subprocess.SubprocessError, OSError, ValueError) as error:
+        print(f'{args[0]} 探测失败：{error}', file=sys.stderr)
+    return {}
+
+
+def metrics(node):
+    return request(['ssh', '-nT', '-F', SSH_CONFIG, '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
+                    '-o', 'StrictHostKeyChecking=yes', '-o', 'UpdateHostKeys=no', f'ygg-monitor-{node}', 'metrics'], 40)
+
+
+def checks(now, public, xun, lxq, backup, disk):
+    result = {
+        'site': public.get('status') == 'ready' and public.get('db') == 'ok',
+        'backup': backup is not None and 0 <= now - backup <= 29 * 3600,
+        'disk-rua': disk < 85,
+    }
+    for name, node in (('xun', xun), ('lxq', lxq)):
+        result[name] = bool(node)
+        if node:
+            result[f'disk-{name}'] = node['disk'] < 85
+    if xun:
+        result['primary'] = xun['role'] == 'primary' and xun['db'] == 'writer'
+        result['wal'] = xun['wal'].isdigit() and int(xun['wal']) <= 1048576
+        result['sync'] = 0 <= now - xun['sync'] <= 180
+    if lxq:
+        result['replica'] = lxq['role'] == 'standby' and lxq['db'] == 'recovery'
+        result['streaming'] = lxq['wal'] == 'streaming'
+        for key in ('ssh', 'local', 'direct', 'edge'):
+            result[key] = lxq['probe'].get(key) is True
+    if xun and lxq:
+        result['image'] = bool(re.fullmatch('[0-9a-f]{64}', xun['image'])) and xun['image'] == lxq['image']
+        result['assets'] = xun['previous'] == lxq['previous']
+    return result
+
+
+def update(previous, now, results):
+    # 缺测不算恢复。每类保留最近一次发生和解除时间，离线期间恢复的故障也能补报。
+    events = previous.get('events', {})
+    pending = previous.get('pending', {})
+    for key, ok in results.items():
+        current = events.get(key)
+        if ok:
+            pending.pop(key, None)
+            if current and not current[1]:
+                current[1] = now
+        elif not current or current[1]:
+            # 发版时主站先上线，给热备留出镜像拉取时间；单次网络抖动不通知。
+            grace = 900 if key in ('image', 'assets') else 60
+            if now - pending.setdefault(key, now) >= grace:
+                events[key] = [pending.pop(key), 0]
+    return {'checked': now, 'checks': results, 'events': events, 'pending': pending}
+
+
+def check():
+    public = request(['curl', '-fsS', '--noproxy', '*', '--max-time', '10', 'https://rua.plus/readyz'], 12)
+    xun, lxq = metrics('xun'), metrics('lxq')
+    archive = latest()
+    backup = None
+    if archive and archive.stat().st_size and Path(f'{archive}.sha256').is_file():
+        backup = int(archive.stat().st_mtime)
+    disk = shutil.disk_usage(BACKUPS)
+    now = int(time.time())
+    results = checks(now, public, xun, lxq, backup, disk.used * 100 / disk.total)
+    previous = json.loads(STATE.read_text()) if STATE.exists() else {}
+    state = update(previous, now, results)
+    temporary = STATE.with_suffix('.tmp')
+    temporary.write_text(json.dumps(state))
+    temporary.replace(STATE)
+    failed = [name for name, ok in results.items() if not ok]
+    if failed:
+        print('异常指标：' + ', '.join(failed), file=sys.stderr)
+        return 1
+    print(f"站点就绪，主备版本一致，流复制正常，WAL 差距 {xun['wal']} 字节，文件同步距今 {now - xun['sync']} 秒")
+    return 0
+
+
+def export(command):
+    if command == 'status':
+        print(STATE.read_text())
+        return 0
+    if command != 'archive':
+        return 2
+    archive = latest()
+    if not archive:
+        return 1
+    checksum = Path(f'{archive}.sha256')
+    if checksum.is_symlink() or not checksum.is_file():
+        return 1
+    with tarfile.open(fileobj=sys.stdout.buffer, mode='w|', format=tarfile.USTAR_FORMAT) as output:
+        for path in (archive, checksum):
+            output.add(path, arcname=path.name, recursive=False)
+    return 0
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    if sys.argv[1:] == ['export']:
+        sys.exit(export(os.environ.get('SSH_ORIGINAL_COMMAND', '')))
+    if sys.argv[1:] == ['check']:
+        sys.exit(check())
+    sys.exit(2)

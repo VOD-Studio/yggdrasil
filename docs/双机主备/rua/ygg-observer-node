@@ -3,7 +3,8 @@
 set -euo pipefail
 
 cd /root/docker/yggdrasil
-[[ -z ${SSH_ORIGINAL_COMMAND:-} ]] || exit 2
+request=${SSH_ORIGINAL_COMMAND:-}
+[[ -z $request || ( ${1:-} == status && $request == metrics ) ]] || exit 2
 
 latest_backup() {
   local name
@@ -40,7 +41,31 @@ SQL
     if [[ -r /run/ygg-standby-sync.success ]]; then
       sync_time=$(cat /run/ygg-standby-sync.success)
     fi
-    printf '%s\n%s\n%s\n' "$role" "$pg_state" "$sync_time"
+    if [[ -z $request ]]; then
+      printf '%s\n%s\n%s\n' "$role" "$pg_state" "$sync_time"
+      exit 0
+    fi
+
+    # 只允许限权监控密钥查询固定指标，不接收路径、命令或查询参数。
+    probe=null
+    if [[ $pg == yggdrasil-pgstandby ]]; then
+      probe=$(/usr/local/sbin/ygg-ha-controller probe)
+    fi
+    if [[ $role == primary ]]; then
+      image=$(podman inspect --format '{{if .State.Running}}{{.Image}}{{end}}' yggdrasil-app)
+    else
+      image=$(podman image inspect --format '{{.Id}}' localhost/yggdrasil:latest)
+    fi
+    used=$(df --output=pcent /root/docker/yggdrasil /var/lib/containers/storage/volumes |
+      awk 'NR>1 && $1+0>max {max=$1+0} END {print max+0}')
+    previous=''
+    if [[ -f previous-public/current/release-manifest.json ]]; then
+      previous=$(sha256sum previous-public/current/release-manifest.json | cut -d' ' -f1)
+    fi
+    jq -cn --arg role "$role" --arg db "${pg_state%%$'\n'*}" --arg wal "${pg_state#*$'\n'}" \
+      --arg sync "$sync_time" --arg image "${image#sha256:}" --arg previous "$previous" \
+      --argjson disk "$used" --argjson probe "$probe" \
+      '{role:$role,db:$db,wal:$wal,sync:($sync|tonumber),image:$image,previous:$previous,disk:$disk,probe:$probe}'
     ;;
   backup)
     cd "$(podman volume inspect --format '{{.Mountpoint}}' yggdrasil_backups_data)"

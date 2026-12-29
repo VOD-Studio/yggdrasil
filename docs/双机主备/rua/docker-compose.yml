@@ -18,6 +18,7 @@ services:
       - /etc/yggdrasil/observer/known_hosts:/etc/yggdrasil/observer/known_hosts:ro,z
       - /etc/yggdrasil/observer/monitor.key:/etc/yggdrasil/observer/monitor.key:ro,z
       - /var/lib/ygg-observer/backups:/var/lib/ygg-observer/backups:ro,z
+      - /var/lib/ygg-observer/monitor:/var/lib/ygg-observer/monitor:rw,z
     healthcheck:
       test: [CMD, /usr/local/bin/ygg-observer, healthy, '180']
       interval: 30s

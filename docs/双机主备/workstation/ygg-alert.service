@@ -1,0 +1,9 @@
+[Unit]
+Description=拉取 Yggdrasil 主备和异地备份告警
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ygg-alert
+TimeoutStartSec=45s
+UMask=0077

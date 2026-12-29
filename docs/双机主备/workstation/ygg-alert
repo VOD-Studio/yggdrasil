@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+"""用只读密钥拉取告警；桌面通知成功后才记为已读。"""
+
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+
+ROOT = Path.home() / '.local/share/ygg-ha/observer'
+STATE = ROOT / 'alerts.json'
+LABELS = {
+    'site': 'rua 检测到公网或数据库未就绪',
+    'xun': 'rua 无法获取 xun 状态', 'lxq': 'rua 无法获取 lxq 状态',
+    'primary': 'xun 不再是可写主库', 'replica': 'lxq 不再是只读热备，请检查旧主隔离',
+    'wal': 'WAL 复制不可用或差距超过 1 MiB', 'streaming': '热备流复制中断或停滞',
+    'sync': '文件同步超过 3 分钟未成功或时钟异常', 'backup': '异地加密备份缺失或超过 29 小时',
+    'image': '主备应用镜像不一致超过 15 分钟', 'assets': '主备上版资源不一致超过 15 分钟',
+    'ssh': 'lxq 无法取得 xun 的认证状态', 'local': 'xun 本机就绪探测失败',
+    'direct': 'lxq 直连 xun 源站失败', 'edge': 'lxq 经 EdgeOne 访问失败',
+    **{f'disk-{name}': f'{name} 磁盘使用率达到 85%' for name in ('xun', 'lxq', 'rua')},
+}
+
+
+def fetch():
+    try:
+        result = subprocess.run(['ssh', '-nT', '-F', str(ROOT / 'ssh.conf'), 'rua-observer', 'status'],
+                                capture_output=True, timeout=25, check=True)
+        report = json.loads(result.stdout)
+        if isinstance(report, dict) and type(report.get('checked')) is int and isinstance(report.get('events'), dict):
+            return report
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
+        print(f'读取监控失败：{error}', file=sys.stderr)
+    return None
+
+
+def changes(now, report, previous):
+    messages = []
+    seen = previous.get('events', {})
+    failures = 0 if report else min(3, previous.get('failures', 0) + 1)
+    problem = previous.get('problem')
+    if report:
+        problem = None if 0 <= now - report['checked'] <= 240 else 'rua 监控超过 4 分钟未更新或时钟异常'
+        for key, times in report['events'].items():
+            if key not in LABELS or seen.get(key) == times:
+                continue
+            since, end = times
+            start = datetime.fromtimestamp(since).strftime('%m-%d %H:%M')
+            if end:
+                text = f'已恢复 {start} 至 {datetime.fromtimestamp(end):%m-%d %H:%M}'
+            else:
+                text = f'告警 {start} 起'
+            messages.append(f'{text}：{LABELS[key]}')
+            seen[key] = times
+    elif failures == 3:
+        problem = '连续三次无法读取 rua 监控'
+    if problem != previous.get('problem'):
+        messages.append(problem or 'rua 监控已恢复')
+    return {'events': seen, 'failures': failures, 'problem': problem}, messages
+
+
+def notify(message, urgency):
+    subprocess.run(['notify-send', '-p', '-u', urgency, '-a', 'Yggdrasil', 'Yggdrasil 运维', message],
+                   check=True, timeout=10)
+
+
+def main():
+    os.umask(0o077)
+    previous = json.loads(STATE.read_text()) if STATE.exists() else {}
+    report = fetch()
+    state, messages = changes(int(time.time()), report, previous)
+    if messages:
+        notify('\n'.join(messages), 'critical')
+    if state != previous:
+        temporary = STATE.with_suffix('.tmp')
+        temporary.write_text(json.dumps(state))
+        temporary.replace(STATE)
+    if sys.argv[1:] == ['--test']:
+        if not report or state['problem'] or not report.get('checks') or not all(report['checks'].values()):
+            sys.exit('未取得健康的真实监控样本，未发送测试通知')
+        notify('通知测试：已收到 rua 的健康报告，主备与异地备份检查正常。', 'normal')
+
+
+if __name__ == '__main__':
+    main()

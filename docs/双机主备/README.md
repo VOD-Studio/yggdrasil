@@ -65,7 +65,9 @@ flowchart LR
 | `lxq/rua.plus_location` | `/root/docker/nginx-proxy/vhost.d/rua.plus_location` | lxq |
 | `ygg-origin-auth` | `/usr/local/sbin/ygg-origin-auth` | 两台 |
 | `rua/ygg-observer-node` | `/usr/local/sbin/ygg-observer-node` | xun、lxq |
-| `rua/{Dockerfile,docker-compose.yml,ygg-observer}` | `/root/docker/ygg-observer/` | rua |
+| `rua/{Dockerfile,docker-compose.yml,ygg-observer,ygg-monitor}` | `/root/docker/ygg-observer/` | rua |
+| `rua/ygg-monitor` | `/usr/local/sbin/ygg-monitor`，仅供工作站限权读取 | rua |
+| `workstation/ygg-alert` 和同名 `.service`、`.timer` | `~/.local/bin/` 和 `~/.config/systemd/user/` | 工作站 |
 | `rua/ygg-observer.service` | `/etc/systemd/system/` | rua |
 
 本目录不包含的配置：
@@ -90,10 +92,11 @@ journalctl -u ygg-standby-sync.service -n 20
 
 ### rua 监控与备份
 
-`/etc/yggdrasil/observer/ssh.conf` 固定两台源站的 SSH 端点和主机公钥。`monitor.key` 在 xun、lxq 上限权为 `ygg-observer-node status`，`backup.key` 只在 lxq 上限权为 `ygg-observer-node backup`，两种授权都使用 `restrict,command="…"`。`backup-recipient.pem` 是公开恢复证书，恢复私钥单独存放。服务通过 Compose 部署在 rua 的容器运行时。
+`/etc/yggdrasil/observer/ssh.conf` 固定两台源站的 SSH 端点和主机公钥。`monitor.key` 在 xun、lxq 上限权为 `ygg-observer-node status`，仅接受空命令和 `metrics`；`backup.key` 只在 lxq 上限权为 `ygg-observer-node backup`，两种授权都使用 `restrict,command="…"`。`backup-recipient.pem` 是公开恢复证书，恢复私钥单独存放。先配置 [lxq 只读探测](ha/README.md#仅探测不接管)，在两个源站安装 `jq` 和 `ygg-observer-node`，然后更新 rua 的镜像。监控容器只读挂载备份目录，单独写入告警目录。
 
 ```sh
 cd /root/docker/ygg-observer
+install -d -m 700 /var/lib/ygg-observer/monitor
 podman compose up -d --no-build
 systemctl enable --now ygg-observer.service
 podman compose ps
@@ -107,7 +110,17 @@ podman build --platform linux/amd64 -t localhost/ygg-observer:latest 'docs/双�
 podman save --format docker-archive localhost/ygg-observer:latest | gzip -1 | ssh rua 'podman load'
 ```
 
-监控每分钟核对公网 `/readyz`、两端数据库角色、WAL 差距、文件同步和归档新鲜度。检查失败记录到容器日志，并反映在健康状态里。备份在 `/var/lib/ygg-observer/backups/`，容器保存加密归档与 SHA-256 校验文件。
+监控每分钟核对公网 `/readyz`、源站各访问路径、两端数据库角色、流复制、WAL 差距（1 MiB）、文件同步（3 分钟）、应用镜像、上版资源清单、三机磁盘（85%）和加密归档（29 小时）。失败记录在容器日志和健康状态里。发版期间允许主备镜像与上版资源差异持续 15 分钟，其他异常需持续一分钟才通知。告警文件 `/var/lib/ygg-observer/monitor/status.json` 按类别保留最近一次发生和解除时间。加密归档和校验文件在 `/var/lib/ygg-observer/backups/`。
+
+工作站用专用 SSH 密钥，私钥留在本机；在 rua 的 `authorized_keys` 为对应公钥指定 `restrict,command="/usr/local/sbin/ygg-monitor export"`。只接受 `status` 和 `archive`，后者仅导出最新的加密归档和校验文件。工作站将别名 `rua-observer` 写在 `~/.local/share/ygg-ha/observer/ssh.conf`，配置 `IdentityFile`、`IdentitiesOnly yes`、`BatchMode yes`、`StrictHostKeyChecking yes` 及核实过的 `UserKnownHostsFile`。该目录权限设为 `0700`。安装脚本和用户服务后运行：
+
+```sh
+systemctl --user daemon-reload
+~/.local/bin/ygg-alert --test
+systemctl --user enable --now ygg-alert.timer
+```
+
+工作站在线时每分钟拉取，连续三次读取失败或 rua 采样超过四分钟未更新也会通知。已通知的事件不重复弹出，离线期间发生又恢复的同类事件只补报最近一次。桌面通知无法在电脑离线时实时送达。
 
 恢复演练时，把选中的 `.cms` 与 `.sha256` 取到持有恢复私钥的机器，先校验再解密到受保护的目录。把归档里的 SQL 和上传文件恢复到与备份使用的客户端主版本一致的独立 PostgreSQL 和临时上传目录，核对表记录数和素材文件。演练结果记录在运维日志里。
 

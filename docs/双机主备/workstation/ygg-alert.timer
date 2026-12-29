@@ -1,0 +1,10 @@
+[Unit]
+Description=每分钟检查 Yggdrasil 运维告警
+
+[Timer]
+OnStartupSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target
