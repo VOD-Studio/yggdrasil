@@ -62,6 +62,23 @@ def changes(now, report, previous):
     return {'events': seen, 'failures': failures, 'problem': problem}, messages
 
 
+def backup_problems(now):
+    drive = ROOT / 'backup-drive'
+    if not drive.is_symlink():
+        return {}
+    problems = {}
+    dump = drive / 'RUABackup/yggdrasil/snapshots/latest/db/yggdrasil.dump'
+    if not dump.is_file() or not 0 <= now - dump.stat().st_mtime <= 29 * 3600:
+        problems['snapshot'] = '本地快照超过 29 小时未更新或备份盘未挂载'
+    status = ROOT / 'verify.json'
+    report = json.loads(status.read_text()) if status.is_file() else {}
+    if not report or now - report['time'] > 8 * 86400:
+        problems['verify'] = '超过 8 天没有恢复演练记录'
+    elif not report['ok']:
+        problems['verify'] = '恢复演练失败，请查看 ygg-verify.service 日志'
+    return problems
+
+
 def notify(message, urgency):
     subprocess.run(['notify-send', '-p', '-u', urgency, '-a', 'Yggdrasil', 'Yggdrasil 运维', message],
                    check=True, timeout=10)
@@ -71,7 +88,13 @@ def main():
     os.umask(0o077)
     previous = json.loads(STATE.read_text()) if STATE.exists() else {}
     report = fetch()
-    state, messages = changes(int(time.time()), report, previous)
+    now = int(time.time())
+    state, messages = changes(now, report, previous)
+    state['backup'] = backup_problems(now)
+    old = previous.get('backup', {})
+    messages.extend(value for key, value in state['backup'].items() if value != old.get(key))
+    for key in old.keys() - state['backup'].keys():
+        messages.append('本地快照已恢复更新' if key == 'snapshot' else '恢复演练已通过')
     if messages:
         notify('\n'.join(messages), 'critical')
     if state != previous:

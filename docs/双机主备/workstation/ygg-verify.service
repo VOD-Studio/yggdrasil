@@ -1,0 +1,12 @@
+[Unit]
+Description=隔离恢复 Yggdrasil 异地归档和本地快照
+Wants=network-online.target
+After=network-online.target rua-backup@yggdrasil.service
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/ygg-verify
+UMask=0077
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=15min

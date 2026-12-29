@@ -1,0 +1,9 @@
+[Unit]
+Description=每周演练恢复 Yggdrasil 备份
+
+[Timer]
+OnCalendar=Sun *-*-* 09:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

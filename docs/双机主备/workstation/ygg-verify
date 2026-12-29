@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""在工作站分别恢复异地加密归档与本地快照；解密数据只留在临时内存文件系统。"""
+
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+import time
+
+
+ROOT = Path.home() / '.local/share/ygg-ha/observer'
+IMAGE = 'postgres:18.7-alpine'
+RESTORE = r'''
+export PGHOST=/tmp PGUSER=postgres PGDATABASE=postgres
+initdb -D "$PGDATA" --no-sync -A trust --locale=C -E UTF8 </dev/null >/dev/null 2>/tmp/init.log
+pg_ctl -D "$PGDATA" -w -t 20 -o '-k /tmp -c shared_buffers=24MB' -l /tmp/postgres.log start </dev/null >/dev/null
+if [ "$1" = sql ]; then
+    psql -Xq -v ON_ERROR_STOP=1 --single-transaction -f - >/dev/null 2>/tmp/restore.log
+else
+    pg_restore --no-owner --no-privileges --exit-on-error --single-transaction -d postgres 2>/tmp/restore.log
+fi
+psql -XAtq -v ON_ERROR_STOP=1 -c "select json_build_object(
+    'posts', (select count(*) from posts), 'notes', (select count(*) from notes),
+    'comments', (select count(*) from comments), 'migrations', (select count(*) from schema_migrations),
+    'assets', (select coalesce(json_object_agg(path, size_bytes), '{}') from assets))"
+pg_ctl -D "$PGDATA" -w -t 15 stop >/dev/null
+'''
+
+
+def restore(path, mode):
+    # 不挂宿主目录、套接字或密钥；SQL 和自定义格式分别在全新库中恢复。
+    with path.open('rb') as stream:
+        result = subprocess.run([
+            'docker', 'run', '--pull=never', '--rm', '-i', '--network=none', '--read-only', '--user=postgres',
+            '--cap-drop=ALL', '--security-opt=no-new-privileges', '--log-driver=none', '--pids-limit=100',
+            '--cpus=2', '--memory=768m', '--memory-swap=768m', '--tmpfs=/tmp:size=64m,mode=1777',
+            '--tmpfs=/var/lib/postgresql:size=512m,mode=1777', '--entrypoint=/bin/sh', IMAGE, '-ec', RESTORE,
+            'restore', mode,
+        ], stdin=stream, stdout=subprocess.PIPE, timeout=180)
+    if result.returncode:
+        raise RuntimeError(f'{mode} 隔离恢复失败，退出码 {result.returncode}')
+    return json.loads(result.stdout)
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def fetch(tmp):
+    with tempfile.TemporaryFile(dir=tmp) as bundle:
+        subprocess.run(['ssh', '-nT', '-F', str(ROOT / 'ssh.conf'), 'rua-observer', 'archive'],
+                       stdout=bundle, check=True, timeout=180)
+        bundle.seek(0)
+        with tarfile.open(fileobj=bundle, mode='r:') as outer:
+            cms, checksum = outer.getmembers()
+            if (not cms.isfile() or not checksum.isfile() or not re.fullmatch(r'auto_[A-Za-z0-9_-]+\.cms', cms.name)
+                    or checksum.name != cms.name + '.sha256' or checksum.size > 512):
+                raise ValueError('远端返回的加密归档和校验文件不匹配')
+            if not 0 <= time.time() - cms.mtime <= 29 * 3600:
+                raise ValueError('没有 29 小时以内的异地加密归档')
+            archive = tmp / cms.name
+            with archive.open('xb') as out:
+                shutil.copyfileobj(outer.extractfile(cms), out)
+            expected, filename = outer.extractfile(checksum).read().decode('ascii').split()
+            if filename != cms.name or digest(archive) != expected:
+                raise ValueError('异地归档校验失败')
+    return archive, expected
+
+
+def verify_assets(report, files):
+    sizes = report.pop('assets')
+    bad = sum(files.get(path) != size for path, size in sizes.items())
+    if bad:
+        raise ValueError(f'{bad} 项登记素材缺失或大小不一致')
+    report['assets'] = len(sizes)
+    return report
+
+
+def verify_archive(tmp, archive):
+    pair = tmp / 'pair.tar'
+    subprocess.run(['openssl', 'cms', '-decrypt', '-binary', '-inform', 'DER', '-in', str(archive),
+                    '-recip', str(ROOT / 'backup-recipient.pem'), '-inkey', str(ROOT / 'backup-recovery.key'),
+                    '-out', str(pair)], stdin=subprocess.DEVNULL, check=True, timeout=90)
+    with tarfile.open(pair, mode='r:') as outer:
+        sql, uploads = outer.getmembers()
+        if (not sql.isfile() or not uploads.isfile() or sql.name != archive.stem + '.sql'
+                or uploads.name != archive.stem + '_uploads.tar.gz'):
+            raise ValueError('SQL 和上传归档未配对')
+        dump = tmp / 'backup.sql'
+        with dump.open('xb') as out:
+            shutil.copyfileobj(outer.extractfile(sql), out)
+        files = {}
+        with tarfile.open(fileobj=outer.extractfile(uploads), mode='r|gz') as inner:
+            for member in inner:
+                if member.isdir():
+                    continue
+                path = PurePosixPath(member.name)
+                if not member.isfile() or path.is_absolute() or '..' in path.parts or str(path) in files:
+                    raise ValueError('素材路径异常')
+                files[str(path)] = member.size
+    return verify_assets(restore(dump, 'sql'), files)
+
+
+def verify_snapshot(folder):
+    snapshot = (folder / 'snapshots/latest').resolve(strict=True)
+    if snapshot.parent != folder / 'snapshots' or not re.fullmatch(r'\d{8}-\d{6}', snapshot.name):
+        raise ValueError('本地快照指针异常')
+    dump = snapshot / 'db/yggdrasil.dump'
+    if not 0 <= time.time() - dump.stat().st_mtime <= 29 * 3600:
+        raise ValueError('本地快照超过 29 小时未更新')
+    checksums = (snapshot / 'SHA256SUMS').read_text().splitlines()
+    if f'{digest(dump)}  db/yggdrasil.dump' not in checksums:
+        raise ValueError('本地数据库导出校验失败')
+    uploads = snapshot / 'files/uploads'
+    files = {str(p.relative_to(uploads)): p.stat().st_size for p in uploads.rglob('*') if p.is_file() and not p.is_symlink()}
+    return verify_assets(restore(dump, 'custom'), files)
+
+
+def keep_verified(folder, archive, expected):
+    # 同名归档只复核，不覆盖。只把密文留在备份盘，独立于日快照轮换。
+    verified = folder / 'verified'
+    verified.mkdir(mode=0o700, exist_ok=True)
+    target = verified / archive.stem
+    checksum = f'{expected}  {archive.name}\n'
+    if target.exists():
+        if digest(target / archive.name) != expected or (target / f'{archive.name}.sha256').read_text() != checksum:
+            raise ValueError('已有同名留存与本次归档不符，拒绝覆盖')
+        return
+    with tempfile.TemporaryDirectory(dir=verified) as directory:
+        stage = Path(directory)
+        shutil.copyfile(archive, stage / archive.name)
+        if digest(stage / archive.name) != expected:
+            raise ValueError('写入备份盘后校验失败')
+        (stage / f'{archive.name}.sha256').write_text(checksum)
+        stage.rename(target)
+
+
+def main():
+    os.umask(0o077)
+    result = {'ok': False}
+    try:
+        drive = (ROOT / 'backup-drive').resolve(strict=True)
+        if not drive.is_mount():
+            raise ValueError('备份盘未挂载')
+        folder = drive / 'RUABackup/yggdrasil'
+        with tempfile.TemporaryDirectory(dir='/dev/shm') as directory:
+            tmp = Path(directory)
+            archive, expected = fetch(tmp)
+            result['remote'] = verify_archive(tmp, archive)
+            keep_verified(folder, archive, expected)
+            print('异地加密归档恢复和留存成功：', result['remote'], flush=True)
+        result['local'] = verify_snapshot(folder)
+        print('本地快照恢复成功：', result['local'], flush=True)
+        result['ok'] = True
+    finally:
+        result['time'] = int(time.time())
+        temporary = ROOT / 'verify.tmp'
+        temporary.write_text(json.dumps(result))
+        temporary.replace(ROOT / 'verify.json')
+
+
+if __name__ == '__main__':
+    main()

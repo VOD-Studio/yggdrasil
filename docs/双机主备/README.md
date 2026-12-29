@@ -67,7 +67,7 @@ flowchart LR
 | `rua/ygg-observer-node` | `/usr/local/sbin/ygg-observer-node` | xun、lxq |
 | `rua/{Dockerfile,docker-compose.yml,ygg-observer,ygg-monitor}` | `/root/docker/ygg-observer/` | rua |
 | `rua/ygg-monitor` | `/usr/local/sbin/ygg-monitor`，仅供工作站限权读取 | rua |
-| `workstation/ygg-alert` 和同名 `.service`、`.timer` | `~/.local/bin/` 和 `~/.config/systemd/user/` | 工作站 |
+| `workstation/ygg-alert`、`workstation/ygg-verify` 和同名 `.service`、`.timer` | `~/.local/bin/` 和 `~/.config/systemd/user/` | 工作站 |
 | `rua/ygg-observer.service` | `/etc/systemd/system/` | rua |
 
 本目录不包含的配置：
@@ -122,7 +122,22 @@ systemctl --user enable --now ygg-alert.timer
 
 工作站在线时每分钟拉取，连续三次读取失败或 rua 采样超过四分钟未更新也会通知。已通知的事件不重复弹出，离线期间发生又恢复的同类事件只补报最近一次。桌面通知无法在电脑离线时实时送达。
 
-恢复演练时，把选中的 `.cms` 与 `.sha256` 取到持有恢复私钥的机器，先校验再解密到受保护的目录。把归档里的 SQL 和上传文件恢复到与备份使用的客户端主版本一致的独立 PostgreSQL 和临时上传目录，核对表记录数和素材文件。演练结果记录在运维日志里。
+### 工作站恢复演练
+
+工作站的 `rua-backup@yggdrasil.service` 每天从 lxq 拉取独立数据库导出和上传文件，按日、周、月保留 7、4、6 份。`ygg-verify` 另从 rua 拉取最新密文，校验 SHA-256、解密并检查 SQL 与素材归档配对。两份备份分别在无网络、无宿主目录挂载、临时数据目录的 PostgreSQL 18.7 容器中恢复。检查文章、笔记、评论和迁移表，逐条比对素材相对路径及落盘大小。`content_hash` 记录转码前的字节，不能当作落盘原图摘要。演练不连接生产数据库。
+
+在 `~/.local/share/ygg-ha/observer/` 配置 `backup-drive` 指向备份盘挂载点，`backup-recipient.pem` 和 `backup-recovery.key` 指向本机恢复证书和受保护的私钥。需要本地已有 Docker 镜像 `postgres:18.7-alpine`、Python 3.11 以上及 OpenSSL。解密临时文件只放在 `/dev/shm`。先手动验证，再启用每周日 09:20 的持久定时器：
+
+```sh
+systemctl --user daemon-reload
+systemctl --user start ygg-verify.service
+journalctl --user -u ygg-verify.service -n 10
+systemctl --user enable --now ygg-verify.timer
+```
+
+每次通过验证的异地密文与校验文件独立保存在备份盘 `RUABackup/yggdrasil/verified/`，不覆盖同名归档，不随日快照轮换。这是版本留存，不是不可变存储。桌面会提醒本地快照过期、演练失败或超过 8 天没有演练。需要重试时重新启动 `ygg-verify.service`。逻辑备份只能恢复到备份时刻，不提供 WAL 时间点恢复。
+
+手动恢复时，把选中的 `.cms` 与 `.sha256` 取到持有恢复私钥的机器，先校验再解密到受保护的目录。把 SQL 和上传文件恢复到独立数据库和临时上传目录，核对数据后再决定是否切换。
 
 ```sh
 sha256sum -c "$backup.cms.sha256"
