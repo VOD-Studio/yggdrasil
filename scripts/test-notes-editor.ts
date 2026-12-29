@@ -577,6 +577,38 @@ async function batchNotebooks(page: Playwright.Page) {
     assert.equal(duplicate.added, 0);
     assert.equal(storedOrder(), idsFor(23, 24, 22, 1).join(','));
     pass('notebook picker preserves cross-page selection and directory edits on batch add');
+
+    sql(`UPDATE notes SET published_version=version, published_at=NOW()
+      WHERE slug LIKE '${prefix}-%'`);
+    await gotoReady(page, '/notes');
+    const more = btn(page, '更早的记录');
+    await more.waitFor();
+    const release = Promise.withResolvers<void>();
+    await page.route(
+      '**/api/notes/stream-html?*',
+      async (route) => {
+        await release.promise;
+        await route.fallback();
+      },
+      { times: 1 },
+    );
+    const moments = page.getByRole('button', { name: /^随记/ });
+    try {
+      await moments.click();
+      await page.locator('.notes-stream[aria-busy="true"]').waitFor();
+      assert(await more.isDisabled(), '筛选尚未返回时不能继续翻旧列表');
+    } finally {
+      release.resolve();
+    }
+    await page.locator('.notes-stream[aria-busy="false"]').waitFor();
+    assert.equal(await moments.getAttribute('aria-pressed'), 'true');
+    const cards = page.locator('.notes-stream article');
+    assert((await cards.count()) > 0);
+    assert.equal(await cards.count(), await page.locator('.notes-stream .note-moment').count());
+    await page.getByRole('button', { name: /^全部/ }).click();
+    await more.click();
+    await cards.nth(20).waitFor();
+    pass('切换笔记类型期间不能翻旧列表，返回全部后可以继续翻页');
   } finally {
     sql(
       `DELETE FROM notebooks WHERE title='${bookTitle}'; DELETE FROM notes WHERE slug LIKE '${prefix}-%'`,

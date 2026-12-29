@@ -25,7 +25,6 @@ const query = form.querySelector<HTMLInputElement>('input')!;
 const base: StreamFilter = { query: '', kind: '', tag: '' };
 const lifetime = new AbortController();
 const { signal } = lifetime;
-const buttonRequests = new WeakMap<HTMLButtonElement, AbortController>();
 const storageKey = 'yggNotesFilter';
 let rows = stream.querySelector<HTMLElement>('[data-notes-stream-rows]')!;
 let cachedDefault = rows.querySelector('[data-retry]')
@@ -137,14 +136,13 @@ async function load(filter: StreamFilter, number: number) {
   pending?.abort();
   const request = new AbortController();
   pending = request;
-  let fetchingButton: HTMLButtonElement | null = null;
+  // 保留旧列表等新筛选返回时，旧列表的翻页操作不能抢占新请求。
+  const fetchingButton = rows.querySelector<HTMLButtonElement>('[data-notes-next], [data-retry]');
   if (number > 1) {
-    fetchingButton = rows.querySelector<HTMLButtonElement>('[data-notes-next]');
     const error = rows.querySelector<HTMLElement>('.notes-more-error');
     if (error) error.hidden = true;
-  } else fetchingButton = rows.querySelector<HTMLButtonElement>('[data-retry]');
-  if (fetchingButton) {
-    buttonRequests.set(fetchingButton, request);
+  }
+  if (fetchingButton && !fetchingButton.disabled) {
     fetchingButton.disabled = true;
     setBusy(fetchingButton, true);
     const spinner = fetchingButton.querySelector<HTMLTemplateElement>('template');
@@ -181,13 +179,12 @@ async function load(filter: StreamFilter, number: number) {
       }
     }
   } finally {
-    if (fetchingButton?.isConnected && buttonRequests.get(fetchingButton) === request) {
-      buttonRequests.delete(fetchingButton);
-      setBusy(fetchingButton, false);
-      fetchingButton.disabled = false;
-      fetchingButton.querySelector('.btn-spinner')?.remove();
-    }
     if (pending === request) {
+      if (fetchingButton?.isConnected) {
+        setBusy(fetchingButton, false);
+        fetchingButton.disabled = false;
+        fetchingButton.querySelector('.btn-spinner')?.remove();
+      }
       pending = undefined;
       stream.setAttribute('aria-busy', 'false');
     }
