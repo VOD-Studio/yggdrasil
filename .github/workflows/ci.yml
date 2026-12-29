@@ -1127,10 +1127,34 @@ jobs:
           esac
           echo "role=$role" >> "$GITHUB_OUTPUT"
 
-      # 远端用 podman（lxq 是 rootful Podman，非 Docker daemon）。standby 只在 xun 部署成功后预拉镜像。
-      - name: Pull app and runner images to lxq and restart if primary
+      - name: Prefetch verified images on lxq via GHCR or SSH
+        id: prefetch
+        if: steps.role.outputs.role == 'standby' && needs.deploy-xun.result == 'success'
+        timeout-minutes: 16
+        env:
+          XUN_SSH_KEY: ${{ secrets.XUN_SSH_KEY }}
+          XUN_KNOWN_HOSTS: ${{ secrets.XUN_KNOWN_HOSTS }}
+          XUN_USER: ${{ secrets.XUN_USER }}
+          XUN_HOST: ${{ secrets.XUN_HOST }}
+          XUN_PORT: ${{ secrets.XUN_PORT }}
+          XUN_DEPLOY_DIR: ${{ secrets.XUN_DEPLOY_DIR }}
+          RUA_USER: ${{ secrets.RUA_USER }}
+          RUA_HOST: ${{ secrets.RUA_HOST }}
+          RUA_PORT: ${{ secrets.RUA_PORT }}
+          RUA_DEPLOY_DIR: ${{ secrets.RUA_DEPLOY_DIR }}
+          OWNER: ${{ github.repository_owner }}
+          APP_DIGEST: ${{ needs.publish-amd64-ghcr.outputs.digest }}
+        run: |
+          umask 077
+          printf '%s\n' "${XUN_SSH_KEY:?}" > ~/.ssh/id_ed25519_xun
+          printf '\n%s\n' "${XUN_KNOWN_HOSTS:?}" >> ~/.ssh/known_hosts
+          unset XUN_SSH_KEY XUN_KNOWN_HOSTS
+          bash scripts/deploy-standby.sh
+
+      # 接管后独立部署，不能依赖 xun 在线。
+      - name: Pull images and restart lxq primary
         id: deploy
-        if: steps.role.outputs.role == 'primary' || needs.deploy-xun.result == 'success'
+        if: steps.role.outputs.role == 'primary'
         env:
           RUA_USER: ${{ secrets.RUA_USER }}
           RUA_HOST: ${{ secrets.RUA_HOST }}
@@ -1155,18 +1179,13 @@ jobs:
           ROLE="$4"
           TICKET="$5"
 
-          # 拉取之前记录当前运行镜像，任何失败点都能据此回滚到本次部署前的版本。
-          # standby 没有运行中的 app，保留原记录。
           cd "$DIR"
           lock_release_deploy
+          [[ "$(cat ROLE)" == primary ]]
           printf '%s\n' "$TICKET" > .release-deploy-ticket
-          if [[ "$ROLE" == primary ]]; then
-            prev_id="$(podman inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
-            printf '%s\n' "$prev_id" > .previous-app-image
-            echo "==> previous app image: ${prev_id:-<none>}"
-          else
-            prev_id="$(podman image inspect localhost/yggdrasil:latest --format '{{.Id}}' 2>/dev/null || true)"
-          fi
+          prev_id="$(podman inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
+          printf '%s\n' "$prev_id" > .previous-app-image
+          echo "==> previous app image: ${prev_id:-<none>}"
 
           pull_deadline=$((SECONDS + 720))
           echo "==> [lxq] pull amd64 app image ($APP_REF)"
@@ -1180,10 +1199,6 @@ jobs:
           expected_id="$(podman image inspect "$APP_REF" --format '{{.Id}}')"
           retain_previous_public podman "$prev_id" "$expected_id" "$TICKET"
           podman tag "$APP_REF" localhost/yggdrasil:latest
-          if [[ "$ROLE" != primary ]]; then
-            echo "==> [lxq] standby：镜像已预拉，不启动 app"
-            exit 0
-          fi
 
           echo "==> [lxq] force recreate app"
           [[ "$(cat ROLE)" == primary ]]
@@ -1230,7 +1245,7 @@ jobs:
           ssh -p "$port" -i ~/.ssh/id_ed25519_rua -o BatchMode=yes "${RUA_USER}@${RUA_HOST}" \
             'podman ps --filter name=yggdrasil --format "{{.Names}}\t{{.Status}}"'
 
-      # 热备的预拉失败和主库的部署失败都需要恢复旧资源指针。
+      # 热备在同一把锁内恢复旧资源指针；这里只处理接管后的主库。
       - name: Roll back on failure (lxq)
         if: ${{ !cancelled() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure') }}
         env:
@@ -1251,7 +1266,6 @@ jobs:
           [[ "$(cat .release-deploy-ticket 2>/dev/null || true)" == "$2" ]] || exit 0
           [[ "$(cat ROLE)" == "$3" ]] || { echo "::error::节点角色已变化，请按当前角色确认回滚状态"; exit 1; }
           restore_previous_public "$2"
-          [[ "$3" == primary ]] || exit 0
           prev="$(cat .previous-app-image 2>/dev/null || true)"
           running="$(podman inspect yggdrasil-app --format '{{.Image}}' 2>/dev/null || true)"
           [[ -n "$prev" ]] || { echo "::error::无上一版本镜像记录，无法回滚"; exit 1; }
@@ -1277,7 +1291,7 @@ jobs:
       - name: Report lxq prefetch
         if: ${{ !cancelled() && steps.role.outputs.role == 'standby' }}
         env:
-          PREFETCH: ${{ steps.deploy.outcome }}
+          PREFETCH: ${{ steps.prefetch.outcome }}
         run: |
           case "$PREFETCH" in
             success) echo 'lxq 热备已预拉应用镜像。' ;;
