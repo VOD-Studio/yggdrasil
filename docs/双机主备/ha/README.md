@@ -6,6 +6,12 @@ xun 继续运行本机端口自愈和启动保护。lxq 是唯一可以发起接
 
 接管时先将持久状态置为隔离，xun 此时拿不到可写启动授权。lxq 通过 CVM 请求停机，读回同一实例为 `STOPPED` 后才调用升主脚本。控制器通过 lxq 宿主机的 `127.0.0.1:443` 检查源站 `/readyz`，保留 TLS 域名校验。就绪后调换两个权重并保留其他源站记录字段。读回权重并经公网验证 `/readyz` 和首页后，切换才标记为完成。若提交停机或切流时进程退出，下一次运行按持久阶段和实际云端状态接续。
 
+## 仅探测，不接管
+
+仍由人工切换时，在 lxq 安装 `ygg-ha-controller`，复制 xun 的公开源站证书到 `/etc/yggdrasil/xun-origin.crt`。按下节的限权 SSH 约定配置 `/etc/yggdrasil/xun-status.ssh.conf`，别名 `ygg-ha-xun-status` 的 `HostName` 填 xun 源站 IPv4，固定主机公钥。在 xun 安装 `ygg-ha-node`，只允许这把密钥执行 `status`。
+
+运行 `ygg-ha-controller probe` 分别返回 SSH 状态命令、本机就绪、直连源站和经 EdgeOne 的结果。它不会读取云凭据、写入主角色状态或触发关机、升主和切流。独立监控按分钟调用。此模式不创建 `.ha-node`，不改容器重启策略，不启用 `ygg-ha-start.service` 和 `ygg-ha-controller.timer`。即使四项全绿，也不表示能自动接管。
+
 ## 部署观测模式
 
 1. 在 lxq 安装 `ygg-ha-controller` 到 `/usr/local/sbin/`，安装同名服务和定时器，并将 `tccli` 放进服务的 PATH。由 `ha.example.json` 复制 `/etc/yggdrasil/ha.json`，填实际地址和 ID，保持 `"mode": "observe"`。`xun_ca` 和 `lxq_ca` 放两台当前源站证书的公开副本，同时在 xun 放一份本机的 `/etc/yggdrasil/xun-origin.crt`。分别配置 CVM 与 EdgeOne 的 tccli profile，观测阶段使用 `cvm:DescribeInstances`、`teo:DescribeAccelerationDomains`、`teo:DescribeOriginGroup`。

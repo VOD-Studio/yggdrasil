@@ -228,6 +228,26 @@ class Hosts:
             raise Error(f"升主脚本退出码 {result.returncode}")
 
 
+def probe():
+    """供独立监控采样。只读三个入口，不读取或写入主角色授权及云配置。"""
+    alias = "ygg-ha-xun-status"
+    config = "/etc/yggdrasil/xun-status.ssh.conf"
+    options = checked("ssh", "-G", "-F", config, alias)
+    address = next((line[9:] for line in options.splitlines() if line.startswith("hostname ")), "")
+    hosts = Hosts({
+        "domain": "rua.plus", "xun_ip": str(IPv4Address(address)),
+        "xun_ca": "/etc/yggdrasil/xun-origin.crt",
+        "xun_status_ssh": alias, "xun_status_ssh_config": config,
+    })
+    status = hosts.xun_status() or {}
+    return {
+        "ssh": "origin_ready" in status,
+        "local": status.get("origin_ready", False),
+        "direct": hosts.http_ready("xun"),
+        "edge": hosts.http_ready(),
+    }
+
+
 def preflight(hosts):
     probes = (
         ("xun CVM 实例在线", lambda: hosts.cvm_state() == "RUNNING"),
@@ -344,8 +364,11 @@ def advance(hosts, state, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("owner", "preflight", "initialize", "run", "status", "fenced", "confirm-stopped"))
+    parser.add_argument("action", choices=("probe", "owner", "preflight", "initialize", "run", "status", "fenced", "confirm-stopped"))
     action = parser.parse_args().action
+    if action == "probe":
+        print(json.dumps(probe()))
+        return
     if action == "owner":
         if os.environ.get("SSH_ORIGINAL_COMMAND"):
             raise Error("主角色查询密钥仅允许无参数连接")

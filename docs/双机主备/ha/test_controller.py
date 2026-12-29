@@ -4,6 +4,7 @@ import contextlib
 import importlib.machinery
 import importlib.util
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -36,6 +37,30 @@ class FailoverTests(unittest.TestCase):
     def outage(self, state, automatic):
         for attempt in range(controller.FAILURES_REQUIRED):
             controller.monitor(self.hosts, state, 115 + attempt * 15, automatic)
+
+    def test_probe_reports_independent_paths_without_cloud_or_enrollment(self):
+        self.hosts.xun_status.return_value = {"origin_ready": True}
+        self.hosts.http_ready.side_effect = [False, True]
+        with (patch.object(controller.sys, "argv", ["ygg-ha-controller", "probe"]),
+              patch.object(controller, "checked", return_value="hostname 192.0.2.10"),
+              patch.object(controller, "Hosts", return_value=self.hosts),
+              patch.object(controller, "load_config", side_effect=AssertionError("不应加载接管配置")),
+              patch.object(controller, "write_state", side_effect=AssertionError("不应写入角色状态")),
+              contextlib.redirect_stdout(io.StringIO()) as result):
+            controller.main()
+        self.assertEqual(json.loads(result.getvalue()), {"ssh": True, "local": True, "direct": False, "edge": True})
+        self.hosts.api.assert_not_called()
+        self.hosts.activate_lxq.assert_not_called()
+        self.hosts.stop_xun.assert_not_called()
+
+    def test_ssh_command_error_is_not_a_healthy_probe(self):
+        with (patch.object(controller, "checked", return_value="hostname 192.0.2.10"),
+              patch.object(controller, "Hosts", return_value=self.hosts)):
+            for status in (None, {}, {"origin_ready": False}):
+                self.hosts.xun_status.return_value = status
+                result = controller.probe()
+                self.assertEqual(result["ssh"], bool(status))
+                self.assertFalse(result["local"])
 
     def test_observe_does_not_revoke_xun(self):
         state = {"phase": "monitoring", "sample": SAMPLE}
