@@ -511,7 +511,8 @@ async function documentTitleRoundTrip(page: Page, selector: string, returnViaHom
   await link.evaluate((element) =>
     element.scrollIntoView({ block: 'center', behavior: 'instant' }),
   );
-  const from = new URL(page.url()).pathname;
+  const origin = new URL(page.url());
+  const from = origin.pathname;
   const before = await docId(page);
   await page.evaluate(() => {
     sessionStorage.removeItem('vt-index-test-scroll');
@@ -541,7 +542,7 @@ async function documentTitleRoundTrip(page: Page, selector: string, returnViaHom
     await waitPageReady(page);
     await homeCrumb(page).click();
   } else await page.goBack();
-  await ready(page, from);
+  await ready(page, from + origin.search);
   assert.deepEqual(await page.evaluate(() => __vtDocumentTitles.at(-1)), {
     from: href,
     to: from,

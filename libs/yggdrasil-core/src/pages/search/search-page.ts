@@ -1,3 +1,4 @@
+import { replaceQueryParam } from '../../shared/navigation/query';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { bindSegmented } from '../../shared/ui/segmented';
 
@@ -5,10 +6,7 @@ type Order = 'relevance' | 'latest';
 
 interface SearchHistory {
   field: string;
-  submitted: string;
   order: Order;
-  status: string;
-  results: string;
   scroll: number;
 }
 
@@ -44,40 +42,37 @@ function markBusy(busy: boolean) {
 
 let sortLife: AbortController | undefined;
 
-function arrangeResults() {
+function arrangeResults(list: HTMLOListElement) {
+  if (list.dataset.order === order) return;
+  const rank = order === 'latest' ? 'latestRank' : 'relevanceRank';
+  const rows = [...list.querySelectorAll<HTMLElement>('li')];
+  rows.sort((left, right) => Number(left.dataset[rank]) - Number(right.dataset[rank]));
+  for (const [index, row] of rows.entries()) {
+    row.querySelector('.search-result')!.id = `search-result-${index}`;
+    list.append(row);
+  }
+  list.dataset.order = order;
+}
+
+function bindResults() {
   const list = content.querySelector<HTMLOListElement>('.search-results');
   if (!list) return;
-  if (list.dataset.order !== order) {
-    const rank = order === 'latest' ? 'latestRank' : 'relevanceRank';
-    const rows = [...list.querySelectorAll<HTMLElement>('li')];
-    rows.sort((left, right) => Number(left.dataset[rank]) - Number(right.dataset[rank]));
-    for (const [index, row] of rows.entries()) {
-      row.querySelector('.search-result')!.id = `search-result-${index}`;
-      list.append(row);
-    }
-    list.dataset.order = order;
-  }
-  const track = content.querySelector<HTMLElement>('.search-sort .segmented');
-  if (!track) return;
-  if (!track.dataset.bound) {
-    sortLife?.abort();
-    sortLife = new AbortController();
-    track.dataset.bound = 'true';
-    bindSegmented(
-      track,
-      sortLife.signal,
-      (value) => {
-        order = value as Order;
-        arrangeResults();
-      },
-      order,
-      {
-        selector: '[data-order-choice]',
-        readValue: (el) => el.dataset.orderChoice!,
-        hideWhenHidden: true,
-      },
-    );
-  }
+  arrangeResults(list);
+  sortLife = new AbortController();
+  bindSegmented(
+    content.querySelector<HTMLElement>('.search-sort .segmented')!,
+    sortLife.signal,
+    (value) => {
+      order = value as Order;
+      arrangeResults(list);
+    },
+    order,
+    {
+      selector: '[data-order-choice]',
+      readValue: (el) => el.dataset.orderChoice!,
+      hideWhenHidden: true,
+    },
+  );
 }
 
 function cancelPending() {
@@ -93,6 +88,8 @@ function cancelPending() {
 
 async function load(query: string) {
   cancelPending();
+  sortLife?.abort();
+  replaceQueryParam('q', query);
   submitted = query;
   if (!query && suggestions !== undefined) {
     content.innerHTML = suggestions;
@@ -122,7 +119,7 @@ async function load(query: string) {
     if (!query) suggestions = result.innerHTML;
     status.textContent = result.dataset.status ?? '';
     content.replaceChildren(result.content);
-    arrangeResults();
+    bindResults();
   } catch {
     if (request !== operation) return;
     if (query) {
@@ -220,33 +217,19 @@ content.addEventListener('keydown', (event) => {
 });
 
 const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming;
-const saved = history.state?.yggSearch as SearchHistory | undefined;
-if (saved && navigation?.type === 'back_forward' && (!submitted || submitted === saved.submitted)) {
+// 关键词由地址传给服务端，返回时只恢复页面交互状态，不序列化已绑定的控件。
+const saved: SearchHistory | undefined =
+  navigation?.type === 'back_forward' ? history.state?.yggSearch : undefined;
+if (saved) {
   field.value = saved.field;
-  submitted = saved.submitted;
   order = saved.order;
-  status.textContent = saved.status;
-  content.innerHTML = saved.results;
-  scrollTo({ top: saved.scroll, behavior: 'instant' });
 }
 refreshInput();
-arrangeResults();
-window.addEventListener('pagehide', () => {
-  const busy = content.getAttribute('aria-busy') === 'true';
-  const state: SearchHistory = {
-    field: field.value,
-    submitted: busy ? '' : submitted,
-    order,
-    status: busy ? '' : status.textContent,
-    results: busy ? (suggestions ?? '') : content.innerHTML,
-    scroll: scrollY,
-  };
+bindResults();
+if (saved) scrollTo({ top: saved.scroll, behavior: 'instant' });
+
+window.addEventListener('pagehide', (event) => {
+  const state: SearchHistory = { field: field.value, order, scroll: scrollY };
   history.replaceState({ ...history.state, yggSearch: state }, '');
-  cancelPending();
-  if (busy) {
-    content.innerHTML = state.results;
-    status.textContent = '';
-    submitted = '';
-    markBusy(false);
-  }
+  if (!event.persisted) cancelPending();
 });

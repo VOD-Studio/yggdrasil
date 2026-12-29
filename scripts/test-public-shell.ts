@@ -449,6 +449,7 @@ try {
             await screenshot(page, name + '-search-excerpt');
 
             const field = page.getByRole('searchbox', { name: '搜索文章' });
+            const entries = await page.evaluate(() => history.length);
             await field.fill('rust');
             const summary = page.locator(
               '.search-result[href="/post/shell-waker"] .search-result-summary',
@@ -459,13 +460,30 @@ try {
             await excerpt.locator('mark').filter({ hasText: '%_.*' }).waitFor();
             assert.equal(await page.locator('.search-result').count(), 1);
 
+            const changed = new URL('/search', base);
+            changed.searchParams.set('q', '%_.*');
+            assert.equal(page.url(), changed.href);
+            assert.equal(await page.evaluate(() => history.length), entries);
+            const latest = page.getByRole('tab', { name: '最新', exact: true });
+            const relevance = page.getByRole('tab', { name: '相关度', exact: true });
+            await latest.click();
             await card.click();
             await waitForDocumentNavigation(page, articleUrl);
             await page.goBack();
-            await waitForDocumentNavigation(page, searchUrl);
-            await excerpt.locator('mark').first().waitFor();
+            await waitForDocumentNavigation(page, changed.href);
+            assert.equal(await field.inputValue(), '%_.*');
+            assert.equal(await mark.textContent(), '%_.*');
+            assert.equal(await latest.getAttribute('aria-selected'), 'true');
+            await relevance.click();
+            assert.equal(await relevance.getAttribute('aria-selected'), 'true');
+            await relevance.press('ArrowRight');
+            assert.equal(await latest.getAttribute('aria-selected'), 'true');
             await page.goForward();
             await waitForDocumentNavigation(page, articleUrl);
+            await page.goBack();
+            await waitForDocumentNavigation(page, changed.href);
+            await field.press('Escape');
+            assert.equal(page.url(), new URL('/search', base).href);
             await page.goto(new URL('/about', base).href);
             await ready(page);
             await waitSettled(page);
