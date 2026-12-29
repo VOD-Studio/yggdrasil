@@ -51,6 +51,29 @@ async function screenshot(page: Page, name: string) {
   });
 }
 
+async function checkThemeHandoff(page: Page) {
+  // 等页面稳定后再看最终位置会漏掉首屏滑入，记录接管期间实际启动的过渡。
+  const state = await page.locator('.site-header .theme-seg').evaluate((group) => {
+    const active = group.querySelector('[aria-checked="true"]')!;
+    const thumb = group.querySelector('.segmented-thumb')!;
+    const target = active.getBoundingClientRect();
+    const rect = thumb.getBoundingClientRect();
+    return {
+      mode: active.getAttribute('data-theme-choice'),
+      aligned:
+        rect.x === target.x &&
+        rect.y === target.y &&
+        rect.width === target.width &&
+        rect.height === target.height,
+      opacity: getComputedStyle(thumb).opacity,
+      motion: performance
+        .getEntriesByName('theme-motion')
+        .map((entry) => (entry as PerformanceMark).detail),
+    };
+  });
+  assert.deepEqual(state, { mode: 'system', aligned: true, opacity: '1', motion: [] }, page.url());
+}
+
 async function checkStickerPicker(browser: Awaited<ReturnType<typeof launchBrowser>>) {
   const url = `${base}/post/shell-older`;
   const prefix = '/images/stickers/';
@@ -469,6 +492,11 @@ try {
   }
   await withPage(browser, {}, async ({ page }) => {
     await page.addInitScript(() => {
+      document.addEventListener('transitionrun', (event) => {
+        if (event.target instanceof Element && event.target.closest('.site-header .theme-seg')) {
+          performance.mark('theme-motion', { detail: event.propertyName });
+        }
+      });
       window.addEventListener('pagereveal', () => {
         requestAnimationFrame(() => {
           const root = document.documentElement;
@@ -478,12 +506,18 @@ try {
     });
     await page.goto(base);
     await waitPageReady(page);
+    if (native) {
+      await page.reload();
+      await waitForDocumentNavigation(page, `${base}/`);
+      await checkThemeHandoff(page);
+    }
     await page.locator('.site-nav a[href="/about"]').click();
     await page.waitForURL(`${base}/about`);
     await ready(page);
     if (native) {
       await page.locator('html[data-observed-section="forward"]').waitFor({ state: 'attached' });
       await page.locator('html[data-vt-document-section]').waitFor({ state: 'detached' });
+      await checkThemeHandoff(page);
     }
     await page.getByRole('link', { name: '组件图鉴', exact: false }).click();
     await page.waitForURL(`${base}/about/components`);

@@ -570,6 +570,17 @@
      等宽项直接单层 transform 位移；变宽项由 segmented.ts 切为左右半圆帽 + 中段 scaleX
      三片合成层，全程零布局重排、零圆角拉伸、100% 合成器线程运行。 */
 
+  /* 首次测量前由选中项画底色。滑块随 data-ready 在目标位置首次生成盒子，
+     避免从左上角的透明状态过渡；隐藏后重新展开也一样。 */
+  .segmented:not([data-ready]) > .segmented-thumb {
+    display: none;
+  }
+
+  .segmented:not([data-ready]) > .segmented-item[data-active] {
+    background-color: var(--color-surface-2);
+    box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
+  }
+
   .segmented-thumb {
     --thumb-bg: var(--color-surface-2);
     --thumb-shadow: rgb(0 0 0 / 0.04);
@@ -649,10 +660,24 @@
     pointer-events: none;
   }
 
-  /* 已保存浅色或深色时，跟随系统图标仍沿用原页头的前景色。 */
-  .segmented-item[data-active],
-  .segmented[data-ready] > .segmented-item[data-theme-choice="system"] {
+  /* 首屏和接管后使用相同的图标明暗，只在交互时过渡透明度。 */
+  .segmented > .segmented-item {
     color: var(--color-fg);
+    opacity: 0.68;
+  }
+
+  .segmented[data-ready] > .segmented-item {
+    transition: opacity 150ms var(--ease-out-expo);
+  }
+
+  .segmented > .segmented-item:hover {
+    opacity: 1;
+  }
+
+  /* 已保存浅色或深色时，跟随系统图标仍沿用原页头的前景色。 */
+  .segmented > .segmented-item[data-active],
+  .segmented > .segmented-item[data-theme-choice="system"] {
+    opacity: 1;
     font-weight: 500;
   }
 
@@ -897,12 +922,6 @@
     to {
       transform: translateX(100%);
     }
-  }
-
-  /* 滑块测量完成前，选中项直接画浮起底色，首屏不闪。 */
-  .segmented:not([data-ready]) > .segmented-item[data-active] {
-    background-color: var(--color-surface-2);
-    box-shadow: 0 0 0 var(--hairline) var(--color-hairline), var(--shadow-sm);
   }
 
   /* ---- 菜单：「⋯」等触发的操作列表 ---- */

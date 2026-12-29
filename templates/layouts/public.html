@@ -5,6 +5,8 @@
 
 
 {% block head %}
+{# expect 在起始标签处就可能解除阻塞。以紧随页头的抽屉为界，分块到达时也能捕获完整页头。 #}
+<link rel="expect" href="#mobile-nav-menu" blocking="render">
 <style>{{ shell.theme_style|safe }}</style>
 {% block share_meta %}
 <meta name="description" content="{{ shell.share.description }}">
