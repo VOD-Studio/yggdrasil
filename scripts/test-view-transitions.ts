@@ -11,7 +11,15 @@
  */
 import assert from 'node:assert/strict';
 import type { Browser, BrowserContext, Page } from 'playwright';
-import { launchBrowser, navigateTo, openPage, runCli, waitPageReady, watchPage } from './lib/pw.ts';
+import {
+  launchBrowser,
+  navigateTo,
+  openPage,
+  runCli,
+  waitPageReady,
+  waitSettled,
+  watchPage,
+} from './lib/pw.ts';
 
 const BASE = (process.env.VT_BASE || 'http://127.0.0.1:8080').replace(/\/$/, '');
 const SEARCH_QUERY = process.env.VT_SEARCH_QUERY || 'Rust';
@@ -283,14 +291,10 @@ async function instrument(page: Page, { unsupported = false }: InstrumentOptions
 }
 
 async function settle(page: Page) {
+  await waitSettled(page);
   await page.waitForFunction(
-    () =>
-      !document.documentElement.classList.contains('is-route-transitioning') &&
-      !document.documentElement.classList.contains('is-theme-transitioning') &&
-      !document.documentElement.hasAttribute('data-vt-document-section') &&
-      !document.documentElement.hasAttribute('data-vt-document-post'),
+    () => !document.documentElement.classList.contains('is-theme-transitioning'),
   );
-  await page.waitForTimeout(80);
 }
 
 async function ready(page: Page, route: string) {
