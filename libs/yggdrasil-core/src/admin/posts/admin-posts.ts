@@ -1,5 +1,6 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure } from '../../shared/editor/notes-editor-transport';
+import { replaceQueryParam } from '../../shared/navigation/query';
 import { fetchHtmlFragment } from '../../shared/net/fragment';
 import { copyText } from '../../shared/ui/clipboard';
 import { openFloatingMenu } from '../../shared/ui/floating-menu';
@@ -40,10 +41,18 @@ const selected = new Set<number>();
 const busy = new Set<number>();
 const life = new AbortController();
 const { signal } = life;
-const defaults = { page: 1, status: 'all', search_input: '', search_query: '', tag: '' };
+const initialStatus =
+  tabs?.querySelector<HTMLElement>('[aria-selected="true"]')?.dataset.value ?? 'all';
 const storageKey = trash ? 'yggAdminTrash' : 'yggAdminPosts';
 const saved = history.state?.[storageKey] as Partial<Filters> | undefined;
-const filters: Filters = { ...defaults, ...saved };
+const filters: Filters = {
+  page: 1,
+  status: initialStatus,
+  search_input: '',
+  search_query: '',
+  tag: '',
+  ...saved,
+};
 const template = (selector: string) => root.querySelector<HTMLTemplateElement>(selector)!;
 let table = root.querySelector<HTMLElement>('[data-post-table]')!;
 let pending: AbortController | undefined;
@@ -66,7 +75,11 @@ if (!trash) {
 
 function saveState() {
   try {
-    history.replaceState({ ...history.state, [storageKey]: { ...filters } }, '');
+    const previous = history.state;
+    const state = { ...previous, [storageKey]: filters };
+    if (filters.status !== (previous?.[storageKey]?.status ?? initialStatus))
+      replaceQueryParam('status', filters.status === 'all' ? '' : filters.status, state);
+    else history.replaceState(state, '');
   } catch {
     // 浏览器禁用历史写入时，当前列表仍能继续操作。
   }
@@ -606,7 +619,7 @@ window.addEventListener(
 localize();
 if (
   saved &&
-  (filters.page !== 1 || filters.status !== 'all' || filters.search_query || filters.tag)
+  (filters.page !== 1 || filters.status !== initialStatus || filters.search_query || filters.tag)
 )
   void load(history.state?.yggAdminScroll);
 else saveState();

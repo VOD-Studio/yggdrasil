@@ -26,9 +26,10 @@
         <div class="segmented-wrap">
             <div class="segmented" role="tablist" aria-label="文章状态" data-post-tabs>
                 <span class="segmented-thumb" aria-hidden="true" style="opacity:0"></span>
-                <button type="button" class="segmented-item" tabindex="0" data-active="true" role="tab" data-value="all" aria-selected="true"><span class="segmented-label">全部</span></button>
-                <button type="button" class="segmented-item" tabindex="-1" role="tab" data-value="published" aria-selected="false"><span class="segmented-label">已发布</span></button>
-                <button type="button" class="segmented-item" tabindex="-1" role="tab" data-value="draft" aria-selected="false"><span class="segmented-label">草稿</span></button>
+                {% for (value, label) in [("all", "全部"), ("published", "已发布"), ("draft", "草稿")] %}
+                {% let active = table.status == *value %}
+                <button type="button" class="segmented-item" tabindex="{% if active %}0{% else %}-1{% endif %}"{% if active %} data-active="true"{% endif %} role="tab" data-value="{{ value }}" aria-selected="{{ active }}"><span class="segmented-label">{{ label }}</span></button>
+                {% endfor %}
                 <a class="segmented-item" tabindex="-1" role="tab" data-value="trash" aria-selected="false" href="/admin/posts/trash"><span class="segmented-label">回收站</span></a>
             </div>
         </div>

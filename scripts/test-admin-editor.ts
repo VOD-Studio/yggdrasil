@@ -802,6 +802,28 @@ async function runDesktopFlow(page: Playwright.Page, spy: FaultInjector) {
   await page.locator('.mcp-token-dialog').waitFor({ state: 'detached' });
 
   if (nativeWrite && fixtureDatabase) {
+    stage = 'dashboard-posts';
+    fixtureSql(`INSERT INTO posts(author_id,title,slug,content_md,content_html,status,published_at)
+      VALUES(1,'已发布的对照文章','dashboard-published','正文','<p>正文</p>','published',NOW())`);
+    for (const [label, status, title] of [
+      ['草稿', 'draft', TITLE],
+      ['已发布', 'published', '已发布的对照文章'],
+    ]) {
+      await spa(page, '/admin');
+      await page.locator('.dash-tile').filter({ hasText: label }).click();
+      await page.waitForURL(`${BASE}/admin/posts?status=${status}`);
+      await waitSettled(page);
+      const tab = page.getByRole('tab', { name: label, exact: true });
+      assert.equal(await tab.getAttribute('aria-selected'), 'true');
+      const rows = page.locator('tr[data-post-title]');
+      assert.equal(await rows.count(), 1);
+      assert.equal(await rows.getAttribute('data-post-title'), title);
+    }
+    await page.getByRole('tab', { name: '全部', exact: true }).click();
+    await page.waitForURL(`${BASE}/admin/posts`);
+    await page.locator('tr[data-post-title]').nth(1).waitFor();
+    pass('仪表盘草稿和已发布卡片直达对应列表，切回全部时清除地址筛选');
+
     stage = 'preview-viewport';
     await spa(page, `/admin/preview/${encodeURIComponent(persisted.slug)}`);
     const preview = page.locator('[data-preview-source]');

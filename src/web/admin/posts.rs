@@ -26,7 +26,11 @@ use super::{auth_error, AdminShell};
 const PAGE_SIZE: i32 = 20;
 const DAY_MS: i64 = 86_400_000;
 
-pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>) -> Response {
+pub(super) async fn page(
+    uri: OriginalUri,
+    user: Option<Extension<SessionUser>>,
+    Query(params): Query<Vec<(String, String)>>,
+) -> Response {
     let trash = uri.0.path() == "/admin/posts/trash";
     let current = if trash {
         AdminPage::PostsTrash
@@ -40,8 +44,15 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         .0
         .path_and_query()
         .map_or(uri.0.path(), |route| route.as_str());
+    let query = QueryList {
+        status: params
+            .into_iter()
+            .rev()
+            .find_map(|(key, value)| (!trash && key == "status").then_some(value)),
+        ..Default::default()
+    };
     let (content, counts, tags) = tokio::join!(
-        PostTable::load(QueryList::default(), trash),
+        PostTable::load(query, trash),
         admin_stats::load_admin_nav_counts_for(0),
         async {
             if trash {
@@ -114,26 +125,21 @@ struct PostTable {
     settings_loaded: bool,
     cleanup_off: bool,
     filtered: bool,
-    drafts: bool,
+    status: &'static str,
     failed: bool,
 }
 
 impl PostTable {
     async fn load(query: QueryList, trash: bool) -> Self {
         let mut page = query.page.unwrap_or(1).clamp(1, 10_000);
-        let status = match query.status.as_deref() {
-            Some("published") => Some(PostStatus::Published),
-            Some("draft") => Some(PostStatus::Draft),
-            _ => None,
-        };
         let filter = AdminPostQuery {
             search: query.q,
-            status,
+            status: query.status.as_deref().and_then(PostStatus::from_str),
             tag: query.tag,
         };
         let filtered = filter.search.as_ref().is_some_and(|q| !q.is_empty())
             || filter.tag.as_ref().is_some_and(|tag| !tag.is_empty());
-        let drafts = filter.status == Some(PostStatus::Draft);
+        let status = filter.status.as_ref().map_or("all", PostStatus::as_str);
         let list = |next| {
             let filter = filter.clone();
             async move {
@@ -162,7 +168,7 @@ impl PostTable {
                 result = list(page).await;
             }
         }
-        Self::from_result(result, page, trash, filtered, drafts, settings, stats.ok())
+        Self::from_result(result, page, trash, filtered, status, settings, stats.ok())
     }
 
     fn from_result(
@@ -170,7 +176,7 @@ impl PostTable {
         page: i32,
         trash: bool,
         filtered: bool,
-        drafts: bool,
+        status: &'static str,
         settings: Option<TrashSettings>,
         stats: Option<PostStats>,
     ) -> Self {
@@ -208,7 +214,7 @@ impl PostTable {
             cleanup_off: settings.as_ref().is_some_and(|s| !s.auto_purge_enabled),
             settings_loaded: settings.is_some(),
             filtered,
-            drafts,
+            status,
             failed,
         }
     }

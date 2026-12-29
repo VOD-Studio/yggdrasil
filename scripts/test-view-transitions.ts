@@ -1257,7 +1257,7 @@ async function admin() {
     await page.waitForSelector('[data-vt-detail]');
     // 同上：改版后的预览页没有回列表链接，用后退触发列表状态恢复。
     await page.goBack();
-    await ready(page, '/admin/posts');
+    await ready(page, nativePosts ? '/admin/posts?status=draft' : '/admin/posts');
     await page.waitForSelector('a[data-vt-post-link]');
     await page.locator('.table-pager-page').getByText('2 / 3').waitFor();
     const restored = await page.evaluate(

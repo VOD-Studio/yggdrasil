@@ -8,7 +8,7 @@
     {% if failed %}
         {% if trash %}{{ error::load_error("回收站加载失败", "") }}{% else %}{{ error::load_error("文章列表加载失败", "") }}{% endif %}
     {% else if rows.is_empty() %}
-    {{ ui::empty(trash, filtered, drafts, retention) }}
+    {{ ui::empty(trash, filtered, status == "draft", retention) }}
     {% else %}
     <div class="admin-panel admin-table-wrap">
         <table class="admin-table admin-post-table {% if trash %}admin-trash-table{% else %}admin-posts-table{% endif %}">

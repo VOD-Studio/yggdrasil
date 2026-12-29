@@ -116,14 +116,14 @@ impl Dashboard {
         [
             Tile {
                 label: "已发布",
-                href: Some("/admin/posts"),
+                href: Some("/admin/posts?status=published"),
                 value: stats.map(|s| s.published.to_string()),
                 meta: stats.map(|s| format!("近 30 天新增 {}", s.recent_30d)),
                 alert: false,
             },
             Tile {
                 label: "草稿",
-                href: Some("/admin/posts"),
+                href: Some("/admin/posts?status=draft"),
                 value: stats.map(|s| s.drafts.to_string()),
                 meta: stats.map(|s| {
                     if s.drafts == 0 {
