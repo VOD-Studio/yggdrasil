@@ -21,9 +21,14 @@ html[data-vt-section] {
   view-transition-name: none;
 }
 
-/* 只命名最外层 main，避免嵌套的 main 重名中止过渡。 */
+/* 同名快照会共用新页面的坐标。分组保留各自的滚动位置和栏宽，捕获前让出吸顶页头。 */
 html[data-vt-section] main:not(main main) {
   view-transition-name: vt-section-content;
+  clip-path: inset(var(--vt-section-scroll, 0px) -100vw -100vh);
+}
+
+html[data-vt-document-section='outgoing'] main:not(main main) {
+  view-transition-name: vt-section-previous;
 }
 
 html[data-vt-section='backward'] {
@@ -69,21 +74,7 @@ html[data-vt-document-section]::view-transition-group(vt-section-pill) {
   animation-timing-function: var(--ease-spring-snappy);
 }
 
-/* 只裁掉页头区域。旧正文可能比新 main 宽（文章 1240px → 归档 880px）或长，左右与底部不裁。 */
-html[data-vt-section]::view-transition-group(vt-section-content) {
-  animation: none;
-  clip-path: inset(0px -100vw -100vh);
-}
-
-html[data-vt-section]::view-transition-old(vt-section-content),
-html[data-vt-section]::view-transition-new(vt-section-content) {
-  height: auto;
-  mix-blend-mode: normal;
-}
-
-/* 旧快照保持自身尺寸：默认宽度 100% 会把更宽的旧正文按新 main 宽度等比缩小。 */
-html[data-vt-section]::view-transition-old(vt-section-content) {
-  width: auto;
+html[data-vt-section]::view-transition-old(vt-section-previous) {
   animation: vt-section-out 140ms var(--ease-out-expo) both;
 }
 

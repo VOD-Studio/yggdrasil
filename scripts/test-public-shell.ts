@@ -497,10 +497,21 @@ try {
           performance.mark('theme-motion', { detail: event.propertyName });
         }
       });
-      window.addEventListener('pagereveal', () => {
+      window.addEventListener('pagereveal', (event) => {
         requestAnimationFrame(() => {
           const root = document.documentElement;
           root.dataset.observedSection = root.dataset.vtSection ?? '';
+        });
+        if (location.pathname !== '/about/components') return;
+        // 转场结束后只剩新文档，必须在首帧读取淡出正文的实际位置。
+        void event.viewTransition?.ready.then(() => {
+          const root = document.documentElement;
+          const group = getComputedStyle(root, '::view-transition-group(vt-section-previous)');
+          const old = getComputedStyle(root, '::view-transition-old(vt-section-previous)');
+          const matrix = new DOMMatrixReadOnly(group.transform);
+          performance.mark('outgoing-main', {
+            detail: { x: matrix.e, y: matrix.f, width: parseFloat(old.width) },
+          });
         });
       });
     });
@@ -519,10 +530,22 @@ try {
       await page.locator('html[data-vt-document-section]').waitFor({ state: 'detached' });
       await checkThemeHandoff(page);
     }
-    await page.getByRole('link', { name: '组件图鉴', exact: false }).click();
-    await page.waitForURL(`${base}/about/components`);
-    await ready(page);
+    const gallery = page.getByRole('link', { name: '组件图鉴', exact: false });
+    await gallery.scrollIntoViewIfNeeded();
+    const before = await page.locator('main').boundingBox();
+    await gallery.click();
+    await waitForDocumentNavigation(page, `${base}/about/components`);
     assert.equal(await page.locator('link#ygg-admin-css').count(), 1);
+    if (native) {
+      assert(before && before.y < 0, '从已滚动的关于页进入更宽的图鉴');
+      const snapshot = await page.evaluate(
+        () => (performance.getEntriesByName('outgoing-main')[0] as PerformanceMark)?.detail,
+      );
+      assert(snapshot, '转场首帧应包含旧正文');
+      assert(Math.abs(snapshot.y - before.y) < 1, '旧正文不应闪回页首');
+      assert(Math.abs(snapshot.x - before.x) < 1, '旧正文不应横跳到新栏左侧');
+      assert.equal(snapshot.width, before.width);
+    }
   });
 } finally {
   await browser.close();

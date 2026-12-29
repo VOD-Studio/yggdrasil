@@ -22,6 +22,20 @@
     path === '/search' ||
     /^\/(?:tags\/[^/]+|page\/[+-]?\d+)$/.test(path);
   const isPost = (path) => /^\/post\/[^/]+$/.test(path);
+  // main 从页头下沿开始，滚出多少就裁掉多少。新快照在转场期间仍会跟随滚动。
+  const clipSection = (incoming) => {
+    const main = document.querySelector('main');
+    if (!main) return;
+    const update = () => {
+      main.style.setProperty('--vt-section-scroll', `${window.scrollY}px`);
+    };
+    update();
+    if (incoming) window.addEventListener('scroll', update);
+    return () => {
+      if (incoming) window.removeEventListener('scroll', update);
+      main.style.removeProperty('--vt-section-scroll');
+    };
+  };
   let clearTransition;
   const applyTransition = (transition, activation, incoming) => {
     const from = activation?.from?.url;
@@ -43,6 +57,7 @@
     clearTransition?.();
     let title;
     let oldName;
+    let clearClip;
     if (
       (isPost(localPath) && isPostIndex(otherPath)) ||
       (isPostIndex(localPath) && isPost(otherPath))
@@ -65,17 +80,19 @@
     } else {
       const source = section(fromPath);
       const destination = section(toPath);
+      clearClip = clipSection(incoming);
       root.dataset.vtSection =
         source < 0 || destination < 0 || source === destination
           ? 'fade'
           : source < destination
             ? 'forward'
             : 'backward';
-      root.dataset.vtDocumentSection = '';
+      root.dataset.vtDocumentSection = incoming ? 'incoming' : 'outgoing';
     }
     const clear = () => {
       if (clearTransition !== clear) return;
       clearTransition = undefined;
+      clearClip?.();
       if (title?.style.viewTransitionName === 'vt-post-title')
         title.style.viewTransitionName = oldName;
       root.classList.remove('vt-shared-title');
