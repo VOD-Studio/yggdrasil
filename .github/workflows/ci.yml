@@ -248,8 +248,10 @@ jobs:
           echo "$RUNNER_TEMP/actionlint-bin" >> "$GITHUB_PATH"
       - name: actionlint
         run: actionlint -color
-      - name: 双机接管回归
-        run: python3 -B 'docs/双机主备/ha/test_controller.py'
+      - name: 双机接管与转发自愈回归
+        run: |
+          python3 -B 'docs/双机主备/ha/test_controller.py'
+          python3 -B 'docs/双机主备/xun/test_network_recover.py'
       - name: 部署镜像与旧资源回归
         run: bash scripts/test-deploy-node-helpers.sh
 

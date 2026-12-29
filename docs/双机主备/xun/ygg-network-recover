@@ -6,6 +6,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import struct
 import subprocess
@@ -42,14 +43,43 @@ def inspect(container):
     return int(pid), addresses
 
 
-def has_dnat(rules, addresses, port):
-    destinations = {f"{address}:{port}" for address in addresses}
-    for rule in rules:
-        if rule.startswith("-A NETAVARK-DN-") and f" --dport {port} " in rule:
-            _, separator, destination = rule.partition(" --to-destination ")
-            if separator and destination.split()[0] in destinations:
-                return True
-    return False
+def nft_forwards(entries):
+    # Netavark 的一条规则可能同时含有宿主 IP、端口、连接标记和 DNAT。
+    forwards = set()
+    for entry in entries:
+        rule = entry.get("rule")
+        if not rule or not rule["chain"].endswith("_dnat"):
+            continue
+        port = None
+        for expr in rule["expr"]:
+            match = expr.get("match")
+            if match and match["op"] == "==" and match["left"] == {"payload": {"protocol": "tcp", "field": "dport"}}:
+                port = match["right"]
+            dest = expr.get("dnat")
+            if dest and port in (80, 443, 5432) and dest.get("port") == port:
+                forwards.add((dest["addr"], port))
+    return forwards
+
+
+def read_forwards():
+    if shutil.which("nft"):
+        tables = json.loads(output("nft", "-j", "list", "tables"))["nftables"]
+        if any(t.get("table", {}).get("family") == "inet" and t["table"]["name"] == "netavark" for t in tables):
+            return nft_forwards(json.loads(output("nft", "-j", "list", "table", "inet", "netavark"))["nftables"])
+        if not shutil.which("iptables-save"):
+            # 成功列出表但整张表丢失；仍须满足容器内外探测及连续失败条件。
+            return set()
+
+    forwards = set()
+    for rule in output("iptables-save", "-t", "nat").splitlines():
+        if not rule.startswith("-A NETAVARK-DN-") or " -p tcp " not in rule:
+            continue
+        _, separator, destination = rule.partition(" --to-destination ")
+        if separator:
+            addr, _, port = destination.split()[0].rpartition(":")
+            if port in ("80", "443", "5432") and f" --dport {port} " in rule:
+                forwards.add((addr, int(port)))
+    return forwards
 
 
 def probe_nginx(port, prefix=()):
@@ -78,7 +108,7 @@ def check_target(container, rules):
         return False, "容器未运行或没有桥接地址"
 
     if container == "nginx-proxy":
-        missing = [port for port in (80, 443) if not has_dnat(rules, addresses, port)]
+        missing = [port for port in (80, 443) if not any((ip, port) in rules for ip in addresses)]
         if not missing:
             return False, "80/443 转发规则存在"
         for port in missing:
@@ -90,7 +120,7 @@ def check_target(container, rules):
             return False, "容器内 HTTPS 就绪探针失败"
         return True, f"{', '.join(map(str, missing))} 转发规则缺失，容器内 HTTPS 正常"
 
-    if has_dnat(rules, addresses, 5432):
+    if any((ip, 5432) in rules for ip in addresses):
         return False, "5432 转发规则存在"
     if output("podman", "port", container, "5432/tcp") != "127.0.0.1:5432":
         return False, "5432 的发布配置不匹配"
@@ -100,10 +130,6 @@ def check_target(container, rules):
     if run("podman", "exec", container, "sh", "-c", readiness).returncode != 0:
         return False, "容器内 PostgreSQL 未就绪"
     return True, "5432 转发规则缺失，容器内 PostgreSQL 正常"
-
-
-def check(container):
-    return check_target(container, output("iptables-save", "-t", "nat").splitlines())
 
 
 def recover(container):
@@ -133,10 +159,18 @@ def assess(apply, state_path=None):
             print("当前角色不是 primary，跳过检查")
         return True
 
+    try:
+        rules = read_forwards()
+    except (subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as error:
+        print(f"无法读取 Netavark 规则：{error}", file=sys.stderr)
+        if apply:
+            save_state(state_path, {})
+        return False
+
     success = True
     for container in ("nginx-proxy", "yggdrasil-postgres"):
         try:
-            missing, reason = check(container)
+            missing, reason = check_target(container, rules)
         except (subprocess.SubprocessError, OSError, ValueError) as error:
             print(f"{container} 检查失败：{error}", file=sys.stderr)
             state.pop(container, None)
