@@ -1062,7 +1062,7 @@ jobs:
   # 平时 lxq 是 standby：只在 deploy-xun 成功后预拉 app 与 runner 镜像，使故障切换时启动的
   # 版本与 xun 运行中的一致；xun 失败回滚时保留旧镜像。lxq 为 primary（已故障切换）时不看
   # deploy-xun 结果，照常重建 app 并做健康检查。
-  # RUA_DEPLOY_ENABLED=true 时启用。热备预拉失败写入摘要，主库部署失败会回滚并标记作业失败。
+  # RUA_DEPLOY_ENABLED=true 时启用。热备预拉失败标记本作业失败，不回滚已就绪的 xun。
   # 所需 secrets：RUA_SSH_KEY / RUA_HOST / RUA_USER（启用后）、RUA_PORT（默认 29888）、
   # RUA_DEPLOY_DIR（默认 /root/docker/yggdrasil）、RUA_KNOWN_HOSTS（必填，拒绝 TOFU）。
   deploy-rua:
@@ -1129,7 +1129,6 @@ jobs:
       - name: Pull app and runner images to lxq and restart if primary
         id: deploy
         if: steps.role.outputs.role == 'primary' || needs.deploy-xun.result == 'success'
-        continue-on-error: ${{ steps.role.outputs.role == 'standby' }}
         env:
           RUA_USER: ${{ secrets.RUA_USER }}
           RUA_HOST: ${{ secrets.RUA_HOST }}
@@ -1232,7 +1231,6 @@ jobs:
       # 热备的预拉失败和主库的部署失败都需要恢复旧资源指针。
       - name: Roll back on failure (lxq)
         if: ${{ !cancelled() && (steps.deploy.outcome == 'failure' || steps.health.outcome == 'failure') }}
-        continue-on-error: ${{ steps.role.outputs.role == 'standby' }}
         env:
           RUA_USER: ${{ secrets.RUA_USER }}
           RUA_HOST: ${{ secrets.RUA_HOST }}
@@ -1282,5 +1280,5 @@ jobs:
           case "$PREFETCH" in
             success) echo 'lxq 热备已预拉应用镜像。' ;;
             skipped) echo 'xun 部署未成功，lxq 保留原镜像。' ;;
-            *) echo '::warning::lxq 热备预拉失败，请检查镜像拉取日志。' ;;
+            *) echo '::error::lxq 热备预拉失败，已上线的 xun 不受影响，请检查镜像拉取日志。' ;;
           esac | tee -a "$GITHUB_STEP_SUMMARY"
