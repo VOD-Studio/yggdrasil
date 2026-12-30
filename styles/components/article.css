@@ -489,8 +489,8 @@
       line-height: 1.85;
     }
 
-    /* 笔记详情单列时占满 .site-main。随记流和历史预览保留各自的边界。 */
-    .note-document:not([data-note-preview]) .post-content > div:has(> pre, li > pre) {
+    /* 单列时随记的时间移到正文上方，正文与笔记详情同宽。历史预览仍留在弹窗内。 */
+    :is(.note-document:not([data-note-preview]), .note-moment-body) .post-content > div:has(> pre, li > pre) {
       container: edge-code / inline-size;
     }
 
@@ -512,7 +512,7 @@
     }
   }
 
-  /* 只在上述两种贴边正文片段内外扩，不影响运行器占位及自带外框的内容。 */
+  /* 只在贴边正文片段内外扩，不影响运行器占位及自带外框的内容。 */
   @container edge-code (width > 0px) {
     .post-content > div,
     .post-content > div li:not(:where(blockquote, details, aside, table) *) {

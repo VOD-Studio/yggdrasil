@@ -373,20 +373,20 @@
     color: var(--color-fg);
   }
 
-  /* 手机：笔记详情页的代码区贴边，笔记流随记与弹窗保留圆角；标题栏只留语言、状态与运行，其余收进「⋯」。 */
+  /* 手机：笔记详情和随记流的代码区贴边，预览弹窗保留圆角；次要操作收进「⋯」。 */
   @media (max-width: 767px) {
-    .note-document:not([data-note-preview]) .post-content > .runner {
+    :is(.note-document:not([data-note-preview]), .note-moment-body) .post-content > .runner {
       --runner-bleed-inline: 1.5rem;
       --runner-bleed-gutter: calc(1.5rem - 5px);
       --runner-bleed-end: 1.5rem;
       margin-inline: -1.5rem;
       border-radius: 0;
-    }
 
-    .note-document:not([data-note-preview]) .post-content > .runner:not(:has(.cm-editor.cm-focused)) {
-      box-shadow:
-        0 calc(-1 * var(--hairline)) 0 var(--color-hairline),
-        0 var(--hairline) 0 var(--color-hairline);
+      &:not(:has(.cm-editor.cm-focused)) {
+        box-shadow:
+          0 calc(-1 * var(--hairline)) 0 var(--color-hairline),
+          0 var(--hairline) 0 var(--color-hairline);
+      }
     }
 
     .runner-head {
