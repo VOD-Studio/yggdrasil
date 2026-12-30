@@ -489,15 +489,16 @@
       line-height: 1.85;
     }
 
-    /* 全宽阅读页（文章、笔记详情）的直属代码块在手机上贴边，横向滚动不被正文内边距截断。
-       笔记流随记、列表、引用、折叠块、写作指南卡片、预览弹窗及可运行块占位内的 pre 保留圆角和完整外框。 */
-    :is(.post-single, .note-document:not([data-note-preview])) .post-content > div > pre {
+    /* 笔记详情页在 767px 以下占满 .site-main（880px 容器内单列），直属代码块贴边，
+       横向滚动不被正文内边距截断。笔记流随记、列表、引用、折叠块、写作指南卡片、
+       预览弹窗及可运行块占位内的 pre 保留圆角和完整外框。 */
+    .note-document:not([data-note-preview]) .post-content > div > pre {
       margin-inline: -1.5rem;
       border-radius: 0;
       box-shadow: inset 0 var(--hairline) 0 var(--color-hairline), inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
     }
 
-    :is(.post-single, .note-document:not([data-note-preview])) .post-content > div > pre > code {
+    .note-document:not([data-note-preview]) .post-content > div > pre > code {
       padding-inline: 1.5rem;
     }
 
@@ -508,6 +509,29 @@
       display: block;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
+    }
+  }
+
+  /* 文章页正文栏限宽 680px，加上 .site-main 两侧 1.5rem 内边距后仅在 <= 728px 时贴视口边缘；
+     729px–767px 居中悬空，保留圆角和四边发丝线。 */
+  @media (max-width: 728px) {
+    .post-single .post-content > div > pre {
+      margin-inline: -1.5rem;
+      border-radius: 0;
+      box-shadow: inset 0 var(--hairline) 0 var(--color-hairline), inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+    }
+
+    .post-single .post-content > div > pre > code {
+      padding-inline: 1.5rem;
+    }
+  }
+
+  /* 触屏下复制按钮常显，为代码块右侧预留按钮宽度与留白，避免首行短代码或右滚到底时文字被遮挡。 */
+  @media (hover: none) {
+    .md-content pre:has(> .copy-code) > code,
+    .post-single .post-content > div > pre:has(> .copy-code) > code,
+    .note-document:not([data-note-preview]) .post-content > div > pre:has(> .copy-code) > code {
+      padding-inline-end: 3.25rem;
     }
   }
 }

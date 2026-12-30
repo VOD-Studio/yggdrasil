@@ -23,7 +23,13 @@ function editorTheme(p: SyntaxPalette, dark: boolean): Extension {
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection':
         { backgroundColor: p.selection },
       '.cm-activeLine': { backgroundColor: p.lineHighlight },
-      '.cm-gutters': { color: p.gutter, border: 'none' },
+      // 使用与编辑区一致的不透明底色覆盖 core 的 &light/&dark 默认灰底，
+      // 避免设成 transparent 后横向滚动时代码穿透吸顶行号列。
+      '.cm-gutters': {
+        color: p.gutter,
+        backgroundColor: `${p.background} !important`,
+        border: 'none',
+      },
       '.cm-activeLineGutter': { backgroundColor: p.lineHighlight, color: p.foreground },
       '.cm-selectionMatch': { backgroundColor: 'rgba(217, 119, 87, 0.12)' },
       '.cm-searchMatch': {
@@ -153,24 +159,19 @@ const THEMES: Record<ThemeName, Extension> = {
 };
 
 /**
- * 覆盖 CodeMirror core 内置 base theme 的两处问题：
+ * 覆盖 CodeMirror core 内置 base theme 的布局细节：
  *
- * 1. `.cm-gutters` 默认背景：core 的 `&light .cm-gutters`（`#f5f5f5`）/ `&dark`
- *    （`#333338`）特异性高于主题的 `.cm-gutters`，行号列与代码区背景不一致。
- *    用 `!important` 强制透明，继承 editor base 色。
- *
- * 2. `.cm-editor` 默认不撑满父容器：core 的 `&` 没设 height/flex，编辑器只占内容
+ * 1. `.cm-editor` 默认不撑满父容器：core 的 `&` 没设 height/flex，编辑器只占内容
  *    高度。`height: 100%` 在父容器只有 min-height 时会塌缩（CSS：百分比高度需要
  *    父元素有明确 height）。改用 `flex: 1`，配合父容器 `display: flex`，编辑器才能
  *    真正填满，避免「有内容的上半部分」与「空白下半部分」背景割裂。
+ *
+ * 2. `.cm-foldGutter .cm-gutterElement` 用 flex 居中，使折叠三角稳定落在行框中央。
  */
 const layoutAndGutterOverrides: Extension = EditorView.theme({
   '&': {
     flex: '1 1 0',
     minHeight: '0',
-  },
-  '.cm-gutters': {
-    backgroundColor: 'transparent !important',
   },
   '.cm-foldGutter .cm-gutterElement': {
     display: 'flex',

@@ -229,7 +229,7 @@
     box-sizing: content-box;
     width: max(12px, calc(var(--runner-digits, 1) * 1ch));
     overflow: hidden;
-    padding: 0.75rem 13px 0.75rem 5px !important;
+    padding: 0.75rem 13px 0.75rem calc(5px + var(--runner-bleed-gutter, 0px)) !important;
     color: var(--color-fg-3);
     text-align: right;
     user-select: none;
@@ -243,7 +243,7 @@
   }
 
   .md-content .runner-placeholder-code code {
-    padding: 0;
+    padding: 0 var(--runner-bleed-end, 0.75rem) 0 0;
     font-size: inherit;
     line-height: inherit;
   }
@@ -254,7 +254,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.75rem;
-    padding: 0.3125rem 0.75rem;
+    padding: 0.3125rem var(--runner-bleed-inline, 0.75rem);
     box-shadow: inset 0 var(--hairline) 0 var(--color-hairline);
     font-family: var(--font-mono);
     font-size: 0.71875rem;
@@ -296,7 +296,7 @@
     justify-content: space-between;
     gap: 0.75rem;
     height: 2.075rem;
-    padding: 0 0.875rem;
+    padding: 0 var(--runner-bleed-inline, 0.875rem);
     color: var(--color-fg-3);
     font-size: 0.75rem;
   }
@@ -316,7 +316,7 @@
   .runner-terminal {
     position: relative;
     height: 10rem;
-    padding: 0 0.5rem 0.5rem;
+    padding: 0 var(--runner-bleed-inline, 0.5rem) 0.5rem;
     overflow: hidden;
   }
 
@@ -331,7 +331,7 @@
     flex-direction: column;
     justify-content: flex-start;
     gap: calc(var(--runner-row) - 0.625rem);
-    padding: calc((var(--runner-row) - 0.625rem) / 2) 0.5rem 0;
+    padding: calc((var(--runner-row) - 0.625rem) / 2) var(--runner-bleed-inline, 0.5rem) 0;
     background-color: var(--color-surface-1);
     pointer-events: none;
   }
@@ -344,7 +344,7 @@
   .runner-terminal-hint {
     position: absolute;
     bottom: 0.5rem;
-    left: 0.875rem;
+    left: var(--runner-bleed-inline, 0.875rem);
     color: var(--color-fg-3);
     font-size: 0.75rem;
   }
@@ -354,7 +354,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem;
-    padding: 0.5rem 0.875rem;
+    padding: 0.5rem var(--runner-bleed-inline, 0.875rem);
     box-shadow: inset 0 var(--hairline) 0 var(--color-hairline);
     color: var(--color-fg-3);
     font-size: 0.75rem;
@@ -373,16 +373,25 @@
     color: var(--color-fg);
   }
 
-  /* 手机：全宽阅读页的代码区贴边，笔记流随记与弹窗保留圆角；标题栏只留语言、状态与运行，其余收进「⋯」。 */
+  /* 手机：笔记详情页的代码区贴边，笔记流随记与弹窗保留圆角；标题栏只留语言、状态与运行，其余收进「⋯」。 */
   @media (max-width: 767px) {
-    :is(.post-single, .note-document:not([data-note-preview])) .post-content > .runner {
+    .note-document:not([data-note-preview]) .post-content > .runner {
+      --runner-bleed-inline: 1.5rem;
+      --runner-bleed-gutter: calc(1.5rem - 5px);
+      --runner-bleed-end: 1.5rem;
       margin-inline: -1.5rem;
       border-radius: 0;
     }
 
+    .note-document:not([data-note-preview]) .post-content > .runner:not(:has(.cm-editor.cm-focused)) {
+      box-shadow:
+        0 calc(-1 * var(--hairline)) 0 var(--color-hairline),
+        0 var(--hairline) 0 var(--color-hairline);
+    }
+
     .runner-head {
       gap: 0.5rem;
-      padding-left: 0.75rem;
+      padding-inline: var(--runner-bleed-inline, 0.75rem) var(--runner-bleed-inline, 0.5rem);
     }
 
     .runner-wide,
@@ -396,7 +405,23 @@
     }
   }
 
+  /* 文章页正文栏限宽 680px，加上 .site-main 两侧 1.5rem 内边距后仅在 <= 728px 时贴视口边缘；
+     729px–767px 居中悬空，保留圆角和四边发丝线。 */
+  @media (max-width: 728px) {
+    .post-single .post-content > .runner {
+      --runner-bleed-inline: 1.5rem;
+      --runner-bleed-gutter: calc(1.5rem - 5px);
+      --runner-bleed-end: 1.5rem;
+      margin-inline: -1.5rem;
+      border-radius: 0;
+    }
 
+    .post-single .post-content > .runner:not(:has(.cm-editor.cm-focused)) {
+      box-shadow:
+        0 calc(-1 * var(--hairline)) 0 var(--color-hairline),
+        0 var(--hairline) 0 var(--color-hairline);
+    }
+  }
 }
 
 /* CodeMirror 运行时注入的主题样式不分层，会压过 @layer components；
@@ -415,6 +440,16 @@
 
 .runner .runner-editor .cm-content {
   padding-block: 0.75rem;
+}
+
+/* 贴边时同步增加行号栏左留白与代码行尾留白，与正文 1.5rem 边距对齐，且保持当前行高亮铺满整行。 */
+.runner .runner-editor .cm-lineNumbers .cm-gutterElement {
+  min-width: calc(20px + var(--runner-bleed-gutter, 0px));
+  padding-left: calc(5px + var(--runner-bleed-gutter, 0px));
+}
+
+.runner .runner-editor .cm-line {
+  padding-right: var(--runner-bleed-end, 0.75rem);
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -10,11 +10,39 @@ const artifacts = process.env.REGRESSION_ARTIFACT_DIR;
 const native = process.env.REGRESSION_PUBLIC_NATIVE === '1';
 assert(base && artifacts, '请通过 scripts/regression.ts public-shell 启动隔离站点');
 
+const wakerRunnerSource = [
+  'crystal = 14_318_180',
+  'slots = 65',
+  'refresh = [i for i in range(slots) if (95 + i) % 10 == 9 and ((95 + i) // 10) & 4]',
+  'line_ticks = slots * 14',
+  "print('refresh slots:', refresh)",
+  "print('master ticks per line:', line_ticks)",
+  "print('CPU accesses per line:', slots - len(refresh))",
+  "print(f'effective CPU rate: {crystal / line_ticks * (slots - len(refresh)):.2f} Hz')",
+  "print(f'normal frame rate: {crystal / line_ticks / 262:.5f} Hz')",
+  'print("done")',
+].join('\n');
+const escHtml = (value: string) =>
+  value
+    .replaceAll('&', '&amp;')
+    .replaceAll('"', '&quot;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll("'", '&#x27;');
+const wakerHtml = `<p>正文段落用于校验移动端代码块对齐。</p>
+<pre><code class="language-bash">work=$(mktemp -d)
+nvim --headless -i NONE -n --startuptime "$work/lua.log" --cmd "$quit" "$work/sample.lua"</code></pre>
+<ol><li><p>列表内嵌代码块：</p><pre><code class="language-kotlin">class LunarCache(private val maxSize: Int = 256, private val loadFactor: Float = 0.75f) {
+    private val mutex = Mutex()
+}</code></pre></li></ol>
+<pre data-runnable="true" data-lang="python" data-overrides="" data-source="${escHtml(wakerRunnerSource)}"><code class="language-python">${escHtml(wakerRunnerSource)}</code></pre>`;
+const sqlLiteral = (value: string) => `'${value.replaceAll("'", "''")}'`;
+
 runPsqlSync(
   'ygg_browser_test',
   `
   INSERT INTO posts(author_id,title,slug,summary,content_md,content_html,status,published_at)
-  VALUES (1,'读懂 Rust Waker','shell-waker','怎么通知 Rust 执行器','正文中的 Rust 片段','<p>正文</p>','published','2026-01-03'),
+  VALUES (1,'读懂 Rust Waker','shell-waker','怎么通知 Rust 执行器','正文中的 Rust 片段',${sqlLiteral(wakerHtml)},'published','2026-01-03'),
          (1,'阅读笔记','shell-older','旧文章',
           repeat('这里是文章开头。', 30) || E'\\n\\n    const scene = new THREE.Scene();\\n    const pattern = "%_.*";\\n',
           '<p>正文</p>','published','2024-01-03');
@@ -308,11 +336,166 @@ async function checkMobileNavTap(browser: Awaited<ReturnType<typeof launchBrowse
   console.log('PASS 移动端触摸点按与键盘导航抽屉链接跳转');
 }
 
+async function checkMobileArticleCodeBlocks(browser: Awaited<ReturnType<typeof launchBrowser>>) {
+  const url = `${base}/post/shell-waker`;
+  for (const [colorScheme, expectedGutterBg] of [
+    ['light', 'rgb(250, 250, 248)'],
+    ['dark', 'rgb(22, 22, 21)'],
+  ] as const) {
+    await withPage(
+      browser,
+      {
+        viewport: { width: 390, height: 844 },
+        colorScheme,
+        hasTouch: true,
+        isMobile: true,
+        reducedMotion: colorScheme === 'dark' ? 'reduce' : 'no-preference',
+      },
+      async ({ page }) => {
+        const errors: string[] = [];
+        page.on('pageerror', (error) => errors.push(`${page.url()}: ${error.message}`));
+
+        await page.route('**/codemirror/**', (route) => route.abort());
+        await page.goto(url);
+        await ready(page);
+        const runner = page.locator('.post-content > .runner').first();
+        await runner.scrollIntoViewIfNeeded();
+        const placeholderGutterWidth = await runner
+          .locator('.runner-placeholder-gutter')
+          .evaluate((el) => el.getBoundingClientRect().width);
+        await page.unroute('**/codemirror/**');
+
+        await page.goto(url);
+        await ready(page);
+        await runner.scrollIntoViewIfNeeded();
+        await runner.locator('.cm-editor').waitFor();
+        const runnerMetrics = await runner.evaluate((el) => {
+          const vw = document.documentElement.clientWidth;
+          const rect = el.getBoundingClientRect();
+          const head = el.querySelector<HTMLElement>('.runner-head')!;
+          const lang = el.querySelector<HTMLElement>('.runner-lang')!.getBoundingClientRect();
+          const runBtn = el
+            .querySelector<HTMLElement>('[data-runner-action="run"]')!
+            .getBoundingClientRect();
+          const gutters = el.querySelector<HTMLElement>('.cm-gutters')!;
+          const activeGutter = el
+            .querySelector<HTMLElement>('.cm-activeLineGutter')!
+            .getBoundingClientRect();
+          const scroller = el.querySelector<HTMLElement>('.cm-scroller')!;
+          scroller.scrollLeft = scroller.scrollWidth;
+          let maxRight = 0;
+          for (const line of el.querySelectorAll<HTMLElement>('.cm-line')) {
+            const range = document.createRange();
+            range.selectNodeContents(line);
+            maxRight = Math.max(maxRight, range.getBoundingClientRect().right);
+          }
+          return {
+            overflowX: document.documentElement.scrollWidth > vw,
+            flush: rect.left === 0 && Math.abs(rect.right - vw) < 0.5,
+            radius: Number.parseFloat(getComputedStyle(el).borderTopLeftRadius),
+            headOverflow: head.scrollWidth > head.clientWidth + 1,
+            langLeft: lang.left,
+            runBtnRightGap: vw - runBtn.right,
+            guttersWidth: gutters.getBoundingClientRect().width,
+            guttersBg: getComputedStyle(gutters).backgroundColor,
+            activeGutterLeft: activeGutter.left,
+            scrolledEndGap: scroller.getBoundingClientRect().right - maxRight,
+          };
+        });
+        assert.equal(runnerMetrics.overflowX, false, '文章页移动端不应横向溢出');
+        assert(runnerMetrics.flush && runnerMetrics.radius === 0, '390px 可运行代码块应全宽贴边');
+        assert.equal(runnerMetrics.headOverflow, false, '390px 可运行代码块顶栏不应溢出');
+        assert(Math.abs(runnerMetrics.langLeft - 24) < 1, '顶栏语言应与正文 24px 左对齐');
+        assert(Math.abs(runnerMetrics.runBtnRightGap - 24) < 1, '顶栏运行按钮应与正文 24px 右对齐');
+        assert.equal(runnerMetrics.activeGutterLeft, 0, '当前行高亮应从视口左缘贯通');
+        assert(
+          Math.abs(placeholderGutterWidth - runnerMetrics.guttersWidth) <= 3,
+          '占位行号栏与挂载后 CodeMirror 行号栏宽度应对齐',
+        );
+        assert.equal(runnerMetrics.guttersBg, expectedGutterBg, '吸顶行号列背景必须不透明');
+        assert(runnerMetrics.scrolledEndGap >= 20, '可运行代码块右滚到底应留出与正文一致的右边距');
+
+        for (const selector of ['.post-content > div > pre', '.post-content li pre']) {
+          const block = page.locator(selector).first();
+          await block.scrollIntoViewIfNeeded();
+          await block.locator('.copy-code').waitFor();
+          const clearance = await block.evaluate((pre) => {
+            const code = pre.querySelector<HTMLElement>('code')!;
+            const copy = pre.querySelector<HTMLElement>('.copy-code')!.getBoundingClientRect();
+            code.scrollLeft = code.scrollWidth;
+            const range = document.createRange();
+            range.selectNodeContents(code);
+            const codeRight = code.getBoundingClientRect().right;
+            return {
+              scrolledEndGap: codeRight - range.getBoundingClientRect().right,
+              copyWidthFromRight: codeRight - copy.left,
+            };
+          });
+          assert(
+            clearance.scrolledEndGap >= clearance.copyWidthFromRight + 8,
+            `${selector} 触屏右滚到底时应避开常显复制按钮`,
+          );
+        }
+        assert.deepEqual(errors, []);
+      },
+    );
+  }
+
+  for (const [width, expectBleed] of [
+    [728, true],
+    [744, false],
+    [767, false],
+  ] as const) {
+    await withPage(
+      browser,
+      { viewport: { width, height: 844 }, hasTouch: true, isMobile: true },
+      async ({ page }) => {
+        await page.goto(url);
+        await ready(page);
+        const state = await page.evaluate(() => {
+          const vw = document.documentElement.clientWidth;
+          const single = document
+            .querySelector<HTMLElement>('.post-single')!
+            .getBoundingClientRect();
+          const pre = document.querySelector<HTMLElement>('.post-content > div > pre')!;
+          const runner = document.querySelector<HTMLElement>('.post-content > .runner')!;
+          return {
+            vw,
+            singleLeft: single.left,
+            singleRight: single.right,
+            preLeft: pre.getBoundingClientRect().left,
+            preRight: pre.getBoundingClientRect().right,
+            preRadius: Number.parseFloat(getComputedStyle(pre).borderTopLeftRadius),
+            runnerLeft: runner.getBoundingClientRect().left,
+            runnerRight: runner.getBoundingClientRect().right,
+            runnerRadius: Number.parseFloat(getComputedStyle(runner).borderTopLeftRadius),
+          };
+        });
+        if (expectBleed) {
+          assert(state.preLeft === 0 && Math.abs(state.preRight - state.vw) < 0.5);
+          assert.equal(state.preRadius, 0);
+          assert(state.runnerLeft === 0 && Math.abs(state.runnerRight - state.vw) < 0.5);
+          assert.equal(state.runnerRadius, 0);
+        } else {
+          assert(Math.abs(state.preLeft - state.singleLeft) < 1);
+          assert(Math.abs(state.preRight - state.singleRight) < 1);
+          assert(state.preRadius >= 10);
+          assert(Math.abs(state.runnerLeft - state.singleLeft) < 1);
+          assert(Math.abs(state.runnerRight - state.singleRight) < 1);
+          assert(state.runnerRadius >= 10);
+        }
+      },
+    );
+  }
+  console.log('PASS 移动端文章代码块贴边边距、行号遮挡、728px 断点与触屏复制按钮避让');
+}
+
 const browser = await launchBrowser();
 try {
   if (native) {
     await checkStickerPicker(browser);
     await checkMobileNavTap(browser);
+    await checkMobileArticleCodeBlocks(browser);
   }
   for (const mobile of [false, true]) {
     for (const colorScheme of ['light', 'dark'] as const) {

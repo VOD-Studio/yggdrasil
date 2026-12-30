@@ -164,9 +164,18 @@ describe('CodeMirrorInstance', () => {
     inst.destroy();
   });
 
-  it('setTheme 不抛错（走 Compartment reconfigure）', () => {
-    const inst = new CodeMirrorInstance(container, {});
+  it('setTheme 不抛错（走 Compartment reconfigure），且行号列保持不透明底色', () => {
+    const inst = new CodeMirrorInstance(container, { theme: 'light' });
+    const gutterRules = () =>
+      [...document.head.querySelectorAll('style')]
+        .flatMap((s) => (s.textContent ?? '').split('\n'))
+        .filter((line) => line.includes('.cm-gutters'))
+        .join('\n');
+    expect(gutterRules()).toContain('background-color: #fafaf8 !important');
+    expect(gutterRules()).not.toContain('transparent');
+
     expect(() => inst.setTheme('dark')).not.toThrow();
+    expect(gutterRules()).toContain('background-color: #161615 !important');
     expect(() => inst.setTheme('light')).not.toThrow();
     inst.destroy();
   });
