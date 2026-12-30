@@ -489,17 +489,9 @@
       line-height: 1.85;
     }
 
-    /* 笔记详情页在 767px 以下占满 .site-main（880px 容器内单列），直属代码块贴边，
-       横向滚动不被正文内边距截断。笔记流随记、列表、引用、折叠块、写作指南卡片、
-       预览弹窗及可运行块占位内的 pre 保留圆角和完整外框。 */
-    .note-document:not([data-note-preview]) .post-content > div > pre {
-      margin-inline: -1.5rem;
-      border-radius: 0;
-      box-shadow: inset 0 var(--hairline) 0 var(--color-hairline), inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
-    }
-
-    .note-document:not([data-note-preview]) .post-content > div > pre > code {
-      padding-inline: 1.5rem;
+    /* 笔记详情单列时占满 .site-main。随记流和历史预览保留各自的边界。 */
+    .note-document:not([data-note-preview]) .post-content > div:has(> pre, li > pre) {
+      container: edge-code / inline-size;
     }
 
     /* 旧文章兜底：未重建的文章是裸 table（无 .table-wrap 包裹），移动端需 block 化才能滚动。
@@ -515,12 +507,15 @@
   /* 文章页正文栏限宽 680px，加上 .site-main 两侧 1.5rem 内边距后仅在 <= 728px 时贴视口边缘；
      729px–767px 居中悬空，保留圆角和四边发丝线。 */
   @media (max-width: 728px) {
-    .post-single .post-content > div:has(li > pre) {
-      container-type: inline-size;
+    .post-single .post-content > div:has(> pre, li > pre) {
+      container: edge-code / inline-size;
     }
+  }
 
-    .post-single .post-content > div,
-    .post-single .post-content > div li:not(:where(blockquote, details, aside, table) *) {
+  /* 只在上述两种贴边正文片段内外扩，不影响运行器占位及自带外框的内容。 */
+  @container edge-code (width > 0px) {
+    .post-content > div,
+    .post-content > div li:not(:where(blockquote, details, aside, table) *) {
       & > pre {
         margin-inline: -1.5rem;
         border-radius: 0;
@@ -547,9 +542,7 @@
 
   /* 触屏下复制按钮常显，为代码块右侧预留按钮宽度与留白，避免首行短代码或右滚到底时文字被遮挡。 */
   @media (hover: none) {
-    .md-content pre:has(> .copy-code) > code,
-    .post-single .post-content pre:has(> .copy-code) > code,
-    .note-document:not([data-note-preview]) .post-content > div > pre:has(> .copy-code) > code {
+    .md-content pre:has(> .copy-code) > code {
       padding-inline-end: 3.25rem;
     }
   }

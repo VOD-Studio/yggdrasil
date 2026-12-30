@@ -292,7 +292,16 @@ async function frontEditing(
               expected_version: null,
               kind: 'moment',
               title: `${prefix} 手机代码块`,
-              content_md: `普通代码：\n\n\`\`\`rust\nfn main() { println!("hi"); }\n\`\`\`\n\n可运行代码：\n\n\`\`\`python runnable\ndef greet(name):\n    return f"Hello, {name}"\n\nprint(greet("Yggdrasil"))\n\`\`\``,
+              content_md: [
+                '普通代码：',
+                '```rust\nfn main() { println!("hi"); }\n```',
+                '可运行代码：',
+                '```python runnable\ndef greet(name):\n    return f"Hello, {name}"\n\nprint(greet("Yggdrasil"))\n```',
+                '1. 有序列表：',
+                '   ```rust\n   let n = 1;\n   ```',
+                '   - 嵌套列表：',
+                '     ```rust\n     println!("{n}");\n     ```',
+              ].join('\n\n'),
               tags: ['手机'],
               notebook_ids: [],
             },
@@ -321,6 +330,8 @@ async function frontEditing(
             const cardRect = card.getBoundingClientRect();
             const plainPre = card.querySelector<HTMLElement>('.post-content > div > pre')!;
             const preRect = plainPre.getBoundingClientRect();
+            const listed = card.querySelector<HTMLElement>('.post-content li li > pre')!;
+            const listedRect = listed.getBoundingClientRect();
             const runner = card.querySelector<HTMLElement>('.runner')!;
             const runnerRect = runner.getBoundingClientRect();
             const gutter = runner.querySelector<HTMLElement>('.runner-placeholder-gutter')!;
@@ -334,6 +345,10 @@ async function frontEditing(
               preAligned:
                 Math.abs(preRect.left - cardRect.left) < 1 &&
                 Math.abs(preRect.right - cardRect.right) < 1,
+              listedInset:
+                listedRect.left > preRect.left &&
+                listedRect.right <= preRect.right + 0.5 &&
+                Number.parseFloat(getComputedStyle(listed).borderTopLeftRadius) >= 10,
               runnerRadius: Number.parseFloat(getComputedStyle(runner).borderTopLeftRadius),
               runnerAligned:
                 Math.abs(runnerRect.left - cardRect.left) < 1 &&
@@ -349,6 +364,7 @@ async function frontEditing(
           assert(placeholderCheck.activeInsideKinds, '筛选类型选中态边框不应被滚动容器裁切');
           assert(placeholderCheck.preRadius >= 10, '手机笔记流普通代码块应保留圆角');
           assert(placeholderCheck.preAligned, '手机笔记流普通代码块应与随记正文左右对齐');
+          assert(placeholderCheck.listedInset, '随记流的嵌套代码块应保留列表缩进和圆角');
           assert(placeholderCheck.runnerRadius >= 10, '手机笔记流可运行代码块应保留圆角');
           assert(placeholderCheck.runnerAligned, '手机笔记流可运行代码块应与随记正文左右对齐');
           assert(
@@ -388,6 +404,43 @@ async function frontEditing(
           );
           await shot(mobile, 'notes-front-mobile-stream');
           pass('手机笔记流代码块与可运行块保留圆角、占位无裁切且行号对齐');
+
+          await streamCard.getByRole('link', { name: '打开这条随记' }).tap();
+          const listed = mobile.locator('#note-content li > pre');
+          await listed.first().scrollIntoViewIfNeeded();
+          await listed.first().locator('.copy-code').waitFor();
+          for (const width of [390, 744, 767, 768]) {
+            await mobile.setViewportSize({ width, height: 844 });
+            const blocks = await listed.evaluateAll((nodes) =>
+              nodes.map((node) => {
+                const rect = node.getBoundingClientRect();
+                const item = node.parentElement!.getBoundingClientRect();
+                const text = document.createRange();
+                text.selectNodeContents(node.querySelector('code')!);
+                return {
+                  left: rect.left,
+                  right: document.documentElement.clientWidth - rect.right,
+                  textLeft: text.getBoundingClientRect().left,
+                  inList: Math.abs(rect.left - item.left) < 1 && Math.abs(rect.right - item.right) < 1,
+                  radius: Number.parseFloat(getComputedStyle(node).borderTopLeftRadius),
+                };
+              }),
+            );
+            assert.equal(blocks.length, 2, '笔记详情应同时显示一级和嵌套列表代码');
+            for (const block of blocks) {
+              if (width <= 767) {
+                assert(
+                  Math.abs(block.left) < 0.5 && Math.abs(block.right) < 0.5,
+                  `${width}px 列表代码应贴边`,
+                );
+                assert.equal(block.radius, 0);
+                assert(Math.abs(block.textLeft - 24) < 1, '代码文字应与笔记正文左对齐');
+              } else {
+                assert(block.inList && block.radius >= 10, '双栏笔记的代码块应留在列表内');
+              }
+            }
+          }
+          pass('笔记详情列表代码在手机贴边，768px 起恢复列表缩进');
         },
       );
     });
