@@ -702,6 +702,12 @@ a.notebook-entry:hover .notebook-entry-arrow {
     line-height: 1.4;
   }
   .note-mobile-entry { display: flex; }
+  .note-continue-links { grid-template-columns: minmax(0, 1fr); }
+  .note-continue-link.is-next {
+    grid-column: auto;
+    align-items: flex-start;
+    text-align: left;
+  }
   .notebook-others-grid { grid-template-columns: minmax(0, 1fr); }
   .notebook-entry { grid-template-columns: 2.25rem minmax(0, 1fr); }
   .notebook-entry-arrow { display: none; }
