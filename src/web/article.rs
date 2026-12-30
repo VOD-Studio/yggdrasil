@@ -231,7 +231,7 @@ pub(super) enum BodySection<'a> {
 #[derive(Template)]
 #[template(path = "components/reading/runner_block.html")]
 pub(super) struct Runnable<'a> {
-    index: usize,
+    index: String,
     language: &'a str,
     source_json: String,
     overrides_json: String,
@@ -243,7 +243,7 @@ pub(super) struct Runnable<'a> {
 
 impl<'a> Runnable<'a> {
     pub(super) fn new(
-        index: usize,
+        index: impl std::fmt::Display,
         language: &'a str,
         source: &str,
         overrides: Option<&crate::infra::runner_config::ResourceLimits>,
@@ -251,7 +251,7 @@ impl<'a> Runnable<'a> {
     ) -> Self {
         let lines = source.split('\n').count();
         Self {
-            index,
+            index: index.to_string(),
             language,
             source_json: serde_json::to_string(source).expect("字符串可以序列化"),
             overrides_json: serde_json::to_string(&overrides).unwrap_or_else(|_| "null".into()),
@@ -268,6 +268,13 @@ impl<'a> Runnable<'a> {
 }
 
 pub(super) fn body_sections(fragments: &[ContentFragment]) -> Vec<BodySection<'_>> {
+    body_sections_with_prefix(fragments, None)
+}
+
+pub(super) fn body_sections_with_prefix<'a>(
+    fragments: &'a [ContentFragment],
+    prefix: Option<&str>,
+) -> Vec<BodySection<'a>> {
     fragments
         .iter()
         .enumerate()
@@ -278,13 +285,19 @@ pub(super) fn body_sections(fragments: &[ContentFragment]) -> Vec<BodySection<'_
                 source,
                 overrides,
                 highlighted,
-            } => BodySection::Runnable(Runnable::new(
-                index,
-                lang,
-                source,
-                overrides.as_ref(),
-                highlighted,
-            )),
+            } => {
+                let id = match prefix {
+                    Some(prefix) => format!("{prefix}-{index}"),
+                    None => index.to_string(),
+                };
+                BodySection::Runnable(Runnable::new(
+                    id,
+                    lang,
+                    source,
+                    overrides.as_ref(),
+                    highlighted,
+                ))
+            }
         })
         .collect()
 }

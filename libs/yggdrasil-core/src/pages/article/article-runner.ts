@@ -437,7 +437,22 @@ export function mountRunner(root: HTMLElement, example?: RunnerExample) {
     status.textContent = '示例';
     showOutput();
   }
-  onVisible(editorHost, signal, activate, example ? '0px' : '0px 0px 100% 0px');
+  if (example) {
+    onVisible(editorHost, signal, activate, '0px');
+  } else {
+    // 提前一屏预加载分包，真正进入视口时再挂载编辑器，避免屏外挂载导致 CodeMirror 按默认 14px 行高挤压行号栏。
+    onVisible(
+      editorHost,
+      signal,
+      () => {
+        if (!editor && !preparingEditor && !signal.aborted) {
+          void (window.__loadBrowserLibrary ?? loadBrowserLibrary)('codemirror').catch(() => {});
+        }
+      },
+      '0px 0px 100% 0px',
+    );
+    onVisible(editorHost, signal, activate, '0px');
+  }
 
   return () => {
     life.abort();

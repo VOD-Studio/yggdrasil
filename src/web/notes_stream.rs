@@ -22,7 +22,7 @@ use crate::routes::Route;
 use crate::static_assets;
 use crate::utils::time::{hm, md};
 
-use super::article::{body_sections, BodySection};
+use super::article::{body_sections_with_prefix, BodySection};
 use super::{note_reader::viewer, public::PublicShell, render, Document};
 
 const STREAM_FRAGMENT: &str = "/api/notes/stream-html";
@@ -366,7 +366,54 @@ impl<'a> NoteCard<'a> {
                 .iter()
                 .map(|tag| (tag.as_str(), tag == active_tag))
                 .collect(),
-            body: fragments.as_deref().map(|sections| body_sections(sections)),
+            body: fragments.as_deref().map(|sections| {
+                let prefix = format!("note-{}", note.id);
+                body_sections_with_prefix(sections, Some(&prefix))
+            }),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_runnable_blocks_use_unique_ids_per_note() {
+        let now = Utc::now();
+        let runnable_html = r#"<p>代码</p><pre data-runnable="true" data-lang="python" data-overrides="" data-source="print(1)"><code class="language-python">print(1)</code></pre>"#;
+        let make_note = |id: i32| Note {
+            id,
+            slug: format!("note-{id}"),
+            version: 1,
+            kind: NoteKind::Moment,
+            title: format!("随记 {id}"),
+            content_md: String::new(),
+            content_html: runnable_html.into(),
+            toc_html: String::new(),
+            summary: String::new(),
+            tags: Vec::new(),
+            created_at: now,
+            updated_at: now,
+            published_at: Some(now),
+            published_version: Some(1),
+            knowledge_version: None,
+            deleted_at: None,
+            notebook_ids: Vec::new(),
+            sections: 0,
+        };
+        let data = Ok(NotePage {
+            notes: vec![make_note(11), make_note(22)],
+            total: 2,
+        });
+        let fragments = data.as_ref().ok().map(note_fragments).unwrap_or_default();
+        let filter = NoteFilter::default();
+        let html = StreamRows::new(&data, &fragments, &[], &filter, false)
+            .render()
+            .unwrap();
+        assert!(html.contains(r#"id="code-runner-note-11-1""#));
+        assert!(html.contains(r#"id="code-runner-note-22-1""#));
+        assert!(html.contains(r#"id="code-menu-note-11-1""#));
+        assert!(html.contains(r#"id="code-menu-note-22-1""#));
     }
 }

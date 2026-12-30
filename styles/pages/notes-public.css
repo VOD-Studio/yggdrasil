@@ -691,6 +691,15 @@ a.notebook-entry:hover .notebook-entry-arrow {
   .notes-kinds {
     flex-direction: row;
     overflow-x: auto;
+    margin: -0.25rem;
+    padding: 0.25rem;
+  }
+  .note-moment {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.25rem;
+  }
+  .note-moment-time {
+    line-height: 1.4;
   }
   .note-mobile-entry { display: flex; }
   .notebook-others-grid { grid-template-columns: minmax(0, 1fr); }

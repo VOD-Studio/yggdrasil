@@ -26,6 +26,8 @@ function initCopyButtons(root: Element): void {
     if (pre.querySelector('.copy-code')) return;
     // Mermaid 图表由服务端渲染成 SVG，不注入 copy 按钮（图无需复制源码）。
     if (code.classList.contains('language-mermaid')) return;
+    // 可运行块自带标题栏（与窄屏菜单）里的复制按钮，占位代码不再叠加 .copy-code。
+    if (pre.closest('.runner')) return;
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -34,8 +36,6 @@ function initCopyButtons(root: Element): void {
 
     const codeText = code.textContent || '';
     btn.addEventListener('click', (event) => {
-      // 阻止冒泡：复制是叶子动作。可运行块的静态展示容器在 Rust 侧监听
-      // click 以激活编辑器，复制不应连带触发 CodeMirror 下载（复制 ≠ 编辑意图）。
       event.stopPropagation();
       if (navigator.clipboard?.writeText) {
         navigator.clipboard.writeText(codeText);

@@ -57,11 +57,13 @@ async function enhancePreview(preview: HTMLElement) {
   if (preview.dataset.katex === 'true') void ensureStyle('/katex/katex.min.css');
   void ensureStyle('/lightbox/lightbox.css');
   if (preview.dataset.runnable === 'true') {
-    void ensureStyle('/runner.css');
     window.__loadBrowserLibrary = loadBrowserLibrary;
-    void loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
-      Boolean(window.__mountNativeRunners),
-    )
+    void ensureStyle('/runner.css', true)
+      .then(() =>
+        loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
+          Boolean(window.__mountNativeRunners),
+        ),
+      )
       .then(() => {
         if (preview.isConnected) window.__mountNativeRunners?.(preview);
       })

@@ -285,6 +285,109 @@ async function frontEditing(
           await btn(mobile, '完成').tap();
           await mobile.locator('.note-edit').waitFor({ state: 'detached' });
           pass('手机历史预览关闭后，设置抽屉仍可通过按钮和 Esc 关闭');
+
+          const mobileCodeMoment = await apiPost<Note>(page, 'save_note', {
+            draft: {
+              id: null,
+              expected_version: null,
+              kind: 'moment',
+              title: `${prefix} 手机代码块`,
+              content_md: `普通代码：\n\n\`\`\`rust\nfn main() { println!("hi"); }\n\`\`\`\n\n可运行代码：\n\n\`\`\`python runnable\ndef greet(name):\n    return f"Hello, {name}"\n\nprint(greet("Yggdrasil"))\n\`\`\``,
+              tags: ['手机'],
+              notebook_ids: [],
+            },
+          });
+          await apiPost(page, 'act_on_note', {
+            id: mobileCodeMoment.id,
+            expected_version: mobileCodeMoment.version,
+            action: 'publish',
+          });
+
+          // 先拦截 CodeMirror，核对可运行块占位与普通代码块在手机端 /notes 的圆角与对齐。
+          await mobile.route('**/codemirror/**', (route) => route.abort());
+          await setView(mobile, 'mobile-light');
+          await gotoReady(mobile, '/notes');
+          const streamCard = mobile
+            .locator('.note-moment')
+            .filter({ hasText: `${prefix} 手机代码块` });
+          await streamCard.locator('.post-content > div > pre .copy-code').waitFor();
+          const placeholderCheck = await streamCard.evaluate((card) => {
+            const kinds = document.querySelector<HTMLElement>('.notes-kinds')!;
+            const activeKind = kinds.querySelector<HTMLElement>(
+              '.notes-side-item[aria-pressed="true"]',
+            )!;
+            const kindsRect = kinds.getBoundingClientRect();
+            const activeRect = activeKind.getBoundingClientRect();
+            const cardRect = card.getBoundingClientRect();
+            const plainPre = card.querySelector<HTMLElement>('.post-content > div > pre')!;
+            const preRect = plainPre.getBoundingClientRect();
+            const runner = card.querySelector<HTMLElement>('.runner')!;
+            const runnerRect = runner.getBoundingClientRect();
+            const gutter = runner.querySelector<HTMLElement>('.runner-placeholder-gutter')!;
+            const codePre = runner.querySelector<HTMLElement>('.runner-placeholder-code')!;
+            const gutterRect = gutter.getBoundingClientRect();
+            const codeRect = codePre.getBoundingClientRect();
+            return {
+              overflowX: document.documentElement.scrollWidth > window.innerWidth,
+              activeInsideKinds: activeRect.left > kindsRect.left && activeRect.top > kindsRect.top,
+              preRadius: Number.parseFloat(getComputedStyle(plainPre).borderTopLeftRadius),
+              preAligned:
+                Math.abs(preRect.left - cardRect.left) < 1 &&
+                Math.abs(preRect.right - cardRect.right) < 1,
+              runnerRadius: Number.parseFloat(getComputedStyle(runner).borderTopLeftRadius),
+              runnerAligned:
+                Math.abs(runnerRect.left - cardRect.left) < 1 &&
+                Math.abs(runnerRect.right - cardRect.right) < 1,
+              placeholderInsideRunner:
+                gutterRect.left >= runnerRect.left - 0.5 &&
+                codeRect.left >= gutterRect.right - 0.5 &&
+                codeRect.right <= runnerRect.right + 0.5,
+              runnerCopyButtons: runner.querySelectorAll('.copy-code').length,
+            };
+          });
+          assert.equal(placeholderCheck.overflowX, false, '手机笔记页不应横向溢出');
+          assert(placeholderCheck.activeInsideKinds, '筛选类型选中态边框不应被滚动容器裁切');
+          assert(placeholderCheck.preRadius >= 10, '手机笔记流普通代码块应保留圆角');
+          assert(placeholderCheck.preAligned, '手机笔记流普通代码块应与随记正文左右对齐');
+          assert(placeholderCheck.runnerRadius >= 10, '手机笔记流可运行代码块应保留圆角');
+          assert(placeholderCheck.runnerAligned, '手机笔记流可运行代码块应与随记正文左右对齐');
+          assert(
+            placeholderCheck.placeholderInsideRunner,
+            '可运行块占位行号与代码应完整落在容器内',
+          );
+          assert.equal(placeholderCheck.runnerCopyButtons, 0, '可运行块占位不应叠加 .copy-code');
+
+          // 放行 CodeMirror，核对滚动进视口后编辑器行号对齐与标题栏无溢出。
+          await mobile.unroute('**/codemirror/**');
+          await gotoReady(mobile, '/notes');
+          const mountedRunner = streamCard.locator('.runner');
+          await mountedRunner.scrollIntoViewIfNeeded();
+          await mountedRunner.locator('.cm-editor').waitFor();
+          const mountedCheck = await mountedRunner.evaluate((runner) => {
+            const head = runner.querySelector<HTMLElement>('.runner-head')!;
+            const lines = [...runner.querySelectorAll<HTMLElement>('.cm-line')].map(
+              (el) => el.getBoundingClientRect().height,
+            );
+            const gutters = [
+              ...runner.querySelectorAll<HTMLElement>('.cm-lineNumbers .cm-gutterElement'),
+            ]
+              .map((el) => el.getBoundingClientRect().height)
+              .filter((height) => height > 0);
+            return {
+              headOverflow: head.scrollWidth > head.clientWidth + 1,
+              lineCount: lines.length,
+              gutterAligned:
+                gutters.length === lines.length &&
+                gutters.every((height, i) => Math.abs(height - lines[i]!) < 1),
+            };
+          });
+          assert.equal(mountedCheck.headOverflow, false, '手机可运行块标题栏不应溢出');
+          assert(
+            mountedCheck.lineCount >= 4 && mountedCheck.gutterAligned,
+            '行号高度应与代码行对齐',
+          );
+          await shot(mobile, 'notes-front-mobile-stream');
+          pass('手机笔记流代码块与可运行块保留圆角、占位无裁切且行号对齐');
         },
       );
     });

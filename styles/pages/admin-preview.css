@@ -100,7 +100,8 @@
   & .post-title { font-size: 1.6875rem; line-height: 1.35; }
   & .post-lede { font-size: 1.0625rem; }
   & .post-content { font-size: 1rem; line-height: 1.85; }
-  & .post-content pre { margin-inline: -1.25rem; border-radius: 0; }
+  & .post-content > div > pre,
+  & .post-content > .runner { margin-inline: -1.25rem; border-radius: 0; }
 
   /* 目录在手机上是悬浮条，固定定位会逃出画框，预览里不显示。 */
   & :is(.post-toc, .toc-pill, .toc-progress-line) { display: none; }

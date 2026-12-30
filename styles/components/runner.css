@@ -35,13 +35,17 @@
   }
 
   .runner-head-end {
+    flex-shrink: 0;
     gap: 0.375rem;
   }
 
   .runner-lang {
+    overflow: hidden;
     color: var(--color-fg-3);
     font-family: var(--font-mono);
     font-size: 0.75rem;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .runner-badge {
@@ -214,6 +218,7 @@
   .runner-placeholder pre {
     margin: 0;
     padding-block: 0.75rem;
+    border-radius: 0;
     background: none;
     box-shadow: none;
     white-space: pre;
@@ -223,6 +228,7 @@
     flex-shrink: 0;
     box-sizing: content-box;
     width: max(12px, calc(var(--runner-digits, 1) * 1ch));
+    overflow: hidden;
     padding: 0.75rem 13px 0.75rem 5px !important;
     color: var(--color-fg-3);
     text-align: right;
@@ -367,11 +373,16 @@
     color: var(--color-fg);
   }
 
-  /* 手机：代码区贴边；标题栏只留语言、状态与运行，其余收进「⋯」。 */
+  /* 手机：全宽阅读页的代码区贴边，笔记流随记与弹窗保留圆角；标题栏只留语言、状态与运行，其余收进「⋯」。 */
   @media (max-width: 767px) {
-    .post-content .runner {
+    :is(.post-single, .note-document:not([data-note-preview])) .post-content > .runner {
       margin-inline: -1.5rem;
       border-radius: 0;
+    }
+
+    .runner-head {
+      gap: 0.5rem;
+      padding-left: 0.75rem;
     }
 
     .runner-wide,

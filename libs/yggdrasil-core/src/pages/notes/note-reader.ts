@@ -38,7 +38,7 @@ function setOwnerStatus(saved: SavedNote) {
 
 async function mountRunners(view: HTMLElement) {
   if (!view.querySelector('[data-runner-language]')) return;
-  void ensureStyle('/runner.css');
+  await ensureStyle('/runner.css', true);
   try {
     await loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
       Boolean(window.__mountNativeRunners),

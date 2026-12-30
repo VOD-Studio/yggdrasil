@@ -483,11 +483,6 @@
     margin-inline: -0.5rem;
   }
 
-  /* 手机上随记的时间列很窄：操作条跨过时间列，占满内容宽度。 */
-  .note-edit[data-variant="moment"] .note-edit-bar {
-    margin-left: calc(-3rem - 0.875rem);
-  }
-
   .note-edit-compose-title {
     font-size: 1.375rem;
   }

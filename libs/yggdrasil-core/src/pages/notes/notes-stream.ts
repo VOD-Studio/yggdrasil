@@ -82,10 +82,12 @@ function enhance(root: HTMLElement) {
     initLightboxFor('.notes-stream .post-content', signal);
   }
   if (root.querySelector('[data-runner-language]')) {
-    void ensureStyle('/runner.css');
-    void loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
-      Boolean(window.__mountNativeRunners),
-    )
+    void ensureStyle('/runner.css', true)
+      .then(() =>
+        loadScript('/yggdrasil-core/yggdrasil-article-runner.js', () =>
+          Boolean(window.__mountNativeRunners),
+        ),
+      )
       .then(() => {
         if (root.isConnected) window.__mountNativeRunners(root);
       })

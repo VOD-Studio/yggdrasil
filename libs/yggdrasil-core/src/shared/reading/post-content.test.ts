@@ -67,6 +67,18 @@ describe('initPostContent', () => {
     expect(btn.dataset.copied).toBeUndefined();
   });
 
+  it('可运行代码块占位 pre 不重复注入 .copy-code 按钮', () => {
+    const root = document.createElement('div');
+    root.className = 'post-content';
+    root.innerHTML =
+      '<figure class="runner"><div class="runner-placeholder"><pre class="runner-placeholder-gutter">1\n</pre><pre class="runner-placeholder-code"><code>print(1)</code></pre></div></figure>';
+    document.body.appendChild(root);
+
+    window.__initPostContent('.post-content');
+
+    expect(root.querySelector('.copy-code')).toBeNull();
+  });
+
   it('selector 未命中时不报错', () => {
     expect(() => window.__initPostContent('.not-exist')).not.toThrow();
   });
