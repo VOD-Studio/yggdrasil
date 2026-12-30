@@ -34,7 +34,10 @@ const wakerHtml = `<p>正文段落用于校验移动端代码块对齐。</p>
 nvim --headless -i NONE -n --startuptime "$work/lua.log" --cmd "$quit" "$work/sample.lua"</code></pre>
 <ol><li><p>列表内嵌代码块：</p><pre><code class="language-kotlin">class LunarCache(private val maxSize: Int = 256, private val loadFactor: Float = 0.75f) {
     private val mutex = Mutex()
-}</code></pre></li></ol>
+}</code></pre>
+<ul><li>嵌套列表：<pre><code>let n = 1;</code></pre></li>
+<li><input type="checkbox" disabled>任务列表：<pre><code>done()</code></pre></li>
+<li><pre><code>print(1)</code></pre></li></ul></li></ol>
 <pre data-runnable="true" data-lang="python" data-overrides="" data-source="${escHtml(wakerRunnerSource)}"><code class="language-python">${escHtml(wakerRunnerSource)}</code></pre>`;
 const sqlLiteral = (value: string) => `'${value.replaceAll("'", "''")}'`;
 
@@ -415,22 +418,47 @@ async function checkMobileArticleCodeBlocks(browser: Awaited<ReturnType<typeof l
         assert.equal(runnerMetrics.guttersBg, expectedGutterBg, '吸顶行号列背景必须不透明');
         assert(runnerMetrics.scrolledEndGap >= 20, '可运行代码块右滚到底应留出与正文一致的右边距');
 
-        for (const selector of ['.post-content > div > pre', '.post-content li pre']) {
-          const block = page.locator(selector).first();
+        for (const selector of [
+          '.post-content > div > pre',
+          '.post-content ol > li > pre',
+          '.post-content ul > li:first-child > pre',
+          '.post-content li:has(> input) > pre',
+          '.post-content ul > li:last-child > pre',
+        ]) {
+          const block = page.locator(selector);
           await block.scrollIntoViewIfNeeded();
           await block.locator('.copy-code').waitFor();
           const clearance = await block.evaluate((pre) => {
+            const rect = pre.getBoundingClientRect();
+            const item = pre.closest('li');
             const code = pre.querySelector<HTMLElement>('code')!;
             const copy = pre.querySelector<HTMLElement>('.copy-code')!.getBoundingClientRect();
-            code.scrollLeft = code.scrollWidth;
             const range = document.createRange();
             range.selectNodeContents(code);
+            const textLeft = range.getBoundingClientRect().left;
+            code.scrollLeft = code.scrollWidth;
             const codeRight = code.getBoundingClientRect().right;
             return {
+              left: rect.left,
+              rightGap: document.documentElement.clientWidth - rect.right,
+              radius: Number.parseFloat(getComputedStyle(pre).borderTopLeftRadius),
+              clearsMarker:
+                !item ||
+                rect.top - item.getBoundingClientRect().top >=
+                  Number.parseFloat(getComputedStyle(item).lineHeight) - 1,
+              textLeft,
               scrolledEndGap: codeRight - range.getBoundingClientRect().right,
               copyWidthFromRight: codeRight - copy.left,
             };
           });
+          assert(
+            Math.abs(clearance.left) < 0.5 &&
+              Math.abs(clearance.rightGap) < 0.5 &&
+              clearance.radius === 0,
+            `${selector} 应无圆角并贴屏幕两边`,
+          );
+          assert(clearance.clearsMarker, `${selector} 代码底色不应遮住列表编号`);
+          assert(Math.abs(clearance.textLeft - 24) < 1, `${selector} 代码应与正文左对齐`);
           assert(
             clearance.scrolledEndGap >= clearance.copyWidthFromRight + 8,
             `${selector} 触屏右滚到底时应避开常显复制按钮`,
@@ -443,6 +471,7 @@ async function checkMobileArticleCodeBlocks(browser: Awaited<ReturnType<typeof l
 
   for (const [width, expectBleed] of [
     [728, true],
+    [729, false],
     [744, false],
     [767, false],
   ] as const) {
@@ -457,32 +486,28 @@ async function checkMobileArticleCodeBlocks(browser: Awaited<ReturnType<typeof l
           const single = document
             .querySelector<HTMLElement>('.post-single')!
             .getBoundingClientRect();
-          const pre = document.querySelector<HTMLElement>('.post-content > div > pre')!;
-          const runner = document.querySelector<HTMLElement>('.post-content > .runner')!;
-          return {
-            vw,
-            singleLeft: single.left,
-            singleRight: single.right,
-            preLeft: pre.getBoundingClientRect().left,
-            preRight: pre.getBoundingClientRect().right,
-            preRadius: Number.parseFloat(getComputedStyle(pre).borderTopLeftRadius),
-            runnerLeft: runner.getBoundingClientRect().left,
-            runnerRight: runner.getBoundingClientRect().right,
-            runnerRadius: Number.parseFloat(getComputedStyle(runner).borderTopLeftRadius),
-          };
+          const blocks = document.querySelectorAll(
+            '.post-content > div > pre, .post-content li > pre, .post-content > .runner',
+          );
+          return Array.from(blocks, (block) => {
+            const rect = block.getBoundingClientRect();
+            const item = block.closest('li')?.getBoundingClientRect();
+            return {
+              flush: Math.abs(rect.left) < 0.5 && Math.abs(rect.right - vw) < 0.5,
+              inColumn: item
+                ? rect.left >= item.left - 1 && rect.right <= item.right + 1
+                : Math.abs(rect.left - single.left) < 1 && Math.abs(rect.right - single.right) < 1,
+              radius: Number.parseFloat(getComputedStyle(block).borderTopLeftRadius),
+            };
+          });
         });
-        if (expectBleed) {
-          assert(state.preLeft === 0 && Math.abs(state.preRight - state.vw) < 0.5);
-          assert.equal(state.preRadius, 0);
-          assert(state.runnerLeft === 0 && Math.abs(state.runnerRight - state.vw) < 0.5);
-          assert.equal(state.runnerRadius, 0);
-        } else {
-          assert(Math.abs(state.preLeft - state.singleLeft) < 1);
-          assert(Math.abs(state.preRight - state.singleRight) < 1);
-          assert(state.preRadius >= 10);
-          assert(Math.abs(state.runnerLeft - state.singleLeft) < 1);
-          assert(Math.abs(state.runnerRight - state.singleRight) < 1);
-          assert(state.runnerRadius >= 10);
+        assert.equal(state.length, 6, '应覆盖正文、有序、嵌套、任务、纯代码列表项及运行器');
+        for (const block of state) {
+          if (expectBleed) {
+            assert(block.flush && block.radius === 0, `${width}px 代码块应全宽贴边`);
+          } else {
+            assert(block.inColumn && block.radius >= 10, `${width}px 代码块应在各自栏内保留圆角`);
+          }
         }
       },
     );

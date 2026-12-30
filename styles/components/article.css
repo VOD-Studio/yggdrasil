@@ -15,7 +15,7 @@
   }
 
   /* ---- 宽块外扩：直属正文的代码块、运行器、表格与站内图片向两侧各伸出 --post-inset ----
-     只匹配直属块，列表、引用与折叠块里的代码和图片仍随文字缩进。站内图片是段落里的
+     宽屏只匹配直属块，列表、引用与折叠块里的代码和图片仍随文字缩进。站内图片是段落里的
      块级 .blur-img（src/api/markdown/post_process.rs::wrap_images_with_blur），外链图保持行内原尺寸。
      手机上 --post-inset 为 0，代码块与运行器改由下方媒体查询贴屏幕边缘，这里限定宽屏以免覆盖它。 */
   @media (min-width: 768px) {
@@ -515,21 +515,40 @@
   /* 文章页正文栏限宽 680px，加上 .site-main 两侧 1.5rem 内边距后仅在 <= 728px 时贴视口边缘；
      729px–767px 居中悬空，保留圆角和四边发丝线。 */
   @media (max-width: 728px) {
-    .post-single .post-content > div > pre {
-      margin-inline: -1.5rem;
-      border-radius: 0;
-      box-shadow: inset 0 var(--hairline) 0 var(--color-hairline), inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+    .post-single .post-content > div:has(li > pre) {
+      container-type: inline-size;
     }
 
-    .post-single .post-content > div > pre > code {
-      padding-inline: 1.5rem;
+    .post-single .post-content > div,
+    .post-single .post-content > div li:not(:where(blockquote, details, aside, table) *) {
+      & > pre {
+        margin-inline: -1.5rem;
+        border-radius: 0;
+        box-shadow: inset 0 var(--hairline) 0 var(--color-hairline), inset 0 calc(-1 * var(--hairline)) 0 var(--color-hairline);
+      }
+
+      & > pre > code {
+        padding-inline: 1.5rem;
+      }
+
+      /* 正文片段与列表项的宽度差就是累积缩进。任务项使用 flex，短代码也要独占一行。 */
+      &:where(li) > pre {
+        margin-inline-start: calc(100% - 100cqi - 1.5rem);
+        flex-basis: calc(100cqi + 3rem);
+      }
+
+      /* 以代码开头时让编号先占一行，避免被外扩的底色盖住。若有裸文本则与文字同行。 */
+      &:where(li):has(> pre:first-child)::before {
+        content: "";
+        display: inline-block;
+      }
     }
   }
 
   /* 触屏下复制按钮常显，为代码块右侧预留按钮宽度与留白，避免首行短代码或右滚到底时文字被遮挡。 */
   @media (hover: none) {
     .md-content pre:has(> .copy-code) > code,
-    .post-single .post-content > div > pre:has(> .copy-code) > code,
+    .post-single .post-content pre:has(> .copy-code) > code,
     .note-document:not([data-note-preview]) .post-content > div > pre:has(> .copy-code) > code {
       padding-inline-end: 3.25rem;
     }
