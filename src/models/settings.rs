@@ -225,16 +225,42 @@ pub struct BackupSettingsView {
     pub next_run_at: Option<String>,
 }
 
+fn default_upload_max_file_size_mb() -> u32 {
+    DEFAULT_UPLOAD_MAX_FILE_SIZE_MB
+}
+
+fn default_note_upload_max_file_size_mb() -> u32 {
+    DEFAULT_NOTE_UPLOAD_MAX_FILE_SIZE_MB
+}
+
 define_settings! {
-    /// 素材上传配置（/admin/assets 上传弹窗行为，仅 admin 可见/可改）。
+    /// 图片与素材上传配置（即时生效，仅 admin 可见/可改）。
     pub struct UploadSettings {
         concurrency: i32 = (const DEFAULT_UPLOAD_CONCURRENCY = 3),
+        #[serde(default = "default_upload_max_file_size_mb")]
+        max_file_size_mb: u32 = (const DEFAULT_UPLOAD_MAX_FILE_SIZE_MB = 5),
+        #[serde(default = "default_note_upload_max_file_size_mb")]
+        note_max_file_size_mb: u32 = (const DEFAULT_NOTE_UPLOAD_MAX_FILE_SIZE_MB = 5),
     }
 }
 
 impl_clamps!(UploadSettings {
     clamp_concurrency(i32) = [MIN_UPLOAD_CONCURRENCY = 1, MAX_UPLOAD_CONCURRENCY = 8];
+    clamp_max_file_size_mb(u32) = [MIN_UPLOAD_MAX_FILE_SIZE_MB = 1, MAX_UPLOAD_MAX_FILE_SIZE_MB = 100];
+    clamp_note_max_file_size_mb(u32) = [MIN_NOTE_UPLOAD_MAX_FILE_SIZE_MB = 1, MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB = 100];
 });
+
+impl UploadSettings {
+    /// 文章、素材与 MCP 单图体积上限（字节）。
+    pub fn max_file_size_bytes(&self) -> usize {
+        Self::clamp_max_file_size_mb(self.max_file_size_mb) as usize * 1024 * 1024
+    }
+
+    /// 笔记编辑器直接上传的单图体积上限（字节）。
+    pub fn note_max_file_size_bytes(&self) -> usize {
+        Self::clamp_note_max_file_size_mb(self.note_max_file_size_mb) as usize * 1024 * 1024
+    }
+}
 
 // ============================================================================
 // 站点公开配置
@@ -556,7 +582,32 @@ mod tests {
                 include_uploads: true,
             }
         );
-        assert_eq!(UploadSettings::default().concurrency, 3);
+        assert_eq!(
+            UploadSettings::default(),
+            UploadSettings {
+                concurrency: 3,
+                max_file_size_mb: 5,
+                note_max_file_size_mb: 5,
+            }
+        );
+        assert_eq!(
+            UploadSettings::default().max_file_size_bytes(),
+            5 * 1024 * 1024
+        );
+        assert_eq!(
+            UploadSettings::default().note_max_file_size_bytes(),
+            5 * 1024 * 1024
+        );
+        // 仅含旧字段时反序列化兼容默认值。
+        let legacy: UploadSettings = serde_json::from_str(r#"{"concurrency":4}"#).unwrap();
+        assert_eq!(
+            legacy,
+            UploadSettings {
+                concurrency: 4,
+                max_file_size_mb: 5,
+                note_max_file_size_mb: 5,
+            }
+        );
         assert_eq!(SiteSettings::default().github_url, "");
         assert_eq!(
             SecuritySettings::default(),
@@ -651,6 +702,8 @@ mod tests {
         check!(AssetPurgeSettings::clamp_retention => 0 => MIN_ASSET_ORPHAN_RETENTION_DAYS, 7 => 7, 366 => MAX_ASSET_ORPHAN_RETENTION_DAYS);
         check!(BackupSettings::clamp_retention => 0 => MIN_BACKUP_RETENTION_COUNT, 30 => 30, 366 => MAX_BACKUP_RETENTION_COUNT);
         check!(UploadSettings::clamp_concurrency => -1 => MIN_UPLOAD_CONCURRENCY, 0 => MIN_UPLOAD_CONCURRENCY, 5 => 5, 9 => MAX_UPLOAD_CONCURRENCY, i32::MAX => MAX_UPLOAD_CONCURRENCY);
+        check!(UploadSettings::clamp_max_file_size_mb => 0 => MIN_UPLOAD_MAX_FILE_SIZE_MB, 1 => 1, 20 => 20, 101 => MAX_UPLOAD_MAX_FILE_SIZE_MB, u32::MAX => MAX_UPLOAD_MAX_FILE_SIZE_MB);
+        check!(UploadSettings::clamp_note_max_file_size_mb => 0 => MIN_NOTE_UPLOAD_MAX_FILE_SIZE_MB, 1 => 1, 15 => 15, 101 => MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB, u32::MAX => MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB);
         check!(SecuritySettings::clamp_trusted_proxy_count => 0 => 0, 3 => 3, 99 => MAX_TRUSTED_PROXY_COUNT);
         check!(SecuritySettings::clamp_max_sessions => 0 => MIN_MAX_SESSIONS_PER_USER, 5 => 5, u32::MAX => MAX_MAX_SESSIONS_PER_USER);
         check!(ImageCacheSettings::clamp_max_mb => 0 => MIN_IMAGE_DISK_CACHE_MAX_MB, 2048 => 2048, 1_048_576 => 1_048_576, u32::MAX => MAX_IMAGE_DISK_CACHE_MAX_MB);

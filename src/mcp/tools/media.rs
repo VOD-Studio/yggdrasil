@@ -46,13 +46,9 @@ impl crate::mcp::server::YggMcpServer {
                 | crate::api::url_fetch::FetchError::BadStatus(msg) => {
                     McpError::invalid_request(msg, None)
                 }
-                crate::api::url_fetch::FetchError::TooLarge => McpError::invalid_request(
-                    format!(
-                        "文件超过大小限制（{} bytes）",
-                        crate::utils::server::MAX_FILE_SIZE
-                    ),
-                    None,
-                ),
+                crate::api::url_fetch::FetchError::TooLarge(limit) => {
+                    McpError::invalid_request(format!("文件超过大小限制（{limit} bytes）"), None)
+                }
                 crate::api::url_fetch::FetchError::Fetch(ctx) => internal(ctx, "url fetch"),
             })?;
 

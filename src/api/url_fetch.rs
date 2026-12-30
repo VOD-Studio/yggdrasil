@@ -28,7 +28,6 @@ use bytes::Bytes;
 use http::Uri;
 
 use crate::api::upload::{process_image_upload, UploadError, UploadOutcome};
-use crate::utils::server::MAX_FILE_SIZE;
 
 /// URL 抓取错误（脱敏，映射到 MCP invalid_request / internal_error）。
 pub(crate) enum FetchError {
@@ -36,8 +35,8 @@ pub(crate) enum FetchError {
     Invalid(String),
     /// 400 类：远端返回非成功状态、Content-Type 非图片。
     BadStatus(String),
-    /// 413 类：响应体超过上限。
-    TooLarge,
+    /// 413 类：响应体超过当前配置的字节上限。
+    TooLarge(usize),
     /// 500 类：网络/IO/超时等（日志记详情，客户端见静态消息）。
     Fetch(&'static str),
 }
@@ -125,8 +124,11 @@ pub(crate) async fn fetch_and_ingest(
         return Err(FetchError::BadStatus(format!("远端返回 {}", resp.status())));
     }
 
-    // 5. 流式读取，累计字节超 MAX_FILE_SIZE 立即中止。
+    // 5. 流式读取，累计字节超当前配置上限立即中止。
     //    Content-Length 可伪造/缺省，不能信任；以累计字节为准。
+    let max_bytes = crate::api::settings::runtime_upload_settings()
+        .await
+        .max_file_size_bytes();
     let mut total: usize = 0;
     let mut buf: Vec<u8> = Vec::new();
     let mut stream = resp.bytes_stream();
@@ -137,8 +139,8 @@ pub(crate) async fn fetch_and_ingest(
             FetchError::Fetch("读取图片数据失败")
         })?;
         total += chunk.len();
-        if total > MAX_FILE_SIZE {
-            return Err(FetchError::TooLarge);
+        if total > max_bytes {
+            return Err(FetchError::TooLarge(max_bytes));
         }
         buf.extend_from_slice(&chunk);
     }
@@ -154,11 +156,11 @@ pub(crate) async fn fetch_and_ingest(
         .map(|s| s.to_string());
 
     // 7. 走共享入库流水线（magic bytes 二次验真 + 尺寸 + 去重 + 转码 + 落盘）。
-    process_image_upload(data, original_filename, alt)
+    process_image_upload(data, original_filename, alt, max_bytes)
         .await
         .map_err(|error| {
             let message = match error {
-                UploadError::TooLarge => return FetchError::TooLarge,
+                UploadError::TooLarge(limit) => return FetchError::TooLarge(limit),
                 UploadError::Empty => "空响应",
                 UploadError::BadType => "非图片或格式不支持",
                 UploadError::Oversized => "图片尺寸超限",

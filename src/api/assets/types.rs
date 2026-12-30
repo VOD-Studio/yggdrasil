@@ -19,6 +19,7 @@ pub struct AssetPickerItem {
 pub struct AssetPickerResponse {
     pub assets: Vec<AssetPickerItem>,
     pub total: i64,
+    pub max_file_size_mb: u32,
 }
 
 /// 素材分页列表响应。

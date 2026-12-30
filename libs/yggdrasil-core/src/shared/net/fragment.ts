@@ -36,12 +36,22 @@ export function formatActionError(action: string, error: unknown): string {
 }
 
 export const ALLOWED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp'] as const;
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+export const DEFAULT_MAX_IMAGE_MB = 5;
+export const MAX_IMAGE_BYTES = DEFAULT_MAX_IMAGE_MB * 1024 * 1024;
 
-export function validateImageFile(file: File): string | null {
+export function parseMaxImageBytes(raw?: string | number | null): number {
+  const mb = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(mb) || mb < 1) return MAX_IMAGE_BYTES;
+  return Math.floor(mb) * 1024 * 1024;
+}
+
+export function validateImageFile(file: File, maxBytes = MAX_IMAGE_BYTES): string | null {
   if (!(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
     return '不支持的文件类型（仅 JPEG / PNG / GIF / WebP）';
   }
-  if (file.size > MAX_IMAGE_BYTES) return '大小超过 5MB 限制';
+  if (file.size > maxBytes) {
+    const mb = Math.round((maxBytes / (1024 * 1024)) * 10) / 10;
+    return `大小超过 ${mb}MB 限制`;
+  }
   return null;
 }

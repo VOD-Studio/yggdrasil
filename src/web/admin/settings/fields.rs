@@ -1,6 +1,7 @@
 use crate::models::settings::{
     DEFAULT_HOME_INTRO, DEFAULT_HOME_SUBTITLE, DEFAULT_HOME_TITLE, DEFAULT_SITE_DESCRIPTION,
-    MAX_SSR_CACHE_EDGE_TTL_SECS,
+    MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB, MAX_SSR_CACHE_EDGE_TTL_SECS, MAX_UPLOAD_MAX_FILE_SIZE_MB,
+    MIN_NOTE_UPLOAD_MAX_FILE_SIZE_MB, MIN_UPLOAD_MAX_FILE_SIZE_MB,
 };
 
 const PROXY: &[(&str, &str)] = &[("0", "0"), ("1", "1"), ("2", "2"), ("3", "3")];
@@ -194,15 +195,45 @@ pub(super) fn security() -> Vec<Row> {
 }
 
 pub(super) fn upload() -> Vec<Row> {
-    vec![Row::new(
-        "并发数",
-        Field::radio(
-            "concurrency",
-            "弹窗按并发数自动拉开张间间隔，聚合速率始终与上传限流对齐，不会触发 429。",
-            "上传并发数",
-            UPLOAD,
+    vec![
+        Row::new(
+            "并发数",
+            Field::radio(
+                "concurrency",
+                "弹窗按并发数自动拉开张间间隔，聚合速率始终与上传限流对齐，不会触发 429。",
+                "上传并发数",
+                UPLOAD,
+            ),
         ),
-    )]
+        Row::new(
+            "文章与素材单图上限",
+            Field::number(
+                "upload-max-mb",
+                "max_file_size_mb",
+                (
+                    MIN_UPLOAD_MAX_FILE_SIZE_MB as i64,
+                    MAX_UPLOAD_MAX_FILE_SIZE_MB as i64,
+                    1,
+                ),
+                "MB",
+                "文章编辑器、封面图、素材库、头像及 MCP 上传的单图上限（评论区匿名上传仍封顶 5 MB）。默认 5 MB；若经反代部署，请确保代理请求体上限（如 nginx client_max_body_size）不低于此值。",
+            ),
+        ),
+        Row::new(
+            "笔记单图上限",
+            Field::number(
+                "note-upload-max-mb",
+                "note_max_file_size_mb",
+                (
+                    MIN_NOTE_UPLOAD_MAX_FILE_SIZE_MB as i64,
+                    MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB as i64,
+                    1,
+                ),
+                "MB",
+                "笔记编辑器直接上传的单图上限（原图随数据库保存，不经 WebP 转码）。默认 5 MB；调大前请确认数据库空间与反代上限。",
+            ),
+        ),
+    ]
 }
 
 pub(super) fn cache() -> Vec<Row> {

@@ -1,6 +1,6 @@
 import { notesRpc } from '../editor/notes-editor-state';
 import { editorFailure, uploadNoteEditorImage } from '../editor/notes-editor-transport';
-import { validateImageFile } from '../net/fragment';
+import { MAX_IMAGE_BYTES, parseMaxImageBytes, validateImageFile } from '../net/fragment';
 import { mountModal } from '../ui/modal';
 import { bindDebouncedSearch } from '../ui/search-input';
 
@@ -16,6 +16,7 @@ interface Asset {
 interface PickerPage {
   assets: Asset[];
   total: number;
+  max_file_size_mb?: number;
 }
 
 const PAGE_SIZE = 60;
@@ -55,6 +56,7 @@ export function pickAssets(
   let assets: Asset[] = [];
   let page = 1;
   let total = 0;
+  let maxBytes = MAX_IMAGE_BYTES;
   let uploaded: string | undefined;
   let uploading = false;
   let preview: string | undefined;
@@ -190,6 +192,9 @@ export function pickAssets(
       }
       page = next;
       total = result.total;
+      if (result.max_file_size_mb !== undefined) {
+        maxBytes = parseMaxImageBytes(result.max_file_size_mb);
+      }
       assets = result.assets;
       renderGrid();
     } catch (reason) {
@@ -211,7 +216,7 @@ export function pickAssets(
     const upload = file.files?.[0];
     file.value = '';
     if (!upload || uploading) return;
-    const invalid = validateImageFile(upload);
+    const invalid = validateImageFile(upload, maxBytes);
     if (invalid) {
       error = `上传失败：${invalid}`;
     } else {

@@ -41,7 +41,14 @@ pub(crate) async fn list_picker_assets_request(
             alt: row.get("alt"),
         })
         .collect();
-    Ok(AssetPickerResponse { assets, total })
+    let max_file_size_mb = crate::api::settings::runtime_upload_settings()
+        .await
+        .max_file_size_mb;
+    Ok(AssetPickerResponse {
+        assets,
+        total,
+        max_file_size_mb,
+    })
 }
 
 async fn query_asset_page(

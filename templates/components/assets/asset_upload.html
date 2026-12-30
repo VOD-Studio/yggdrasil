@@ -1,6 +1,6 @@
 {% import "components/icons.html" as icons %}
 
-{% macro uploader() %}
+{% macro uploader(max_mb) %}
 <template data-asset-upload-modal>
     <div class="dialog-overlay modal-overlay animate-modal-overlay-enter">
         <div class="dialog-panel modal-panel animate-modal-panel-enter asset-modal asset-uploader" role="dialog" aria-modal="true" aria-label="上传素材" tabindex="-1">
@@ -13,7 +13,7 @@
             </div>
             <div class="asset-modal-body asset-upload-body">
                 <label class="asset-drop">
-                    <span class="asset-drop-content">{{ icons::icon(crate::components::ui::IconName::Upload, 22) }}<span class="asset-drop-title">拖拽图片到这里，或点击选择</span><span class="asset-drop-hint">也可以粘贴 · JPEG / PNG / GIF / WebP · 单张不超过 5MB</span></span>
+                    <span class="asset-drop-content">{{ icons::icon(crate::components::ui::IconName::Upload, 22) }}<span class="asset-drop-title">拖拽图片到这里，或点击选择</span><span class="asset-drop-hint">也可以粘贴 · JPEG / PNG / GIF / WebP · 单张不超过 {{ max_mb }}MB</span></span>
                     <input type="file" accept="image/jpeg,image/png,image/gif,image/webp" multiple class="sr-only">
                 </label>
                 <ul class="asset-upload-rows" hidden></ul>

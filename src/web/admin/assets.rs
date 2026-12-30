@@ -15,7 +15,7 @@ use crate::api::settings;
 use crate::components::admin_layout::AdminPage;
 use crate::db::pool::get_conn;
 use crate::models::asset::{AssetDto, AssetFilter, AssetRef, AssetRefPostStatus, AssetSort};
-use crate::models::settings::DEFAULT_UPLOAD_CONCURRENCY;
+use crate::models::settings::UploadSettings;
 use crate::models::user::SessionUser;
 use crate::routes::Route;
 use crate::static_assets;
@@ -32,7 +32,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         .0
         .path_and_query()
         .map_or(uri.0.path(), |route| route.as_str());
-    let (grid, counts, concurrency) = tokio::join!(
+    let (grid, counts, upload_settings) = tokio::join!(
         Grid::load(GridQuery {
             dock: Some(true),
             ..GridQuery::default()
@@ -40,11 +40,11 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         admin_stats::load_admin_nav_counts(),
         async {
             let Ok(client) = get_conn().await else {
-                return DEFAULT_UPLOAD_CONCURRENCY;
+                return UploadSettings::default();
             };
             settings::load_upload_settings(&client)
                 .await
-                .map_or(DEFAULT_UPLOAD_CONCURRENCY, |value| value.concurrency)
+                .unwrap_or_default()
         }
     );
     render(&AssetDocument {
@@ -52,7 +52,8 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         shell: AdminShell::new(AdminPage::Assets, Some(&user), counts.ok()),
         script: static_assets::url(static_assets::ADMIN_ASSETS_JS),
         grid,
-        concurrency,
+        concurrency: upload_settings.concurrency,
+        max_file_size_mb: upload_settings.max_file_size_mb,
     })
 }
 
@@ -101,6 +102,7 @@ struct AssetDocument<'a> {
     script: String,
     grid: Grid,
     concurrency: i32,
+    max_file_size_mb: u32,
 }
 
 #[derive(Template)]

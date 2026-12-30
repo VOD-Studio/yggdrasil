@@ -19,7 +19,7 @@ use crate::models::friend_link::FriendLink;
 use crate::models::note::{NoteStats, Notebook, RecentNote};
 use crate::models::post::{PostListItem, PostStats, Tag};
 use crate::models::public_post::PublicPost;
-use crate::models::settings::{ImageCacheSettings, SecuritySettings, SiteSettings};
+use crate::models::settings::{ImageCacheSettings, SecuritySettings, SiteSettings, UploadSettings};
 use crate::models::share::PostShareCard;
 use crate::models::user::SessionUser;
 
@@ -299,6 +299,9 @@ define_caches! {
     slot IMAGE_CACHE_SETTINGS_CACHE: ImageCacheSettings, cap = 2, ttl = 60, stats = None,
         get = get_image_cache_settings, set = set_image_cache_settings, gen = image_cache_settings_generation,
         invalidate = invalidate_image_cache_settings;
+    slot UPLOAD_SETTINGS_CACHE: UploadSettings, cap = 2, ttl = 60, stats = None,
+        get = get_upload_settings, set = set_upload_settings, gen = upload_settings_generation,
+        invalidate = invalidate_upload_settings;
     // 日志 target 去重列表，避免每次打开日志查看器做全表 DISTINCT
     slot LOG_TARGETS_CACHE: Vec<String>, cap = 2, ttl = 60, stats = None,
         get = get_log_targets, set = set_log_targets, invalidate = invalidate_log_targets;
@@ -479,6 +482,7 @@ pub fn invalidate_shared_settings() {
     invalidate_site_settings();
     invalidate_security_settings();
     invalidate_image_cache_settings();
+    invalidate_upload_settings();
 }
 
 /// 数据库内容版本变化时清除本节点的派生数据；不再向数据库发通知，避免回路。

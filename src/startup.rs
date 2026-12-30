@@ -13,7 +13,18 @@ use axum::extract::Request;
 use axum::response::{IntoResponse, Response};
 use axum::serve::ListenerExt;
 
-const IMAGE_UPLOAD_MAX_BYTES: usize = 10 * 1024 * 1024;
+/// 图片上传路由的静态请求体护栏：覆盖可配置上限的最大值 + multipart 帧宽限；
+/// 实际生效上限由各 handler 读取实时配置并流式截断，超限时不会缓冲至该护栏。
+const IMAGE_UPLOAD_MAX_BYTES: usize = {
+    let max_mb = if crate::models::settings::MAX_UPLOAD_MAX_FILE_SIZE_MB
+        > crate::models::settings::MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB
+    {
+        crate::models::settings::MAX_UPLOAD_MAX_FILE_SIZE_MB
+    } else {
+        crate::models::settings::MAX_NOTE_UPLOAD_MAX_FILE_SIZE_MB
+    };
+    max_mb as usize * 1024 * 1024 + crate::api::upload::IMAGE_MULTIPART_SLACK
+};
 const IMAGE_UPLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 const BACKUP_IMPORT_TIMEOUT: Duration = Duration::from_secs(600);
 const EXPORT_TIMEOUT: Duration = Duration::from_secs(120);

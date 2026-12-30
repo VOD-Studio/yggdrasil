@@ -13,14 +13,67 @@ use std::net::SocketAddr;
 const ALLOWED_MIME_TYPES: &[&str] = &["image/jpeg", "image/png", "image/gif", "image/webp"];
 use crate::utils::server::MAX_FILE_SIZE;
 
+/// Multipart 边界与表单头预留宽限（1 MiB），用于请求体上限与 Content-Length 预检。
+pub(crate) const IMAGE_MULTIPART_SLACK: usize = 1024 * 1024;
+
 type UploadResponse = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
-/// 构造统一的 JSON 错误响应：`{ "success": false, "error": msg }`（备份导入复用）。
+/// 构造统一的 JSON 错误响应：`{ "success": false, "error": msg }`（备份导入与笔记上传复用）。
 pub(crate) fn upload_error<T: serde::Serialize>(
     status: StatusCode,
     msg: T,
 ) -> (StatusCode, Json<Value>) {
     (status, Json(json!({ "success": false, "error": msg })))
+}
+
+/// 构造统一的 413 体积超限错误响应（附带当前上限便于排障）。
+pub(crate) fn too_large_error(max_bytes: usize) -> (StatusCode, Json<Value>) {
+    let message = if max_bytes >= 1024 * 1024 && max_bytes.is_multiple_of(1024 * 1024) {
+        format!("文件超过大小限制（上限 {}MB）", max_bytes / (1024 * 1024))
+    } else {
+        format!("文件超过大小限制（上限 {max_bytes} 字节）")
+    };
+    upload_error(StatusCode::PAYLOAD_TOO_LARGE, message)
+}
+
+/// 按 Content-Length 提前拒绝明显超过上限的上传请求，避免无效缓冲。
+pub(crate) fn check_content_length(
+    headers: &HeaderMap,
+    max_bytes: usize,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let limit = max_bytes.saturating_add(IMAGE_MULTIPART_SLACK);
+    if let Some(len) = headers
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<usize>().ok())
+    {
+        if len > limit {
+            return Err(too_large_error(max_bytes));
+        }
+    }
+    Ok(())
+}
+
+/// 流式读取 multipart 单文件字段，超出 `max_bytes` 立即中止并返回 413。
+pub(crate) async fn read_field_limited(
+    field: &mut axum::extract::multipart::Field<'_>,
+    max_bytes: usize,
+    log_ctx: &str,
+) -> Result<bytes::Bytes, (StatusCode, Json<Value>)> {
+    let mut buf = Vec::new();
+    while let Some(chunk) = field.chunk().await.map_err(|e| {
+        if e.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            return too_large_error(max_bytes);
+        }
+        tracing::error!("{log_ctx} read file error: {:?}", e);
+        upload_error(StatusCode::BAD_REQUEST, "文件读取失败")
+    })? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(too_large_error(max_bytes));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(bytes::Bytes::from(buf))
 }
 
 async fn client_ip(
@@ -32,10 +85,20 @@ async fn client_ip(
 }
 
 /// Web 端单文件 multipart 读取与入库（admin 与评论上传共用）。
-async fn handle_web_upload(mut multipart: Multipart, log_ctx: &str) -> UploadResponse {
-    let field = match multipart.next_field().await {
+async fn handle_web_upload(
+    headers: &HeaderMap,
+    mut multipart: Multipart,
+    max_bytes: usize,
+    log_ctx: &str,
+) -> UploadResponse {
+    check_content_length(headers, max_bytes)?;
+
+    let mut field = match multipart.next_field().await {
         Ok(Some(f)) => f,
         Ok(None) => return Err(upload_error(StatusCode::BAD_REQUEST, "未找到文件")),
+        Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+            return Err(too_large_error(max_bytes));
+        }
         Err(e) => {
             tracing::error!("{log_ctx} multipart error: {:?}", e);
             return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败"));
@@ -47,20 +110,11 @@ async fn handle_web_upload(mut multipart: Multipart, log_ctx: &str) -> UploadRes
         return Err(upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"));
     }
 
-    // 原始文件名（客户端提供，仅作 assets 表展示字段）；需在 bytes() 消耗 field 前取出。
+    // 原始文件名（客户端提供，仅作 assets 表展示字段）；需在流式读取前取出。
     let original_filename = field.file_name().map(str::to_string);
-    let data = match field.bytes().await {
-        Ok(d) => d,
-        Err(e) => {
-            tracing::error!("{log_ctx} read file error: {:?}", e);
-            return Err(upload_error(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "文件读取失败",
-            ));
-        }
-    };
+    let data = read_field_limited(&mut field, max_bytes, log_ctx).await?;
 
-    let out = process_image_upload(data, original_filename, None)
+    let out = process_image_upload(data, original_filename, None, max_bytes)
         .await
         .map_err(UploadError::into_http_error)?;
     Ok(Json(json!({
@@ -85,10 +139,14 @@ pub async fn upload_image(
         .await
         .map_err(|(status, msg)| upload_error(status, msg))?;
 
-    handle_web_upload(multipart, "Upload").await
+    let max_bytes = crate::api::settings::runtime_upload_settings()
+        .await
+        .max_file_size_bytes();
+    handle_web_upload(&headers, multipart, max_bytes, "Upload").await
 }
 
 /// 评论图片上传 handler（允许匿名，使用独立双层限流桶与 admin 隔离；孤儿图由后台任务回收）。
+/// 匿名上传上限不超过默认的 5 MiB（避免站长放宽文章上限后放大匿名磁盘风险）。
 pub async fn comment_upload_image(
     connect_info: Option<Extension<ConnectInfo<SocketAddr>>>,
     headers: HeaderMap,
@@ -99,7 +157,11 @@ pub async fn comment_upload_image(
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
-    handle_web_upload(multipart, "Comment").await
+    let max_bytes = crate::api::settings::runtime_upload_settings()
+        .await
+        .max_file_size_bytes()
+        .min(MAX_FILE_SIZE);
+    handle_web_upload(&headers, multipart, max_bytes, "Comment").await
 }
 
 /// MCP 端图片上传 handler（bearer 鉴权 + 独立限流，不经 JSON-RPC 以绕开 4MiB 限制）。
@@ -133,13 +195,21 @@ pub async fn mcp_upload_image(
         return Err(upload_error(StatusCode::TOO_MANY_REQUESTS, msg));
     }
 
+    let max_bytes = crate::api::settings::runtime_upload_settings()
+        .await
+        .max_file_size_bytes();
+    check_content_length(&headers, max_bytes)?;
+
     // 3. 支持 file + 可选 alt，字段顺序不限；不接受重复字段。
     let mut file = None;
     let mut alt = None;
     loop {
-        let field = match multipart.next_field().await {
+        let mut field = match multipart.next_field().await {
             Ok(Some(field)) => field,
             Ok(None) => break,
+            Err(e) if e.status() == StatusCode::PAYLOAD_TOO_LARGE => {
+                return Err(too_large_error(max_bytes));
+            }
             Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败")),
         };
         if field.name() == Some("alt") {
@@ -161,10 +231,7 @@ pub async fn mcp_upload_image(
                 return Err(upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"));
             }
             let filename = field.file_name().map(str::to_string);
-            let data = match field.bytes().await {
-                Ok(data) => data,
-                Err(_) => return Err(upload_error(StatusCode::BAD_REQUEST, "文件读取失败")),
-            };
+            let data = read_field_limited(&mut field, max_bytes, "MCP").await?;
             file = Some((data, filename));
         } else {
             return Err(upload_error(StatusCode::BAD_REQUEST, "未知的上传字段"));
@@ -175,7 +242,7 @@ pub async fn mcp_upload_image(
     };
 
     // 4. 共享入库流水线。
-    let out = process_image_upload(data, original_filename, alt)
+    let out = process_image_upload(data, original_filename, alt, max_bytes)
         .await
         .map_err(UploadError::into_http_error)?;
     Ok(Json(json!({
@@ -210,10 +277,10 @@ pub(crate) struct UploadOutcome {
 #[derive(Debug)]
 pub(crate) enum UploadError {
     Empty,
-    BadType,   // magic bytes 无法识别为 JPEG/PNG/GIF/WebP
-    TooLarge,  // 超过 MAX_FILE_SIZE
-    Oversized, // 像素超过 MAX_IMAGE_PIXELS
-    Corrupt,   // GIF/WebP 解码失败
+    BadType,         // magic bytes 无法识别为 JPEG/PNG/GIF/WebP
+    TooLarge(usize), // 超过当前配置的字节上限
+    Oversized,       // 像素或解码内存超过上限
+    Corrupt,         // 解码失败
     /// 内部错误详情已记录在日志中。
     Internal,
 }
@@ -227,15 +294,18 @@ impl UploadError {
 
     /// 将错误映射为 HTTP 状态和脱敏的 JSON 响应。
     fn into_http_error(self) -> (StatusCode, Json<Value>) {
-        let (status, message) = match self {
-            UploadError::Empty => (StatusCode::BAD_REQUEST, "空文件"),
-            UploadError::BadType => (StatusCode::BAD_REQUEST, "不支持的文件类型"),
-            UploadError::TooLarge => (StatusCode::PAYLOAD_TOO_LARGE, "文件超过大小限制"),
-            UploadError::Oversized => (StatusCode::BAD_REQUEST, "图片尺寸超过上限"),
-            UploadError::Corrupt => (StatusCode::BAD_REQUEST, "图片文件损坏或格式不正确"),
-            UploadError::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "文件保存失败"),
-        };
-        upload_error(status, message)
+        match self {
+            UploadError::TooLarge(max_bytes) => too_large_error(max_bytes),
+            UploadError::Empty => upload_error(StatusCode::BAD_REQUEST, "空文件"),
+            UploadError::BadType => upload_error(StatusCode::BAD_REQUEST, "不支持的文件类型"),
+            UploadError::Oversized => upload_error(StatusCode::BAD_REQUEST, "图片尺寸超过上限"),
+            UploadError::Corrupt => {
+                upload_error(StatusCode::BAD_REQUEST, "图片文件损坏或格式不正确")
+            }
+            UploadError::Internal => {
+                upload_error(StatusCode::INTERNAL_SERVER_ERROR, "文件保存失败")
+            }
+        }
     }
 }
 
@@ -244,12 +314,13 @@ pub(crate) async fn process_image_upload(
     data: bytes::Bytes,
     original_filename: Option<String>,
     alt: Option<String>,
+    max_bytes: usize,
 ) -> Result<UploadOutcome, UploadError> {
     if data.is_empty() {
         return Err(UploadError::Empty);
     }
-    if data.len() > MAX_FILE_SIZE {
-        return Err(UploadError::TooLarge);
+    if data.len() > max_bytes {
+        return Err(UploadError::TooLarge(max_bytes));
     }
 
     // 1. magic bytes 检 MIME（不信任声明类型/扩展名）。
@@ -530,7 +601,11 @@ fn transcode_image_blocking(
                 }
             }
         }
-        // 到这里尺寸校验已通过（超限在 header 阶段被拒），decode 失败即图片数据损坏，直接拒绝。
+        // 区分解码内存/尺寸超限与文件损坏，避免将超限误报为损坏。
+        Err(image::ImageError::Limits(e)) => {
+            tracing::warn!("Uploaded image exceeded decoder limits ({}), rejecting", e);
+            Err(UploadError::Oversized)
+        }
         Err(e) => {
             tracing::warn!("Failed to decode uploaded image ({}), rejecting", e);
             Err(UploadError::Corrupt)
@@ -634,6 +709,7 @@ mod tests {
                 data.clone(),
                 name.map(str::to_string),
                 alt.map(str::to_string),
+                MAX_FILE_SIZE,
             )
         };
         let (a, b) = tokio::join!(
@@ -881,5 +957,84 @@ mod tests {
         for &(bytes, expected) in cases {
             assert_eq!(detect_mime(bytes), expected);
         }
+    }
+
+    #[tokio::test]
+    async fn process_image_upload_respects_dynamic_max_bytes() {
+        let data = bytes::Bytes::from_static(&[0u8; 64]);
+        let err = process_image_upload(data, None, None, 32)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, UploadError::TooLarge(32)));
+        let (status, Json(body)) = err.into_http_error();
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["success"], false);
+        assert!(body["error"].as_str().unwrap().contains("32"));
+
+        let (status, Json(body)) = too_large_error(12 * 1024 * 1024);
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body["error"], "文件超过大小限制（上限 12MB）");
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::CONTENT_LENGTH,
+            (2 * 1024 * 1024 + IMAGE_MULTIPART_SLACK + 1)
+                .to_string()
+                .parse()
+                .unwrap(),
+        );
+        let (status, _) = check_content_length(&headers, 2 * 1024 * 1024).unwrap_err();
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        headers.insert(
+            axum::http::header::CONTENT_LENGTH,
+            (2 * 1024 * 1024 + IMAGE_MULTIPART_SLACK)
+                .to_string()
+                .parse()
+                .unwrap(),
+        );
+        assert!(check_content_length(&headers, 2 * 1024 * 1024).is_ok());
+    }
+
+    #[tokio::test]
+    async fn read_field_limited_rejects_oversized_multipart_stream() {
+        use axum::body::Body;
+        use axum::http::Request;
+        use axum::response::IntoResponse;
+        use tower::ServiceExt;
+
+        async fn handler(mut multipart: Multipart) -> axum::response::Response {
+            let mut field = multipart.next_field().await.unwrap().unwrap();
+            match read_field_limited(&mut field, 16, "Test").await {
+                Ok(bytes) => (StatusCode::OK, bytes).into_response(),
+                Err(err) => err.into_response(),
+            }
+        }
+
+        let app = axum::Router::new().route("/upload", axum::routing::post(handler));
+        let send = |payload: &[u8]| {
+            let body = multipart_body(payload, "", false, false);
+            let req = Request::builder()
+                .method("POST")
+                .uri("/upload")
+                .header(
+                    "content-type",
+                    "multipart/form-data; boundary=test-boundary",
+                )
+                .body(Body::from(body))
+                .unwrap();
+            app.clone().oneshot(req)
+        };
+
+        let ok = send(&[1u8; 16]).await.unwrap();
+        assert_eq!(ok.status(), StatusCode::OK);
+
+        let too_big = send(&[2u8; 17]).await.unwrap();
+        assert_eq!(too_big.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let body = axum::body::to_bytes(too_big.into_body(), 4096)
+            .await
+            .unwrap();
+        let json: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["success"], false);
+        assert!(json["error"].as_str().unwrap().contains("16"));
     }
 }

@@ -61,7 +61,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
             Section::new(
                 "upload",
                 "上传",
-                "素材上传弹窗同时上传的张数。",
+                "文章、素材与笔记图片的上传大小上限及并发数。保存后即时生效。",
                 "upload_settings",
                 fields::upload(),
                 upload,

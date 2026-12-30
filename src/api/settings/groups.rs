@@ -164,9 +164,23 @@ define_settings_group! {
     seed: seed_upload_settings_from_env,
     load: load_upload_settings,
     update: update_upload_settings_request,
+    after_write: crate::tasks::cache_sync::sync_after_write,
     fields: [
         (concurrency: i32, db: "upload_concurrency", env: "UPLOAD_CONCURRENCY", default: m::DEFAULT_UPLOAD_CONCURRENCY, expected: "整数", clamp: UploadSettings::clamp_concurrency),
+        (max_file_size_mb: u32, db: "upload_max_file_size_mb", env: "UPLOAD_MAX_FILE_SIZE_MB", default: m::DEFAULT_UPLOAD_MAX_FILE_SIZE_MB, expected: "正整数", clamp: UploadSettings::clamp_max_file_size_mb),
+        (note_max_file_size_mb: u32, db: "note_upload_max_file_size_mb", env: "NOTE_UPLOAD_MAX_FILE_SIZE_MB", default: m::DEFAULT_NOTE_UPLOAD_MAX_FILE_SIZE_MB, expected: "正整数", clamp: UploadSettings::clamp_note_max_file_size_mb),
     ]
+}
+
+/// 运行时读取上传配置：先查 moka 缓存，未命中查 DB 并回填。
+pub(crate) async fn runtime_upload_settings() -> UploadSettings {
+    super::runtime_cached_settings(
+        "上传",
+        crate::cache::get_upload_settings,
+        crate::cache::set_upload_settings,
+        |client| Box::pin(load_upload_settings(client)),
+    )
+    .await
 }
 
 define_settings_group! {

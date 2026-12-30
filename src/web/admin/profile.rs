@@ -21,7 +21,11 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         .0
         .path_and_query()
         .map_or(uri.0.path(), |route| route.as_str());
-    let counts = admin_stats::load_admin_nav_counts().await.ok();
+    let (counts, upload_settings) = tokio::join!(
+        admin_stats::load_admin_nav_counts(),
+        crate::api::settings::runtime_upload_settings(),
+    );
+    let counts = counts.ok();
     let initial = user
         .display_name
         .as_deref()
@@ -35,6 +39,7 @@ pub(super) async fn page(uri: OriginalUri, user: Option<Extension<SessionUser>>)
         user: &user,
         admin_env_active: crate::api::auth::admin_env_active(),
         initial,
+        max_file_size_mb: upload_settings.max_file_size_mb,
         script: static_assets::url(static_assets::ADMIN_PROFILE_JS),
     })
 }
@@ -47,5 +52,6 @@ struct ProfilePage<'a> {
     user: &'a SessionUser,
     admin_env_active: bool,
     initial: String,
+    max_file_size_mb: u32,
     script: String,
 }

@@ -1,6 +1,6 @@
 import { notesRpc } from '../../shared/editor/notes-editor-state';
 import { editorFailure, uploadNoteEditorImage } from '../../shared/editor/notes-editor-transport';
-import { validateImageFile } from '../../shared/net/fragment';
+import { parseMaxImageBytes, validateImageFile } from '../../shared/net/fragment';
 import { loadAssetPicker } from '../../shared/ui/runtime-assets';
 import { showToast as showNoteToast } from '../../shared/ui/toast';
 
@@ -12,6 +12,7 @@ interface Profile {
 }
 
 const root = document.querySelector<HTMLElement>('.admin-profile')!;
+const maxImageBytes = parseMaxImageBytes(root.dataset.uploadMaxMb);
 const info = root.querySelector<HTMLFormElement>('[data-profile-info]')!;
 const password = root.querySelector<HTMLFormElement>('[data-profile-password]')!;
 const lifetime = new AbortController();
@@ -151,7 +152,7 @@ function bindInfo(form: HTMLFormElement) {
       const upload = file.files?.[0];
       file.value = '';
       if (!upload || uploading) return;
-      const invalid = validateImageFile(upload);
+      const invalid = validateImageFile(upload, maxImageBytes);
       if (invalid) {
         showNoteToast(invalid, 'danger');
         return;

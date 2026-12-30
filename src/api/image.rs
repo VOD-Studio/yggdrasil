@@ -699,11 +699,16 @@ pub async fn serve_image(
         if let Err(resp) = crate::api::rate_limit::check_image_limit(&request_ip().await) {
             return *resp;
         }
-        // 原始分支也限制大小，避免读取超大文件撑爆内存（M3）。上限 20MB
-        // 覆盖正常上传图（上传侧 MAX_FILE_SIZE=5MB），拒绝异常大文件。
-        const MAX_RAW_BYTES: u64 = 20 * 1024 * 1024;
+        // 原始分支也限制大小，避免读取超大文件撑爆内存（M3）；至少 20 MiB，
+        // 并自动覆盖当前配置的上传单图上限，防止调大上限后原图直返被 413 拒。
+        const MIN_RAW_BYTES: u64 = 20 * 1024 * 1024;
+        let max_raw_bytes = MIN_RAW_BYTES.max(
+            crate::api::settings::runtime_upload_settings()
+                .await
+                .max_file_size_bytes() as u64,
+        );
         return match tokio::fs::metadata(&file_path).await {
-            Ok(meta) if meta.len() > MAX_RAW_BYTES => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
+            Ok(meta) if meta.len() > max_raw_bytes => StatusCode::PAYLOAD_TOO_LARGE.into_response(),
             Ok(_) => match tokio::fs::read(&file_path).await {
                 Ok(data) => {
                     let ct = content_type(detect_format(&path));

@@ -581,7 +581,7 @@
       ],
       "keys": [],
       "source": "templates/components/assets/asset_upload.html",
-      "code": "{% import \"templates/components/assets/asset_upload.html\" as assets %}\n{{ assets::uploader() }}",
+      "code": "{% import \"templates/components/assets/asset_upload.html\" as assets %}\n{{ assets::uploader(5) }}",
       "preview_mode": "interactive",
       "usage_kind": "askama"
     },

@@ -8,7 +8,7 @@
 {% block admin_head %}<script defer src="{{ script }}"></script>{% endblock %}
 
 {% block admin_main %}
-<div class="admin-assets" data-admin-assets data-upload-concurrency="{{ concurrency }}">
+<div class="admin-assets" data-admin-assets data-upload-concurrency="{{ concurrency }}" data-upload-max-mb="{{ max_file_size_mb }}">
     <div class="admin-assets-main">
         <div class="admin-page-head">
             <div><h1>素材</h1><p data-asset-summary>{{ grid.summary() }}</p></div>
@@ -66,6 +66,6 @@
     <template data-asset-confirm>
         {{ shared_ui::confirm_dialog(crate::components::ui::IconName::Trash, "asset-confirm-title", "", "", "", "data-asset-confirm-cancel", "data-asset-confirm-apply", "删除") }}
     </template>
-    {{ upload::uploader() }}
+    {{ upload::uploader(max_file_size_mb) }}
 </div>
 {% endblock %}

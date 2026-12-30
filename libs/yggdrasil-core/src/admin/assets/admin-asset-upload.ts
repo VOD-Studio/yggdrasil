@@ -1,5 +1,5 @@
 import { uploadNoteEditorImage } from '../../shared/editor/notes-editor-transport';
-import { validateImageFile } from '../../shared/net/fragment';
+import { parseMaxImageBytes, validateImageFile } from '../../shared/net/fragment';
 import { mountModal } from '../../shared/ui/modal';
 
 type State = 'queued' | 'uploading' | 'done' | 'failed';
@@ -32,6 +32,7 @@ export function assetUploader(root: HTMLElement, lifetime: AbortSignal, refreshe
   const modal = root.querySelector<HTMLTemplateElement>('[data-asset-upload-modal]')!;
   const model = root.querySelector<HTMLTemplateElement>('[data-asset-upload-row]')!;
   const concurrency = Math.min(8, Math.max(1, Number(root.dataset.uploadConcurrency) || 3));
+  const maxBytes = parseMaxImageBytes(root.dataset.uploadMaxMb);
   const items = new Map<number, Item>();
   const nodes = new Map<number, HTMLLIElement>();
   const scheduled = new Set<number>();
@@ -137,7 +138,7 @@ export function assetUploader(root: HTMLElement, lifetime: AbortSignal, refreshe
   function enqueue(files: FileList | null | undefined) {
     const batch: Batch = { remaining: 0, uploaded: false };
     for (const file of Array.from(files ?? [])) {
-      const error = validateImageFile(file) ?? '';
+      const error = validateImageFile(file, maxBytes) ?? '';
       const item: Item = {
         id: ++next,
         name: file.name,
