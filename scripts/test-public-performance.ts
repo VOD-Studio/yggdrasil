@@ -764,6 +764,7 @@ COMMIT;`);
 
   const browser = await chromium.launch({
     headless: true,
+    ...(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}),
     proxy: { server: 'http://127.0.0.1:9', bypass: '127.0.0.1,localhost' },
   });
   guard.onCleanup(() => browser.close());
